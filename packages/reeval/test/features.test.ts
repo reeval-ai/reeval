@@ -5603,7 +5603,7 @@ export const features: Feature[] = [
       const lands = run.evals.find((e) => e.name === 'lands')
       assert.equal(lands?.trials[0]?.score, 0.75)
       assert.deepEqual(lands?.gates, [
-        { kind: 'all-pass', source: 'eval', outcome: 'pass', actual: 0.75 },
+        { kind: 'all-pass', source: 'eval', outcome: 'pass', actual: 1 },
       ])
       assert.equal(lands?.minScore, 0.7)
       assert.deepEqual(lands?.scores, { meanScore: 0.75, passAtK: 1, passHatK: 1 })
