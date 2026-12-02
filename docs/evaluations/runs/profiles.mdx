@@ -29,10 +29,10 @@ For a runnable project, see [`with-profiles`](https://github.com/reeval-ai/reeva
 
 An evaluation that sets its own `trials` keeps it over the profile's `defaults`. For more information about the order, see [The cascade](/reference/options#the-cascade).
 
-To pick a profile, pass `--profile`:
+To pick a profile, pass `--suite`:
 
 ```bash
-npx reeval run --profile nightly
+npx reeval run --suite nightly
 ```
 
 The header names the profile:
@@ -45,11 +45,11 @@ REEVAL v0.16.1
   …
 ```
 
-The `REEVAL_PROFILE` environment variable names a profile the same way. `--profile` takes precedence when both are set.
+The `REEVAL_PROFILE` environment variable names a profile the same way. `--suite` takes precedence when both are set.
 
 ## Pick a default profile
 
-The `defaultProfile` option chooses a profile when neither `--profile` nor `REEVAL_PROFILE` names one. In the `reeval.config.ts` file, make pull-request runs the default in CI:
+The `defaultProfile` option chooses a profile when neither `--suite` nor `REEVAL_PROFILE` names one. In the `reeval.config.ts` file, make pull-request runs the default in CI:
 
 ```ts title="reeval.config.ts"
   defaultProfile: { ci: 'pr' },
@@ -97,7 +97,7 @@ Under the `pr` profile, the plan lists both cells and notes `pinned: compare, tr
 A profile's `budget` caps the plan and the run. Preview a run against its budget:
 
 ```bash
-npx reeval run --profile pr --dry-run
+npx reeval run --suite pr --dry-run
 ```
 
 The header's `Scope` row shows whether the plan fits:

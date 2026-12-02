@@ -11,9 +11,9 @@ Whitespace or a control character in a harness, judge, or `question` credential 
 
 For more information about config keys, see [Options](/reference/options). For more information about harnesses, see [Agents](/configuration/agents).
 
-## `REEVAL_PROFILE`
+## `REEVAL_SUITE`
 
-`REEVAL_PROFILE` names the profile (`--profile` on `reeval run`, `reeval image build` and `reeval attach --download`). With both unset, `defaultProfile.cloud` applies to a run going to the cloud, then `defaultProfile.ci` applies when `CI` is set to a value other than `false`, and `defaultProfile.local` applies when `CI` is unset or `false`. Omitting the applicable default selects no profile. An empty or unknown profile name in `defaultProfile` stops config loading; an unknown `--profile` or `REEVAL_PROFILE` name stops the command.
+`REEVAL_SUITE` names the suite (`--suite` on `reeval run`, `reeval image build` and `reeval attach --download`). With both unset, `defaultSuite.cloud` applies to a run going to the cloud, then `defaultSuite.ci` applies when `CI` is set to a value other than `false`, and `defaultSuite.local` applies when `CI` is unset or `false`. Omitting the applicable default selects no suite. An empty or unknown suite name in `defaultSuite` stops config loading; an unknown `--suite` or `REEVAL_SUITE` name stops the command.
 
 ## `REEVAL_CONCURRENCY`
 

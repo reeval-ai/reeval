@@ -52,12 +52,12 @@ function pythonEvals(dir: string): void {
   writeFileSync(
     join(dir, 'reeval.config.ts'),
     [
-      "import { defineConfig, regression } from 'reeval'",
+      "import { allPass, defineConfig } from 'reeval'",
       "import { fakeAgent } from 'reeval/agent'",
       "import { fakeSandbox } from 'reeval/sandbox'",
       '',
       'export default defineConfig({',
-      '  target: regression(),',
+      '  gate: allPass(),',
       "  include: ['evals/**/*.eval.py'],",
       "  agents: fakeAgent({ script: [[{ write: { 'greet.py': 'hi' } }, { reply: 'done' }]] }),",
       "  sandbox: fakeSandbox({ dir: new URL('./sandboxes', import.meta.url) }),",
@@ -194,7 +194,7 @@ describe('reeval bundle', () => {
       'skills/guide/SKILL.md',
     ])
     const manifest = manifestOf(entries)
-    assert.equal(manifest.schemaVersion, 2)
+    assert.equal(manifest.schemaVersion, 3)
     assert.deepEqual(manifest.features, [
       'brokered-model-calls',
       'heartbeat',

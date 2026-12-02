@@ -1,6 +1,6 @@
 ---
 title: "Profiles reference"
-description: "A profile is a named set of defaults, limits, judge, and budget that --profile selects."
+description: "A profile is a named set of defaults, limits, judge, and budget that --suite selects."
 ---
 
 ## `profiles`
@@ -180,7 +180,7 @@ For more information about tags on a group or evaluation, see [Options reference
 
 ## `defaultProfile`
 
-`reeval run` and `reeval image build` read `--profile`, then `REEVAL_PROFILE`, then `defaultProfile`.
+`reeval run` and `reeval image build` read `--suite`, then `REEVAL_PROFILE`, then `defaultProfile`.
 
 <Property name="defaultProfile" type="{ ci?: string, local?: string, cloud?: string }" optional>
   `cloud` applies when `--cloud` or the config's `cloud` sends the run to the cloud, and wins over `ci` and `local`; it can't name a profile whose `cloud` is `false`. `ci` applies when `CI` is set to anything but `false`. `local` applies when `CI` is unset or `false`. An unset matching field selects no profile.
@@ -188,12 +188,12 @@ For more information about tags on a group or evaluation, see [Options reference
 
 A `defaultProfile` name that is not a profile exits with code 2 when the config loads.
 
-An unknown `--profile` or `REEVAL_PROFILE` name exits with code 2. The message lists the names in `profiles`, or says that the `reeval.config.ts` file defines none.
+An unknown `--suite` or `REEVAL_PROFILE` name exits with code 2. The message lists the names in `profiles`, or says that the `reeval.config.ts` file defines none.
 
-The header's `Profile:` line names it, with the reason unless `--profile` chose it, as in `nightly (REEVAL_PROFILE)`, `pr (auto: CI is set)`, or `pr (default)`. With no profile, that line is absent.
+The header's `Profile:` line names it, with the reason unless `--suite` chose it, as in `nightly (REEVAL_PROFILE)`, `pr (auto: CI is set)`, or `pr (default)`. With no profile, that line is absent.
 
-The `profile` field on the config callback is the `--profile` or `REEVAL_PROFILE` name. `defaultProfile` leaves that field unset.
+The `profile` field on the config callback is the `--suite` or `REEVAL_PROFILE` name. `defaultProfile` leaves that field unset.
 
 For more information about the `profile` field, see [Configuration reference](/reference/configuration#profile).
 
-For more information about the `--profile` flag, see [reeval run](/reference/cli#reeval-run).
+For more information about the `--suite` flag, see [reeval run](/reference/cli#reeval-run).

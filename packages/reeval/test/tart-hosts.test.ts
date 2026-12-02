@@ -544,7 +544,7 @@ describe('preparing the image on each host', {
         fine: { images: [SEQUOIA] },
       })
       await withEnv(fake.env, async () => {
-        const harness = { kind: 'fake', bootstrap: 'true' } as const
+        const harness = { harness: 'fake', bootstrap: 'true' } as const
         const lines: string[] = []
         const provider = tartProvider()
         const sandbox = { kind: 'tart', image: SEQUOIA, hosts: ['broken', 'fine'] } as const

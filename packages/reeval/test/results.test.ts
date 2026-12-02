@@ -43,6 +43,7 @@ import {
   optionsHash,
   sourcesPart,
 } from '../src/eval-source.ts'
+import { allPass, anyPass, minLift, passRate, resolveEvalGates } from '../src/gate.ts'
 import { fingerprintOf, judgmentKey } from '../src/history/assemble.ts'
 import { familiesOf } from '../src/history/families.ts'
 import { mergeOutcome } from '../src/history/outcome.ts'
@@ -50,7 +51,6 @@ import { runnerInfo } from '../src/history/provenance.ts'
 import type { EvalEntry, FamilyLift, FingerprintParts } from '../src/history/types.ts'
 import { sha256 } from '../src/ids.ts'
 import { patchForJudge } from '../src/judge/patch.ts'
-import { checkTarget } from '../src/options.ts'
 import {
   containsZero,
   familySmallSample,
@@ -65,17 +65,9 @@ import {
   t975,
   wilson,
 } from '../src/stats.ts'
-import { blocks, capability, regression, targetGate, targetOfGates } from '../src/target.ts'
-import type { BlindPair, EvalRecord, FakeAnalysisModel, Outcome } from '../src/types.ts'
+import type { BlindPair, EvalRecord, FakeExplainModel, FakeVote, Outcome } from '../src/types.ts'
 import { EFFORT_MIN_TRIALS, effortVerdict } from '../src/view/effort.ts'
-import { cellOutcome, rescore, scoresOf } from '../src/view/gate.ts'
-import {
-  E2E_ARMS,
-  e2ePairSides,
-  newlineVote,
-  REAL_HARNESSES,
-  realTrials,
-} from './support/real-runs.ts'
+import { cellOutcome, evaluateGates, scoresOf } from '../src/view/gate.ts'
 
 const near = (actual: number, expected: number, what: string) =>
   assert.ok(Math.abs(actual - expected) < 5e-4, `${what}: ${actual} is not ${expected}`)
@@ -91,16 +83,27 @@ function familyLift(cases: FamilyCase[]): FamilyLift {
       outcome: i < pass ? 'pass' : 'fail',
       activity: { tools: 1, fileEdits: 0 },
       timings: { agentMs: 1000 },
-      changedFiles: [],
+      finalState: { changedFiles: [], files: {} },
     }))
   const evals = cases.map(
     ([vPass, vCounted, cPass, cCounted], i) =>
       ({
         file: 'family.eval.ts',
         family: { id: 'family', name: 'family', case: i, cases: cases.length },
+        gates: [],
         cells: [
-          { key: 'v', role: 'variant', harness: 'cursor', sandbox: 'docker' },
-          { key: 'c', role: 'baseline', harness: 'cursor', sandbox: 'docker' },
+          {
+            key: 'v',
+            role: 'variant',
+            agent: { id: 'cursor', kind: 'cursor', model: 'm' },
+            sandbox: 'docker',
+          },
+          {
+            key: 'c',
+            role: 'baseline',
+            agent: { id: 'cursor', kind: 'cursor', model: 'm' },
+            sandbox: 'docker',
+          },
         ],
         trials: [...trials('v', vPass, vCounted), ...trials('c', cPass, cCounted)],
       }) as unknown as EvalEntry,
@@ -287,14 +290,25 @@ describe("paired lift over a pooled family's cases", () => {
         outcome: 'pass',
         activity: { tools, fileEdits: 0 },
         timings: { agentMs: 1000 },
-        changedFiles: [],
+        finalState: { changedFiles: [], files: {} },
       })
       return {
         file: 'family.eval.ts',
         family: { id: 'family', name: 'family', case: i, cases: 13 },
+        gates: [],
         cells: [
-          { key: 'v', role: 'variant', harness: 'cursor', sandbox: 'docker' },
-          { key: 'c', role: 'baseline', harness: 'cursor', sandbox: 'docker' },
+          {
+            key: 'v',
+            role: 'variant',
+            agent: { id: 'cursor', kind: 'cursor', model: 'm' },
+            sandbox: 'docker',
+          },
+          {
+            key: 'c',
+            role: 'baseline',
+            agent: { id: 'cursor', kind: 'cursor', model: 'm' },
+            sandbox: 'docker',
+          },
         ],
         trials: [trial('v', i < 6 ? 2 : 3), trial('c', 3)],
       } as unknown as EvalEntry
@@ -497,73 +511,96 @@ describe('mergeOutcome and abort classification', () => {
   })
 })
 
-describe('targets', () => {
+describe('gates', () => {
   const runs = (spec: string): Outcome[] =>
     [...spec].map((c) => ({ p: 'pass', f: 'fail', i: 'infra_error', s: 'skipped' })[c] as Outcome)
   const cases: Array<[string, Parameters<typeof cellOutcome>[1], Outcome]> = [
-    ['ppppf', 'all', 'fail'],
-    ['ppppp', 'all', 'pass'],
-    ['ppppi', 'all', 'pass'],
-    ['pppfi', 'all', 'fail'],
-    ['iiiii', 'all', 'infra_error'],
-    ['issss', 'all', 'infra_error'],
-    ['ppppf', { passRate: 0.8 }, 'pass'],
-    ['pppff', { passRate: 0.8 }, 'fail'],
-    ['ppppf', { passRate: 0.9 }, 'fail'],
-    ['ppppi', { passRate: 1 }, 'pass'],
-    ['iiiii', { passRate: 0.5 }, 'infra_error'],
-    ['sssss', { passRate: 0.5 }, 'skipped'],
-    ['ppppf', 'none', 'fail'],
-    ['ppppi', 'none', 'infra_error'],
-    ['ffffp', 'any', 'pass'],
-    ['fffff', 'any', 'fail'],
-    ['ffffi', 'any', 'fail'],
-    ['iiiii', 'any', 'infra_error'],
+    ['ppppf', [allPass()], 'fail'],
+    ['ppppp', [allPass()], 'pass'],
+    ['ppppi', [allPass()], 'pass'],
+    ['pppfi', [allPass()], 'fail'],
+    ['iiiii', [allPass()], 'infra_error'],
+    ['issss', [allPass()], 'infra_error'],
+    ['ppppf', [passRate(0.8)], 'pass'],
+    ['pppff', [passRate(0.8)], 'fail'],
+    ['ppppf', [passRate(0.9)], 'fail'],
+    ['ppppi', [passRate(1)], 'pass'],
+    ['iiiii', [passRate(0.5)], 'infra_error'],
+    ['sssss', [passRate(0.5)], 'skipped'],
+    ['ppppf', [], 'fail'],
+    ['ppppi', [], 'infra_error'],
+    ['ffffp', [anyPass()], 'pass'],
+    ['fffff', [anyPass()], 'fail'],
+    ['ffffi', [anyPass()], 'fail'],
+    ['iiiii', [anyPass()], 'infra_error'],
   ]
-  for (const [spec, gate, outcome] of cases) {
-    test(`${spec} under ${JSON.stringify(gate)} is ${outcome}`, () => {
-      assert.equal(cellOutcome(runs(spec), gate), outcome)
+  for (const [spec, gates, outcome] of cases) {
+    test(`${spec} under ${JSON.stringify(gates)} is ${outcome}`, () => {
+      assert.equal(cellOutcome(runs(spec), gates), outcome)
     })
   }
 
-  test("'all' matches { passRate: 1 }: infra only when nothing counted", () => {
-    assert.equal(cellOutcome(runs('ppppi'), 'all'), cellOutcome(runs('ppppi'), { passRate: 1 }))
-    assert.equal(cellOutcome(runs('iiiii'), 'all'), cellOutcome(runs('iiiii'), { passRate: 1 }))
-    assert.equal(cellOutcome(runs('ppppi'), 'all'), 'pass')
-    assert.equal(cellOutcome(runs('iiiii'), 'all'), 'infra_error')
+  test('allPass() matches passRate(1): infra only when nothing counted', () => {
+    assert.equal(cellOutcome(runs('ppppi'), [allPass()]), cellOutcome(runs('ppppi'), [passRate(1)]))
+    assert.equal(cellOutcome(runs('iiiii'), [allPass()]), cellOutcome(runs('iiiii'), [passRate(1)]))
+    assert.equal(cellOutcome(runs('ppppi'), [allPass()]), 'pass')
+    assert.equal(cellOutcome(runs('iiiii'), [allPass()]), 'infra_error')
   })
 
   test("more runs don't make a steady 80% agent fail a rate gate", () => {
     for (const n of [5, 10, 20]) {
       const outcomes = runs('p'.repeat(n * 0.8) + 'f'.repeat(n * 0.2))
-      assert.equal(cellOutcome(outcomes, { passRate: 0.8 }), 'pass', `${n} runs`)
-      assert.equal(cellOutcome(outcomes, 'all'), 'fail', `${n} runs under 'all'`)
+      assert.equal(cellOutcome(outcomes, [passRate(0.8)]), 'pass', `${n} runs`)
+      assert.equal(cellOutcome(outcomes, [allPass()]), 'fail', `${n} runs under allPass()`)
     }
   })
 
   test('a rate gate reads the mean score where the cell has one', () => {
-    assert.equal(cellOutcome(runs('ppppp'), { passRate: 0.8 }, 0.7), 'fail', 'every trial passed')
-    assert.equal(cellOutcome(runs('pfff'), { passRate: 0.5 }, 0.6), 'pass', 'partial scores')
-    assert.equal(cellOutcome(runs('ppppf'), 'all', 0.5), 'fail', "'all' counts trials")
+    assert.equal(
+      cellOutcome(runs('ppppp'), [passRate(0.8)], { meanScore: 0.7 }),
+      'fail',
+      'every trial passed',
+    )
+    assert.equal(
+      cellOutcome(runs('pfff'), [passRate(0.5)], { meanScore: 0.6 }),
+      'pass',
+      'partial scores',
+    )
+    assert.equal(
+      cellOutcome(runs('ppppf'), [allPass()], { meanScore: 0.5 }),
+      'fail',
+      'allPass() counts trials',
+    )
   })
 
-  test("a record from before targets reads its target from its cells' gates", () => {
-    assert.deepEqual(targetOfGates(['all', 'all']), regression())
-    assert.deepEqual(targetOfGates(['none', { passRate: 0.7 }]), { kind: 'metric', threshold: 0.7 })
-    assert.deepEqual(targetOfGates(['any']), capability(1, { blocking: true }))
-    assert.deepEqual(targetOfGates(['none', 'none']), { kind: 'metric' })
-    assert.deepEqual(targetOfGates([]), { kind: 'metric' })
-    assert.equal(blocks(targetOfGates(['none'])), false, 'an ungated record only reported')
-  })
-
-  test("each target's cell gate, and a best-of cell's hit share", () => {
-    assert.equal(targetGate(regression(0.7), false), 'all')
-    assert.equal(targetGate(capability(), false), 'any')
-    assert.deepEqual(targetGate(regression(), true), { passRate: 0.5 })
-    assert.equal(blocks(capability()), false)
-    assert.equal(blocks(capability(1, { blocking: true })), true)
-    assert.equal(blocks({ kind: 'metric', threshold: 0.8 }), true, "an older record's mean gate")
-    assert.equal(blocks({ kind: 'metric' }), false)
+  test('gate helpers construct the expected shapes and resolveEvalGates merges eval and suite gates', () => {
+    assert.deepEqual(allPass(), { kind: 'all-pass' })
+    assert.deepEqual(anyPass(), { kind: 'any-pass' })
+    assert.deepEqual(passRate(0.7), { kind: 'pass-rate', rate: 0.7 })
+    assert.deepEqual(minLift(0.1), { kind: 'min-lift', min: 0.1 })
+    assert.deepEqual(resolveEvalGates(undefined, undefined), {
+      gated: false,
+      gates: [],
+      droppedMinLift: false,
+    })
+    assert.deepEqual(resolveEvalGates(allPass(), undefined), {
+      gated: true,
+      gates: [{ kind: 'all-pass', source: 'eval' }],
+      droppedMinLift: false,
+    })
+    assert.deepEqual(resolveEvalGates(allPass(), false), {
+      gated: false,
+      gates: [],
+      droppedMinLift: false,
+    })
+    assert.deepEqual(
+      resolveEvalGates([passRate(0.8), minLift(0.1)], undefined, { compareStripped: true }),
+      {
+        gated: true,
+        gates: [{ kind: 'pass-rate', rate: 0.8, source: 'eval' }],
+        droppedMinLift: true,
+      },
+    )
   })
 
   test('scores: the mean, pass@k and pass^k over the counted trials', () => {
@@ -587,67 +624,39 @@ describe('targets', () => {
     })
   })
 
-  test('re-scoring a cell under another gate reads its scores as the run did', () => {
-    const cell = (c: Partial<Parameters<typeof rescore>[0]>): Parameters<typeof rescore>[0] => ({
-      gate: 'all',
-      outcome: 'fail',
-      pass: 0,
-      fail: 0,
-      infraError: 0,
-      skipped: 0,
-      ...c,
-    })
-    const scores = (meanScore: number) => ({ meanScore, passAtK: 1, passHatK: 0 })
-    // Three passes at 0.6 and one canceled fail at 0: 0.45 counted, 0.6 without the cancel.
-    const canceled = cell({
-      gate: { passRate: 0.9 },
-      pass: 3,
-      fail: 1,
-      canceled: 1,
-      scores: scores(0.45),
-    })
-    assert.equal(
-      rescore(canceled, { passRate: 0.6 }),
-      'pass',
-      'the canceled fail is out of the mean',
+  test('evaluateGates checks cell and lift gates', () => {
+    const passing = evaluateGates(
+      [{ kind: 'pass-rate', rate: 0.75, source: 'eval' }],
+      [{ role: 'single', pass: 3, fail: 1, passRate: 0.75, outcome: 'pass' }],
     )
-    assert.equal(rescore(canceled, { passRate: 0.7 }), 'fail')
-    // A best-of cell's rate is its hit share, as the run gates it, not its mean score.
-    const bestOf = cell({
-      gate: { passRate: 0.5 },
-      outcome: 'pass',
-      pass: 1,
-      fail: 1,
-      bestOf: 2,
-      scores: scores(0.3),
-    })
-    assert.equal(rescore(bestOf, { passRate: 0.5 }), 'pass')
-    assert.equal(
-      rescore({ ...bestOf, bestOf: undefined, outcome: 'fail' }, { passRate: 0.5 }),
-      'fail',
+    assert.equal(passing.outcome, 'pass')
+    assert.equal(passing.results[0]?.outcome, 'pass')
+    const failing = evaluateGates(
+      [{ kind: 'pass-rate', rate: 0.8, source: 'eval' }],
+      [{ role: 'single', pass: 3, fail: 1, passRate: 0.75, outcome: 'fail' }],
     )
+    assert.equal(failing.outcome, 'fail')
+    assert.equal(failing.results[0]?.outcome, 'fail')
   })
 
-  test('the option takes regression() or capability(), each threshold in [0, 1]', () => {
-    checkTarget(regression(), 'e')
-    checkTarget(capability(0.5, { blocking: true }), 'e')
-    for (const bad of [
-      'all',
-      'observe',
-      { passRate: 0.8 },
-      { kind: 'metric' },
-      { kind: 'metric', threshold: 0.8 },
-      { kind: 'regression', threshold: -0.1 },
-      { kind: 'capability', threshold: 1 },
-      { kind: 'gate' },
-      0.8,
-    ]) {
-      assert.throws(
-        () => checkTarget(bad, 'e'),
-        /target in e is regression\(\) or capability\(\) from 'reeval'/,
-        JSON.stringify(bad),
-      )
-    }
+  test('the gate option accepts allPass(), anyPass(), passRate(r), minLift(m), false, or an array', () => {
+    assert.deepEqual(resolveEvalGates(allPass(), undefined).gates, [
+      { kind: 'all-pass', source: 'eval' },
+    ])
+    assert.deepEqual(resolveEvalGates(anyPass(), undefined).gates, [
+      { kind: 'any-pass', source: 'eval' },
+    ])
+    assert.deepEqual(resolveEvalGates(passRate(0.8), undefined).gates, [
+      { kind: 'pass-rate', rate: 0.8, source: 'eval' },
+    ])
+    assert.deepEqual(resolveEvalGates([passRate(0.8), minLift(0.1)], undefined).gates, [
+      { kind: 'pass-rate', rate: 0.8, source: 'eval' },
+      { kind: 'min-lift', min: 0.1, source: 'eval' },
+    ])
+    assert.deepEqual(resolveEvalGates(passRate(0.8), minLift(0.1)).gates, [
+      { kind: 'pass-rate', rate: 0.8, source: 'eval' },
+      { kind: 'min-lift', min: 0.1, source: 'suite' },
+    ])
   })
 })
 
@@ -685,9 +694,9 @@ describe("an eval's source", () => {
     assert.equal(canonicalJson({ env }), '{"env":{"environment":"skilled"}}')
   })
 
-  test('the options hash leaves out tags, runs, timeout, revision and target, and reads harnesses and sandboxes by id', () => {
+  test('the options hash leaves out tags, runs, timeout, revision and gate, and reads harnesses and sandboxes by id', () => {
     const base = optionsHash([{ pin: ['agents'] }])
-    const unhashed = { tags: ['slow'], trials: 5, timeout: '2m', revision: 3, target: regression() }
+    const unhashed = { tags: ['slow'], trials: 5, timeout: '2m', revision: 3, gate: allPass() }
     assert.equal(optionsHash([{ pin: ['agents'], ...unhashed }]), base)
     assert.equal(optionsHash([{}, { pin: ['agents'] }]), base, 'an option-less group adds nothing')
     assert.equal(optionsHash([{ trials: 2 }, { pin: ['agents'] }]), base, "a group's runs too")
@@ -817,11 +826,11 @@ describe('compare question pairs', () => {
     harnesses.flatMap((h) =>
       environments.flatMap((a) => Array.from({ length: runs }, (_, i) => side(h, a, i + 1))),
     )
-  const fake = (vote: FakeAnalysisModel['vote']): FakeAnalysisModel => ({
-    kind: 'fake-analysis',
+  const fake = (vote: FakeExplainModel['vote']): FakeExplainModel => ({
+    kind: 'fake-explain',
     vote,
   })
-  const ask = (pairs: ReturnType<typeof pairsOf>, vote: FakeAnalysisModel['vote']) =>
+  const ask = (pairs: ReturnType<typeof pairsOf>, vote: FakeExplainModel['vote']) =>
     answerQuestion({
       question: 'Which is cleaner?',
       model: fake(vote),
@@ -1079,7 +1088,7 @@ describe('compare question pairs', () => {
     )
     const answer = await answerQuestion({
       question: 'Which page is clearer?',
-      model: { kind: 'fake-analysis', vote: 'A' },
+      model: { kind: 'fake-explain', vote: 'A' },
       pairs: [pair],
       maxInputTokens: 20_000,
       maxOutputTokens: 100,
@@ -1097,7 +1106,7 @@ describe('compare question pairs', () => {
     )
     const missing = await answerQuestion({
       question: 'Which page is clearer?',
-      model: { kind: 'fake-analysis', vote: 'A' },
+      model: { kind: 'fake-explain', vote: 'A' },
       pairs: [pair],
       maxInputTokens: 20_000,
       maxOutputTokens: 100,
@@ -1298,24 +1307,43 @@ describe('compare question pairs', () => {
   })
 })
 
-// The nightly contract's e2e runs: one eval, recorded twice on each of Cursor, Claude Code and
-// Codex. Their two runs stand in for two environments, so the real diffs give within and across pairs.
-describe('compare questions over real-harness runs (real-e2e-pairs)', () => {
-  const trials = realTrials('real-e2e-pairs')
-  const environments = [...E2E_ARMS]
-  const sides = e2ePairSides()
+describe('compare questions over multi-agent diffs', () => {
+  const harnesses = ['cursor', 'claude-code', 'codex'] as const
+  const environments = ['first-run', 'second-run'] as const
+  const diffWithNewline =
+    'diff --git a/hello.txt b/hello.txt\nnew file mode 100644\n--- /dev/null\n+++ b/hello.txt\n@@ -0,0 +1 @@\n+hello\n'
+  const diffWithoutNewline =
+    'diff --git a/hello.txt b/hello.txt\nnew file mode 100644\n--- /dev/null\n+++ b/hello.txt\n@@ -0,0 +1 @@\n+hello\n\\ No newline at end of file\n'
+  const endsWithNewline = (diff: string) => !diff.includes('No newline at end of file')
+  const newlineVote = (p: BlindPair): FakeVote =>
+    endsWithNewline(p.a.diff ?? '') === endsWithNewline(p.b.diff ?? '')
+      ? 'tie'
+      : endsWithNewline(p.a.diff ?? '')
+        ? 'A'
+        : 'B'
+  const sides: PairTrial[] = harnesses.flatMap((harness) =>
+    environments.map((environment, i) => ({
+      harness,
+      environment,
+      run: 1,
+      diff: harness === 'codex' ? diffWithNewline : diffWithoutNewline,
+      checksPassed: true,
+      turns: [{ prompt: 'Create a file named hello.txt with "hello".' }],
+      id: `${harness}-${i + 1}`,
+    })),
+  )
   const pairs = pairsOf(sides)
 
   test('within: each harness’s two runs; across: the three harnesses per run', () => {
     assert.ok(
       sides.every((s) => s.checksPassed),
-      'every e2e trial passed',
+      'every trial passed',
     )
     assert.deepEqual(
       pairs
         .filter((p) => p.cut === 'within')
         .map((p) => [p.harness, p.a.environment, p.b.environment]),
-      REAL_HARNESSES.map((h) => [h, 'first-run', 'second-run']),
+      harnesses.map((h) => [h, 'first-run', 'second-run']),
     )
     assert.deepEqual(
       pairs.filter((p) => p.cut === 'across').map((p) => [p.environment, p.a.harness, p.b.harness]),
@@ -1327,12 +1355,12 @@ describe('compare questions over real-harness runs (real-e2e-pairs)', () => {
     )
   })
 
-  test('each pair goes in both orders, blinded, with the two real diffs', async () => {
+  test('each pair goes in both orders, blinded, with the two diffs', async () => {
     const seen: BlindPair[] = []
     const answer = await answerQuestion({
       question: 'Which ends hello.txt with a newline?',
       model: {
-        kind: 'fake-analysis',
+        kind: 'fake-explain',
         vote: (p) => {
           seen.push(p)
           return newlineVote(p)
@@ -1344,19 +1372,11 @@ describe('compare questions over real-harness runs (real-e2e-pairs)', () => {
       state: { task: true, diff: true },
     })
     assert.equal(seen.length, pairs.length * 2)
-    const names = [
-      ...REAL_HARNESSES,
-      'claude',
-      'composer',
-      'haiku',
-      'gpt-',
-      ...environments,
-      ...new Set(trials.map((a) => a.runId)),
-    ]
+    const names = [...harnesses, 'claude', 'composer', 'haiku', 'gpt-', ...environments]
     for (const [i, pair] of pairs.entries()) {
       const [first, second] = [seen[i * 2], seen[i * 2 + 1]] as [BlindPair, BlindPair]
-      assert.ok(first.prompt.includes(patchForJudge(pair.a.diff).trimEnd()), 'A is a real diff')
-      assert.ok(first.prompt.includes(patchForJudge(pair.b.diff).trimEnd()), 'B is a real diff')
+      assert.ok(first.prompt.includes(patchForJudge(pair.a.diff).trimEnd()), 'A is the diff')
+      assert.ok(first.prompt.includes(patchForJudge(pair.b.diff).trimEnd()), 'B is the diff')
       assert.deepEqual(first.a, second.b, 'the repeat swaps the order')
       assert.deepEqual(first.b, second.a)
       assert.match(first.prompt, /Create a file named hello\.txt/, 'the task both were given')

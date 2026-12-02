@@ -232,7 +232,7 @@ describe('reeval regrade', () => {
     // The run on today's graders, before the regrade: compare reads its grader changed.
     const head = await runCli(p.dir, ['run', '--record'])
     assert.equal(head.code, 1, head.stdout + head.stderr)
-    const before = await cli(p.dir, ['compare', '--json'])
+    const before = await cli(p.dir, ['diff', '--json'])
     const row = (
       JSON.parse(before) as { rows: Array<{ id: string; status: string; changes?: string[] }> }
     ).rows[0]
@@ -262,7 +262,7 @@ describe('reeval regrade', () => {
       'the removed grader kept',
     )
     assert.deepEqual(first.graders, ['quality'])
-    const after = JSON.parse(await cli(p.dir, ['compare', '--json'])) as {
+    const after = JSON.parse(await cli(p.dir, ['diff', '--json'])) as {
       rows: Array<{ status: string; changes?: string[] }>
     }
     assert.equal(after.rows[0]?.status, 'same', JSON.stringify(after.rows[0]))
@@ -539,9 +539,9 @@ export const quality = defineGrader('quality', {
       artifacts: 'all',
       judge: '{ model: fakeJudge({ score: 0.2 }) }',
       graders: quality(0),
-      evalSrc: `import { defineEval, regression } from 'reeval'
+      evalSrc: `import { allPass, defineEval } from 'reeval'
 import { quality } from './graders.ts'
-export default defineEval({ graders: [quality], target: regression(0.4), task: async (c) => void (await c.send('hi')) })
+export default defineEval({ graders: [quality], minScore: 0.4, gate: allPass(), task: async (c) => void (await c.send('hi')) })
 `,
       code: 1,
     })
@@ -670,7 +670,7 @@ export default defineEval({ graders: [inDiff('out.txt', { required: ${a} }), has
     const p = await project('regrade-no-environment', {
       '.gitignore': '.reeval/\nnode_modules/\nsandboxes/\n',
       'reeval.config.ts': fakeConfig({ harness, extra: "history: { artifacts: 'all' }," }).replace(
-        "environments: defineEnvironment('fake', {}),",
+        "environment: defineEnvironment('fake', {}),",
         '',
       ),
       'evals/graders.ts': graders(),
