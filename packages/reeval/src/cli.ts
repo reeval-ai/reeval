@@ -559,7 +559,7 @@ async function bundleRun(flags: Flags, filters: string[]): Promise<number> {
         : { 'events-file': resolve(from, flags['events-file']) }),
       bundle: undefined,
       local: true,
-      ...(args.suite ? { suite: args.suite } : {}),
+      ...(args.noSuite ? { 'no-suite': true } : args.suite ? { suite: args.suite } : {}),
       tag: args.tags,
       trait: args.traits,
       ...(args.trials ? { trials: args.trials } : {}),
@@ -1188,7 +1188,7 @@ async function cloudRunAt(source: string) {
 /**
  * `reeval attach --download`: what downloads the files of the cloud run whose event stream is
  * `source` into this project, as a run here leaves them, a recorded run's into the history folder
- * of the profile `profile`, `REEVAL_PROFILE` or `defaultProfile` picks; exit 2 for any other
+ * of the suite `suite`, `REEVAL_SUITE` or `defaultSuite` picks; exit 2 for any other
  * stream, or with no project.
  */
 async function cloudDownload(

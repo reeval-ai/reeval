@@ -2336,4 +2336,101 @@ export default defineEval({
       /^reeval: No reeval\.config\.ts \(or reeval\.config\.mts, reeval\.config\.cts, reeval\.config\.js, reeval\.config\.mjs, reeval\.config\.cjs, reeval\.yaml, reeval\.yml\) here or above\. Run reeval init\.\n$/,
     )
   })
+
+  test('suite.gate merges additively with provenance, suite.gate: false disables gating without bypassing minLift validation, and suite.files / suite.evals / --no-suite filter cleanly', async () => {
+    const p = await project('suite-gates-and-filters', {
+      'reeval.config.ts': `
+import { allPass, defineConfig, defineEnvironment, defineSuite, passRate } from 'reeval'
+import { fakeAgent } from 'reeval/agent'
+export default defineConfig({
+  agents: fakeAgent({ files: { 'out.txt': 'ok\\n' } }),
+  environment: defineEnvironment('fake', {}),
+  defaultSuite: { local: 'narrow' },
+  suites: [
+    defineSuite('strict', { gate: passRate(0.9) }),
+    defineSuite('ungated', { gate: false }),
+    defineSuite('narrow', { files: ['evals/a/*.eval.ts'], evals: ['a/alpha'] }),
+  ],
+})
+`,
+      'evals/a/alpha.eval.ts': `import { allPass, defineEval } from 'reeval'
+export default defineEval({
+  gate: allPass(),
+  async task(c) { await c.send('go') },
+})
+`,
+      'evals/a/beta.eval.ts': `import { defineEval } from 'reeval'
+export default defineEval({
+  async task(c) { await c.send('go') },
+})
+`,
+      'evals/b/gamma.eval.ts': `import { defineEval } from 'reeval'
+export default defineEval({
+  async task(c) { await c.send('go') },
+})
+`,
+    })
+
+    // Default local suite ('narrow') applies suite.files + suite.evals -> only a/alpha runs.
+    const narrowRun = await runCli(p.dir, ['run', '--dry-run', '--json'])
+    assert.equal(narrowRun.code, 0, narrowRun.stderr)
+    const narrowPlan = JSON.parse(narrowRun.stdout)
+    assert.deepEqual(
+      narrowPlan.evals.map((e: { name: string }) => e.name),
+      ['a/alpha'],
+    )
+
+    // --no-suite overrides defaultSuite.local -> all three evals run.
+    const noSuiteRun = await runCli(p.dir, ['run', '--no-suite', '--dry-run', '--json'])
+    assert.equal(noSuiteRun.code, 0, noSuiteRun.stderr)
+    const noSuitePlan = JSON.parse(noSuiteRun.stdout)
+    assert.deepEqual(
+      noSuitePlan.evals.map((e: { name: string }) => e.name),
+      ['a/alpha', 'a/beta', 'b/gamma'],
+    )
+
+    // suite.gate adds suite gates to eval gates with provenance ('eval' vs 'suite').
+    const strictRun = await runCli(p.dir, ['run', '--suite', 'strict', '--json'])
+    assert.equal(strictRun.code, 0, strictRun.stderr)
+    const strictRec = JSON.parse((await runCli(p.dir, ['show', '--json'])).stdout)
+    const alphaStrict = strictRec.evals.find((e: { name: string }) => e.name === 'a/alpha')
+    assert.equal(alphaStrict?.gated, true)
+    assert.deepEqual(
+      alphaStrict?.gates.map((g: { kind: string; source: string }) => [g.kind, g.source]),
+      [
+        ['all-pass', 'eval'],
+        ['pass-rate', 'suite'],
+      ],
+    )
+
+    // suite.gate: false disables gating on every eval in the suite.
+    const ungatedRun = await runCli(p.dir, ['run', '--suite', 'ungated', '--json'])
+    assert.equal(ungatedRun.code, 0, ungatedRun.stderr)
+    const ungatedRec = JSON.parse((await runCli(p.dir, ['show', '--json'])).stdout)
+    const alphaUngated = ungatedRec.evals.find((e: { name: string }) => e.name === 'a/alpha')
+    assert.equal(alphaUngated?.gated, false)
+    assert.deepEqual(alphaUngated?.gates, [])
+
+    // Authored minLift() without compare is still refused even under suite.gate: false.
+    const badLift = await project('suite-gate-false-invalid-minlift', {
+      'reeval.config.ts': `
+import { defineConfig, defineEnvironment, defineSuite } from 'reeval'
+import { fakeAgent } from 'reeval/agent'
+export default defineConfig({
+  agents: fakeAgent({}),
+  environment: defineEnvironment('fake', {}),
+  suites: [defineSuite('ungated', { gate: false })],
+})
+`,
+      'evals/bad.eval.ts': `import { defineEval, minLift } from 'reeval'
+export default defineEval({
+  gate: minLift(0.2) as never,
+  async task(c) { await c.send('go') },
+})
+`,
+    })
+    const refused = await runCli(badLift.dir, ['run', '--suite', 'ungated', '--dry-run'])
+    assert.equal(refused.code, 2, refused.stdout + refused.stderr)
+    assert.match(refused.stderr, /uses minLift\(\) in gate, which requires compare/)
+  })
 })

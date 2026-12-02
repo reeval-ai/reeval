@@ -896,29 +896,36 @@ export async function regrade(
   const currentKey = (record: RunRecord, e: EvalEntry) => `${record.suite ?? ''}\0${e.id}`
   const { loadConfigGraders } = await import('./config.ts')
   const loadedGraders = new Map<string, readonly import('./grade/types.ts').Grader[]>()
-  for (const { record, evals } of selected) {
-    let runSuite = suite
-    let refused: string | undefined
-    try {
-      if (o.suiteFor) runSuite = o.suiteFor(record.suite ?? undefined)
-    } catch (error) {
-      refused = `suite ${record.suite} the run recorded: ${(error as Error).message}`
-    }
-    const suiteKey = runSuite?.name ?? ''
-    if (!refused && o.configPath && (config.hasRuntimeGraders || runSuite?.hasRuntimeGraders)) {
-      if (!loadedGraders.has(suiteKey)) {
-        loadedGraders.set(suiteKey, await loadConfigGraders(o.configPath, runSuite?.name))
+  try {
+    for (const { record, evals } of selected) {
+      let runSuite = suite
+      let refused: string | undefined
+      try {
+        if (o.suiteFor) runSuite = o.suiteFor(record.suite ?? undefined)
+      } catch (error) {
+        refused = `suite ${record.suite} the run recorded: ${(error as Error).message}`
       }
-      setConfigGraders(loadedGraders.get(suiteKey) ?? [])
-    } else {
-      setConfigGraders([])
-    }
-    for (const e of evals) {
-      const key = currentKey(record, e)
-      if (!currents.has(key)) {
-        currents.set(key, refused ?? (await currentEval(config, runSuite, e)))
+      const suiteKey = runSuite?.name ?? ''
+      if (!refused && o.configPath && (config.hasRuntimeGraders || runSuite?.hasRuntimeGraders)) {
+        if (!loadedGraders.has(suiteKey)) {
+          loadedGraders.set(
+            suiteKey,
+            await loadConfigGraders(o.configPath, 'regrade', runSuite?.name),
+          )
+        }
+        setConfigGraders(loadedGraders.get(suiteKey) ?? [])
+      } else {
+        setConfigGraders([])
+      }
+      for (const e of evals) {
+        const key = currentKey(record, e)
+        if (!currents.has(key)) {
+          currents.set(key, refused ?? (await currentEval(config, runSuite, e)))
+        }
       }
     }
+  } finally {
+    setConfigGraders([])
   }
   if (o.graders.length) {
     const known = new Set(

@@ -1006,6 +1006,12 @@ export function cascade(
     )
   }
   const hasCompare = Boolean(out.compare && out.compare.variants.length > 0)
+  const authoredGates = normalizeGateList(out.gate)
+  if (!hasCompare && !compareStripped && authoredGates.some((g) => g.kind === 'min-lift')) {
+    throw new UsageError(
+      `${where} uses minLift() in gate, which requires compare: { baseline, variants }. Drop minLift() or add compare.`,
+    )
+  }
   const { gated, gates, droppedMinLift } = resolveEvalGates(out.gate, suite?.gate, {
     compareStripped,
   })

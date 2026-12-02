@@ -2001,7 +2001,7 @@ export const features: Feature[] = [
       ])
       assert.match(
         stdout,
-        /Setup left "[^"]+" \(and 2 more\) running with CHECK_TOKEN, a to: 'checks' secret without hosts, in their environment, so the agent can read the real value from those processes\./,
+        /Setup left "[^"]+" \(and 2 more\) running with CHECK_TOKEN, a to: 'graders' secret without hosts, in their environment, so the agent can read the real value from those processes\./,
       )
       // Twin: brokered with hosts, the same process holds a placeholder and nothing is recorded.
       const canary = run.evals.find((e) => e.name === 'canary')?.trials[0]

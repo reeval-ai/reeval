@@ -2185,7 +2185,7 @@ describe('redacting the strings in a value', () => {
 
 test("a fake agent's failed bootstrap quotes its output's end masked before it's cut", async () => {
   const token = ['ghp_A1b2C3d4E5f6G7h8', 'I9j0K1l2M3n4O5p6Q7r8'].join('')
-  const harness = createFakeHarness({ kind: 'fake', bootstrap: 'exit 7' })
+  const harness = createFakeHarness({ harness: 'fake', bootstrap: 'exit 7' })
   const sandbox = {
     exec: async () => ({ exitCode: 7, stdout: '', stderr: `${token} ${'w'.repeat(480)}` }),
   }

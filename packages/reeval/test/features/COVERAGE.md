@@ -105,8 +105,8 @@
 | `files` whose names hold a line break land under that name | — | — | ● 1 | ● 1 | — | — |
 | `directory()`: a host directory as `files`, with `into`, ordered `glob` patterns, `DEFAULT_DIRECTORY_IGNORES` and the executable bit | ✓ 2 | ✓ 1 | ● 2 | ● 2 | — | — |
 | `env` variables, `secret.fromEnv` and `optional` | ✓ 1 | — | ● 1 | ● 1 | — | — |
-| `to: 'checks'` secrets: hidden from the agent | ✓ 1 | — | ● 1 | ● 1 | — | — |
-| Processes setup leaves running with a `to: 'checks'` secret without `hosts`: `setupProcesses` and the `setup-process-secret` remark | ✓ 3 | — | — | ● 2 | — | — |
+| `to: 'graders'` secrets: hidden from the agent | ✓ 1 | — | ● 1 | ● 1 | — | — |
+| Processes setup leaves running with a `to: 'graders'` secret without `hosts`: `setupProcesses` and the `setup-process-secret` remark | ✓ 3 | — | — | ● 2 | — | — |
 | Brokered secrets (`hosts`, `in`) and their placeholders | ✓ 2 | ✓ 1 | ● 2 | ● 2 | ● 1 | — |
 | `REEVAL_SECRETS_FILE` modes (brokered, with or without hosts, filled, sandbox, readable) and `secretWarnings` | ✓ 4 | — | ● 2 | ● 2 | — | — |
 | `secrets: { unbrokered }` and the unbrokered warning | ✓ 2 | ✓ 3 | — | — | — | — |

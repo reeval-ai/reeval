@@ -68,7 +68,7 @@ function rateOf(cell: string, sides: Side[], passRate: number | undefined): Fami
   const pass = sides.reduce((s, x) => s + x.pass, 0)
   const counted = sides.reduce((s, x) => s + x.counted, 0)
   const single = sides.every((x) => x.counted === 1)
-  const rates = sides.map((x) => x.score / x.counted)
+  const rates = sides.map((x) => x.pass / x.counted)
   const t = meanInterval(rates)
   const w = wilson(pass, counted)
   return {
@@ -159,8 +159,8 @@ function liftOf(
   })
   if (!pairs.length) return null
   const single = pairs.every(([v, c]) => v.counted === 1 && c.counted === 1)
-  const vRates = pairs.map(([v]) => v.score / v.counted)
-  const cRates = pairs.map(([, c]) => c.score / c.counted)
+  const vRates = pairs.map(([v]) => v.pass / v.counted)
+  const cRates = pairs.map(([, c]) => c.pass / c.counted)
   const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length
   let points: number
   let range: FamilyInterval
@@ -183,7 +183,7 @@ function liftOf(
     decided = counts.variantOnly + counts.baselineOnly >= PAIRED_MIN
   } else {
     const differences = pairs.map(
-      ([v, c]) => (v.score * c.counted - c.score * v.counted) / (v.counted * c.counted),
+      ([v, c]) => (v.pass * c.counted - c.pass * v.counted) / (v.counted * c.counted),
     )
     const t = meanInterval(differences)
     points = t.mean

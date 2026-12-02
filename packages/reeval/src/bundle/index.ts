@@ -182,11 +182,13 @@ const within = (dir: string, path: string) => path === dir || path.startsWith(di
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 /** The `reeval run` arguments that plan `args`, for a dry run of the config at `config`. */
-function runArgs(args: Pick<BundleArgs, 'filters' | 'suite' | 'tags' | 'traits' | 'trials'>) {
+function runArgs(
+  args: Pick<BundleArgs, 'filters' | 'suite' | 'noSuite' | 'tags' | 'traits' | 'trials'>,
+) {
   return [
     'run',
     ...args.filters,
-    ...(args.suite ? ['--suite', args.suite] : []),
+    ...(args.noSuite ? ['--no-suite'] : args.suite ? ['--suite', args.suite] : []),
     ...args.tags.flatMap((t) => ['--tag', t]),
     ...args.traits.flatMap((t) => ['--trait', t]),
     ...(args.trials ? ['--trials', args.trials] : []),
@@ -456,9 +458,9 @@ export async function makeBundle(
 ): Promise<MadeBundle | { code: number }> {
   const config = await realpath(requireConfig(configPath))
   const project = dirname(config)
-  const given = {
+  const given: Omit<BundleArgs, 'argv'> = {
     filters: savedFilters(project, filters),
-    ...(flags.suite ? { suite: flags.suite } : {}),
+    ...(flags['no-suite'] ? { noSuite: true } : flags.suite ? { suite: flags.suite } : {}),
     tags: flags.tag ?? [],
     traits: flags.trait ?? [],
     ...(flags.trials ? { trials: flags.trials } : {}),
@@ -573,7 +575,7 @@ export async function makeBundle(
     args: {
       argv,
       ...given,
-      ...(plan.suite?.name ? { suite: plan.suite.name } : {}),
+      ...(given.noSuite ? { noSuite: true } : plan.suite?.name ? { suite: plan.suite.name } : {}),
     },
     project: posix(relative(root, project)),
     config: posix(relative(root, config)),
@@ -787,6 +789,7 @@ const manifestSchema = z.object({
     argv: z.array(z.string()),
     filters: z.array(z.string()),
     suite: z.string().optional(),
+    noSuite: z.boolean().optional(),
     tags: z.array(z.string()),
     traits: z.array(z.string()),
     trials: z.string().optional(),

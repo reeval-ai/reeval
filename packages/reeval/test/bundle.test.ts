@@ -1104,3 +1104,36 @@ describe("a bundle's plan where it runs", () => {
     assert.match(cut ?? '', /bundled: "…x+ where it was bundled"\n {6}here: {4}"…x+ here"/)
   })
 })
+
+describe('reeval bundle --no-suite', () => {
+  test('persists noSuite in the manifest so running in CI skips defaultSuite.ci', async () => {
+    const p = await project('bundle-no-suite', {
+      'reeval.config.ts': `import { defineConfig, defineEnvironment, defineSuite } from 'reeval'
+import { fakeAgent } from 'reeval/agent'
+export default defineConfig({
+  agents: fakeAgent({ files: { 'out.txt': 'ok\\n' } }),
+  environment: defineEnvironment('fake', {}),
+  defaultSuite: { ci: 'only-a' },
+  suites: [defineSuite('only-a', { evals: ['a'] })],
+})
+`,
+      'evals/a.eval.ts': `import { defineEval } from 'reeval'
+export default defineEval({ async task(c) { await c.send('go') } })
+`,
+      'evals/b.eval.ts': `import { defineEval } from 'reeval'
+export default defineEval({ async task(c) { await c.send('go') } })
+`,
+    })
+    const out = join(tempDir('bundle-no-suite-out'), 'bundle.tgz')
+    const made = await runCli(p.dir, ['bundle', '--no-suite', '--out', out])
+    assert.equal(made.code, 0, made.stderr)
+    const manifest = manifestOf(entriesOf(out))
+    assert.equal(manifest.args.noSuite, true)
+    assert.equal(manifest.plan.totals.evals, 2)
+    // Running the bundle with CI=true must not activate defaultSuite.ci ('only-a').
+    const ran = await runCli(tempDir('bundle-no-suite-ci'), ['run', '--bundle', out], {
+      env: { TMPDIR: extractRoot(), CI: 'true' },
+    })
+    assert.equal(ran.code, 0, ran.stderr + ran.stdout)
+  })
+})

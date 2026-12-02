@@ -2151,7 +2151,7 @@ export type PairVote = {
 /** A pairwise question's answer: every vote, and each side's wins over decided votes per cut. */
 export type CompareAnswer = {
   question: string
-  /** `'provider/model'`, or `fake` for `fakeAnalysis()`. */
+  /** `'provider/model'`, or `fake` for `fakeExplain()`. */
   model: string
   /** The model id the provider says served the calls, when it reports one. */
   resolvedModel?: string
@@ -2213,7 +2213,7 @@ export type QuestionInput = {
 /** A question asked of one trial on its own, and the model's answer. Never gates. */
 export type TrialAnswer = {
   question: string
-  /** `'provider/model'`, or `fake` for `fakeAnalysis()`. */
+  /** `'provider/model'`, or `fake` for `fakeExplain()`. */
   model: string
   /** The model id the provider says served the call, when it reports one. */
   resolvedModel?: string

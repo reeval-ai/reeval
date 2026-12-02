@@ -1489,11 +1489,10 @@ function rollUp(evals: EvalEntry[]): void {
       c.skipped = outcomes.filter((o) => o === 'skipped').length
       c.passRate = passRateOf(outcomes)
       c.scores = scoresOf(trials)
-      c.metrics = cellMetrics(trials)
+      c.metrics = cellMetrics(trials, c.cost)
       c.outcome = cellOutcome(outcomes, resolvedGates, {
         role: c.role,
         hasVariants,
-        meanScore: c.bestOf === undefined ? c.scores.meanScore : undefined,
         bestOf: c.bestOf,
       })
     }

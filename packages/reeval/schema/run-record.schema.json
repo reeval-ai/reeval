@@ -334,7 +334,7 @@
           ]
         },
         "durationMs": {
-          "description": "Mean duration in ms across counted trials; null when nothing counted.",
+          "description": "Median duration in ms across counted trials; null when nothing counted.",
           "anyOf": [
             {
               "type": "null"
@@ -365,7 +365,7 @@
           ]
         },
         "passingDurationMs": {
-          "description": "Mean duration in ms across passing trials; null when no trial passed.",
+          "description": "Median duration in ms across passing trials; null when no trial passed.",
           "anyOf": [
             {
               "type": "null"
@@ -376,7 +376,7 @@
           ]
         },
         "passingSteps": {
-          "description": "Mean model calls across passing trials; null when no trial passed or unreported.",
+          "description": "Median model calls across passing trials; null when no trial passed or unreported.",
           "anyOf": [
             {
               "type": "null"
@@ -387,7 +387,7 @@
           ]
         },
         "passingToolCalls": {
-          "description": "Mean tool calls across passing trials; null when no trial passed.",
+          "description": "Median tool calls across passing trials; null when no trial passed.",
           "anyOf": [
             {
               "type": "null"
@@ -409,7 +409,7 @@
           ]
         },
         "steps": {
-          "description": "Mean model calls across counted trials; null when unreported or nothing counted.",
+          "description": "Median model calls across counted trials; null when unreported or nothing counted.",
           "anyOf": [
             {
               "type": "null"
@@ -420,7 +420,7 @@
           ]
         },
         "toolCalls": {
-          "description": "Mean tool calls across counted trials; null when nothing counted.",
+          "description": "Median tool calls across counted trials; null when nothing counted.",
           "anyOf": [
             {
               "type": "null"
@@ -756,7 +756,7 @@
           "$ref": "#/$defs/FileRef"
         },
         "model": {
-          "description": "`'provider/model'`, or `fake` for `fakeAnalysis()`.",
+          "description": "`'provider/model'`, or `fake` for `fakeExplain()`.",
           "type": "string"
         },
         "question": {
@@ -4537,7 +4537,7 @@
           "$ref": "#/$defs/FileRef"
         },
         "model": {
-          "description": "`'provider/model'`, or `fake` for `fakeAnalysis()`.",
+          "description": "`'provider/model'`, or `fake` for `fakeExplain()`.",
           "type": "string"
         },
         "question": {

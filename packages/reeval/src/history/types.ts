@@ -971,17 +971,17 @@ export type CellMetrics = {
   passAtK: Record<string, number>
   /** pass^k: 1 when every counted trial passed, 0 when any failed, null when nothing counted. */
   passHatK: number | null
-  /** Mean model calls across counted trials; null when unreported or nothing counted. */
+  /** Median model calls across counted trials; null when unreported or nothing counted. */
   steps: number | null
-  /** Mean model calls across passing trials; null when no trial passed or unreported. */
+  /** Median model calls across passing trials; null when no trial passed or unreported. */
   passingSteps: number | null
-  /** Mean tool calls across counted trials; null when nothing counted. */
+  /** Median tool calls across counted trials; null when nothing counted. */
   toolCalls: number | null
-  /** Mean tool calls across passing trials; null when no trial passed. */
+  /** Median tool calls across passing trials; null when no trial passed. */
   passingToolCalls: number | null
-  /** Mean duration in ms across counted trials; null when nothing counted. */
+  /** Median duration in ms across counted trials; null when nothing counted. */
   durationMs: number | null
-  /** Mean duration in ms across passing trials; null when no trial passed. */
+  /** Median duration in ms across passing trials; null when no trial passed. */
   passingDurationMs: number | null
   /** Mean total USD cost (agent + judge) across counted trials with known cost; null when unknown. */
   costUsd: number | null

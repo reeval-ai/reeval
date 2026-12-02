@@ -311,7 +311,7 @@ export function assertKeyRejected(
   assert.equal(trial?.turns[0]?.status, 'error')
   const failed = (trial?.assertions ?? []).filter((x) => x.status !== 'pass')
   assert.deepEqual(failed, [], 'the checks after the turn passed')
-  const trajectory = trial?.files.trajectory?.path
+  const trajectory = trial?.finalState.files.trajectory?.path
   return trajectory
     ? read(trajectory)
         .trim()

@@ -8,6 +8,8 @@ export type BundleArgs = {
   filters: string[]
   /** The suite the plan ran under, which `--suite`, `REEVAL_SUITE` or `defaultSuite` picked. */
   suite?: string
+  /** Set when `--no-suite` turned off `defaultSuite` so replaying in CI keeps no suite. */
+  noSuite?: boolean
   tags: string[]
   traits: string[]
   trials?: string

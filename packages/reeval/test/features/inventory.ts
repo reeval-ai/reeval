@@ -954,14 +954,14 @@ export const inventory: InventoryFeature[] = [
   {
     id: 'secret.checks',
     area: 'Environments',
-    name: "`to: 'checks'` secrets: hidden from the agent",
+    name: "`to: 'graders'` secrets: hidden from the agent",
     fixtures: ['secrets/checks-hidden-from-agent'],
     unit: ['reeval/test/secrets.test.ts'],
   },
   {
     id: 'secret.checks-setup-processes',
     area: 'Environments',
-    name: "Processes setup leaves running with a `to: 'checks'` secret without `hosts`: `setupProcesses` and the `setup-process-secret` remark",
+    name: "Processes setup leaves running with a `to: 'graders'` secret without `hosts`: `setupProcesses` and the `setup-process-secret` remark",
     fixtures: ['secrets/checks-setup-background', 'secrets/checks-setup-finishes'],
     unit: [
       'reeval/test/remarks.test.ts',

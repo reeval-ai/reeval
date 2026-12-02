@@ -22,6 +22,10 @@
             "type": "string"
           }
         },
+        "noSuite": {
+          "description": "Set when `--no-suite` turned off `defaultSuite` so replaying in CI keeps no suite.",
+          "type": "boolean"
+        },
         "suite": {
           "description": "The suite the plan ran under, which `--suite`, `REEVAL_SUITE` or `defaultSuite` picked.",
           "type": "string"

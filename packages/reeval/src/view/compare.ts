@@ -313,19 +313,29 @@ function gateChange(
   baseGates: readonly GateResult[] | undefined,
   headGates: readonly GateResult[] | undefined,
   base: Cells,
+  baseLifts?: readonly FamilyLiftSummary[],
+  pooled = false,
 ): CompareRow['gate'] | undefined {
   const bLabel = gatesLabel(baseGates ?? []) || 'none'
   const hLabel = gatesLabel(headGates ?? []) || 'none'
   if (bLabel === hLabel) return undefined
   const uncanceled = base.map((c) => {
-    const fail = Math.max(0, c.fail - (c.canceled ?? 0))
+    const canceled = c.canceled ?? 0
+    const fail = Math.max(0, c.fail - canceled)
     const counted = c.pass + fail
-    return { ...c, fail, passRate: counted ? c.pass / counted : null }
+    return {
+      ...c,
+      fail,
+      passRate: counted ? c.pass / counted : null,
+      ...(canceled > 0 ? { rate: undefined } : {}),
+    }
   })
+  const lifts = baseLifts?.length ? baseLifts.map((l) => ({ interval: { lo: l.lo } })) : undefined
   return {
     base: bLabel,
     head: hLabel,
-    rescored: evaluateGates(headGates ?? [], uncanceled).outcome,
+    rescored: evaluateGates(headGates ?? [], uncanceled, lifts, { pooled: pooled || !!lifts })
+      .outcome,
   }
 }
 
@@ -543,7 +553,8 @@ function casesRow(
   graderChanged: boolean,
   row: Omit<CompareRow, 'status'>,
 ): CompareRow {
-  const caseRows = evalRows(caseEvals(b), caseEvals(h), graderChanged)
+  const pooledCases = (b.cases?.length ?? 0) >= 2 || (h.cases?.length ?? 0) >= 2
+  const caseRows = evalRows(caseEvals(b), caseEvals(h), graderChanged, pooledCases)
   const shared = caseRows.filter((r) => r.base !== null && r.head !== null)
   const added = caseRows.filter((r) => r.base === null).map((r) => r.id)
   const removed = caseRows.filter((r) => r.head === null).map((r) => r.id)
@@ -631,6 +642,7 @@ function evalRows(
   baseEvals: readonly ComparableEval[],
   headEvals: readonly ComparableEval[],
   graderChanged: boolean,
+  pooledCases = false,
 ): CompareRow[] {
   const ids = [...new Set([...headEvals.map((e) => e.id), ...baseEvals.map((e) => e.id)])]
   return ids.map((id) => {
@@ -665,7 +677,7 @@ function evalRows(
       }
     }
     const over = scoped?.over ?? { base: b.cells ?? [], head: h.cells ?? [] }
-    const gate = gateChange(b.gates, h.gates, over.base)
+    const gate = gateChange(b.gates, h.gates, over.base, b.lifts, withCases || pooledCases)
     if (gate || graders) {
       Object.assign(row, { changes: [...(gate ? ['gate changed'] : []), ...graderNote] })
     }

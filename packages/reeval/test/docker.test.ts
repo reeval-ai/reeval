@@ -210,7 +210,7 @@ const tools = defineEnvironment('tools', ({ secret }) => ({
   files: { '~/.config/reeval/hint.txt': 'from home' },
   env: {
     DB_URL: secret.fromEnv('REEVAL_TEST_DB_URL'),
-    CHECK_ONLY: secret.fromEnv('REEVAL_TEST_DB_URL', { to: 'checks' }),
+    CHECK_ONLY: secret.fromEnv('REEVAL_TEST_DB_URL', { to: 'graders' }),
   },
   setup: [{ run: 'sleep 6 && printf %s "$CHECK_ONLY" > /tmp/check-only', timeout: '30s' }],
 }))
@@ -257,7 +257,7 @@ export default defineEval({
         [image?.ref],
       )
       assert.equal('image' in (a.run.environments[0] ?? {}), false)
-      assert.ok(a.evals[0]?.trial.files.setupLog, 'setup.log is kept')
+      assert.ok(a.evals[0]?.trial.finalState.files.setupLog, 'setup.log is kept')
       assert.doesNotMatch(JSON.stringify(a.run), /pw-long-enough/, 'declared secrets are redacted')
       const second = await runCli(p.dir, ['run'], { env, ...slow })
       assert.equal(second.code, 0, second.stdout + second.stderr)
@@ -1696,7 +1696,7 @@ export default defineEval({
         return readRun(p.dir).run
       }
       const compareRows = async (base: string, head: string) => {
-        const r = await runCli(p.dir, ['compare', base, head, '--json'])
+        const r = await runCli(p.dir, ['diff', base, head, '--json'])
         assert.equal(r.code, 0, r.stderr)
         return (JSON.parse(r.stdout) as { rows: Array<{ status: string; changes?: string[] }> })
           .rows

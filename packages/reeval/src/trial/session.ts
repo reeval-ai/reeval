@@ -696,7 +696,7 @@ export async function startSession(
     a.record.setupProcesses = running
     debugLog(
       'env',
-      `setup left ${running.length} process${running.length === 1 ? '' : 'es'} running with ${[...new Set(running.flatMap((p) => p.secrets))].join(', ')} (to: 'checks', no hosts) in the environment: ${running.map((p) => clip(p.command, 80)).join('; ')}`,
+      `setup left ${running.length} process${running.length === 1 ? '' : 'es'} running with ${[...new Set(running.flatMap((p) => p.secrets))].join(', ')} (to: 'graders', no hosts) in the environment: ${running.map((p) => clip(p.command, 80)).join('; ')}`,
     )
   }
   await snapshot(box, a.signal)

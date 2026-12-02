@@ -3,12 +3,11 @@ import { gatesLabel } from '../gate.ts'
 import type {
   CellMetrics,
   CellRecord,
-  FamilyLift,
   FingerprintParts,
   ScoreSummary,
   TrialRecord,
 } from '../history/types.ts'
-import { passAtKMap } from '../stats.ts'
+import { median, passAtKMap } from '../stats.ts'
 import type { GateResult, Outcome, ResolvedGate } from '../types.ts'
 
 /** The gate's part of a fingerprint: omitted for a single eval-level `allPass()`. */
@@ -89,7 +88,7 @@ export function cellMetrics(
   const c = passing.length
 
   const stepsOf = (list: readonly TrialRecord[]) =>
-    meanNums(list.flatMap((t) => (t.activity.llmCalls != null ? [t.activity.llmCalls] : [])))
+    median(list.flatMap((t) => (t.activity.llmCalls != null ? [t.activity.llmCalls] : [])))
 
   const countedCosts = counted.flatMap((t) => {
     const usd = trialUsd(t)
@@ -97,11 +96,15 @@ export function cellMetrics(
   })
   const costUsd = countedCosts.length ? micro(meanNums(countedCosts) as number) : null
 
+  const allTrialCosts = trials.flatMap((t) => {
+    const usd = trialUsd(t)
+    return usd === null ? [] : [usd]
+  })
   const totalKnownUsd =
     cellCost?.agent !== undefined || cellCost?.judge !== undefined
       ? (cellCost.agent?.usd ?? 0) + (cellCost.judge?.usd ?? 0)
-      : countedCosts.length > 0
-        ? countedCosts.reduce((a, b) => a + b, 0)
+      : allTrialCosts.length > 0
+        ? allTrialCosts.reduce((a, b) => a + b, 0)
         : null
   const costPerSuccess = c > 0 && totalKnownUsd !== null ? micro(totalKnownUsd / c) : null
 
@@ -111,10 +114,10 @@ export function cellMetrics(
     passHatK: n ? (c === n ? 1 : 0) : null,
     steps: stepsOf(counted),
     passingSteps: stepsOf(passing),
-    toolCalls: meanNums(counted.map((t) => t.activity.tools)),
-    passingToolCalls: meanNums(passing.map((t) => t.activity.tools)),
-    durationMs: meanNums(counted.map((t) => t.durationMs)),
-    passingDurationMs: meanNums(passing.map((t) => t.durationMs)),
+    toolCalls: median(counted.map((t) => t.activity.tools)),
+    passingToolCalls: median(passing.map((t) => t.activity.tools)),
+    durationMs: median(counted.map((t) => t.durationMs)),
+    passingDurationMs: median(passing.map((t) => t.durationMs)),
     costUsd,
     costPerSuccess,
   }
@@ -134,10 +137,7 @@ export function cellPassesGate(
     const passAtK = cell.scores?.passAtK
     return passAtK !== undefined && passAtK !== null ? passAtK >= 1 : cell.pass > 0
   }
-  const rate =
-    cell.rate?.rate ??
-    (cell.bestOf === undefined ? cell.scores?.meanScore : undefined) ??
-    cell.passRate
+  const rate = cell.rate?.rate ?? cell.passRate
   return rate !== null && rate >= gate.rate
 }
 
@@ -154,7 +154,6 @@ export function cellOutcome(
   options: {
     role?: CellRecord['role']
     hasVariants?: boolean
-    meanScore?: number | null
     bestOf?: number
     rate?: number
     liftLo?: number
@@ -172,10 +171,6 @@ export function cellOutcome(
     pass,
     fail,
     passRate: rate,
-    scores:
-      options.meanScore != null
-        ? { meanScore: options.meanScore, passAtK: null, passHatK: null }
-        : undefined,
     rate: options.rate !== undefined ? ({ rate: options.rate } as CellRecord['rate']) : undefined,
     bestOf: options.bestOf,
   }
@@ -206,7 +201,7 @@ type GateEvalCell = Pick<
 export function evaluateGates(
   gates: readonly ResolvedGate[],
   cells: readonly GateEvalCell[],
-  lifts?: readonly Pick<FamilyLift, 'interval'>[],
+  lifts?: readonly { interval: { lo: number } }[],
   opts?: { pooled?: boolean },
 ): { gated: boolean; results: GateResult[]; outcome: Outcome } {
   const hasVariants = cells.some((c) => c.role === 'variant')
@@ -235,9 +230,7 @@ export function evaluateGates(
       const r =
         g.kind === 'any-pass'
           ? (c.scores?.passAtK ?? (c.pass > 0 ? 1 : 0))
-          : (c.rate?.rate ??
-            (c.bestOf === undefined ? c.scores?.meanScore : undefined) ??
-            c.passRate)
+          : (c.rate?.rate ?? c.passRate)
       return r !== null ? [r] : []
     })
     const actual = rates.length ? Math.min(...rates) : null

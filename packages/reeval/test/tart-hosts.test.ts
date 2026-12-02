@@ -588,7 +588,7 @@ describe('preparing the image on each host', {
       const sandbox = { kind: 'tart', image: SEQUOIA, hosts: ['a', 'b'] } as const
       await provider.checkTargets?.([sandbox], ctx([]))
       await assert.rejects(
-        provider.prepare(sandbox, { kind: 'fake' }, ctx([])),
+        provider.prepare(sandbox, { harness: 'fake' }, ctx([])),
         /is a different image on each host[\s\S]*a: sha256:[0-9a-f]{64}\n {2}b: sha256:0{64}/,
       )
     })

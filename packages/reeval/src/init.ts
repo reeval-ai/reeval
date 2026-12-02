@@ -96,9 +96,10 @@ export default defineConfig({
   // For judge(), add a judge, e.g. judge: { model: '${RECOMMENDED_ANALYSIS_MODEL}' }.
   // reeval explain describes a run with an LLM, using ${analysisKeyOf(analysisModel)}.
   explain: { model: '${analysisModel}' },
+  defaultSuite: { ci: 'pr' },
   suites: [
     // PR runs in CI: one trial per cell, no variants.
-    defineSuite('pr', { trials: 1, compare: false, budget: { trials: 20 } }),
+    defineSuite('pr', { maxTrials: 1, compare: false, budget: { trials: 20 } }),
     // Thorough: four trials per cell, the fewest a compare's lift needs, recorded every time.
     defineSuite('nightly', {
       trials: 4,
