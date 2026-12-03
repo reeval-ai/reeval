@@ -233,7 +233,10 @@ export function planEval(declaration: EvalDeclaration, ctx: PlanContext): Planne
         resolved: {
           ...base,
           agents: selected.map((o) => ({ harness: 'fake' as const, id: `oracle:${o.name}` })),
-          trials: ctx.trials !== undefined ? ctx.trials : 1,
+          trials:
+            ctx.trials ??
+            (typeof ctx.suite?.trials === 'number' ? ctx.suite.trials : undefined) ??
+            1,
           bestOf: undefined,
           gated: true,
           gates: [{ kind: 'all-pass', source: 'eval' }],

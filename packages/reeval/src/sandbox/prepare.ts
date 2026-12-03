@@ -16,6 +16,7 @@ import {
   dockerfileTag,
   type Engine,
   engineSpec,
+  fromImageKey,
   harnessImageFor,
   harnessLabel,
   type ImageInfo,
@@ -50,12 +51,19 @@ import { PrepareError } from './provider.ts'
 import { bakedKey, harnessRecipe, installLayer, installSteps, pluginLayer } from './recipe.ts'
 
 /** Whether an agent descriptor represents an oracle trial (runs on the bare base image, no agent CLI). */
-export const isOracleHarness = (harness: Agent): boolean =>
+const isOracleHarness = (harness: Agent): boolean =>
   harness.harness === 'fake' && Boolean(harness.id?.startsWith('oracle:'))
 
 /** Whose CLI a harness's image carries. The fake harness runs in its `layout`'s, else Cursor's. */
 export const imageHarness = (harness: Agent): BakedHarness =>
   harness.harness === 'fake' ? (harness.layout ?? 'cursor') : harness.harness
+
+/** Image target harness: `'oracle'` for oracle trials (bare base image), else the baked CLI harness. */
+export type TargetHarness = BakedHarness | 'oracle'
+
+/** Resolves an agent descriptor to its image target harness (`'oracle'` or a baked harness). */
+export const targetHarness = (harness: Agent): TargetHarness =>
+  isOracleHarness(harness) ? 'oracle' : imageHarness(harness)
 
 export { usesReevalBase }
 
@@ -446,12 +454,14 @@ async function oracleBase(
     return { ref: image, key: imageKey(info), info, dockerfile: null, layers: [] }
   }
 
-  if (sandbox.from) {
-    const from = sandbox.from
+  const ensureToolchain = async (
+    from: string,
+    key?: string,
+  ): Promise<{ ref: string; key: string; info: ImageInfo }> => {
     const ref = baseImageFor(from)
     const info = await b.once(ref, async () => {
       const cached = b.refresh === 'force' ? null : await imageInfo(ref, engine)
-      if (cached && b.refresh === 'check') {
+      if (cached && b.refresh === 'check' && !key) {
         const now = await resolveFrom(from, signal, engine)
         const was = cached.labels[LABEL.fromDigest]
         if ('digest' in now && was && now.digest !== was) {
@@ -460,20 +470,32 @@ async function oracleBase(
       } else if (cached) return cached
       const output = buildLogger(root, ref)
       await b.retry(() =>
-        buildBaseImage(b.log, { from, signal, output, pull: b.refresh === 'force', engine }),
+        buildBaseImage(b.log, {
+          from,
+          signal,
+          output,
+          pull: b.refresh === 'force',
+          engine,
+          ...(key ? { key } : {}),
+        }),
       )
       return built(ref, engine)
     })
-    const key = info.labels[LABEL.key] || localKey(ref, info.id)
-    const layer = { ref, key }
-    return { ref, key, info, dockerfile: null, layers: [layer] }
+    const own = info.labels[LABEL.key] || localKey(ref, info.id)
+    return { ref, key: key ?? own, info }
+  }
+
+  if (sandbox.from) {
+    const ready = await ensureToolchain(sandbox.from)
+    return { ...ready, dockerfile: null, layers: [{ ref: ready.ref, key: ready.key }] }
   }
 
   if (sandbox.dockerfile) {
     const path = sandbox.dockerfile
     const layers: Layer[] = []
+    const onReeval = usesReevalBase(path)
     let baseImage: { ref: string; key: string } | undefined
-    if (usesReevalBase(path)) {
+    if (onReeval) {
       const bare = await ensureBareBase()
       baseImage = { ref: bare.ref, key: bare.key }
       layers.push(baseImage)
@@ -514,6 +536,19 @@ async function oracleBase(
     })
     const key = info.labels[LABEL.key] || localKey(tag, info.id)
     layers.push({ ref: tag, key })
+    // A custom Dockerfile not starting from REEVAL_BASE (and not already based on a reeval image)
+    // still needs the toolchain layer (`reeval` user, git, Node, /reeval/workspace) without baking
+    // any agent CLI.
+    if (
+      !onReeval &&
+      !info.labels[LABEL.harness] &&
+      !info.labels[LABEL.key]?.startsWith('reeval-sandbox-base:')
+    ) {
+      const toolchainKey = isLocalKey(key) ? undefined : fromImageKey(baseImageFor(tag), key)
+      const ready = await ensureToolchain(tag, toolchainKey)
+      layers.push({ ref: ready.ref, key: ready.key })
+      return { ...ready, dockerfile, layers }
+    }
     return { ref: tag, key, info, dockerfile, layers }
   }
 

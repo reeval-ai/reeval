@@ -1,5 +1,5 @@
 import { dirname, isAbsolute } from 'node:path'
-import { got } from '../contract/shared.ts'
+import { got, ORACLE_NAME } from '../contract/shared.ts'
 import { parseDuration } from '../duration.ts'
 import { callerFile, DefinitionError } from '../environment.ts'
 import { UsageError } from '../errors.ts'
@@ -13,7 +13,8 @@ import type { Oracle, OracleCellMeta, OracleExpectData, OracleSpec, OracleTurnFn
 
 export const ORACLE = Symbol.for('reeval.oracle')
 
-export const ORACLE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/
+export { ORACLE_NAME }
+
 const ORACLE_KEYS = ['onTurn', 'expect', 'timeout']
 
 /** Internal definition stored behind an `Oracle` value. */
@@ -123,12 +124,20 @@ export function checkOracleName(name: unknown, where: string): void {
 }
 
 export function checkOraclePath(path: string, where: string): void {
+  const rest = typeof path === 'string' && path.startsWith('~/') ? path.slice(2) : path
   if (
+    typeof path !== 'string' ||
     !path ||
+    !rest ||
     path.includes('\\') ||
     path.includes('\0') ||
+    /^[a-zA-Z]:/.test(path) ||
+    /^[a-zA-Z]:/.test(rest) ||
+    path === '~' ||
+    (path.startsWith('~') && !path.startsWith('~/')) ||
     isAbsolute(path) ||
-    path.split('/').some((part) => part === '..')
+    isAbsolute(rest) ||
+    rest.split('/').some((part) => part === '..')
   ) {
     throw new Error(
       `file path ${JSON.stringify(path)} in ${where} must be relative to the workspace or ~/…, with forward slashes and no ..`,

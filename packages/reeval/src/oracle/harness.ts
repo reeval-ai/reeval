@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import type { HarnessResult } from '@reeval/agents'
+import { shellQuote } from '@reeval/sandbox-docker/process'
 import { got } from '../contract/shared.ts'
 import { helpersFor, isHostFile, toPath } from '../environment.ts'
 import { TimeoutError } from '../errors.ts'
@@ -37,8 +38,14 @@ function prepareFile(
         `file ${JSON.stringify(path)} in ${where}: ${hostPath} doesn't exist. Paths are relative to the file that defines the oracle.`,
       )
     }
+    const stat = statSync(hostPath)
+    if (stat.isDirectory()) {
+      throw new Error(
+        `file ${JSON.stringify(path)} in ${where}: ${hostPath} is a directory. Use c.directory() with c.writeFiles() instead.`,
+      )
+    }
     const content = readFileSync(hostPath)
-    const executable = (statSync(hostPath).mode & 0o100) !== 0 ? (true as const) : undefined
+    const executable = (stat.mode & 0o100) !== 0 ? (true as const) : undefined
     return { path, content, ...(executable ? { executable } : {}) }
   }
   throw new Error(
@@ -88,13 +95,25 @@ export function createOracleHarness(oracle: OracleDef, caseItem?: Case): Harness
             const start = Date.now()
             await writeFiles(sandbox, entries, turnSignal)
             const durationMs = Date.now() - start
-            for (const f of entries) {
-              if (f.executable) {
-                const target = f.path.startsWith('~/')
-                  ? `"$HOME"/${JSON.stringify(f.path.slice(2))}`
-                  : JSON.stringify(f.path)
-                await sandbox.exec(`chmod +x ${target}`, { signal: turnSignal })
+            const executable = entries.flatMap((f) =>
+              f.executable
+                ? [f.path.startsWith('~/') ? `${sandbox.home}/${f.path.slice(2)}` : f.path]
+                : [],
+            )
+            if (executable.length) {
+              // BSD chmod (macOS, where the fake sandbox runs on the host) reads `--` after the
+              // mode as a file, so a leading `-` is guarded with `./` instead.
+              const paths = executable.map((p) => shellQuote(p.startsWith('-') ? `./${p}` : p))
+              const r = await sandbox.exec(`chmod +x ${paths.join(' ')}`, { signal: turnSignal })
+              if (r.exitCode !== 0) {
+                const detail =
+                  (r.stderr || r.stdout).trim().split('\n').at(-1) ?? `exit ${r.exitCode}`
+                throw new Error(
+                  `Couldn't make ${executable.join(', ')} executable in ${where}: ${detail}`,
+                )
               }
+            }
+            for (const f of entries) {
               const lines =
                 typeof f.content === 'string'
                   ? lineCount(f.content)
@@ -113,7 +132,7 @@ export function createOracleHarness(oracle: OracleDef, caseItem?: Case): Harness
           }
 
           try {
-            const ctx: OracleContext<unknown> = {
+            const baseCtx: OracleContext<never> = {
               prompt,
               turn,
               async exec(command: string) {
@@ -134,6 +153,7 @@ export function createOracleHarness(oracle: OracleDef, caseItem?: Case): Harness
                 return result
               },
               async readFile(path: string) {
+                checkOraclePath(path, where)
                 const start = Date.now()
                 const content = await sandbox.readFile(path)
                 trajectory.push({
@@ -164,27 +184,31 @@ export function createOracleHarness(oracle: OracleDef, caseItem?: Case): Harness
               },
               file,
               directory,
-              ...(caseItem ? { case: caseItem } : { case: { key: '' } }),
             }
+            const ctx = (
+              caseItem?.key ? { ...baseCtx, case: caseItem } : baseCtx
+            ) as OracleContext<unknown>
 
             const run = Promise.resolve().then(() => oracle.onTurn(ctx))
-            const returned = ownAbort
-              ? await Promise.race([
-                  run,
-                  new Promise<never>((_, reject) => {
-                    if (ownAbort.signal.aborted) reject(ownAbort.signal.reason)
-                    else {
-                      ownAbort.signal.addEventListener(
-                        'abort',
-                        () => reject(ownAbort.signal.reason),
-                        {
-                          once: true,
-                        },
-                      )
-                    }
-                  }),
-                ])
-              : await run
+            let onAbort: (() => void) | undefined
+            const aborted = new Promise<never>((_, reject) => {
+              const fail = () => {
+                run.catch(() => {})
+                reject(turnSignal.reason)
+              }
+              if (turnSignal.aborted) {
+                fail()
+                return
+              }
+              onAbort = fail
+              turnSignal.addEventListener('abort', onAbort, { once: true })
+            })
+            let returned: unknown
+            try {
+              returned = await Promise.race([run, aborted])
+            } finally {
+              if (onAbort) turnSignal.removeEventListener('abort', onAbort)
+            }
             turnSignal.throwIfAborted()
             if (typeof returned !== 'string') {
               throw new Error(

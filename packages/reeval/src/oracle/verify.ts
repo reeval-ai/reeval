@@ -17,8 +17,8 @@ const graderFailed = (g: GradeRecord): boolean =>
  */
 export function verifyOracle(
   oracle: OracleCellMeta,
-  record: EvalRecord,
-  threshold: number,
+  record: Pick<EvalRecord, 'outcome' | 'score' | 'grades' | 'error'>,
+  threshold = 1,
 ): { outcome: 'pass' | 'fail'; check: OracleCheckRecord; error?: Error } {
   const grades = record.grades ?? []
   const score = record.score ?? (record.outcome === 'pass' ? 1 : 0)

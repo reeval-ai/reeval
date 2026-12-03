@@ -674,7 +674,7 @@ class Seen {
       const h = e.trial.agent
       this.harnesses.set(cell.harness, {
         id: cell.harness,
-        kind: h.harness,
+        kind: e.trial.oracle ? 'oracle' : h.harness,
         model: harnessModel(h),
         effort: harnessEffort(h) ?? null,
       })

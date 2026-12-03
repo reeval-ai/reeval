@@ -36,6 +36,7 @@ import {
   genericProblem,
   got,
   type Issue,
+  ORACLE_NAME,
   oneOf,
   type Same,
   valueAt,
@@ -131,7 +132,7 @@ export const suiteDataSchema = z.strictObject({
   history: z.union([historyConfigDataSchema, z.literal(false)]).optional(),
   graders: z.array(builtinGraderDataSchema).optional(),
   gate: gateOptionSchema.optional(),
-  oracle: z.union([z.boolean(), z.array(z.string()).min(1)]).optional(),
+  oracle: z.union([z.boolean(), z.array(z.string().regex(ORACLE_NAME)).min(1)]).optional(),
 })
 
 export const defaultSuiteSchema = z.union([

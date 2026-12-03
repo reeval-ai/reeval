@@ -217,9 +217,7 @@ export function dockerProvider(
     },
     key: dockerKey,
     async prepare(sandbox, harness, ctx, plugins = []) {
-      const { createBuilds, imageHarness, isOracleHarness, prepareImage } = await import(
-        './prepare.ts'
-      )
+      const { createBuilds, prepareImage, targetHarness } = await import('./prepare.ts')
       builds ??= createBuilds({
         retry: ctx.retry,
         log: ctx.log,
@@ -230,7 +228,7 @@ export function dockerProvider(
       })
       return await prepareImage(
         sandbox,
-        isOracleHarness(harness) ? 'oracle' : imageHarness(harness),
+        targetHarness(harness),
         ctx.root,
         ctx.signal,
         builds,

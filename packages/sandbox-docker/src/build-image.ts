@@ -427,6 +427,7 @@ export async function buildBaseImage(
     ...keyLabel(key),
     ...(digest ? ['--label', `${LABEL.fromDigest}=${digest}`] : []),
   ]
+  const pull = options.pull && !(resolved && 'local' in resolved && resolved.local)
   const build = from
     ? await docker(
         [
@@ -434,7 +435,7 @@ export async function buildBaseImage(
           '--progress',
           'plain',
           ...labels,
-          ...(options.pull ? ['--pull'] : []),
+          ...(pull ? ['--pull'] : []),
           '--tag',
           target,
           '-',
@@ -1057,8 +1058,9 @@ export async function buildDockerfile(
       ...(options.pull ? ['--pull'] : []),
       '--file',
       dockerfile,
-      '--build-arg',
-      `${REEVAL_BASE_ARG}=${baseImage?.ref ?? imageFor(harness)}`,
+      ...(usesReevalBase(dockerfile)
+        ? ['--build-arg', `${REEVAL_BASE_ARG}=${baseImage?.ref ?? imageFor(harness)}`]
+        : []),
       '--tag',
       tag,
       dirname(dockerfile),
