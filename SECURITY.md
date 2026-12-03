@@ -8,10 +8,7 @@ While `reeval` is pre-1.0, security fixes target `main` and the latest minor rel
 
 Do not open a public GitHub issue, pull request, or comment for a security vulnerability.
 
-Report vulnerabilities privately through one of these channels:
-
-1. **GitHub Security Advisories (preferred):** [open a private advisory](https://github.com/reeval-ai/reeval/security/advisories/new) on this repository.
-2. **Email:** send details to [oss@invertase.io](mailto:oss@invertase.io) with `[SECURITY] reeval:` in the subject line.
+Send reports privately by email to [oss@invertase.io](mailto:oss@invertase.io) with `[SECURITY] reeval:` in the subject line.
 
 Include as much of the following as you can:
 

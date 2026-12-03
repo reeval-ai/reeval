@@ -2,7 +2,7 @@
 
 Thank you for contributing to `reeval`. This guide covers setting up the repository, running checks, and opening a pull request.
 
-If you are looking for how to use `reeval`, see the [documentation](https://docs.reeval.ai). To report a security issue, follow [SECURITY.md](SECURITY.md) instead of opening a public issue or PR.
+If you are looking for how to use `reeval`, see the [documentation](https://docs.reeval.ai/overview). To report a security issue, follow [SECURITY.md](SECURITY.md) instead of opening a public issue or PR.
 
 ## Prerequisites
 
@@ -62,7 +62,7 @@ Run these from the repository root:
 ```bash
 pnpm format        # Format with Biome
 pnpm lint          # Lint and check formatting with Biome
-typos              # US English spelling check (_typos.toml)
+typos              # US English spelling check (_typos.toml); install separately: brew install typos-cli, cargo install typos-cli, or pipx install typos
 pnpm typecheck     # TypeScript type checks
 pnpm build         # Build all workspace packages
 ```
