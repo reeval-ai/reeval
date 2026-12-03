@@ -111,8 +111,9 @@ export default defineEval({
 
 - `questions` sits beside `compare`, on an eval (never the config or a suite), and works without a
   `compare` too. Each entry is a non-empty string or `{ question, pairwise?: true, model? }`.
-  Eval-level questions use tools to inspect diffs, transcripts, files, captures and graders on
-  demand, so there are no `across`, `choices` or input keys (`diff`, `trajectory`, etc.).
+  Eval-level questions use tools to inspect diffs, transcripts, text files and graders on
+  demand, so there are no `across`, `choices` or input keys (`diff`, `trajectory`, etc.). For
+  visual checks of `c.capture()` screenshots, use `judge(..., { inputs: { artifacts: ... } })`.
 - **Freeform (default):** synthesizes across every finished trial of the eval after the trials
   complete. Answers land in `reeval query eval_answers`.
 - **`pairwise: true` (compare evals only):** pairs each baseline trial with its matching variant

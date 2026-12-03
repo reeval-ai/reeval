@@ -13,11 +13,11 @@
 A project without TypeScript can write `reeval.yaml` (or `.yml`) instead, with no callbacks:
 
 ```yaml
-agents: { kind: cursor, model: composer-2.5 }
-judge: { model: typesafe-ai/jev-1.14.0 }   # or { kind: fake-judge, score: 0.9 }
+agents: { harness: cursor, model: composer-2.5 }
+judge: { model: typesafe-ai/jev-1.14.0 }   # or judge: { model: { kind: fake-judge, score: 0.9 } }
 env:
   NPM_TOKEN: { kind: secret, hosts: [registry.npmjs.org] }
-environments:
+environment:
   kind: environment
   name: base
   layers: [{ name: base, spec: { setup: [npm ci] } }]
@@ -122,8 +122,9 @@ ids as `anthropic/…`, never `openrouter/…` or `vercel/…`.
   that gateway's key.
 - Imports: `reeval` (`defineConfig`, `defineEnvironment`, `defineEval`, `defineGrader`,
   `defineGraders`, `defineOracle`, `defineSuite`, `allPass`, `anyPass`, `passRate`, `minLift`,
-  `shellCommands`, `EvalError`, `DEFAULT_DIRECTORY_IGNORES`, `DEFAULT_EGRESS_ALLOW`,
-  `DEFAULT_SKILL_EXCLUDE`, types), `/agent`, `/graders` (the built-in graders and `judge`),
+  `shellCommands`, `EvalError`, `HarnessCapabilityError`, `DEFAULT_DIRECTORY_IGNORES`,
+  `DEFAULT_EGRESS_ALLOW`, `DEFAULT_SKILL_EXCLUDE`, types), `/agent` (harness factories,
+  `withOptions` and `fakeAgent`), `/graders` (the built-in graders and `judge`),
   `/graders/match` (matcher helpers for `defineGrader`), `/gateway` (`direct`, `vercel`,
   `openrouter`, `vertex`), `/sandbox` (`docker`, `podman`, `tart`, `fakeSandbox`),
   `/provider/boat`, `/provider/daytona`, `/provider/vercel`, `/store/local`, `/store/s3`, `/judge`
@@ -135,7 +136,8 @@ ids as `anthropic/…`, never `openrouter/…` or `vercel/…`.
 `defineConfig` and `defineEval` take the shared options, and `defineEval` wins; a selected suite
 (`defineSuite`, chosen with `--suite` or `defaultSuite`) narrows selection and strictness (`files`,
 `tags`, `evals`, `trials`, `maxTrials`, `compare`, `agents`, `budget`, `record`, `history`,
-`graders`, `gate`) unless the eval pins a key with `pin`:
+`graders`, `gate`, `oracle`). An eval's `pin` protects `'agents'`, `'trials'` or `'compare'` from
+suite overrides (not `graders` or `gate`):
 
 | Option | Cascades as |
 |---|---|

@@ -27,9 +27,6 @@
 - Each case is an object with a `key`, which names its row (`cases: [{ key: 'users', table:
   'users' }]`; `Case<T>` is `{ key: string } & T`). Keys are unique, at most 80 characters, with
   no surrounding whitespace, `#` or `›`. `cases` and `where` go on `defineEval`, not the config.
-- Porting `evaluate.each`: write `defineEval({ cases: items, ...opts, task })` with the current option names (`agents`, `environment`,
-  `compare.baseline`). Give each item the `key` that `%s` or `$id` held; a changed key starts
-  that case's history again.
 - `where: ({ case, environment, harness }) => boolean` (TypeScript only) picks which case runs
   on which environment, at plan time, from each environment's `traits` (`defineEnvironment('next',
   { traits: { stack: 'next' } })`; never shown to the agent). Reading a trait no environment
@@ -76,8 +73,8 @@
   `'baseline'` or `'variant'`.
 - `c.observe(name, value)` records a JSON value about the trial (which ORM it installed, how many
   files it touched) that affects the score only through a grader that reads it; the run output tallies it per cell and
-  `reeval query trial_values` lists it. Judges and questions see it only with
-  `observations: true` (or a list of names). Use it for what you want to count, and
+  `reeval query trial_values` lists it. Judges see it only with
+  `inputs: { observations: true }` (or a list of names). Use it for what you want to count, and
   `observed(name, predicate)` from `reeval/graders` for what must hold.
 
 ## The judge: inputs, input size, errors
@@ -164,8 +161,8 @@ npx reeval run --suite canary             # the graders you meant miss
   oracle, with its key, to check that a question passes good work.
 - `fakeSandbox()` isn't the oracle's sandbox: it runs on the host, brokers nothing and enforces no
   egress. It's for trying reeval and testing configs without Docker.
-- An eval that sets its own `agents` and `pin: ['agents']` keeps it (the plan notes `agents set by the eval`), and a report-only or baseline cell's failed checks don't change the
-  exit code: its row in the result block shows its count (`plain  0 of 4`).
+- An eval that sets its own `agents` and `pin: ['agents']` keeps it (the plan notes `agents pinned by the eval`), and a report-only or baseline cell's failed checks don't change the
+  exit code: its row in the result block shows its count (`plain  0% (0/4)`).
 
 Keep grading out of the
 agent's reach: run hidden tests in a `defineGrader` with `env: docker()` and `data`, so the agent never sees

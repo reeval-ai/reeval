@@ -187,30 +187,28 @@ End with a short message, not a report:
    build`, Docker.
 3. The command to run: `npx reeval run` (or `npx reeval run <eval-name>` for one).
 4. How to read the output, in a few lines. `npx reeval run` prints a line per eval and a sentence
-   for each way one failed; `npx reeval show` prints its environments and checks. A real Cursor run of
-   Template A, from `npx reeval show`:
+   for each way one failed; `npx reeval show` prints its per-cell rollup table and trial breakdowns.
+   A real Cursor run of Template A (`evals/invoice-amounts.eval.ts`), from `npx reeval show`:
 
 ```text
-pass             stores invoice totals in cents with the billing skill
-  environment             pass
-  plain                   0 of 4
-  with-billing-skill      4 of 4  helped
-  check                   plain   with-billing-skill
-  total in integer cents  0 of 4  4 of 4
-  a currency column       0 of 4  4 of 4
-  +1 more passed
+· invoice-amounts            report-only
+  variant             pass rate   pass^4  pass@3  steps  tools  time     cost / pass  vs baseline
+  plain               0% (0/4)    0%      0%      –      (12)   (42.1s)  –
+    error  score 0.33 below 1: total-in-cents scored 0.00; currency scored 0.00 (4 trials)
+  with-billing-skill  100% (4/4)  100%    100%    –      6      18.4s    $0.04        +100 pts · helped
 
-1 pass
+1 eval · 1 report-only
 ```
 
-- Each environment's `N of M` is passing trials. The variant's word is its effect against the baseline:
-  `helped`, `made it worse`, or `same`; on a small sample (below 4 trials a side, or a `same` at
-  2 of 4 against 2 of 4) a `too-few-trials` remark says it doesn't hold yet and names the `trials`. When
-  both environments pass every trial, or both fail every trial, at 4 trials a side or more, a `cant-tell-apart`
-  remark says more trials won't help: make the task harder, or check the eval. When both pass but
-  another measure differs, the line under the variant names it (`Same pass rate · 5× faster.`),
-  and a measure that only leans gets a `too-few-trials` remark with the trials that would confirm it.
-  The check table shows which check told the environments apart.
+- Each row's `pass rate` shows passing trials out of counted trials (`0% (0/4)`, `100% (4/4)`),
+  alongside `pass^k`, `pass@k`, tools, time, cost per pass, and `vs baseline`. The variant's effect
+  against the baseline is `helped`, `made it worse`, or `same`; on a small sample (below 4 trials a
+  side, or a `same` at 2/4 against 2/4) a `too-few-trials` remark says it doesn't hold yet and
+  names the `trials`. When both environments pass every trial, or both fail every trial, at 4
+  trials a side or more, a `cant-tell-apart` remark says more trials won't help: make the task
+  harder, or check the eval. When both pass but another measure differs, the line under the variant
+  names it (`Same pass rate · 5× faster.`), and a measure that only leans gets a `too-few-trials`
+  remark with the trials that would confirm it. Failing rows list which graders missed.
 - `Worth knowing:` under an eval in `reeval run`'s list names what about it needs work, with the line to fix. Remarks never
   change a verdict.
 - Both environments passing is a result, not a broken eval: the agent already does this without the

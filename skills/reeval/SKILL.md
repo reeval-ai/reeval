@@ -126,16 +126,18 @@ export default defineConfig({
   plan's hint says so); `direct({ enabled: false })` refuses it instead.
 - Imports: `reeval` (`defineConfig`, `defineEnvironment`, `defineEval`, `defineGrader`, `defineGraders`,
   `defineOracle`, `defineSuite`, `allPass`, `anyPass`, `passRate`, `minLift`, `shellCommands`,
-  `EvalError`, `DEFAULT_DIRECTORY_IGNORES`, `DEFAULT_EGRESS_ALLOW`, `DEFAULT_SKILL_EXCLUDE`, types),
-  `/agent`, `/graders` (the built-in graders and `judge`), `/graders/match`, `/gateway` (`direct`,
+  `EvalError`, `HarnessCapabilityError`, `DEFAULT_DIRECTORY_IGNORES`, `DEFAULT_EGRESS_ALLOW`,
+  `DEFAULT_SKILL_EXCLUDE`, types), `/agent` (harness factories, `withOptions` and `fakeAgent`),
+  `/graders` (the built-in graders and `judge`), `/graders/match`, `/gateway` (`direct`,
   `vercel`, `openrouter`, `vertex`), `/sandbox` (`docker`, `podman`, `tart`, `fakeSandbox`),
   `/provider/boat`, `/provider/daytona`, `/provider/vercel`, `/store/local`, `/store/s3`, `/judge`
   (`fakeJudge`, `fakeExplain`, `RECOMMENDED_JUDGE_MODEL`). There is no `test`, `describe`, `baseline`,
   `secret` or `skill` export.
 - `defineConfig` and each eval's `defineEval` take the same options (`agents`, `sandbox`,
   `environment`, `env`, `judge`, `trials`, `minScore`, `gate`, `timeout`, `tags`, …); a selected
-  suite (`defineSuite`) narrows `trials`, `maxTrials`, `compare`, `agents` and adds `graders` or
-  `gate` unless the eval sets `pin`. Options are plain objects, never functions. Unknown
+  suite (`defineSuite`) narrows `trials`, `maxTrials`, `compare`, `agents`, adds `graders` or
+  `gate`, and can select `oracle`. An eval's `pin` protects `'agents'`, `'trials'` or `'compare'`
+  from suite overrides (not `graders` or `gate`). Options are plain objects, never functions. Unknown
   keys are errors with a hint (`repeat` → "Did you mean trials?"), and type errors in a
   `defineConfig` object.
 - `trials: { bestOf: 5 }` (odd, 3 or more) stops each cell once trials that reach `minScore`,
@@ -334,9 +336,9 @@ per run or case that cost points, with the graders and failed checks that cost i
 `EvalError`'s reason, meta and turn, each check's message and line, a variant's effect as `helped`,
 `made it worse` or `same`; for an agent, also the rest of each message, the snapshot and each
 remark's whole sentence); `-v` expands every eval. Then the tally
-(`Done in 12s · 3 evals · 1 on target · 1 below · 1 report only`; an `error:` outside any eval, such as a stray rejection in an eval file, is
-`1 run error` and fails the run; an eval with no `gate` is `report only`, never on
-target or below, so read its mean and rows for how it went). `Worth knowing:` under an eval names what about it needs work
+(`Done in 12s · 3 evals · 1 passed · 1 failed gate (allPass) · 1 report-only`; an `error:` outside any eval, such as a stray rejection in an eval file, is
+`1 run error` and fails the run; an eval with no `gate` is `report-only`, never `passed` or
+`failed gate`, so read its per-cell table and rows for how it went). `Worth knowing:` under an eval names what about it needs work
 (a flaky check, too few trials, a slow MCP server), with the line to fix, from fixed rules with no
 model; they never change a verdict or the exit code, and go in `remarks.json` beside the run. The
 eval rubric ([../eval-rubric/SKILL.md](../eval-rubric/SKILL.md)) explains each kind. `summary.md`

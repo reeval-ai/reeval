@@ -52,4 +52,5 @@ export default defineEval({
   pictures. Ask about facts in the picture, not whether it "looks
   great". Jev (`typesafe-ai/jev-1.14.0`) takes PNG captures; a provider that cannot take files
   fails that call.
-- Eval-level `questions` can inspect saved captures on demand via their tools (see [compare.md](compare.md)).
+- Visual checks of `c.capture()` screenshots use `judge(..., { inputs: { artifacts: ... } })`:
+  eval-level question tools only read text artifacts (binary PNG captures return `content: null`).

@@ -11,7 +11,6 @@ Each row is a mistake, what reeval says and the fix.
 | `compare: { control: a, … }` | `Unknown compare option "control" … Did you mean "baseline"?` | `compare: { baseline: a, … }` |
 | `compare: { strategy: 'peer' }` | `Unknown compare option "strategy"` | Drop it. Variants already run on their own |
 | `environment` beside `compare` | `… sets both environment and compare` | Move the environment into `compare.baseline` |
-| `evaluate.each(cases)(name, fn)` | `evaluate.each is not a function` | `defineEval({ cases, task: async (c, item) => … })` |
 | `cases` for items that should each pass or fail alone | One failing case fails the whole eval | One `*.eval.ts` file per item |
 | `where` without `cases` | `… sets where without cases` | Put `where` beside `cases` on `defineEval` |
 | `survey(…)`, or `target: capability()` | `survey is not a function` / `Unknown option "target"` | `defineEval({ task })`: unset `gate` is report-only by default; use `allPass()`, `anyPass()`, `passRate()`, or `minLift()` |
