@@ -144,7 +144,7 @@ function headlineBold(primary: HeadlinePrimary): string {
       return `**${counts}: ${primary.lead.signal}, ${primary.lead.prior} to ${primary.lead.current}**`
     }
     case 'gate':
-      return primary.standing === 'skipped'
+      return primary.standing === 'skipped' || primary.result === primary.gateStatus
         ? `**${primary.result}**`
         : `**${primary.result}** (${primary.gateStatus})`
   }

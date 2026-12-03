@@ -19,11 +19,14 @@ import {
 import { corpusEntries } from '../scripts/schema/corpus.ts'
 import { renderSummary } from '../src/history/summary.ts'
 import type { RunRecord } from '../src/history/types.ts'
+import { FORBIDDEN_OUTPUT, runReportMarkdown } from '../src/renderer/markdown.ts'
 import { fenced } from '../src/text.ts'
 import { colors, stripAnsi } from '../src/ui/colors.ts'
 import { type CompareInput, compareTally, renderCompare } from '../src/ui/compare-layout.ts'
 import { layout, render, tallyLine } from '../src/ui/layout.ts'
+import { cellMetrics } from '../src/view/gate.ts'
 import { readableRecord } from '../src/view/record.ts'
+import { buildRunReport } from '../src/view/report/build.ts'
 import { type SuiteTally, whatHappenedOf } from '../src/view/suite.ts'
 
 const UPDATE = !!process.env.REEVAL_UPDATE_SNAPSHOTS
@@ -258,15 +261,75 @@ describe('every layout', () => {
       durationMs: 2500,
       passingDurationMs: null,
       costUsd: 0.04,
-      costPerPass: null,
+      costPerSuccess: 0.12,
     }
     const plain = render(suite, null, { color: false, verbose: false }).join('\n')
     assert.match(plain, /^ {2}fake +0% \(0\/1\) +\(4\) +\(7\) +\(3s\) +–$/m)
     const colored = render(suite, null, { color: true, verbose: false }).join('\n')
     assert.ok(colored.includes('\x1b[2m(4)\x1b[22m'))
+
+    // Passing cell prints unparenthesized passing medians and formatted cost / pass.
+    cell.passed = 1
+    cell.failed = 0
+    cell.metrics = {
+      ...cell.metrics,
+      passRate: 1,
+      passingSteps: 3,
+      passingToolCalls: 5,
+      passingDurationMs: 1200,
+      costPerSuccess: 0.04,
+    }
+    const passingPlain = render(suite, null, { color: false, verbose: false }).join('\n')
+    assert.match(passingPlain, /^ {2}fake +100% \(1\/1\) +3 +5 +1s +\$0\.04$/m)
   })
 
-  test('whatHappenedOf is deterministic: blank on pass/skip, extracts reason/error on fail', () => {
+  test('cellMetrics excludes aborted (canceled) trials from pass rate, pass^k, pass@k, and effort', () => {
+    const mk = (
+      outcome: 'pass' | 'fail',
+      error?: { kind: 'aborted' | 'assertion'; message: string },
+    ) => ({
+      id: 't',
+      cell: 'fake/-/fake',
+      n: 1,
+      outcome,
+      durationMs: 500,
+      assertions: [],
+      judgements: [],
+      activity: { tools: 3, llmCalls: 2, webSearches: null, webFetches: null },
+      finalState: { artifacts: [], patch: null, diff: null },
+      ...(error ? { error } : {}),
+    })
+    const onlyAborted = cellMetrics([
+      mk('fail', { kind: 'aborted', message: 'The run was canceled' }),
+    ] as never)
+    assert.deepEqual(
+      {
+        passRate: onlyAborted.passRate,
+        passHatK: onlyAborted.passHatK,
+        passAtK: onlyAborted.passAtK,
+        steps: onlyAborted.steps,
+        toolCalls: onlyAborted.toolCalls,
+        durationMs: onlyAborted.durationMs,
+      },
+      {
+        passRate: null,
+        passHatK: null,
+        passAtK: {},
+        steps: null,
+        toolCalls: null,
+        durationMs: null,
+      },
+    )
+    const passAndAborted = cellMetrics([
+      mk('pass'),
+      mk('fail', { kind: 'aborted', message: 'The run was canceled' }),
+    ] as never)
+    assert.equal(passAndAborted.passRate, 1)
+    assert.equal(passAndAborted.passHatK, 1)
+    assert.deepEqual(passAndAborted.passAtK, { '1': 1 })
+  })
+
+  test('whatHappenedOf is deterministic: blank on pass/skip, short-circuits infra/aborted, extracts reason/judgement', () => {
     const base = {
       id: 't1',
       cell: 'fake/default/fake',
@@ -280,6 +343,24 @@ describe('every layout', () => {
     }
     assert.equal(whatHappenedOf(base as never), '')
     assert.equal(whatHappenedOf({ ...base, outcome: 'skipped' } as never), '')
+    assert.equal(
+      whatHappenedOf({
+        ...base,
+        outcome: 'infra_error',
+        error: { kind: 'infra', message: 'container failed\ndetails' },
+        grades: [{ grader: 'x', kind: 'code', score: 0, weight: 1, required: true, grade: false }],
+      } as never),
+      'container failed',
+    )
+    assert.equal(
+      whatHappenedOf({
+        ...base,
+        outcome: 'fail',
+        error: { kind: 'aborted', message: 'The run was canceled' },
+        grades: [{ grader: 'x', kind: 'code', score: 0, weight: 1, required: true, grade: false }],
+      } as never),
+      'The run was canceled',
+    )
     assert.equal(
       whatHappenedOf({
         ...base,
@@ -305,6 +386,45 @@ describe('every layout', () => {
       } as never),
       'missing header',
     )
+    assert.equal(
+      whatHappenedOf({
+        ...base,
+        outcome: 'fail',
+        judgements: [
+          { question: 'Explains retries?', score: 0.4, threshold: 0.8, verdict: 'fail' },
+        ],
+      } as never),
+      'Explains retries? (40% < 80%)',
+    )
+  })
+
+  test('cellsMarkdown renders 0-pass all-trial medians in parentheses and n/a for Cost / pass with no forbidden glyphs', () => {
+    const entry = corpusEntries().find((e) => e.name === 'with-layouts')
+    assert.ok(entry)
+    const run = entry.runs[0]
+    assert.ok(run)
+    const record = structuredClone(readableRecord(JSON.parse(readFileSync(run.file, 'utf8'))))
+    const target = record.evals.find((e) => e.name === 'greets-in-french')
+    assert.ok(target?.cells[0])
+    for (const a of target.trials) a.outcome = 'fail'
+    target.cells[0].metrics = {
+      passRate: 0,
+      passAtK: { '1': 0 },
+      passHatK: 0,
+      steps: 4,
+      passingSteps: null,
+      toolCalls: 7,
+      passingToolCalls: null,
+      durationMs: 2500,
+      passingDurationMs: null,
+      costUsd: 0.04,
+      costPerSuccess: 0.08,
+    }
+    const md = runReportMarkdown(buildRunReport(record))
+    assert.match(md, /\| fake \| 0% \(0\/1\) \| \(4\) \| \(7\) \| \(3s\) \| n\/a \|/)
+    for (const rule of FORBIDDEN_OUTPUT) {
+      assert.doesNotMatch(md, rule.pattern, rule.name)
+    }
   })
 
   test('the tally counts the evals, passed, failed gates, report-only, leaving zeros out', () => {

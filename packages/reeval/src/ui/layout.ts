@@ -3,6 +3,7 @@
 // `vs baseline`), per-trial breakdown with deterministic `what happened`, then `questions
 // (report-only)`, observations, and the tally. Pure and deterministic.
 
+import stringWidth from 'string-width'
 import type { Interval } from '../stats.ts'
 import { median } from '../stats.ts'
 import { clip, formatDuration, plural } from '../text.ts'
@@ -12,6 +13,7 @@ import { gateStatusLine, standing, tallyParts } from '../view/gate-display.ts'
 import type { Measure } from '../view/measures.ts'
 import { type ObservedTally, observedLine } from '../view/observations.ts'
 import type { RunRemarks } from '../view/remarks.ts'
+import { scorePercent } from '../view/report/format.ts'
 import type {
   Across,
   CaseResult,
@@ -97,13 +99,13 @@ export function table(items: Item[], width = LABEL): string[] {
     width,
     ...rows
       .filter((r) => r.cells.length > 1)
-      .map((r) => r.indent + textOf(r.cells[0] ?? '').length),
+      .map((r) => r.indent + stringWidth(textOf(r.cells[0] ?? ''))),
   )
   const widths: number[] = []
   for (const r of rows) {
     if (r.loose) continue
     r.cells.forEach((cell, i) => {
-      if (i > 0) widths[i] = Math.max(widths[i] ?? 0, textOf(cell).length)
+      if (i > 0) widths[i] = Math.max(widths[i] ?? 0, stringWidth(textOf(cell)))
     })
   }
   return items.map((item) => {
@@ -111,7 +113,7 @@ export function table(items: Item[], width = LABEL): string[] {
     if ('free' in item) return `${pad}${show(item.free)}`
     const out = item.cells.map((cell, i) => {
       const width = i === 0 ? first - item.indent : (widths[i] ?? 0)
-      const fill = ' '.repeat(Math.max(0, width - textOf(cell).length))
+      const fill = ' '.repeat(Math.max(0, width - stringWidth(textOf(cell))))
       return i === item.cells.length - 1 ? show(cell) : `${show(cell)}${fill}`
     })
     return `${pad}${out.join('  ')}`.trimEnd()
@@ -128,7 +130,7 @@ function passRateCell(cell: CellResult): string {
   const skipped = cell.skipped - notNeeded
   const head =
     counted > 0 && cell.metrics.passRate !== null
-      ? `${Math.round(cell.metrics.passRate * 100)}% (${cell.passed}/${counted})`
+      ? `${scorePercent(cell.metrics.passRate)} (${cell.passed}/${counted})`
       : ''
   const parts = [
     head,
@@ -364,10 +366,10 @@ function cellMetricsTable(
     const m = cell.metrics
     const passHat =
       showK && m.passHatK !== null && countedOf(cell) >= 2
-        ? `${Math.round(m.passHatK * 100)}%`
+        ? scorePercent(m.passHatK)
         : t('–', c.dim)
     const passAtVal = showK ? m.passAtK[String(atK)] : undefined
-    const passAt = passAtVal !== undefined ? `${Math.round(passAtVal * 100)}%` : t('–', c.dim)
+    const passAt = passAtVal !== undefined ? scorePercent(passAtVal) : t('–', c.dim)
     const costPerPass =
       hasPass && m.costPerSuccess !== null ? formatUsd(m.costPerSuccess) : t('–', c.dim)
     items.push({
@@ -622,7 +624,7 @@ function pooledBody(
     const hasPass = m.passed > 0
     const passText =
       m.counted > 0 && m.passRate !== null
-        ? `${Math.round(m.passRate * 100)}% (${m.passed}/${m.counted})`
+        ? `${scorePercent(m.passRate)} (${m.passed}/${m.counted})`
         : 'not run'
     const base = col.vs ? metricsByKey.get(col.vs) : undefined
     let vs: Text = t('')
@@ -756,7 +758,7 @@ export function trialBreakdownEntries(
   cells: CellResult[],
   verbose: boolean,
   indent = 2,
-): Array<{ text: string; full?: true }> {
+): Array<{ text: string; full?: true; compact?: true; capped?: true }> {
   const byKey = new Map(cells.map((cell) => [cell.key, cell]))
   const targetKeys = [...new Set(e.scored.map((a) => a.cell))]
   const targetCellsList = targetKeys
@@ -768,7 +770,7 @@ export function trialBreakdownEntries(
     return cell ? label(cell) : key
   }
   const multipleCells = targetKeys.length > 1
-  const out: Array<{ text: string; full?: true }> = []
+  const out: Array<{ text: string; full?: true; compact?: true; capped?: true }> = []
   const notRun = notRunCases(e)
   if (notRun.length) {
     for (const line of table(
@@ -786,15 +788,14 @@ export function trialBreakdownEntries(
       !verbose && group.length > COMPACT_TRIALS
         ? group.filter((a) => a.outcome !== 'pass' || a.failure !== null)
         : group
-    const shown = !verbose ? filtered.slice(0, COMPACT_TRIALS) : filtered
-    const hiddenFailed = filtered.length - shown.length
+    const hiddenFailed = !verbose ? Math.max(0, filtered.length - COMPACT_TRIALS) : 0
     const hiddenPassed = group.length - filtered.length
-    if (!shown.length) continue
+    if (!filtered.length) continue
     if (multipleCells) {
       out.push({ text: `${' '.repeat(indent)}${c.dim(`trials · ${cellLabel(key)}`)}` })
     }
-    const severalPerCase = shown.some((a) => a.case !== null && a.n > 1)
-    type TaggedItem = Item & { full?: true }
+    const severalPerCase = filtered.some((a) => a.case !== null && a.n > 1)
+    type TaggedItem = Item & { full?: true; compact?: true; capped?: true }
     const items: TaggedItem[] = [
       {
         indent,
@@ -809,12 +810,16 @@ export function trialBreakdownEntries(
         ],
       },
     ]
-    for (const a of shown) {
+    for (let idx = 0; idx < filtered.length; idx++) {
+      const a = filtered[idx]!
+      const overflow: Pick<TaggedItem, 'full' | 'capped'> =
+        !verbose && idx >= COMPACT_TRIALS ? { full: true, capped: true } : {}
       const id =
         a.case !== null ? (severalPerCase ? `#${a.case} · #${a.n}` : `#${a.case}`) : `#${a.n}`
       const what = a.outcome === 'pass' ? '' : clip(a.whatHappened, ASSERTION_MAX)
       items.push({
         indent,
+        ...overflow,
         cells: [
           id,
           trialResultText(c, a),
@@ -825,14 +830,18 @@ export function trialBreakdownEntries(
           a.costUsd !== null ? formatUsd(a.costUsd) : t('–', c.dim),
         ],
       })
+      if (a.outcome !== 'pass' && a.whatHappened.length > ASSERTION_MAX) {
+        items.push({ indent: indent + 2, ...overflow, free: t(a.whatHappened, c.dim) })
+      }
       if (a.failure) {
         const f = failureFacts(a.failure)
         for (const text of [...f.meta, f.turn]) {
-          items.push({ indent: indent + 2, free: t(clip(text, ASSERTION_MAX), c.dim) })
+          items.push({ indent: indent + 2, ...overflow, free: t(clip(text, ASSERTION_MAX), c.dim) })
         }
         for (const text of f.frames) {
           items.push({
             indent: indent + 2,
+            ...overflow,
             free: t(clip(text, ASSERTION_MAX), c.dim),
             ...(a.failure.name ? {} : { full: true }),
           })
@@ -840,7 +849,7 @@ export function trialBreakdownEntries(
       }
       for (const k of a.failedChecks) {
         if (!k.at) continue
-        items.push({ indent: indent + 2, free: t(location(k.at), c.dim) })
+        items.push({ indent: indent + 2, ...overflow, free: t(location(k.at), c.dim) })
       }
     }
     const hiddenParts = [
@@ -848,11 +857,21 @@ export function trialBreakdownEntries(
       hiddenPassed > 0 ? `${hiddenPassed} passed` : '',
     ].filter(Boolean)
     if (hiddenParts.length) {
-      items.push({ indent, free: t(`+${hiddenParts.join(' · ')} (-v)`, c.dim) })
+      items.push({
+        indent,
+        free: t(`+${hiddenParts.join(' · ')} (-v)`, c.dim),
+        ...(hiddenFailed > 0 ? { compact: true, capped: true } : {}),
+      })
     }
     const rendered = table(items, 0)
     for (let i = 0; i < rendered.length; i++) {
-      out.push(items[i]?.full ? { text: rendered[i]!, full: true } : { text: rendered[i]! })
+      const item = items[i]
+      out.push({
+        text: rendered[i]!,
+        ...(item?.full ? { full: true } : {}),
+        ...(item?.compact ? { compact: true } : {}),
+        ...(item?.capped ? { capped: true } : {}),
+      })
     }
   }
   return out
@@ -871,7 +890,7 @@ export function trialBreakdownLines(
   indent = 2,
 ): string[] {
   return trialBreakdownEntries(c, e, cells, verbose, indent)
-    .filter((x) => verbose || !x.full)
+    .filter((x) => (verbose ? !x.compact : !x.full))
     .map((x) => x.text)
 }
 

@@ -475,3 +475,18 @@ export default defineEval({
     compare.stdout,
   )
 })
+
+test('a long single-line infra error prints its full unclipped message', async () => {
+  const msg =
+    "The API rejected CURSOR_API_KEY: set a valid key in the environment or .env.local. Cursor harness failed to start: Cursor's model catalog request failed: HTTP 401"
+  const p = await project('status-long-infra', {
+    'reeval.config.ts': fakeConfig({ harness: `{ failWith: ${JSON.stringify(msg)} }` }),
+    'evals/d.eval.ts': `import { defineEval } from 'reeval'
+export default defineEval({ task: async (c) => void (await c.send('hi')) })
+`,
+  })
+  const run = await runCli(p.dir, ['run', '--ui', 'plain'])
+  assert.equal(run.code, 3, run.stdout + run.stderr)
+  assert.match(run.stdout, /^└─ · d {2}infra error$/m, run.stdout)
+  assert.ok(run.stdout.includes(msg), run.stdout)
+})

@@ -794,7 +794,10 @@ function cellsOf(
       failed: cell.fail,
       infraError: cell.infraError,
       skipped: cell.skipped,
-      metrics: cell.metrics ?? cellMetrics(ran, cell.cost),
+      metrics:
+        !ran.some((a) => a.error?.kind === 'aborted') && cell.metrics
+          ? cell.metrics
+          : cellMetrics(ran, cell.cost),
       trialRows,
       ...(cell.bestOf !== undefined
         ? {
@@ -920,6 +923,9 @@ function failedGraderOf(
  */
 export function whatHappenedOf(a: TrialRecord, minScore = 1): string {
   if (a.outcome === 'pass' || a.outcome === 'skipped') return ''
+  if (a.outcome === 'infra_error' || a.error?.kind === 'aborted') {
+    return a.error?.message?.trim() ? messageLine(a.error.message) : ''
+  }
   if (a.failure) return failureHeadline(a.failure)
   const primary = primaryFailingGrade(a)
   if (primary) {

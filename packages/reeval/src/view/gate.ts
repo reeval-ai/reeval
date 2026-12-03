@@ -83,7 +83,9 @@ export function cellMetrics(
   trials: readonly TrialRecord[],
   cellCost?: CellRecord['cost'],
 ): CellMetrics {
-  const counted = trials.filter((t) => t.outcome === 'pass' || t.outcome === 'fail')
+  const counted = trials.filter(
+    (t) => (t.outcome === 'pass' || t.outcome === 'fail') && t.error?.kind !== 'aborted',
+  )
   const passing = counted.filter((t) => t.outcome === 'pass')
   const n = counted.length
   const c = passing.length

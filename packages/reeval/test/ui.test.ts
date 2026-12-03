@@ -309,7 +309,7 @@ const LIST = [
     '  at task (evals/reads-the-fixture-repo.eval.ts:9:13)',
   ],
   [
-    '· starts-its-sandbox           infra error                  infra error',
+    '· starts-its-sandbox           infra error',
     'agent            pass rate      steps  tools  time  cost / pass',
     'broken           1 infra error  –      –      –     –',
     'trial  result       what happened               steps  tools  time  cost',

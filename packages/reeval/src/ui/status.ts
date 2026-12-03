@@ -100,7 +100,7 @@ export type StatusList = {
   files: StatusFile[]
   /** Errors outside any eval: an eval file that didn't load, a stray rejection. */
   errors: string[]
-  /** `Done in 1m 05s · 3 evals · 2 on target · 1 below · 232k in · 3,026 out`. */
+  /** `Done in 1m 05s · 3 evals · 2 passed · 1 failed gate (allPass) · 232k in · 3,026 out`. */
   done: string
   /** Incomplete, budget and interrupted notes, then where the results are. */
   notes: string[]
@@ -212,7 +212,8 @@ const trialDetail = (e: EvalResult, cells: CellResult[], verbose: boolean): Deta
   trialBreakdownEntries(colors(false), e, cells, verbose, 2).map((entry) => ({
     depth: 0,
     text: entry.text.slice(2),
-    ...(entry.full ? { only: 'full' as const } : {}),
+    ...(entry.full ? { only: 'full' as const } : entry.compact ? { only: 'compact' as const } : {}),
+    ...(entry.capped ? { capped: true } : {}),
   }))
 
 /**
@@ -334,13 +335,20 @@ export function evalRow(
         ...remarkLines(remarks, notes),
       ]
     : remarkLines(remarks, [])
-  const judged = !e.todo && !e.notRun && e.outcome !== 'skipped' && e.outcome !== 'canceled'
+  const summary = gateSummary(e)
+  const gateLine = gateStatusLine(e)
+  const judged =
+    !e.todo &&
+    !e.notRun &&
+    e.outcome !== 'skipped' &&
+    e.outcome !== 'canceled' &&
+    gateLine !== summary
   return {
     id: e.id,
     name: nameOf(e),
     icon: iconOf(e),
-    summary: gateSummary(e),
-    ...(judged ? { target: gateStatusLine(e) } : {}),
+    summary,
+    ...(judged ? { target: gateLine } : {}),
     ...(!compare && expands(e, false) ? { missed: true } : {}),
     detail,
     remarks: remarks.length + notes.length,
@@ -479,7 +487,7 @@ function observedLines(
   return lines
 }
 
-/** `3 evals · 2 on target · 1 below`, from the suite's tally. */
+/** `3 evals · 2 passed · 1 failed gate (allPass)`, from the suite's tally. */
 export const tallyText = (suite: SuiteResult): string =>
   tallyParts(suite.tally)
     .map((p) => p.text)

@@ -4124,7 +4124,7 @@ export const features: Feature[] = [
       )
       assert.match(
         stdout,
-        /the build fails\n[│ ]+exitCode: 3\n[│ ]+stderr: no src\/main\.js\n[│ ]+after turn 1$/m,
+        /the build fails +– +0 +\S+ +–\n[│ ]+exitCode: 3\n[│ ]+stderr: no src\/main\.js\n[│ ]+after turn 1$/m,
       )
     },
   },
@@ -6031,7 +6031,7 @@ export const features: Feature[] = [
     record: ({ stdout }) => {
       assert.match(
         entryOf(stdout, 'lands'),
-        /· lands {2}infra error {2}infra error\n +agent .*\n +fake +1 infra error .*\n +trial .*\n +#1 +Infra error +setup step 1\/1 "touch ran"/,
+        /· lands {2}infra error\n +agent .*\n +fake +1 infra error .*\n +trial .*\n +#1 +Infra error +setup step 1\/1 "touch ran"/,
       )
       assert.match(
         stdout,

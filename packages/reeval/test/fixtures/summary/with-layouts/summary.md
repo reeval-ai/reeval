@@ -37,7 +37,7 @@ Run `20261202T171219Z_65b4209_cursor-agent_m2z0` by cursor-agent, 2026-12-02, re
 | [keeps-the-plain-greeting](#keeps-the-plain-greeting) | ab; 1 coding harness, 2 environments, 8 trials | with-skill vs plain: -100 pts pass rate (0% vs 100%) | not reported |
 | [learns-the-house-style-from-the-skill](#learns-the-house-style-from-the-skill) | ab; 2 coding harnesses, 2 environments, 16 trials | with-skill vs plain: +50 pts pass rate (50% vs 0%) | not reported |
 | [reads-the-fixture-repo](#reads-the-fixture-repo) | task; 1 coding harness, 1 trial | 0% (0/1) (report-only) | not reported |
-| [starts-its-sandbox](#starts-its-sandbox) | task; 1 coding harness, 1 trial | infra error (infra error) | not reported |
+| [starts-its-sandbox](#starts-its-sandbox) | task; 1 coding harness, 1 trial | infra error | not reported |
 | [writes-greet-js](#writes-greet-js) | task; 1 coding harness, 1 trial | 100% (1/1) (gate: allPass() passed) | not reported |
 
 ## Coding harnesses
@@ -446,7 +446,7 @@ Gates: report-only.
 
 `evals/starts-its-sandbox.eval.ts`. Task. 1 coding harness, 1 trial.
 
-**infra error** (infra error)
+**infra error**
 
 No trial counted: each ended in an infra error.
 

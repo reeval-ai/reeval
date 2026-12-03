@@ -373,6 +373,7 @@ function buildReportCells(e: EvalEntry): ReportCell[] {
   const multiEnv = new Set(e.cells.map((c) => c.environment)).size > 1
   return e.cells.map((cell) => {
     const ran = e.trials.filter((a) => a.cell === cell.key)
+    const aborted = ran.filter((a) => a.outcome === 'fail' && a.error?.kind === 'aborted').length
     const envLabel = cell.variant ?? (cell.environment === '-' ? 'baseline' : cell.environment)
     const label =
       multiHarness && multiEnv
@@ -391,10 +392,12 @@ function buildReportCells(e: EvalEntry): ReportCell[] {
       gated: cellIsGated(e.cells, cell, e.gated),
       trials: cell.trials,
       passed: cell.pass,
-      failed: cell.fail,
+      failed: Math.max(0, cell.fail - aborted),
       infraError: cell.infraError,
       skipped: cell.skipped,
-      metrics: reportCellMetrics(cell.metrics ?? cellMetrics(ran, cell.cost)),
+      metrics: reportCellMetrics(
+        aborted === 0 && cell.metrics ? cell.metrics : cellMetrics(ran, cell.cost),
+      ),
     }
   })
 }
@@ -757,7 +760,7 @@ function headlinePrimaryText(primary: HeadlinePrimary): string {
       return `${counts}: ${primary.lead.signal}, ${primary.lead.prior} to ${primary.lead.current}`
     }
     case 'gate':
-      return primary.standing === 'skipped'
+      return primary.standing === 'skipped' || primary.result === primary.gateStatus
         ? primary.result
         : `${primary.result} (${primary.gateStatus})`
   }
