@@ -201,11 +201,12 @@ function addTokens(
 
 function estimateCostUsd(
   tokens: QuestionTokenUsage,
+  resolvedModel: string | undefined,
   modelName: string,
   pricer: Pricer | null,
 ): number {
   if (!pricer || (tokens.input === 0 && tokens.output === 0)) return 0
-  const priced = pricer(modelName)
+  const priced = (resolvedModel ? pricer(resolvedModel) : null) ?? pricer(modelName)
   if (!priced) return 0
   const usd = tieredUsd(
     {
@@ -428,7 +429,7 @@ export async function runFreeformQuestion(
           ...(c.file !== undefined ? { file: c.file } : {}),
         }))
       : undefined
-    const costUsd = estimateCostUsd(tokens, resolvedModel ?? modelName, options.pricer ?? null)
+    const costUsd = estimateCostUsd(tokens, resolvedModel, modelName, options.pricer ?? null)
     const trace: QuestionTrace = {
       question: options.question,
       mode: 'freeform',
@@ -465,7 +466,7 @@ export async function runFreeformQuestion(
         mode: 'freeform',
         question: options.question,
         model: modelName,
-        costUsd: estimateCostUsd(tokens, modelName, options.pricer ?? null),
+        costUsd: estimateCostUsd(tokens, undefined, modelName, options.pricer ?? null),
         durationMs: Date.now() - started,
         tokens,
         toolCalls: toolTrace.length,
@@ -501,6 +502,7 @@ export async function runPairwiseQuestion(
   const pairs: PairwisePairResult[] = []
   const served = new Set<string>()
   let totalToolCalls = 0
+  let totalCostUsd = 0
   let firstError: string | undefined
 
   const runOrder = async (pair: MatchedPair, order: 'ab' | 'ba'): Promise<PairOrderJudgment> => {
@@ -547,9 +549,18 @@ export async function runPairwiseQuestion(
         maxRetries: 3,
         ...(options.signal ? { abortSignal: options.signal } : {}),
       })
+      const passTokens = zeroTokens()
+      addTokens(passTokens, result.totalUsage ?? result.usage)
       addTokens(tokens, result.totalUsage ?? result.usage)
       totalToolCalls += toolTrace.length
-      if (result.response?.modelId) served.add(result.response.modelId)
+      const passResolvedModel = result.response?.modelId ?? undefined
+      if (passResolvedModel) served.add(passResolvedModel)
+      totalCostUsd += estimateCostUsd(
+        passTokens,
+        passResolvedModel,
+        modelName,
+        options.pricer ?? null,
+      )
       const out = result.output as z.infer<typeof pairwiseOutputSchema>
       const judgment: PairOrderJudgment = {
         pick: out.pick,
@@ -625,7 +636,7 @@ export async function runPairwiseQuestion(
   }
 
   const resolvedModel = served.size ? [...served].sort().join(', ') : undefined
-  const costUsd = estimateCostUsd(tokens, resolvedModel ?? modelName, options.pricer ?? null)
+  const costUsd = Math.round(totalCostUsd * 1e6) / 1e6
   const answer: PairwiseQuestionAnswer = {
     mode: 'pairwise',
     question: options.question,
@@ -653,8 +664,15 @@ export async function runPairwiseQuestion(
 export async function runQuestion(
   options: RunQuestionOptions,
 ): Promise<{ answer: QuestionAnswer; trace: QuestionTrace }> {
-  if (options.pairwise) return runPairwiseQuestion(options)
-  return runFreeformQuestion(options)
+  const pricer =
+    options.pricer !== undefined
+      ? options.pricer
+      : typeof options.model === 'string'
+        ? await loadPrices().then(pricerOf, () => null)
+        : null
+  const opts = { ...options, pricer }
+  if (opts.pairwise) return runPairwiseQuestion(opts)
+  return runFreeformQuestion(opts)
 }
 
 export type PlannedEvalQuestionCall = {

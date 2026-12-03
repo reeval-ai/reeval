@@ -4,6 +4,7 @@
 
 import type { EvalEntry, TrialRecord } from '../history/types.ts'
 import { evalSlug } from '../ids.ts'
+import { buildMatcher, quantile } from './local-source.ts'
 import type {
   AggregateTrialsQuery,
   AggregateTrialsResult,
@@ -85,22 +86,21 @@ export class BlindedPairQuerySource implements EvalQuerySource {
     add(evalSlug(config.slotA.cell), 'candidate-a')
     add(evalSlug(config.slotB.cell), 'candidate-b')
 
-    // Strip all environment / variant names from the eval so neither side's name leaks.
-    const envA = cellA?.environment ?? cellA?.variant
-    const envB = cellB?.environment ?? cellB?.variant
-    if (envA) add(envA, 'Candidate A', true)
-    if (envB) add(envB, 'Candidate B', true)
-    if (config.evalEntry.compare?.baseline) {
-      const base = config.evalEntry.compare.baseline
-      if (base !== envA && base !== envB) add(base, '[redacted-env]', true)
-    }
+    // Redact all environment and variant names neutrally (never as 'Candidate A'/'Candidate B')
+    // so ordinary words like "repo" or "base" don't reveal which slot owns the baseline name.
+    const redactEnv = (name: string | null | undefined) => add(name, '[redacted-env]', true)
+    redactEnv(cellA?.environment)
+    redactEnv(cellA?.variant)
+    redactEnv(cellB?.environment)
+    redactEnv(cellB?.variant)
+    redactEnv(config.evalEntry.compare?.baseline)
     for (const c of config.evalEntry.cells) {
       if (c.key !== config.slotA.cell && c.key !== config.slotB.cell) {
         add(c.key, '[redacted-cell]')
         add(evalSlug(c.key), '[redacted-cell]')
       }
-      const env = c.environment ?? c.variant
-      if (env && env !== envA && env !== envB) add(env, '[redacted-env]', true)
+      redactEnv(c.environment)
+      redactEnv(c.variant)
     }
 
     // Sort longest patterns first so prefixes don't partially match before full identifiers.
@@ -113,7 +113,7 @@ export class BlindedPairQuerySource implements EvalQuerySource {
       seen.add(key)
       const escaped = escapeRegExp(r.pattern)
       const re = r.boundary
-        ? new RegExp(`(?<![A-Za-z0-9_-])${escaped}(?![A-Za-z0-9_-])`, 'g')
+        ? new RegExp(`(?:(?<![A-Za-z0-9_-])|(?<=__))${escaped}(?:(?![A-Za-z0-9_-])|(?=__))`, 'g')
         : new RegExp(escaped, 'g')
       this.#replacements.push({ re, to: r.to })
     }
@@ -151,12 +151,13 @@ export class BlindedPairQuerySource implements EvalQuerySource {
     const trialB = raw.trials.find((t) => t.trialId === this.#slotB.id)
     const blindTrial = (t: (typeof raw.trials)[number] | undefined, slot: CandidateSlot) => {
       const label = candidateLabel(slot)
+      const fallbackRecord = slot === 'A' ? this.#slotA : this.#slotB
       if (!t) {
         return {
           trialId: label,
           agent: 'agent',
           variant: label,
-          outcome: 'pass' as const,
+          outcome: fallbackRecord.outcome,
           score: null,
           tokens: { input: null, output: null, cacheRead: null, cacheWrite: null, reasoning: null },
           steps: null,
@@ -217,17 +218,19 @@ export class BlindedPairQuerySource implements EvalQuerySource {
     for (const id of targets) {
       const rows = await this.#inner.listGraderResults({
         trialId: id,
-        ...(query.grader !== undefined ? { grader: query.grader } : {}),
         ...(query.passed !== undefined ? { passed: query.passed } : {}),
       })
       for (const r of rows) {
+        const scrubbedGrader = this.#scrub(r.grader)
+        // Filter by grader name after scrubbing so unscrubbed env names cannot be probed.
+        if (query.grader !== undefined && scrubbedGrader !== query.grader) continue
         const label = this.#labelOf(r.trialId)
         results.push({
           ...r,
           trialId: label,
           agent: 'agent',
           variant: label,
-          grader: this.#scrub(r.grader),
+          grader: scrubbedGrader,
           reason: this.#scrubNullable(r.reason),
           answer: this.#scrubNullable(r.answer),
           error: this.#scrubNullable(r.error),
@@ -242,25 +245,39 @@ export class BlindedPairQuerySource implements EvalQuerySource {
       query.trialId !== undefined
         ? [this.#resolveCandidate(query.trialId).trial.id]
         : [this.#slotA.id, this.#slotB.id]
-    const all: ToolCallRow[] = []
-    for (const id of targets) {
-      const rows = await this.#inner.listToolCalls({
-        trialId: id,
-        ...(query.toolName !== undefined ? { toolName: query.toolName } : {}),
-        ...(query.status !== undefined ? { status: query.status } : {}),
-        limit: 200,
-      })
-      for (const r of rows) {
-        all.push({
-          ...r,
-          trialId: this.#labelOf(r.trialId),
-          argsSummary: this.#scrub(r.argsSummary),
-          error: this.#scrubNullable(r.error),
-        })
-      }
-    }
     const offset = Math.max(0, query.offset ?? 0)
     const limit = Math.max(1, query.limit ?? 50)
+    const needed = offset + limit
+    const all: ToolCallRow[] = []
+    const pageSize = 200
+    for (const id of targets) {
+      let innerOffset = 0
+      while (all.length < needed) {
+        const rows = await this.#inner.listToolCalls({
+          trialId: id,
+          ...(query.status !== undefined ? { status: query.status } : {}),
+          offset: innerOffset,
+          limit: pageSize,
+        })
+        if (!rows.length) break
+        for (const r of rows) {
+          const scrubbedTool = this.#scrub(r.toolName)
+          // Filter by toolName after scrubbing so variant-named MCP tool prefixes cannot be probed.
+          if (query.toolName !== undefined && scrubbedTool !== query.toolName) continue
+          all.push({
+            ...r,
+            trialId: this.#labelOf(r.trialId),
+            toolName: scrubbedTool,
+            argsSummary: this.#scrub(r.argsSummary),
+            error: this.#scrubNullable(r.error),
+          })
+          if (all.length >= needed) break
+        }
+        if (rows.length < pageSize) break
+        innerOffset += rows.length
+      }
+      if (all.length >= needed) break
+    }
     return all.slice(offset, offset + limit)
   }
 
@@ -286,6 +303,7 @@ export class BlindedPairQuerySource implements EvalQuerySource {
             outline: res.outline.map((s) => ({
               ...s,
               summary: this.#scrub(s.summary),
+              toolCalls: s.toolCalls.map((t) => this.#scrub(t)),
             })),
           }
         : {}),
@@ -293,6 +311,7 @@ export class BlindedPairQuerySource implements EvalQuerySource {
         ? {
             entries: res.entries.map((e) => ({
               ...e,
+              ...(e.toolName !== undefined ? { toolName: this.#scrub(e.toolName) } : {}),
               ...(e.text !== undefined ? { text: this.#scrub(e.text) } : {}),
               ...(e.input !== undefined ? { input: this.#scrub(e.input) } : {}),
               ...(e.output !== undefined ? { output: this.#scrub(e.output) } : {}),
@@ -309,18 +328,33 @@ export class BlindedPairQuerySource implements EvalQuerySource {
     const trialIds = query.trialIds
       ? query.trialIds.map((id) => this.#resolveCandidate(id).trial.id)
       : [this.#slotA.id, this.#slotB.id]
-    const raw = await this.#inner.searchTrials({
-      pattern: query.pattern,
-      scope: query.scope,
-      trialIds,
-      ...(query.limit !== undefined ? { limit: query.limit } : {}),
-    })
-    return raw.map((m) => ({
-      ...m,
-      trialId: this.#labelOf(m.trialId),
-      location: this.#scrub(m.location),
-      snippet: this.#scrub(m.snippet),
-    }))
+    const limit = Math.max(1, query.limit ?? 50)
+    const matcher = buildMatcher(query.pattern)
+    const verified: SearchTrialMatch[] = []
+    for (const id of trialIds) {
+      if (verified.length >= limit) break
+      const raw = await this.#inner.searchTrials({
+        pattern: query.pattern,
+        scope: query.scope,
+        trialIds: [id],
+        limit: 200,
+      })
+      for (const m of raw) {
+        const location = this.#scrub(m.location)
+        const snippet = this.#scrub(m.snippet)
+        // Re-verify against scrubbed text so patterns matching redacted env/trial names cannot
+        // act as a side-channel oracle revealing which candidate occupies slot A or B.
+        if (!matcher(location) && !matcher(snippet)) continue
+        verified.push({
+          ...m,
+          trialId: this.#labelOf(m.trialId),
+          location,
+          snippet,
+        })
+        if (verified.length >= limit) break
+      }
+    }
+    return verified
   }
 
   async getTrialFile(query: TrialFileQuery): Promise<TrialFileResult> {
@@ -401,14 +435,10 @@ export class BlindedPairQuerySource implements EvalQuerySource {
         row.mean = nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : null
       }
       if (metrics.has('median')) {
-        row.median = nums.length
-          ? (nums[Math.floor((nums.length - 1) / 2)]! + nums[Math.ceil((nums.length - 1) / 2)]!) / 2
-          : null
+        row.median = quantile(nums, 0.5)
       }
       if (metrics.has('p95')) {
-        row.p95 = nums.length
-          ? nums[Math.min(nums.length - 1, Math.floor((nums.length - 1) * 0.95))]!
-          : null
+        row.p95 = quantile(nums, 0.95)
       }
       const choices: Record<string, number> = {}
       let hasChoices = false
@@ -423,6 +453,7 @@ export class BlindedPairQuerySource implements EvalQuerySource {
     }
 
     if (query.groupBy === 'grader') {
+      const trialByLabel = new Map(trials.map((t) => [t.trialId, t]))
       const rows = await this.listGraderResults({
         ...(query.filters?.grader !== undefined ? { grader: query.filters.grader } : {}),
       })
@@ -431,11 +462,16 @@ export class BlindedPairQuerySource implements EvalQuerySource {
         Array<{ passed: boolean; counted: boolean; value: number | null; choice: string | null }>
       >()
       for (const r of rows) {
+        const trial = trialByLabel.get(r.trialId)
+        if (!trial) continue
         const list = buckets.get(r.grader) ?? []
         list.push({
           passed: r.passed,
           counted: r.score !== null || r.error !== null,
-          value: r.score,
+          value:
+            query.field === 'score' || query.field === undefined
+              ? r.score
+              : trialValue(trial, query.field),
           choice: r.answer,
         })
         buckets.set(r.grader, list)

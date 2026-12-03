@@ -106,7 +106,7 @@ reeval query "SELECT eval_key, a_key, b_key, points FROM contrasts"
 `question_pairs` lists one row per pair of sides on a pairwise question.
 
 ```bash title="Query"
-reeval query "SELECT question, a, b, a_wins, b_wins FROM question_pairs"
+reeval query "SELECT question, agent_id, baseline, variant, wins, losses, ties, inconsistent, total FROM question_pairs"
 ```
 
 ## `eval_answers`
@@ -114,7 +114,7 @@ reeval query "SELECT question, a, b, a_wins, b_wins FROM question_pairs"
 `eval_answers` lists one row per eval-level question answer (freeform or pairwise), with its mode, answer or pair counts, model, tokens, tool calls, and cost.
 
 ```bash title="Query"
-reeval query "SELECT eval_name, mode, question, answer FROM eval_answers"
+reeval query "SELECT eval_key, mode, question, answer FROM eval_answers"
 ```
 
 ## `pairwise_results`

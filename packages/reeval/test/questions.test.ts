@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { gzipSync } from 'node:zlib'
@@ -13,6 +13,7 @@ import {
   runFreeformQuestion,
   runPairwiseQuestion,
 } from '../src/questions/runner.ts'
+import { createQuestionTools } from '../src/questions/tools.ts'
 import type { QuestionTrace } from '../src/questions/types.ts'
 import { createStudioApi } from '../src/studio/server.ts'
 import { project, readRun, runCli, tempDir } from './helpers.ts'
@@ -1356,5 +1357,506 @@ export default defineEval({
       },
     )
     assert.equal(notFound.status, 404)
+  })
+})
+
+describe('review regression checks', () => {
+  test('BlindedPairQuerySource uses neutral [redacted-env], scrubs tool names and variants, and blocks search oracles', async () => {
+    const dir = tempDir()
+    const runDir = join(dir, 'run-blind-reg')
+    mkdirSync(runDir, { recursive: true })
+
+    const writeRel = (rel: string, data: string | Buffer) => {
+      const full = join(runDir, rel)
+      mkdirSync(join(full, '..'), { recursive: true })
+      writeFileSync(full, data)
+    }
+
+    const tarA = gzipSync(
+      writeTar([
+        {
+          type: 'file',
+          path: 'src/retry.ts',
+          mode: 0o644,
+          mtime: 0,
+          data: Buffer.from('const repo = "ok"\nconst token = 42\n'),
+        },
+      ]),
+    )
+    const tarB = gzipSync(
+      writeTar([
+        {
+          type: 'file',
+          path: 'src/retry.ts',
+          mode: 0o644,
+          mtime: 0,
+          data: Buffer.from('const skillVariant = "enhanced"\nconst token = 42\n'),
+        },
+      ]),
+    )
+    writeRel('eval/a/workspace.tar.gz', tarA)
+    writeRel(
+      'eval/a/workspace.json',
+      JSON.stringify({ schemaVersion: 1, files: [{ path: 'src/retry.ts', bytes: 35 }] }),
+    )
+    writeRel('eval/b/workspace.tar.gz', tarB)
+    writeRel(
+      'eval/b/workspace.json',
+      JSON.stringify({ schemaVersion: 1, files: [{ path: 'src/retry.ts', bytes: 49 }] }),
+    )
+    writeRel(
+      'eval/a/diff.patch',
+      'diff --git a/src/retry.ts b/src/retry.ts\n+const repo = "ok"\n+const sharedMarker = 1\n',
+    )
+    writeRel(
+      'eval/b/diff.patch',
+      'diff --git a/src/retry.ts b/src/retry.ts\n+const skillVariant = "enhanced"\n+const sharedMarker = 2\n',
+    )
+    writeRel(
+      'eval/a/trajectory.jsonl',
+      `${JSON.stringify({
+        type: 'tool',
+        turn: 0,
+        step: 1,
+        tool: 'mcp__repo__lookup',
+        input: { env: 'repo' },
+        output: 'found in repo',
+        ok: true,
+        durationMs: 12,
+      })}\n`,
+    )
+    writeRel(
+      'eval/b/trajectory.jsonl',
+      `${JSON.stringify({
+        type: 'tool',
+        turn: 0,
+        step: 1,
+        tool: 'mcp__skillVariant__lookup',
+        input: { env: 'with-skill' },
+        output: 'found in with-skill and skillVariant',
+        ok: true,
+        durationMs: 15,
+      })}\n`,
+    )
+
+    const trialA = makeTrial({
+      id: 'fake/repo#1',
+      cell: 'fake/repo/fake',
+      n: 1,
+      environment: 'repo',
+      durationMs: 1000,
+      turns: [
+        {
+          turn: 0,
+          prompt: 'Fix the retry bug in this repo',
+          text: 'Done in repo',
+          durationMs: 1000,
+          status: 'completed',
+        },
+      ],
+      finalState: {
+        changedFiles: [{ path: 'src/retry.ts', status: 'M' }],
+        files: {
+          diff: { path: 'eval/a/diff.patch', sha256: 'a', bytes: 1 },
+          trajectory: { path: 'eval/a/trajectory.jsonl', sha256: 'a', bytes: 1 },
+          workspace: { path: 'eval/a/workspace.tar.gz', sha256: 'a', bytes: tarA.length },
+          workspaceManifest: { path: 'eval/a/workspace.json', sha256: 'a', bytes: 1 },
+        },
+      },
+    })
+    const trialB = makeTrial({
+      id: 'fake/with-skill#1',
+      cell: 'fake/with-skill/fake',
+      n: 1,
+      environment: 'with-skill',
+      durationMs: 2000,
+      turns: [
+        {
+          turn: 0,
+          prompt: 'Fix the retry bug in this repo',
+          text: 'Done with skillVariant',
+          durationMs: 2000,
+          status: 'completed',
+        },
+      ],
+      finalState: {
+        changedFiles: [{ path: 'src/retry.ts', status: 'M' }],
+        files: {
+          diff: { path: 'eval/b/diff.patch', sha256: 'b', bytes: 1 },
+          trajectory: { path: 'eval/b/trajectory.jsonl', sha256: 'b', bytes: 1 },
+          workspace: { path: 'eval/b/workspace.tar.gz', sha256: 'b', bytes: tarB.length },
+          workspaceManifest: { path: 'eval/b/workspace.json', sha256: 'b', bytes: 1 },
+        },
+      },
+    })
+
+    const evalEntry = {
+      id: 'retry-eval',
+      key: 'retry-eval',
+      slug: 'retry-eval',
+      name: 'Fix repo retry',
+      file: 'retry.eval.ts',
+      compare: { baseline: 'repo', variants: ['with-skill'] },
+      cells: [
+        {
+          key: 'fake/repo/fake',
+          harness: 'fake',
+          agent: { id: 'fake', harness: 'fake' },
+          environment: 'repo',
+          variant: 'repo',
+          role: 'baseline',
+          pass: 1,
+          fail: 0,
+        },
+        {
+          key: 'fake/with-skill/fake',
+          harness: 'fake',
+          agent: { id: 'fake', harness: 'fake' },
+          environment: 'with-skill',
+          variant: 'skillVariant',
+          role: 'variant',
+          pass: 1,
+          fail: 0,
+        },
+      ],
+      trials: [trialA, trialB],
+    } as unknown as EvalEntry
+
+    const inner = LocalEvalQuerySource.fromRunDir(evalEntry, runDir)
+    const ab = new BlindedPairQuerySource(inner, { evalEntry, slotA: trialA, slotB: trialB })
+    const ba = new BlindedPairQuerySource(inner, { evalEntry, slotA: trialB, slotB: trialA })
+
+    // 1. Env name "repo" is redacted neutrally to "[redacted-env]" in BOTH A/B and B/A (never "Candidate A"/"Candidate B").
+    const forwardCtx = await ab.getContext()
+    const swappedCtx = await ba.getContext()
+    assert.equal(forwardCtx.taskPrompts[0], 'Fix the retry bug in this [redacted-env]')
+    assert.equal(swappedCtx.taskPrompts[0], 'Fix the retry bug in this [redacted-env]')
+    assert.equal(forwardCtx.evalName, 'Fix [redacted-env] retry')
+    assert.equal(swappedCtx.evalName, 'Fix [redacted-env] retry')
+
+    // 2. Distinct cell.variant ("skillVariant") is scrubbed alongside cell.environment ("with-skill").
+    const diffB = await ab.getTrialDiff({ trialId: 'B' })
+    assert.ok(
+      diffB.diff && !diffB.diff.includes('skillVariant') && !diffB.diff.includes('with-skill'),
+    )
+    assert.ok(diffB.diff.includes('[redacted-env]'))
+
+    // 3. Variant-prefixed toolName is scrubbed in listToolCalls and getTrialTranscript (outline + entries).
+    const calls = await ab.listToolCalls({})
+    assert.equal(calls.length, 2)
+    for (const c of calls) {
+      assert.ok(!c.toolName.includes('repo') && !c.toolName.includes('skillVariant'))
+      assert.equal(c.toolName, 'mcp__[redacted-env]__lookup')
+    }
+    // Filtering by unscrubbed toolName does not act as an oracle.
+    assert.deepEqual(await ab.listToolCalls({ toolName: 'mcp__skillVariant__lookup' }), [])
+
+    const outlineB = await ab.getTrialTranscript({ trialId: 'B', mode: 'outline' })
+    assert.deepEqual(outlineB.outline?.[0]?.toolCalls, ['mcp__[redacted-env]__lookup'])
+    const fullB = await ab.getTrialTranscript({ trialId: 'B', mode: 'full' })
+    assert.equal(fullB.entries?.[0]?.toolName, 'mcp__[redacted-env]__lookup')
+
+    // 4. searchTrials cannot be used as an oracle to probe env/variant names.
+    for (const scope of ['diff', 'files', 'transcript'] as const) {
+      assert.deepEqual(await ab.searchTrials({ pattern: 'skillVariant', scope }), [])
+      assert.deepEqual(await ab.searchTrials({ pattern: 'repo', scope }), [])
+    }
+    // Non-redacted tokens still match normally on both candidates.
+    const diffHits = await ab.searchTrials({ pattern: 'sharedMarker', scope: 'diff' })
+    assert.equal(diffHits.length, 2)
+    assert.deepEqual(
+      diffHits.map((m) => m.trialId),
+      ['Candidate A', 'Candidate B'],
+    )
+
+    // 5. aggregateTrials groupBy: 'grader' respects filters.outcome and non-score fields.
+    const agg = await ab.aggregateTrials({
+      groupBy: 'grader',
+      metrics: ['mean', 'p95'],
+      field: 'durationMs',
+      filters: { outcome: 'fail' },
+    })
+    assert.deepEqual(agg.groups, [])
+    const aggPass = await ab.aggregateTrials({
+      groupBy: 'grader',
+      metrics: ['mean', 'p95'],
+      field: 'durationMs',
+      filters: { outcome: 'pass' },
+    })
+    assert.equal(aggPass.groups[0]?.mean, 1500)
+    assert.equal(aggPass.groups[0]?.p95, 1950)
+  })
+
+  test('LocalEvalQuerySource handles missing workspace.tar.gz without throwing ENOENT', async () => {
+    const dir = tempDir()
+    const runDir = join(dir, 'run-missing-tar')
+    mkdirSync(runDir, { recursive: true })
+
+    const writeRel = (rel: string, data: string | Buffer) => {
+      const full = join(runDir, rel)
+      mkdirSync(join(full, '..'), { recursive: true })
+      writeFileSync(full, data)
+    }
+
+    const tarGood = gzipSync(
+      writeTar([
+        {
+          type: 'file',
+          path: 'src/ok.ts',
+          mode: 0o644,
+          mtime: 0,
+          data: Buffer.from('export const needle = 1\n'),
+        },
+      ]),
+    )
+    writeRel('eval/good/workspace.tar.gz', tarGood)
+    writeRel(
+      'eval/good/workspace.json',
+      JSON.stringify({ schemaVersion: 1, files: [{ path: 'src/ok.ts', bytes: 24 }] }),
+    )
+    // Only write manifest for trial "missing"; intentionally omit workspace.tar.gz on disk.
+    writeRel(
+      'eval/missing/workspace.json',
+      JSON.stringify({ schemaVersion: 1, files: [{ path: 'src/ok.ts', bytes: 24 }] }),
+    )
+
+    const tMissing = makeTrial({
+      id: 'fake/base#1',
+      cell: 'fake/base/fake',
+      n: 1,
+      finalState: {
+        changedFiles: [{ path: 'src/ok.ts', status: 'M' }],
+        files: {
+          workspace: { path: 'eval/missing/workspace.tar.gz', sha256: 'm', bytes: 100 },
+          workspaceManifest: { path: 'eval/missing/workspace.json', sha256: 'm', bytes: 60 },
+        },
+      },
+    })
+    const tGood = makeTrial({
+      id: 'fake/base#2',
+      cell: 'fake/base/fake',
+      n: 2,
+      finalState: {
+        changedFiles: [{ path: 'src/ok.ts', status: 'M' }],
+        files: {
+          workspace: { path: 'eval/good/workspace.tar.gz', sha256: 'g', bytes: tarGood.length },
+          workspaceManifest: { path: 'eval/good/workspace.json', sha256: 'g', bytes: 60 },
+        },
+      },
+    })
+    const evalEntry = {
+      id: 'enoent-eval',
+      key: 'enoent-eval',
+      slug: 'enoent-eval',
+      name: 'ENOENT eval',
+      file: 'e.eval.ts',
+      cells: [
+        {
+          key: 'fake/base/fake',
+          harness: 'fake',
+          agent: { id: 'fake', harness: 'fake' },
+          environment: 'base',
+          role: 'standalone',
+          pass: 2,
+          fail: 0,
+        },
+      ],
+      trials: [tMissing, tGood],
+    } as unknown as EvalEntry
+
+    const source = LocalEvalQuerySource.fromRunDir(evalEntry, runDir)
+    const missingRes = await source.getTrialFile({ trialId: 'fake/base#1', path: 'src/ok.ts' })
+    assert.equal(missingRes.found, false)
+    assert.equal(missingRes.content, null)
+
+    const hits = await source.searchTrials({ pattern: 'needle', scope: 'files' })
+    assert.equal(hits.length, 1)
+    assert.equal(hits[0]?.trialId, 'fake/base#2')
+    assert.equal(hits[0]?.location, 'src/ok.ts:1')
+  })
+
+  test('list_tool_calls paginates cleanly past limit 200 in both direct and blinded modes, and transcript search finds late/file-edit entries', async () => {
+    const dir = tempDir()
+    const runDir = join(dir, 'run-paging')
+    mkdirSync(runDir, { recursive: true })
+    const longOutput = `${'x'.repeat(300)}LATE_TOKEN_HERE`
+    const lines: string[] = []
+    for (let i = 1; i <= 205; i++) {
+      lines.push(
+        JSON.stringify({
+          type: 'tool',
+          turn: 0,
+          step: i,
+          tool: 'b',
+          input: i,
+          output: i === 1 ? longOutput : 'ok',
+          ok: true,
+          durationMs: 5,
+        }),
+      )
+    }
+    lines.push(
+      JSON.stringify({
+        type: 'file-edit',
+        turn: 0,
+        step: 206,
+        kind: 'modify',
+        path: 'src/edited-target.ts',
+        durationMs: 3,
+      }),
+    )
+    const trajRel = 'eval/a/trajectory.jsonl'
+    mkdirSync(join(runDir, 'eval/a'), { recursive: true })
+    writeFileSync(join(runDir, trajRel), `${lines.join('\n')}\n`)
+
+    const tA = makeTrial({
+      id: 'fake/base#1',
+      cell: 'fake/base/fake',
+      n: 1,
+      finalState: {
+        changedFiles: [],
+        files: { trajectory: { path: trajRel, sha256: 'a', bytes: 1 } },
+      },
+    })
+    const tB = makeTrial({
+      id: 'fake/var#1',
+      cell: 'fake/var/fake',
+      n: 1,
+      environment: 'var',
+      finalState: { changedFiles: [], files: {} },
+    })
+    const evalEntry = {
+      id: 'paging-eval',
+      key: 'paging-eval',
+      slug: 'paging-eval',
+      name: 'Paging',
+      file: 'p.eval.ts',
+      compare: { baseline: 'base', variants: ['var'] },
+      cells: [
+        {
+          key: 'fake/base/fake',
+          harness: 'fake',
+          agent: { id: 'fake', harness: 'fake' },
+          environment: 'base',
+          role: 'baseline',
+          pass: 1,
+          fail: 0,
+        },
+        {
+          key: 'fake/var/fake',
+          harness: 'fake',
+          agent: { id: 'fake', harness: 'fake' },
+          environment: 'var',
+          role: 'variant',
+          pass: 1,
+          fail: 0,
+        },
+      ],
+      trials: [tA, tB],
+    } as unknown as EvalEntry
+
+    const source = LocalEvalQuerySource.fromRunDir(evalEntry, runDir)
+    const directTools = createQuestionTools({ source })
+    const p1 = (await directTools.list_tool_calls.execute!(
+      { trialId: 'fake/base#1', offset: 0, limit: 200 },
+      { toolCallId: '1', messages: [] },
+    )) as { items: unknown[]; truncated: boolean; nextOffset: number | null }
+    assert.equal(p1.items.length, 200)
+    assert.equal(p1.truncated, true)
+    assert.equal(p1.nextOffset, 200)
+    const p2 = (await directTools.list_tool_calls.execute!(
+      { trialId: 'fake/base#1', offset: 200, limit: 200 },
+      { toolCallId: '2', messages: [] },
+    )) as { items: unknown[]; truncated: boolean; nextOffset: number | null }
+    assert.equal(p2.items.length, 6) // 205 bash + 1 file-edit
+    assert.equal(p2.truncated, false)
+    assert.equal(p2.nextOffset, null)
+
+    const blind = new BlindedPairQuerySource(source, { evalEntry, slotA: tA, slotB: tB })
+    const blindTools = createQuestionTools({ source: blind, blinded: true })
+    const bp1 = (await blindTools.list_tool_calls.execute!(
+      { candidate: 'A', offset: 0, limit: 200 },
+      { toolCallId: '3', messages: [] },
+    )) as { items: unknown[]; truncated: boolean; nextOffset: number | null }
+    assert.equal(bp1.items.length, 200)
+    assert.equal(bp1.truncated, true)
+    assert.equal(bp1.nextOffset, 200)
+    const bp2 = (await blindTools.list_tool_calls.execute!(
+      { candidate: 'A', offset: 200, limit: 200 },
+      { toolCallId: '4', messages: [] },
+    )) as { items: unknown[]; truncated: boolean; nextOffset: number | null }
+    assert.equal(bp2.items.length, 6)
+    assert.equal(bp2.truncated, false)
+
+    // Transcript search finds tokens past char 200 and file-edit entries.
+    const lateHits = await source.searchTrials({ pattern: 'LATE_TOKEN_HERE', scope: 'transcript' })
+    assert.equal(lateHits.length, 1)
+    assert.ok(lateHits[0]?.snippet.includes('LATE_TOKEN_HERE'))
+    const editHits = await source.searchTrials({
+      pattern: 'edited-target\\.ts',
+      scope: 'transcript',
+    })
+    assert.equal(editHits.length, 1)
+  })
+
+  test('reeval regrade --questions refuses to write trace or regrade record when trace contains a secret pattern', async () => {
+    // Build a GitHub PAT pattern dynamically so the test file itself stays clean.
+    const fakeSecret = `${'ghp'}_${'aB1cD2eF3gH4iJ5kL6mN7oP8qR9sT0uV1wX2'}`
+    const p = await project('q-regrade-scan', {
+      'reeval.config.ts': `import { defineConfig } from 'reeval'
+import { fakeAgent } from 'reeval/agent'
+import { fakeExplain } from 'reeval/judge'
+import { fakeSandbox } from 'reeval/sandbox'
+
+export default defineConfig({
+  agents: fakeAgent({ files: { 'out.txt': 'ok\\n' }, text: 'done' }),
+  sandbox: fakeSandbox(),
+  explain: {
+    model: fakeExplain({
+      answer: () => ({
+        answer: 'Clean summary without secret',
+        ...(process.env.INJECT_TRACE_SECRET
+          ? { citations: [{ trialId: 't1', file: process.env.INJECT_TRACE_SECRET }] }
+          : {}),
+      }),
+    }),
+  },
+})
+`,
+      'evals/scan.eval.ts': `import { defineEval } from 'reeval'
+import { hasFile } from 'reeval/graders'
+
+export default defineEval({
+  graders: [hasFile('out.txt', 'ok\\n')],
+  questions: ['What happened?'],
+  task: async (c) => {
+    await c.send('go')
+  },
+})
+`,
+    })
+
+    const runRes = await runCli(p.dir, ['run', '--record'])
+    assert.equal(runRes.code, 0, runRes.stderr)
+    const { run } = readRun(p.dir)
+
+    const regradeDir = join(p.dir, 'evals/.history', run.runId, 'regrades')
+    rmSync(regradeDir, { recursive: true, force: true })
+
+    const regradeRes = await runCli(p.dir, ['regrade', '--questions', '--yes'], {
+      env: { INJECT_TRACE_SECRET: fakeSecret },
+    })
+    assert.equal(
+      regradeRes.code,
+      1,
+      `expected refusal exit 1:\n${regradeRes.stdout}${regradeRes.stderr}`,
+    )
+    assert.match(regradeRes.stdout + regradeRes.stderr, /looks like it contains a secret/)
+    assert.match(regradeRes.stdout + regradeRes.stderr, /questions\/1\.json/)
+    assert.equal(
+      existsSync(regradeDir),
+      false,
+      'neither trace file nor regrade record should be written',
+    )
   })
 })

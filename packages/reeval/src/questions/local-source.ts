@@ -1,7 +1,7 @@
 // Local CLI & Studio `EvalQuerySource` backed by an assembled EvalEntry + masked run artifacts.
 // Never reads unmasked host files, raw workspaces, or secrets.
 import { createReadStream } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { join, posix } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -162,25 +162,43 @@ function matchesPathFilter(filePath: string, filter: string): boolean {
   return false
 }
 
-function buildMatcher(pattern: string): (text: string) => boolean {
-  const trimmed = pattern.slice(0, 256)
+const NESTED_QUANTIFIER = /(\([^)]*[+*?][^)]*\)|\[[^\]]+\][+*?]|\.[+*?])\s*[+*?{]/
+
+export function buildMatcher(pattern: string): (text: string) => boolean {
+  const trimmed = pattern.slice(0, 200)
+  const fallback = () => {
+    const lower = trimmed.toLowerCase()
+    return (text: string) => text.toLowerCase().includes(lower)
+  }
+  if (NESTED_QUANTIFIER.test(trimmed)) return fallback()
   try {
     const re = new RegExp(trimmed, 'i')
     return (text: string) => re.test(text)
   } catch {
-    const lower = trimmed.toLowerCase()
-    return (text: string) => text.toLowerCase().includes(lower)
+    return fallback()
   }
 }
 
 function extractSnippet(text: string, matcher: (s: string) => boolean): string {
   const lines = text.split('\n')
   const idx = lines.findIndex((l) => matcher(l))
-  const raw = idx >= 0 ? (lines[idx] ?? text) : text
-  return clip(raw.trim().replace(/\s+/g, ' '), MAX_SNIPPET_CHARS)
+  const raw = (idx >= 0 ? (lines[idx] ?? text) : text).trim().replace(/\s+/g, ' ')
+  if (raw.length <= MAX_SNIPPET_CHARS) return raw
+  // Center the window around a match when the line exceeds MAX_SNIPPET_CHARS so
+  // callers re-verifying against the snippet still see the matching region.
+  const half = Math.floor(MAX_SNIPPET_CHARS / 2)
+  for (let start = 0; start < raw.length; start += Math.max(1, half - 16)) {
+    const slice = raw.slice(start, start + MAX_SNIPPET_CHARS)
+    if (matcher(slice)) {
+      const prefix = start > 0 ? '…' : ''
+      const suffix = start + MAX_SNIPPET_CHARS < raw.length ? '…' : ''
+      return `${prefix}${slice}${suffix}`
+    }
+  }
+  return clip(raw, MAX_SNIPPET_CHARS)
 }
 
-function quantile(sorted: number[], p: number): number | null {
+export function quantile(sorted: number[], p: number): number | null {
   if (!sorted.length) return null
   if (sorted.length === 1) return sorted[0] as number
   const pos = (sorted.length - 1) * p
@@ -218,8 +236,13 @@ function resolveWorkspaceLink(manifest: WorkspaceManifest, targetPath: string): 
 }
 
 async function readFromTarGz(source: string | Buffer, filePath: string): Promise<Buffer | null> {
+  if (typeof source === 'string') {
+    const info = await stat(source).catch(() => null)
+    if (!info?.isFile()) return null
+  }
   const gunzip = createGunzip()
   const stream = typeof source === 'string' ? createReadStream(source) : Readable.from([source])
+  stream.on('error', () => {})
   pipeline(stream, gunzip).catch(() => {})
   let raw = 0
   async function* capped() {
@@ -234,7 +257,10 @@ async function readFromTarGz(source: string | Buffer, filePath: string): Promise
       if (entry.path === filePath && entry.type === 'file') return entry.data
     }
     return null
+  } catch {
+    return null
   } finally {
+    stream.destroy()
     gunzip.destroy()
   }
 }
@@ -244,8 +270,13 @@ async function searchTarGzFiles(
   matcher: (s: string) => boolean,
   maxMatches: number,
 ): Promise<Array<{ path: string; line: number; snippet: string }>> {
+  if (typeof source === 'string') {
+    const info = await stat(source).catch(() => null)
+    if (!info?.isFile()) return []
+  }
   const gunzip = createGunzip()
   const stream = typeof source === 'string' ? createReadStream(source) : Readable.from([source])
+  stream.on('error', () => {})
   pipeline(stream, gunzip).catch(() => {})
   let raw = 0
   const matches: Array<{ path: string; line: number; snippet: string }> = []
@@ -267,14 +298,17 @@ async function searchTarGzFiles(
           matches.push({
             path: entry.path,
             line: i + 1,
-            snippet: clip((lines[i] ?? '').trim(), MAX_SNIPPET_CHARS),
+            snippet: extractSnippet(lines[i] ?? '', matcher),
           })
           if (matches.length >= maxMatches) return matches
         }
       }
     }
     return matches
+  } catch {
+    return matches
   } finally {
+    stream.destroy()
     gunzip.destroy()
   }
 }
@@ -532,7 +566,8 @@ export class LocalEvalQuerySource implements EvalQuerySource {
 
   async listToolCalls(query: ToolCallsQuery = {}): Promise<ToolCallRow[]> {
     const offset = Math.max(0, query.offset ?? 0)
-    const limit = Math.min(MAX_TOOL_CALLS, Math.max(1, query.limit ?? DEFAULT_TOOL_CALLS))
+    // Allow MAX_TOOL_CALLS + 1 so callers probing `limit + 1` at the ceiling detect truncation.
+    const limit = Math.min(MAX_TOOL_CALLS + 1, Math.max(1, query.limit ?? DEFAULT_TOOL_CALLS))
     const trials =
       query.trialId !== undefined ? [this.#trialOrThrow(query.trialId)] : this.#evalEntry.trials
     const all: ToolCallRow[] = []
@@ -903,7 +938,10 @@ export class LocalEvalQuerySource implements EvalQuerySource {
 
   async searchTrials(query: SearchTrialsQuery): Promise<SearchTrialMatch[]> {
     const matcher = buildMatcher(query.pattern)
-    const limit = Math.min(MAX_SEARCH_MATCHES, Math.max(1, query.limit ?? DEFAULT_SEARCH_MATCHES))
+    const limit = Math.min(
+      MAX_SEARCH_MATCHES + 1,
+      Math.max(1, query.limit ?? DEFAULT_SEARCH_MATCHES),
+    )
     const wantedIds = query.trialIds ? new Set(query.trialIds) : null
     const matches: SearchTrialMatch[] = []
 
@@ -948,16 +986,27 @@ export class LocalEvalQuerySource implements EvalQuerySource {
         }
       } else if (query.scope === 'transcript') {
         const lines = await this.#trajectory(t)
+        const stringifyFull = (v: unknown): string => {
+          if (v === undefined || v === null) return ''
+          const raw = typeof v === 'string' ? v : JSON.stringify(v)
+          return raw.length > 65_536 ? raw.slice(0, 65_536) : raw
+        }
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i]!
           const text =
             'text' in line && typeof line.text === 'string'
               ? line.text
               : line.type === 'tool'
-                ? `${line.tool} ${summarizeArgs(line.input)} ${summarizeArgs(line.output)}`
-                : line.type === 'error' || line.type === 'retry'
-                  ? line.message
-                  : ''
+                ? `${line.tool} ${stringifyFull(line.input)} ${stringifyFull(line.output)}`
+                : line.type === 'file-edit'
+                  ? `file-edit:${line.kind} ${line.path}`
+                  : line.type === 'web-search'
+                    ? `web-search ${line.query}`
+                    : line.type === 'web-fetch'
+                      ? `web-fetch ${line.url}`
+                      : line.type === 'error' || line.type === 'retry'
+                        ? line.message
+                        : ''
           if (text && matcher(text)) {
             const step =
               'step' in line && line.step !== undefined ? `step ${line.step}` : `line ${i + 1}`
@@ -1062,7 +1111,7 @@ export class LocalEvalQuerySource implements EvalQuerySource {
     }
 
     // 2. Fall back to captured text artifacts by name or path suffix.
-    const art = trial.finalState.artifacts.find(
+    const art = (trial.finalState.artifacts ?? []).find(
       (a) => a.name === normalizedPath || a.path.endsWith(`/${normalizedPath}`),
     )
     if (art) {

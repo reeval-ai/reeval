@@ -239,6 +239,7 @@ export function createStudioApi(options: StudioApiOptions) {
       ...(gateway ? { gateway } : {}),
       ...(gateway === 'openrouter' && openRouterFallbacks(gateways) ? { fallbacks: true } : {}),
       ...(gateway === 'vertex' ? { vertex: vertexSettingsIn(gateways) } : {}),
+      signal: c.req.raw.signal,
     })
     const res: AskQuestionResponse = { answer, trace }
     return c.json(res)

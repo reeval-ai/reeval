@@ -1183,7 +1183,7 @@ export async function regrade(
       }
       if (signal.aborted) break
       const evalAnswers: Record<string, QuestionAnswer[]> = {}
-      const traceWrites: Array<{ path: string; bytes: Buffer }> = []
+      const traceWrites: Array<{ relPath: string; path: string; bytes: Buffer }> = []
       if (o.questions) {
         const provisional: RegradeRecord = {
           kind: 'reeval-regrade',
@@ -1215,8 +1215,8 @@ export async function regrade(
           if (asked.length) {
             const answers: QuestionAnswer[] = asked.map(({ n, answer, trace }) => {
               const relPath = `${REGRADES_DIR}/${id}/${updatedEval.slug}/questions/${n}.json`
-              const bytes = Buffer.from(redactSecrets(`${JSON.stringify(trace, null, 2)}\n`))
-              traceWrites.push({ path: join(dir, relPath), bytes })
+              const bytes = Buffer.from(`${JSON.stringify(trace, null, 2)}\n`)
+              traceWrites.push({ relPath, path: join(dir, relPath), bytes })
               const ref: FileRef = { path: relPath, sha256: sha256(bytes), bytes: bytes.length }
               questionsRan++
               if (answer.error) {
@@ -1253,11 +1253,21 @@ export async function regrade(
         trials: regraded,
         ...(Object.keys(evalAnswers).length ? { evalAnswers } : {}),
       }
-      const findings = scanText(`${id}.json`, JSON.stringify(doc, null, 2))
-      if (findings.length) {
+      const findingReport: string[] = []
+      const docFindings = scanText(`${id}.json`, JSON.stringify(doc, null, 2))
+      if (docFindings.length) {
+        findingReport.push(...findingLines(`${id}.json`, docFindings).map((l) => `  ${l}`))
+      }
+      for (const t of traceWrites) {
+        const traceFindings = scanText(t.relPath, t.bytes.toString('utf8'))
+        if (traceFindings.length) {
+          findingReport.push(...findingLines(t.relPath, traceFindings).map((l) => `  ${l}`))
+        }
+      }
+      if (findingReport.length) {
         refusals.push(
           `Refusing to write ${run.entry.runId}'s regrade: it looks like it contains a secret:`,
-          ...findingLines(`${id}.json`, findings).map((l) => `  ${l}`),
+          ...findingReport,
         )
         continue
       }

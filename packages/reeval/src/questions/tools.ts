@@ -16,7 +16,10 @@ export type QuestionToolsOptions = {
 
 function capOutput<T>(value: T): T | { truncated: true; preview: string } {
   const json = JSON.stringify(value)
-  if (json.length <= MAX_TOOL_OUTPUT_CHARS) return value
+  if (json.length <= MAX_TOOL_OUTPUT_CHARS) {
+    const redacted = redactSecrets(json)
+    return redacted === json ? value : (JSON.parse(redacted) as T)
+  }
   return {
     truncated: true,
     preview: `${redactSecrets(json.slice(0, MAX_TOOL_OUTPUT_CHARS))}… [truncated ${json.length - MAX_TOOL_OUTPUT_CHARS} chars; narrow your query or paginate]`,
