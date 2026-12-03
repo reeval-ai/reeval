@@ -42,5 +42,6 @@ const agent = new HarnessAgent({
   `glob_files`, `grep_files`, `web_search` and `web_fetch` get the AI SDK's common names, and MCP
   calls are renamed from `mcp_<server>_<tool>` to `mcp__<server>__<tool>`. A command's result is
   rebuilt from its streamed output and exit code (fx's `completed` update carries a clipped JSON
-  summary), and a `skill` call's input gains the skill's `name` from its `location`.
+  summary), and skill-opening `toolbox` calls are rewritten to `skill` with the skill's `name`
+  added to their input.
 - **Usage.** fx's ACP `PromptResponse.usage` is the turn's summed input and output tokens.

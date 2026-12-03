@@ -64,23 +64,39 @@ const skillNameFromOpen = (value: unknown): string | undefined => {
   const trimmed = value
     .trim()
     .replace(/\/+$/, '')
-    .replace(/\/SKILL\.md$/i, '')
+    .replace(/\/+SKILL\.md$/i, '')
   if (!trimmed) return undefined
   const slash = trimmed.lastIndexOf('/')
   const name = slash >= 0 ? trimmed.slice(slash + 1) : trimmed
-  return name || undefined
+  if (!name || name === '.' || name === '..' || /^SKILL\.md$/i.test(name)) return undefined
+  return name
 }
 
-/** Skill name from a `toolbox` input that explicitly asks for a skill (`kind: 'skill'` or `resource`). */
+const isSkillPath = (open: string) =>
+  /\/+SKILL\.md\/?$/i.test(open) || /(?:^|\/)\.fx\/skills\/.+/.test(open)
+
+/** True when a `toolbox` `rawInput` can open a skill (`open` set, and `kind` is `'skill'` or omitted). */
+const isToolboxSkillCandidate = (input: Record<string, unknown> | undefined) =>
+  Boolean(
+    input &&
+      typeof input.open === 'string' &&
+      input.open.trim().length > 0 &&
+      (input.kind === undefined || input.kind === 'skill'),
+  )
+
+/** Skill name from a `toolbox` input that unambiguously asks for a skill. */
 const toolboxInputSkill = (input: Record<string, unknown> | undefined): string | undefined => {
-  if (!input) return undefined
-  if (input.kind !== 'skill' && typeof input.resource !== 'string') return undefined
+  if (!input || (input.kind !== undefined && input.kind !== 'skill')) return undefined
+  if (typeof input.open !== 'string') return undefined
+  if (input.kind === 'skill') return skillNameFromOpen(input.open)
+  const hasResource = typeof input.resource === 'string' && input.resource.trim().length > 0
+  if (!hasResource && !isSkillPath(input.open.trim())) return undefined
   return skillNameFromOpen(input.open)
 }
 
-/** Skill name from fx's `<skill_content name="...">` envelope in a `toolbox` tool result. */
+/** Skill name from fx's `<skill_content name="...">` envelope at the start of a `toolbox` result. */
 const skillContentName = (text: string | undefined): string | undefined =>
-  text ? /<skill_content\b[^>]*\bname="([^"]+)"/.exec(text)?.[1] : undefined
+  text ? /^\s*<skill_content\b[^>]*\bname="([^"]+)"/.exec(text)?.[1] : undefined
 
 /** A turn's cache and reasoning tokens, each unset when nothing counted it. */
 export type FxUsageSplit = {
@@ -197,6 +213,7 @@ export class FxStreamTranslator {
   private readonly outputs = new Map<string, string>()
   private readonly exitCodes = new Map<string, number>()
   private readonly skillNames = new Map<string, string>()
+  private readonly toolboxSkillCandidates = new Set<string>()
   private split: FxUsageSplit = {}
 
   constructor(options: { mcpServers?: readonly string[] } = {}) {
@@ -255,15 +272,19 @@ export class FxStreamTranslator {
     if (typeof id !== 'string') return
     if (update.sessionUpdate === 'tool_call') {
       if (update.name === 'toolbox') {
-        const skill = toolboxInputSkill(parseInput(update.rawInput))
+        const rawInput = parseInput(update.rawInput)
+        if (isToolboxSkillCandidate(rawInput)) this.toolboxSkillCandidates.add(id)
+        const skill = toolboxInputSkill(rawInput)
         if (skill) this.skillNames.set(id, skill)
       }
       return
     }
     if (update.sessionUpdate !== 'tool_call_update') return
     const content = contentText(update.content)
-    const openedSkill = skillContentName(content)
-    if (openedSkill) this.skillNames.set(id, openedSkill)
+    if (this.toolboxSkillCandidates.has(id) && update.status !== 'failed') {
+      const openedSkill = skillContentName(content)
+      if (openedSkill) this.skillNames.set(id, openedSkill)
+    }
     if (update.status === 'in_progress') {
       if (content !== undefined) this.outputs.set(id, (this.outputs.get(id) ?? '') + content)
     }

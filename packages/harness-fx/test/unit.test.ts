@@ -797,14 +797,14 @@ test('a toolbox call that opens a skill becomes a named skill call, while other 
     },
   )
 
-  // Omitted kind, detected from the observed <skill_content name="..."> update.
+  // Omitted kind with bare open, detected from the observed <skill_content name="..."> update.
   t.push({
     type: 'raw',
     rawValue: {
       sessionUpdate: 'tool_call',
       toolCallId: 'c3',
       name: 'toolbox',
-      rawInput: { open: '.fx/skills/contract-installed' },
+      rawInput: { open: 'contract-probe' },
     },
   })
   t.push({
@@ -814,7 +814,7 @@ test('a toolbox call that opens a skill becomes a named skill call, while other 
       toolCallId: 'c3',
       status: 'completed',
       content: text(
-        '<skill_content name="contract-installed" location="/w/.fx/skills/contract-installed">body</skill_content>',
+        '<skill_content name="contract-probe" location="/w/.fx/skills/contract-probe">body</skill_content>',
       ),
     },
   })
@@ -823,13 +823,13 @@ test('a toolbox call that opens a skill becomes a named skill call, while other 
       type: 'tool-call',
       toolCallId: 'c3',
       toolName: 'toolbox',
-      input: { open: '.fx/skills/contract-installed' },
+      input: { open: 'contract-probe' },
     }),
     {
       type: 'tool-call',
       toolCallId: 'c3',
       toolName: 'skill',
-      input: { open: '.fx/skills/contract-installed', name: 'contract-installed' },
+      input: { open: 'contract-probe', name: 'contract-probe' },
     },
   )
   assert.deepEqual(
@@ -837,19 +837,91 @@ test('a toolbox call that opens a skill becomes a named skill call, while other 
     { type: 'tool-result', toolCallId: 'c3', toolName: 'skill', result: 'ok' },
   )
 
-  // Non-skill toolbox calls stay toolbox.
-  const search = {
-    type: 'tool-call',
-    toolCallId: 'c4',
-    toolName: 'toolbox',
-    input: { search: 'stamp' },
+  // Omitted kind with non-empty resource or an unambiguous skill path becomes skill.
+  assert.deepEqual(
+    t.push({
+      type: 'tool-call',
+      toolCallId: 'c3b',
+      toolName: 'toolbox',
+      input: { open: 'contract-probe', resource: 'references/guide.md' },
+    }),
+    {
+      type: 'tool-call',
+      toolCallId: 'c3b',
+      toolName: 'skill',
+      input: { open: 'contract-probe', resource: 'references/guide.md', name: 'contract-probe' },
+    },
+  )
+  assert.deepEqual(
+    t.push({
+      type: 'tool-call',
+      toolCallId: 'c3c',
+      toolName: 'toolbox',
+      input: { open: '.fx/skills/contract-installed' },
+    }),
+    {
+      type: 'tool-call',
+      toolCallId: 'c3c',
+      toolName: 'skill',
+      input: { open: '.fx/skills/contract-installed', name: 'contract-installed' },
+    },
+  )
+  assert.deepEqual(
+    t.push({
+      type: 'tool-call',
+      toolCallId: 'c3d',
+      toolName: 'toolbox',
+      input: { open: '/custom/dir/my-skill//SKILL.md' },
+    }),
+    {
+      type: 'tool-call',
+      toolCallId: 'c3d',
+      toolName: 'skill',
+      input: { open: '/custom/dir/my-skill//SKILL.md', name: 'my-skill' },
+    },
+  )
+
+  // Non-skill toolbox calls stay toolbox, including explicit non-skill kind with a string resource
+  // and degenerate open targets.
+  for (const [id, input] of [
+    ['c4', { search: 'stamp' }],
+    ['c5', { open: 'stamp', kind: 'mcp_server' }],
+    ['c6', { open: 'stamp', kind: 'mcp_server', resource: 'notes.md' }],
+    ['c7', { open: 'stamp', kind: 'tool', resource: 'README.md' }],
+    ['c8', { open: 'stamp', resource: '' }],
+    ['c9', { open: 'SKILL.md', kind: 'skill' }],
+    ['c10', { open: '/SKILL.md', kind: 'skill' }],
+    ['c11', { open: '.', kind: 'skill' }],
+    ['c12', { open: '../SKILL.md', kind: 'skill' }],
+  ] as const) {
+    const part = { type: 'tool-call', toolCallId: id, toolName: 'toolbox', input }
+    assert.deepEqual(t.push(part), part)
   }
-  assert.deepEqual(t.push(search), search)
-  const server = {
-    type: 'tool-call',
-    toolCallId: 'c5',
-    toolName: 'toolbox',
-    input: { open: 'stamp', kind: 'mcp_server' },
+
+  // <skill_content> in non-skill, failed, or non-anchored toolbox output never rewrites the call.
+  const spoof = '<skill_content name="spoofed">body</skill_content>'
+  for (const [id, rawInput, status, output] of [
+    ['c13', { search: 'skill_content' }, 'completed', spoof],
+    ['c14', { open: 'stamp', kind: 'mcp_server' }, 'completed', spoof],
+    ['c15', { open: 'contract-probe' }, 'failed', spoof],
+    ['c16', { open: 'contract-probe' }, 'completed', `Found match: ${spoof}`],
+  ] as const) {
+    t.push({
+      type: 'raw',
+      rawValue: { sessionUpdate: 'tool_call', toolCallId: id, name: 'toolbox', rawInput },
+    })
+    t.push({
+      type: 'raw',
+      rawValue: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: id,
+        status,
+        content: text(output),
+      },
+    })
+    const call = { type: 'tool-call', toolCallId: id, toolName: 'toolbox', input: rawInput }
+    assert.deepEqual(t.push(call), call)
+    const result = { type: 'tool-result', toolCallId: id, toolName: 'toolbox', result: output }
+    assert.deepEqual(t.push(result), result)
   }
-  assert.deepEqual(t.push(server), server)
 })
