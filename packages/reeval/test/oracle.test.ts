@@ -4,80 +4,85 @@ import { describe, test } from 'node:test'
 import { defineGrader } from '../src/grade/define.ts'
 import { openHistoryDb } from '../src/history/db.ts'
 import { pickBaseline } from '../src/history/views.ts'
-import { defineOracle } from '../src/oracle/define.ts'
+import { defineOracle, oracleDef } from '../src/oracle/define.ts'
 import { runHeader } from '../src/view/header.ts'
 import { fakeConfig, project, readRun, runCli } from './helpers.ts'
 
 const latestRecord = (dir: string) => readRun(dir).run
 
 describe('defineOracle validation', () => {
-  test('refuses invalid names, empty spec, dropped reply/solve keys, unknown keys, and bad expect', () => {
-    assert.throws(() => defineOracle('', { files: {} }), /defineOracle name must be/)
-    assert.throws(() => defineOracle('bad name', { files: {} }), /defineOracle name must be/)
-    assert.throws(() => defineOracle('bad:name', { files: {} }), /defineOracle name must be/)
+  test('refuses invalid names, non-object/callback spec, missing onTurn, unknown keys, and bad expect', () => {
+    assert.throws(() => defineOracle('', { onTurn: () => 'ok' }), /defineOracle name must be/)
+    assert.throws(
+      () => defineOracle('bad name', { onTurn: () => 'ok' }),
+      /defineOracle name must be/,
+    )
+    assert.throws(
+      () => defineOracle('bad:name', { onTurn: () => 'ok' }),
+      /defineOracle name must be/,
+    )
 
     assert.throws(
-      // @ts-expect-error reference oracle requires at least one of files or respond
+      // @ts-expect-error callback overload was removed
+      () => defineOracle('cb', () => ({ onTurn: () => 'ok' })),
+      /spec must be an object/i,
+    )
+    assert.throws(
+      // @ts-expect-error onTurn is required
       () => defineOracle('empty-spec', {}),
-      /needs at least one of files or respond/i,
+      /onTurn in defineOracle\("empty-spec"\) must be a function/i,
     )
     assert.throws(
-      // @ts-expect-error explicit expect: 'pass' still requires files or respond
-      () => defineOracle('empty-pass', { expect: 'pass' }),
-      /needs at least one of files or respond/i,
+      // @ts-expect-error files root key was removed
+      () => defineOracle('has-files', { files: {}, onTurn: () => 'ok' }),
+      /Unknown key "files"/,
     )
     assert.throws(
-      // @ts-expect-error reply is not a valid key
-      () => defineOracle('has-reply', { files: {}, reply: 'hi' }),
-      /Unknown key "reply"/,
-    )
-    assert.throws(
-      // @ts-expect-error solve is not a valid key (no alias for respond)
-      () => defineOracle('has-solve', { solve: () => 'hi' }),
+      // @ts-expect-error solve key was removed
+      () => defineOracle('has-solve', { solve: () => 'ok' }),
       /Unknown key "solve"/,
     )
     assert.throws(
+      // @ts-expect-error respond key was removed
+      () => defineOracle('has-respond', { respond: () => 'ok' }),
+      /Unknown key "respond"/,
+    )
+    assert.throws(
+      // @ts-expect-error reply key was removed
+      () => defineOracle('has-reply', { onTurn: () => 'ok', reply: 'hi' }),
+      /Unknown key "reply"/,
+    )
+    assert.throws(
       // @ts-expect-error unknown key
-      () => defineOracle('extra', { files: {}, bogus: true }),
+      () => defineOracle('extra', { onTurn: () => 'ok', bogus: true }),
       /Unknown key "bogus"/,
     )
     assert.throws(
       // @ts-expect-error invalid expect
-      () => defineOracle('bad-expect', { files: {}, expect: 'fail' }),
+      () => defineOracle('bad-expect', { onTurn: () => 'ok', expect: 'fail' }),
       /expect in defineOracle\("bad-expect"\)/,
     )
     assert.throws(
-      () => defineOracle('empty-fail', { files: {}, expect: { fail: [] } }),
+      () => defineOracle('empty-fail', { onTurn: () => 'ok', expect: { fail: [] } }),
       /non-empty list/,
     )
-    assert.throws(
-      () => defineOracle('bad-path', { files: { '../escape.txt': 'nope' } }),
-      /climb out|relative/,
-    )
-    assert.throws(() => defineOracle('abs-path', { files: { '/etc/passwd': 'nope' } }), /relative/)
 
     const g = defineGrader('unit', { grade: () => true })
-    const noopCanary = defineOracle('noop', { expect: { fail: [g] } })
-    assert.equal(noopCanary.name, 'noop')
-    assert.deepEqual(noopCanary.expect, { fail: ['unit'] })
-
-    const filesOnly = defineOracle('canary', { files: {}, expect: { fail: [g] } })
-    assert.equal(filesOnly.name, 'canary')
-    assert.deepEqual(filesOnly.expect, { fail: ['unit'] })
-
-    const syncRespond = defineOracle('sync-reply', { respond: () => 'custom reply' })
-    assert.equal(syncRespond.name, 'sync-reply')
-
-    const composed = defineOracle('both', {
-      files: { 'a.txt': 'seed' },
-      respond: async () => 'done',
+    const canary = defineOracle('noop', {
+      expect: { fail: [g] },
+      onTurn: () => 'Nothing to change.',
     })
-    assert.equal(composed.name, 'both')
+    assert.equal(canary.name, 'noop')
+    assert.deepEqual(canary.expect, { fail: ['unit'] })
+
+    const refA = defineOracle('ref', { onTurn: () => 'ok' })
+    const refB = defineOracle('ref', { onTurn: () => 'ok', timeout: '30s' })
+    assert.notEqual(oracleDef(refA)?.digest, oracleDef(refB)?.digest)
   })
 })
 
 describe('reeval run --oracle', () => {
-  test('files + sync respond compose, files-only defaults reply to Done., verifies reference and canary, skips evals without oracle', async () => {
+  test('c.writeFile with c.file, canary verification, and skipping evals without oracle', async () => {
     const p = await project('oracle-static', {
       'reeval.config.ts': fakeConfig(),
       'fixtures/good.txt': 'answer=42\n',
@@ -101,17 +106,22 @@ describe('reeval run --oracle', () => {
         export default defineEval({
           graders: [checksAnswer, checksReply],
           oracles: [
-            defineOracle('reference', ({ file }) => ({
-              files: { 'out.txt': file('../fixtures/good.txt') },
-              respond: () => 'all set',
-            })),
+            defineOracle('reference', {
+              async onTurn(c) {
+                await c.writeFile('out.txt', c.file('../fixtures/good.txt'))
+                return 'all set'
+              },
+            }),
             defineOracle('empty', {
               expect: { fail: [checksAnswer] },
+              onTurn: () => 'did nothing',
             }),
             defineOracle('wrong-file', {
-              files: { 'out.txt': 'answer=0\\n' },
-              respond: () => 'all set',
               expect: { fail: [checksAnswer] },
+              async onTurn(c) {
+                await c.writeFile('out.txt', 'answer=0\\n')
+                return 'all set'
+              },
             }),
           ],
           task: async (c) => {
@@ -119,15 +129,15 @@ describe('reeval run --oracle', () => {
           },
         })
       `,
-      'evals/files-only-default-reply.eval.ts': `
+      'evals/empty-string-reply.eval.ts': `
         import { defineEval, defineGrader, defineOracle } from 'reeval'
         export default defineEval({
           graders: [
-            defineGrader('default-reply', {
-              grade: (c) => c.turns[0]?.text === 'Done.',
+            defineGrader('empty-reply', {
+              grade: (c) => c.turns[0]?.text === '',
             }),
           ],
-          oracles: [defineOracle('reference', { files: { 'a.txt': 'ok' } })],
+          oracles: [defineOracle('silent', { onTurn: () => '' })],
           task: async (c) => { await c.send('go') },
         })
       `,
@@ -186,8 +196,8 @@ describe('reeval run --oracle', () => {
     assert.equal(emptyTrial?.oracleCheck?.passed, true)
     assert.deepEqual(emptyTrial?.oracleCheck?.caughtBy, ['checks-answer'])
 
-    const filesOnly = rec.evals.find((e) => e.id === 'files-only-default-reply')
-    assert.equal(filesOnly?.outcome, 'pass')
+    const silentEval = rec.evals.find((e) => e.id === 'empty-string-reply')
+    assert.equal(silentEval?.outcome, 'pass')
 
     const noOracle = rec.evals.find((e) => e.id === 'no-oracle')
     assert.ok(noOracle)
@@ -218,12 +228,18 @@ describe('reeval run --oracle', () => {
           graders: [checksA, checksB],
           oracles: [
             defineOracle('slipped-through', {
-              files: { 'a.txt': 'ok', 'b.txt': 'ok' },
               expect: { fail: [checksA] },
+              async onTurn(c) {
+                await c.writeFiles({ 'a.txt': 'ok', 'b.txt': 'ok' })
+                return 'wrote both'
+              },
             }),
             defineOracle('wrong-grader', {
-              files: { 'a.txt': 'ok' },
               expect: { fail: [checksA] },
+              async onTurn(c) {
+                await c.writeFile('a.txt', 'ok')
+                return 'wrote only a'
+              },
             }),
           ],
           task: async (c) => { await c.send('do it') },
@@ -253,7 +269,7 @@ describe('reeval run --oracle', () => {
     assert.match(wrongTrial.error?.message ?? '', /checks-a passed/i)
   })
 
-  test('files + respond writes files before turn 1 respond, supports multi-turn respond, no-op canary, cases, and timeout', async () => {
+  test('multi-turn onTurn with c.writeFiles, cases, non-string return refusal, path refusal, and timeout', async () => {
     const p = await project('oracle-scripted', {
       'reeval.config.ts': fakeConfig(),
       'evals/multi-turn.eval.ts': `
@@ -271,14 +287,14 @@ describe('reeval run --oracle', () => {
           cases: [{ key: 'alpha', suffix: 'alpha' }],
           graders: [checksFinal],
           oracles: [
-            defineOracle<{ suffix: string }>('composed-ref', {
-              files: { 'seed.txt': 'seed' },
-              async respond(c) {
+            defineOracle<{ suffix: string }>('multi-ref', {
+              async onTurn(c) {
                 if (c.turn === 1) {
+                  await c.writeFiles({ 'seed.txt': 'seed', 'extra.txt': 'ok' })
                   const seed = await c.readFile('seed.txt')
                   await c.writeFile('seed.txt', 'modified-on-turn-1')
                   await c.writeFile('step.txt', \`\${seed}:turn1\`)
-                  return 'step 1 done'
+                  return \`step 1 (\${c.prompt})\`
                 }
                 const after = await c.readFile('seed.txt')
                 if (after !== 'modified-on-turn-1') throw new Error(\`unexpected seed.txt: \${after}\`)
@@ -288,16 +304,20 @@ describe('reeval run --oracle', () => {
                 return 'step 2 done'
               },
             }),
-            defineOracle('files-one-turn', {
-              files: { 'result.txt': 'nope' },
+            defineOracle('non-string', {
+              onTurn: (() => undefined) as unknown as () => string,
             }),
-            defineOracle('noop-multi-turn', {
-              expect: { fail: [checksFinal] },
+            defineOracle('bad-path', {
+              async onTurn(c) {
+                await c.writeFile('../escape.txt', 'nope')
+                return 'escaped'
+              },
             }),
             defineOracle('slow-oracle', {
               timeout: '100ms',
-              async respond() {
+              async onTurn() {
                 await new Promise((r) => setTimeout(r, 2000))
+                return 'late'
               },
             }),
           ],
@@ -309,36 +329,34 @@ describe('reeval run --oracle', () => {
       `,
     })
 
-    // Run composed-ref only -> passes!
-    const ok = await runCli(p.dir, ['run', '--oracle', 'composed-ref'])
+    // Run multi-ref only -> passes!
+    const ok = await runCli(p.dir, ['run', '--oracle', 'multi-ref'])
     assert.equal(ok.code, 0, `expected exit 0:\n${ok.stdout}\n${ok.stderr}`)
     const okRec = latestRecord(p.dir)
-    assert.deepEqual(okRec.invocation?.oracle, ['composed-ref'])
+    assert.deepEqual(okRec.invocation?.oracle, ['multi-ref'])
     assert.equal(okRec.evals[0]?.outcome, 'pass')
-
-    // files-only oracle on multi-turn task fails cleanly (not infra_error).
-    const filesMulti = await runCli(p.dir, ['run', '--oracle', 'files-one-turn'])
-    assert.equal(filesMulti.code, 1, `expected exit 1:\n${filesMulti.stdout}\n${filesMulti.stderr}`)
-    const filesRec = latestRecord(p.dir)
-    const filesTrial = filesRec.evals[0]!.trials[0]!
-    assert.equal(filesTrial.outcome, 'fail')
-    assert.notEqual(filesTrial.error?.kind, 'infra')
-    assert.match(filesTrial.error?.message ?? '', /has only files.*Add respond/i)
-
-    // No-op canary (no files or respond) answers 'Done.' on every turn of a multi-turn task and passes its expect.fail.
-    const noopMulti = await runCli(p.dir, ['run', '--oracle', 'noop-multi-turn'])
-    assert.equal(noopMulti.code, 0, `expected exit 0:\n${noopMulti.stdout}\n${noopMulti.stderr}`)
-    const noopRec = latestRecord(p.dir)
-    const noopTrial = noopRec.evals[0]!.trials[0]!
-    assert.equal(noopTrial.outcome, 'pass')
-    assert.equal(noopTrial.oracleCheck?.passed, true)
-    assert.deepEqual(noopTrial.oracleCheck?.caughtBy, ['checks-final'])
     assert.deepEqual(
-      noopTrial.turns.map((t) => t.text),
-      ['Done.', 'Done.'],
+      okRec.evals[0]?.trials[0]?.turns.map((t) => t.text),
+      ['step 1 (First turn)', 'step 2 done'],
     )
 
-    // Timed-out scripted oracle fails with timeout kind (not infra_error).
+    // Non-string return from untyped JS fails cleanly (non-infra error).
+    const nonStr = await runCli(p.dir, ['run', '--oracle', 'non-string'])
+    assert.equal(nonStr.code, 1, `expected exit 1:\n${nonStr.stdout}\n${nonStr.stderr}`)
+    const nonStrTrial = latestRecord(p.dir).evals[0]!.trials[0]!
+    assert.equal(nonStrTrial.outcome, 'fail')
+    assert.notEqual(nonStrTrial.error?.kind, 'infra')
+    assert.match(nonStrTrial.error?.message ?? '', /onTurn must return a string/i)
+
+    // Escaping path in c.writeFile fails cleanly (non-infra error).
+    const badPath = await runCli(p.dir, ['run', '--oracle', 'bad-path'])
+    assert.equal(badPath.code, 1, `expected exit 1:\n${badPath.stdout}\n${badPath.stderr}`)
+    const badPathTrial = latestRecord(p.dir).evals[0]!.trials[0]!
+    assert.equal(badPathTrial.outcome, 'fail')
+    assert.notEqual(badPathTrial.error?.kind, 'infra')
+    assert.match(badPathTrial.error?.message ?? '', /relative to the workspace/i)
+
+    // Timed-out oracle fails with timeout kind (not infra_error).
     const slow = await runCli(p.dir, ['run', '--oracle', 'slow-oracle'])
     assert.equal(slow.code, 1, `expected exit 1:\n${slow.stdout}\n${slow.stderr}`)
     const slowRec = latestRecord(p.dir)
@@ -369,7 +387,12 @@ describe('reeval run --oracle', () => {
           minScore: 0.8,
           graders: [quality],
           oracles: [
-            defineOracle('reference', { files: { 'out.txt': 'great' } }),
+            defineOracle('reference', {
+              async onTurn(c) {
+                await c.writeFile('out.txt', 'great')
+                return 'Wrote out.txt.'
+              },
+            }),
           ],
           task: async (c) => { await c.send('write out.txt') },
         })
@@ -430,8 +453,16 @@ describe('reeval run --oracle', () => {
             }),
           ],
           oracles: [
-            defineOracle('reference', { files: { 'done.txt': 'yes' } }),
-            defineOracle('empty', { expect: { fail: ['ok'] } }),
+            defineOracle('reference', {
+              async onTurn(c) {
+                await c.writeFile('done.txt', 'yes')
+                return 'Done.'
+              },
+            }),
+            defineOracle('empty', {
+              expect: { fail: ['ok'] },
+              onTurn: () => 'Skipped.',
+            }),
           ],
           task: async (c) => { await c.send('do work') },
         })
@@ -440,7 +471,7 @@ describe('reeval run --oracle', () => {
         import { defineEval, defineGrader, defineOracle } from 'reeval'
         export default defineEval({
           graders: [defineGrader('ok', { grade: () => true })],
-          oracles: [defineOracle('reference', { files: {} })],
+          oracles: [defineOracle('reference', { onTurn: () => 'ok' })],
           task: async (c) => { await c.send('hi') },
         })
       `,
@@ -492,7 +523,14 @@ describe('reeval run --oracle', () => {
       import { defineEval, defineGrader, defineOracle } from 'reeval'
       export default defineEval({
         graders: [defineGrader('ok', { grade: () => true })],
-        oracles: [defineOracle('reference', { files: { 'a.txt': '1' } })],
+        oracles: [
+          defineOracle('reference', {
+            async onTurn(c) {
+              await c.writeFile('a.txt', '1')
+              return 'done'
+            },
+          }),
+        ],
         task: async (c) => { await c.send('hello') },
       })
     `
@@ -563,7 +601,7 @@ describe('reeval run --oracle', () => {
         import { defineEval, defineGrader, defineOracle } from 'reeval'
         export default defineEval({
           graders: [defineGrader('real', { grade: () => true })],
-          oracles: [defineOracle('bad', { expect: { fail: ['typo'] } })],
+          oracles: [defineOracle('bad', { expect: { fail: ['typo'] }, onTurn: () => 'no' })],
           task: async (c) => { await c.send('hi') },
         })
       `,
@@ -579,8 +617,8 @@ describe('reeval run --oracle', () => {
         export default defineEval({
           graders: [defineGrader('real', { grade: () => true })],
           oracles: [
-            defineOracle('same', { files: {} }),
-            defineOracle('same', { files: {} }),
+            defineOracle('same', { onTurn: () => 'a' }),
+            defineOracle('same', { onTurn: () => 'b' }),
           ],
           task: async (c) => { await c.send('hi') },
         })
@@ -591,7 +629,7 @@ describe('reeval run --oracle', () => {
     assert.match(res2.stderr + res2.stdout, /declares "same" twice/i)
   })
 
-  test('oracle mode needs no agent credentials and supports directory() + shell patching', async () => {
+  test('oracle mode needs no agent credentials and supports c.writeFiles(c.directory()) + shell patching', async () => {
     const p = await project('oracle-no-creds', {
       'reeval.config.ts': `
         import { allPass, defineConfig, defineEnvironment } from 'reeval'
@@ -621,13 +659,17 @@ describe('reeval run --oracle', () => {
         export default defineEval({
           graders: [checksApp],
           oracles: [
-            defineOracle('from-dir', ({ directory }) => ({
-              files: directory('../solution'),
-            })),
+            defineOracle('from-dir', {
+              async onTurn(c) {
+                await c.writeFiles(c.directory('../solution'))
+                return 'Copied solution directory.'
+              },
+            }),
             defineOracle('via-script', {
-              async respond(c) {
+              async onTurn(c) {
                 const r = await c.exec("sed -i.bak 's/n = 1/n = 2/' src/app.ts && rm -f src/app.ts.bak")
                 if (r.exitCode !== 0) throw new Error(r.stderr)
+                return 'Patched src/app.ts.'
               },
             }),
           ],

@@ -1,39 +1,26 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname, isAbsolute } from 'node:path'
 import { got } from '../contract/shared.ts'
 import { parseDuration } from '../duration.ts'
-import { callerFile, DefinitionError, helpersFor, isHostFile, toPath } from '../environment.ts'
+import { callerFile, DefinitionError } from '../environment.ts'
 import { UsageError } from '../errors.ts'
 import { canonicalJson } from '../eval-source.ts'
 import { graderDef } from '../grade/define.ts'
 import { functionDigest } from '../grade/digest.ts'
 import { sha256 } from '../ids.ts'
 import { isObjectLike } from '../object.ts'
-import type { Duration, HostFile } from '../types.ts'
-import type {
-  Oracle,
-  OracleCellMeta,
-  OracleExpectData,
-  OracleHelpers,
-  OracleRespondFn,
-  OracleSpec,
-} from './types.ts'
+import type { Duration } from '../types.ts'
+import type { Oracle, OracleCellMeta, OracleExpectData, OracleSpec, OracleTurnFn } from './types.ts'
 
 export const ORACLE = Symbol.for('reeval.oracle')
 
 export const ORACLE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/
-const ORACLE_KEYS = ['files', 'respond', 'expect', 'timeout']
-
-/** A resolved oracle file entry ready to hash or write to a sandbox. */
-export type OracleFileEntry =
-  | { path: string; kind: 'inline'; content: string | Uint8Array }
-  | { path: string; kind: 'host'; hostPath: string }
+const ORACLE_KEYS = ['onTurn', 'expect', 'timeout']
 
 /** Internal definition stored behind an `Oracle` value. */
 export type OracleDef = {
   name: string
-  files?: OracleFileEntry[]
-  respond?: OracleRespondFn<unknown>
+  baseDir: string
+  onTurn: OracleTurnFn<unknown>
   expect: OracleExpectData
   timeoutMs?: number
   digest: string
@@ -51,49 +38,43 @@ export function oracleMeta(def: OracleDef): OracleCellMeta {
 
 /**
  * Defines a deterministic reference solution or canary for an eval's `oracles` list.
- * Runs only under `reeval run --oracle` (or a profile with `oracle` set), never in ordinary runs.
+ * Runs only under `reeval run --oracle` (or a suite with `oracle` set), never in ordinary runs.
  */
 export function defineOracle<T = never>(
   name: string,
-  spec: OracleSpec<T> | ((helpers: OracleHelpers) => OracleSpec<T>),
+  spec: OracleSpec<T>,
 ): Oracle<[T] extends [never] ? unknown : T> {
   checkOracleName(name, 'defineOracle')
   const where = `defineOracle("${name}")`
-  const file = callerFile()
-  const base = file ? dirname(file) : process.cwd()
-  const resolved = specOf(spec, where, base)
-  const extra = Object.keys(resolved).filter((k) => !ORACLE_KEYS.includes(k))
+  if (!isObjectLike(spec) || Array.isArray(spec)) {
+    throw new DefinitionError(`${where} spec must be an object (got ${got(spec)})`)
+  }
+  const extra = Object.keys(spec).filter((k) => !ORACLE_KEYS.includes(k))
   if (extra.length) {
     throw new DefinitionError(
       `Unknown key "${extra[0]}" in ${where}. Use ${ORACLE_KEYS.join(', ')}.`,
     )
   }
-  const expect = expectOf(resolved.expect, where)
-  const hasFiles = resolved.files !== undefined
-  const hasRespond = resolved.respond !== undefined
-  if (!hasFiles && !hasRespond && expect === 'pass') {
-    throw new DefinitionError(
-      `${where} needs at least one of files or respond (or expect: { fail: [...] } for a no-op canary).`,
-    )
+  if (typeof spec.onTurn !== 'function') {
+    throw new DefinitionError(`onTurn in ${where} must be a function (got ${got(spec.onTurn)})`)
   }
-  const timeoutMs = timeoutOf(resolved.timeout, where)
-  const files = hasFiles ? filesOf(resolved.files, where, base) : undefined
-  let respond: OracleRespondFn<unknown> | undefined
-  let respondDigest: string | undefined
-  if (hasRespond) {
-    if (typeof resolved.respond !== 'function') {
-      throw new DefinitionError(
-        `respond in ${where} must be a function (got ${got(resolved.respond)})`,
-      )
-    }
-    respond = resolved.respond as OracleRespondFn<unknown>
-    respondDigest = functionDigest(respond as () => unknown, file, `respond in ${where}`)
-  }
-  const digest = oracleDigest(files, respondDigest, expect)
+  const file = callerFile()
+  const baseDir = file ? dirname(file) : process.cwd()
+  const expect = expectOf(spec.expect, where)
+  const timeoutMs = timeoutOf(spec.timeout, where)
+  const onTurn = spec.onTurn as OracleTurnFn<unknown>
+  const onTurnDigest = functionDigest(onTurn as () => unknown, file, `onTurn in ${where}`)
+  const digest = sha256(
+    canonicalJson({
+      onTurn: onTurnDigest,
+      expect,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    }),
+  )
   const def: OracleDef = {
     name,
-    ...(files !== undefined ? { files } : {}),
-    ...(respond !== undefined ? { respond } : {}),
+    baseDir,
+    onTurn,
     expect,
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     digest,
@@ -133,18 +114,6 @@ export function oracleList(value: unknown, where: string): OracleDef[] {
   return out
 }
 
-/** Reads an oracle's `files` from disk as bytes/strings ready to write to a sandbox. */
-export function readOracleFiles(
-  entries: readonly OracleFileEntry[],
-): Array<{ path: string; content: string | Uint8Array; executable?: true }> {
-  return entries.map((entry) => {
-    if (entry.kind === 'inline') return { path: entry.path, content: entry.content }
-    const content = readFileSync(entry.hostPath)
-    const executable = (statSync(entry.hostPath).mode & 0o100) !== 0 ? (true as const) : undefined
-    return { path: entry.path, content, ...(executable ? { executable } : {}) }
-  })
-}
-
 export function checkOracleName(name: unknown, where: string): void {
   if (typeof name !== 'string' || !ORACLE_NAME.test(name)) {
     throw new DefinitionError(
@@ -153,22 +122,18 @@ export function checkOracleName(name: unknown, where: string): void {
   }
 }
 
-function specOf<T>(
-  input: OracleSpec<T> | ((helpers: OracleHelpers) => OracleSpec<T>),
-  where: string,
-  base: string,
-): Record<string, unknown> {
-  let spec: unknown = input
-  if (typeof input === 'function') {
-    const { file, directory } = helpersFor(base)
-    spec = input({ file, directory })
-  }
-  if (!isObjectLike(spec) || Array.isArray(spec)) {
-    throw new DefinitionError(
-      `${where} must be an object or a callback that returns one (got ${got(spec)})`,
+export function checkOraclePath(path: string, where: string): void {
+  if (
+    !path ||
+    path.includes('\\') ||
+    path.includes('\0') ||
+    isAbsolute(path) ||
+    path.split('/').some((part) => part === '..')
+  ) {
+    throw new Error(
+      `file path ${JSON.stringify(path)} in ${where} must be relative to the workspace or ~/…, with forward slashes and no ..`,
     )
   }
-  return spec
 }
 
 function expectOf(value: unknown, where: string): OracleExpectData {
@@ -208,69 +173,4 @@ function timeoutOf(value: unknown, where: string): number | undefined {
   } catch (error) {
     throw new DefinitionError(`timeout in ${where}: ${(error as Error).message}`)
   }
-}
-
-function filesOf(value: unknown, where: string, base: string): OracleFileEntry[] {
-  if (!isObjectLike(value) || Array.isArray(value)) {
-    throw new DefinitionError(
-      `files in ${where} must be an object mapping paths to strings, Uint8Arrays or file() values (got ${got(value)})`,
-    )
-  }
-  const entries: OracleFileEntry[] = []
-  for (const [rawPath, content] of Object.entries(value)) {
-    checkOraclePath(rawPath, where)
-    if (typeof content === 'string' || content instanceof Uint8Array) {
-      entries.push({ path: rawPath, kind: 'inline', content })
-    } else if (isHostFile(content)) {
-      const hostPath = toPath((content as HostFile).path, base)
-      if (!existsSync(hostPath)) {
-        throw new DefinitionError(
-          `files[${JSON.stringify(rawPath)}] in ${where}: ${hostPath} doesn't exist. Paths are relative to the file that defines the oracle.`,
-        )
-      }
-      entries.push({ path: rawPath, kind: 'host', hostPath })
-    } else {
-      throw new DefinitionError(
-        `files[${JSON.stringify(rawPath)}] in ${where} must be a string, Uint8Array or file() (got ${got(content)})`,
-      )
-    }
-  }
-  return entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-}
-
-function checkOraclePath(path: string, where: string): void {
-  if (
-    !path ||
-    path.includes('\\') ||
-    path.includes('\0') ||
-    isAbsolute(path) ||
-    path.split('/').some((part) => part === '..')
-  ) {
-    throw new DefinitionError(
-      `files path ${JSON.stringify(path)} in ${where} must be relative to the workspace or ~/…, with forward slashes and no ..`,
-    )
-  }
-}
-
-function oracleDigest(
-  files: readonly OracleFileEntry[] | undefined,
-  respondDigest: string | undefined,
-  expect: OracleExpectData,
-): string {
-  const hashedFiles = files?.map((entry) => {
-    const bytes =
-      entry.kind === 'inline'
-        ? typeof entry.content === 'string'
-          ? Buffer.from(entry.content, 'utf8')
-          : Buffer.from(entry.content.buffer, entry.content.byteOffset, entry.content.byteLength)
-        : readFileSync(entry.hostPath)
-    return [entry.path, sha256(bytes)] as const
-  })
-  return sha256(
-    canonicalJson({
-      ...(hashedFiles !== undefined ? { files: hashedFiles } : {}),
-      ...(respondDigest !== undefined ? { respond: respondDigest } : {}),
-      expect,
-    }),
-  )
 }

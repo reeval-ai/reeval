@@ -2146,7 +2146,7 @@
       "type": "object",
       "properties": {
         "digest": {
-          "description": "Content digest of the oracle's `files` / `respond` and its `expect`.",
+          "description": "Content digest of the oracle's `onTurn`, `expect`, and `timeout`.",
           "type": "string"
         },
         "expect": {

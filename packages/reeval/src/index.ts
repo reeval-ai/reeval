@@ -47,10 +47,8 @@ export type {
   OracleContext,
   OracleExpect,
   OracleExpectData,
-  OracleFiles,
-  OracleHelpers,
-  OracleRespondFn,
   OracleSpec,
+  OracleTurnFn,
 } from './oracle/types.ts'
 export type { ShellCommand } from './shell-commands.ts'
 export { shellCommands } from './shell-commands.ts'
