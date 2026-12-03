@@ -2,7 +2,11 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { setupOf } from '@reeval/agents'
 import {
+  BASE_IMAGE,
   type BakedHarness,
+  baseImageFor,
+  baseImageKey,
+  buildBaseImage,
   buildDockerfile,
   buildImage,
   buildInstallLayer,
@@ -44,6 +48,10 @@ import type {
 } from '../types.ts'
 import { PrepareError } from './provider.ts'
 import { bakedKey, harnessRecipe, installLayer, installSteps, pluginLayer } from './recipe.ts'
+
+/** Whether an agent descriptor represents an oracle trial (runs on the bare base image, no agent CLI). */
+export const isOracleHarness = (harness: Agent): boolean =>
+  harness.harness === 'fake' && Boolean(harness.id?.startsWith('oracle:'))
 
 /** Whose CLI a harness's image carries. The fake harness runs in its `layout`'s, else Cursor's. */
 export const imageHarness = (harness: Agent): BakedHarness =>
@@ -389,19 +397,147 @@ export async function pluginBuildSpec(
 }
 
 /**
+ * Base image for an oracle trial: uses `reeval-sandbox-base` (or the sandbox's `image`, `from`,
+ * or `dockerfile` without baking any agent CLI).
+ */
+async function oracleBase(
+  sandbox: DockerSandboxDescriptor,
+  root: string,
+  signal: AbortSignal,
+  b: Builds,
+): Promise<{
+  ref: string
+  key: string
+  info: ImageInfo
+  dockerfile: { path: string; sha256: string } | null
+  layers: Layer[]
+}> {
+  const { engine } = b
+  const ensureBareBase = async (): Promise<{ ref: string; key: string; info: ImageInfo }> => {
+    const key = baseImageKey()
+    const info = await b.once(BASE_IMAGE, async () => {
+      const cached = b.refresh === 'force' ? null : await imageInfo(BASE_IMAGE, engine)
+      if (cached && cached.labels[LABEL.key] === key) return cached
+      const output = buildLogger(root, BASE_IMAGE)
+      await b.retry(() =>
+        buildBaseImage(b.log, { signal, output, pull: b.refresh === 'force', engine, key }),
+      )
+      return built(BASE_IMAGE, engine)
+    })
+    return { ref: BASE_IMAGE, key, info }
+  }
+
+  if (sandbox.image) {
+    const image = sandbox.image
+    const info = await b.once(image, async () => {
+      const found = await imageInfo(image, engine)
+      if (found) return found
+      const { name, fn } = engineSpec(engine)
+      throw new PrepareError({
+        class: 'config',
+        stage: 'image',
+        ref: image,
+        cause: null,
+        log: null,
+        usage: true,
+        message: `${name} image ${image} not found. ${fn}({ image }) is used as is, so pull or build it first (or use from or dockerfile to have reeval build it).`,
+      })
+    })
+    return { ref: image, key: imageKey(info), info, dockerfile: null, layers: [] }
+  }
+
+  if (sandbox.from) {
+    const from = sandbox.from
+    const ref = baseImageFor(from)
+    const info = await b.once(ref, async () => {
+      const cached = b.refresh === 'force' ? null : await imageInfo(ref, engine)
+      if (cached && b.refresh === 'check') {
+        const now = await resolveFrom(from, signal, engine)
+        const was = cached.labels[LABEL.fromDigest]
+        if ('digest' in now && was && now.digest !== was) {
+          b.log(`Rebuilding ${ref}: ${from} moved upstream`)
+        } else return cached
+      } else if (cached) return cached
+      const output = buildLogger(root, ref)
+      await b.retry(() =>
+        buildBaseImage(b.log, { from, signal, output, pull: b.refresh === 'force', engine }),
+      )
+      return built(ref, engine)
+    })
+    const key = info.labels[LABEL.key] || localKey(ref, info.id)
+    const layer = { ref, key }
+    return { ref, key, info, dockerfile: null, layers: [layer] }
+  }
+
+  if (sandbox.dockerfile) {
+    const path = sandbox.dockerfile
+    const layers: Layer[] = []
+    let baseImage: { ref: string; key: string } | undefined
+    if (usesReevalBase(path)) {
+      const bare = await ensureBareBase()
+      baseImage = { ref: bare.ref, key: bare.key }
+      layers.push(baseImage)
+    }
+    const { tag, sha256 } = dockerfileTag(path, 'cursor', '', baseImage?.key ?? baseImageKey())
+    const dockerfile = { path: projectPath(root, path), sha256 }
+    const info = await b.once(tag, async () => {
+      const cached = b.refresh === 'force' ? null : await imageInfo(tag, engine)
+      if (cached) return cached
+      const { bases: refs, opaque } = dockerfileBases(path)
+      const bases = await Promise.all(
+        refs.map(async (ref) => ({ ref, now: await resolveFrom(ref, signal, engine) })),
+      )
+      const shared = !opaque && bases.every(({ now }) => 'digest' in now && !now.local)
+      const key = shared
+        ? dockerfileKey(
+            tag,
+            bases.map(({ ref, now }) => ({ ref, digest: 'digest' in now ? now.digest : '' })),
+          )
+        : ''
+      b.log(`Building ${dockerfile.path} as ${tag}`)
+      const output = buildLogger(root, tag)
+      await b.retry(() =>
+        buildDockerfile(path, {
+          harness: 'cursor',
+          recipe: '',
+          name: dockerfile.path,
+          signal,
+          output,
+          force: true,
+          pull: b.refresh === 'force',
+          engine,
+          key,
+          ...(baseImage ? { baseImage } : {}),
+        }),
+      )
+      return built(tag, engine)
+    })
+    const key = info.labels[LABEL.key] || localKey(tag, info.id)
+    layers.push({ ref: tag, key })
+    return { ref: tag, key, info, dockerfile, layers }
+  }
+
+  const bare = await ensureBareBase()
+  return { ...bare, dockerfile: null, layers: [{ ref: bare.ref, key: bare.key }] }
+}
+
+/**
  * The image a trial's container starts from: the sandbox's image for the harness, plus a
  * cached layer with its `install` commands, then one cached layer per built plugin, each built if
  * missing. Each build's log goes to `.reeval/cache/images/` under `root`.
  */
 export async function prepareImage(
   sandbox: DockerSandboxDescriptor,
-  harness: BakedHarness,
+  harness: BakedHarness | 'oracle',
   root: string,
   signal: AbortSignal,
   b: Builds,
   plugins: readonly PluginSource[] = [],
 ): Promise<PreparedImage> {
-  const base = await harnessBase(sandbox, harness, root, signal, b)
+  const base =
+    harness === 'oracle'
+      ? await oracleBase(sandbox, root, signal, b)
+      : await harnessBase(sandbox, harness, root, signal, b)
   const agentCli = base.info.labels[LABEL.agentVersion] ?? null
   const steps = installSteps(sandbox)
   const install = (sandbox.install ?? []).map(stepCommand)

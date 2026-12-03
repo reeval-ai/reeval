@@ -66,7 +66,7 @@ CREATE TABLE runs (
   duration_ms INTEGER, author TEXT, git_sha TEXT, branch TEXT, dirty INTEGER, runner TEXT,
   ci_provider TEXT, ci_url TEXT, pr_number INTEGER, pr_base TEXT, reeval TEXT, judge_model TEXT,
   judge_version TEXT, suite TEXT, evals INTEGER, trials INTEGER, pass INTEGER, fail INTEGER,
-  not_gated INTEGER, infra_error INTEGER, skipped INTEGER
+  not_gated INTEGER, infra_error INTEGER, skipped INTEGER, oracle INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE evals (
   run_id TEXT NOT NULL, key TEXT NOT NULL, id TEXT, slug TEXT, file TEXT, groups TEXT, name TEXT,
@@ -543,7 +543,7 @@ function insertRun(
   const run = (sql: string, ...values: SQLInputValue[]) => db.prepare(sql).run(...values)
   const { runner, summary, git } = record
   run(
-    `INSERT INTO runs VALUES (${Array(26).fill('?').join(', ')})`,
+    `INSERT INTO runs VALUES (${Array(27).fill('?').join(', ')})`,
     record.runId,
     recorded ? 1 : 0,
     record.status,
@@ -570,6 +570,7 @@ function insertRun(
     summary.notGated,
     summary.infraError,
     summary.skipped,
+    record.oracle ? 1 : 0,
   )
   for (const env of record.environments) {
     run(

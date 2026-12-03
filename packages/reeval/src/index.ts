@@ -39,6 +39,19 @@ export type {
   RunRecord,
   TrialRecord,
 } from './history/types.ts'
+export { defineOracle } from './oracle/define.ts'
+export type {
+  Oracle,
+  OracleCellMeta,
+  OracleCheckRecord,
+  OracleContext,
+  OracleExpect,
+  OracleExpectData,
+  OracleFiles,
+  OracleHelpers,
+  OracleRespondFn,
+  OracleSpec,
+} from './oracle/types.ts'
 export type { ShellCommand } from './shell-commands.ts'
 export { shellCommands } from './shell-commands.ts'
 export { defineSuite } from './suite.ts'

@@ -48,7 +48,12 @@ export const dockerKey = (
   harness: Agent,
   plugins: readonly PluginSource[] = [],
 ) => {
-  const kind = harness.harness === 'fake' ? (harness.layout ?? 'cursor') : harness.harness
+  const kind =
+    harness.harness === 'fake'
+      ? harness.id?.startsWith('oracle:')
+        ? 'oracle'
+        : (harness.layout ?? 'cursor')
+      : harness.harness
   const { image, from, dockerfile, install } = sandbox
   return JSON.stringify({
     harness: kind,
@@ -212,7 +217,9 @@ export function dockerProvider(
     },
     key: dockerKey,
     async prepare(sandbox, harness, ctx, plugins = []) {
-      const { createBuilds, imageHarness, prepareImage } = await import('./prepare.ts')
+      const { createBuilds, imageHarness, isOracleHarness, prepareImage } = await import(
+        './prepare.ts'
+      )
       builds ??= createBuilds({
         retry: ctx.retry,
         log: ctx.log,
@@ -223,7 +230,7 @@ export function dockerProvider(
       })
       return await prepareImage(
         sandbox,
-        imageHarness(harness),
+        isOracleHarness(harness) ? 'oracle' : imageHarness(harness),
         ctx.root,
         ctx.signal,
         builds,
