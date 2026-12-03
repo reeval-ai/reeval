@@ -3,7 +3,7 @@ import { fakeAgent } from 'reeval/agent'
 import { fakeExplain } from 'reeval/judge'
 import { fakeSandbox } from 'reeval/sandbox'
 
-// A record corpus entry (v1.0 with archive), recorded by reeval 0.31.0 at dcb68e1f6.
+// A record corpus entry (v1.0 eval-level questions with archive), recorded by reeval 0.31.0 at cf9e29a21.
 // Don't re-record it: test/corpus.test.ts reads it to prove this shape still loads.
 export default defineConfig({
   agents: fakeAgent(),
