@@ -749,3 +749,107 @@ test("a skill call's input gains the skill's name from its location", () => {
   const unnamed = { type: 'tool-call', toolName: 'skill', input: { resource: '' } }
   assert.deepEqual(t.push(unnamed), unnamed)
 })
+
+test('a toolbox call that opens a skill becomes a named skill call, while other toolbox calls stay toolbox', () => {
+  const t = new FxStreamTranslator()
+  const text = (value: string) => [{ type: 'content', content: { type: 'text', text: value } }]
+
+  // Explicit kind: 'skill' with bare name.
+  assert.deepEqual(
+    t.push({
+      type: 'tool-call',
+      toolCallId: 'c1',
+      toolName: 'toolbox',
+      input: { open: 'contract-probe', kind: 'skill' },
+    }),
+    {
+      type: 'tool-call',
+      toolCallId: 'c1',
+      toolName: 'skill',
+      input: { open: 'contract-probe', kind: 'skill', name: 'contract-probe' },
+    },
+  )
+  assert.deepEqual(
+    t.push({ type: 'tool-result', toolCallId: 'c1', toolName: 'toolbox', result: 'ok' }),
+    { type: 'tool-result', toolCallId: 'c1', toolName: 'skill', result: 'ok' },
+  )
+
+  // Path target (disambiguating an installed skill) with stringified input.
+  assert.deepEqual(
+    t.push({
+      type: 'tool-call',
+      toolCallId: 'c2',
+      toolName: 'toolbox',
+      input: JSON.stringify({
+        open: '/reeval/workspace/.fx/skills/contract-installed/SKILL.md',
+        kind: 'skill',
+      }),
+    }),
+    {
+      type: 'tool-call',
+      toolCallId: 'c2',
+      toolName: 'skill',
+      input: JSON.stringify({
+        open: '/reeval/workspace/.fx/skills/contract-installed/SKILL.md',
+        kind: 'skill',
+        name: 'contract-installed',
+      }),
+    },
+  )
+
+  // Omitted kind, detected from the observed <skill_content name="..."> update.
+  t.push({
+    type: 'raw',
+    rawValue: {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'c3',
+      name: 'toolbox',
+      rawInput: { open: '.fx/skills/contract-installed' },
+    },
+  })
+  t.push({
+    type: 'raw',
+    rawValue: {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'c3',
+      status: 'completed',
+      content: text(
+        '<skill_content name="contract-installed" location="/w/.fx/skills/contract-installed">body</skill_content>',
+      ),
+    },
+  })
+  assert.deepEqual(
+    t.push({
+      type: 'tool-call',
+      toolCallId: 'c3',
+      toolName: 'toolbox',
+      input: { open: '.fx/skills/contract-installed' },
+    }),
+    {
+      type: 'tool-call',
+      toolCallId: 'c3',
+      toolName: 'skill',
+      input: { open: '.fx/skills/contract-installed', name: 'contract-installed' },
+    },
+  )
+  assert.deepEqual(
+    t.push({ type: 'tool-result', toolCallId: 'c3', toolName: 'toolbox', result: 'ok' }),
+    { type: 'tool-result', toolCallId: 'c3', toolName: 'skill', result: 'ok' },
+  )
+
+  // Non-skill toolbox calls stay toolbox.
+  const search = {
+    type: 'tool-call',
+    toolCallId: 'c4',
+    toolName: 'toolbox',
+    input: { search: 'stamp' },
+  }
+  assert.deepEqual(t.push(search), search)
+  const server = {
+    type: 'tool-call',
+    toolCallId: 'c5',
+    toolName: 'toolbox',
+    input: { open: 'stamp', kind: 'mcp_server' },
+  }
+  assert.deepEqual(t.push(server), server)
+})
