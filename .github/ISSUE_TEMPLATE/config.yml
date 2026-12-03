@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://docs.reeval.ai
+    about: Read the guides, recipes, and reference documentation.
+  - name: Security vulnerability
+    url: https://github.com/reeval-ai/reeval/security/advisories/new
+    about: Report a security vulnerability privately instead of opening a public issue.
