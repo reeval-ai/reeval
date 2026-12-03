@@ -1387,7 +1387,6 @@ function recordingSession(): {
     defaultWorkingDirectory: '/reeval',
     ports: [24210],
     getPortEndpoint: stop,
-    getPortUrl: stop,
     stop: async () => {},
     destroy: async () => {},
     readFile: stop,
