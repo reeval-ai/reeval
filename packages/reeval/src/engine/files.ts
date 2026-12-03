@@ -79,12 +79,9 @@ export function matchesEvalId(id: string, filter: string): boolean {
   if (id === segment) return true
   if (GLOB_IN_FILTER.test(segment)) {
     const match = picomatch(segment, { dot: true })
-    if (match(id)) return true
-    if (!segment.includes('#')) {
-      const hash = id.indexOf('#')
-      if (hash > 0 && match(id.slice(0, hash))) return true
-    }
-    return false
+    if (segment.includes('#')) return match(id)
+    const hash = id.indexOf('#')
+    return match(hash > 0 ? id.slice(0, hash) : id)
   }
   if (segment.includes('#')) return false
   return id.startsWith(`${segment}/`) || id.startsWith(`${segment}#`)
