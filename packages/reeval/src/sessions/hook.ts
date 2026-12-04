@@ -46,6 +46,7 @@ import type {
   SessionHarness,
   SessionRecord,
   SessionSpec,
+  SessionSubagentUsage,
 } from './types.ts'
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -852,6 +853,7 @@ function ingestClaudeCode(
         toolErrors: existing?.toolErrors ?? 0,
         preCompacts: existing?.preCompacts ?? 0,
         subagentCount: existing?.subagentCount ?? 0,
+        subagentUsage: existing?.subagentUsage ?? null,
         updatedAt: ts,
       }
       upsertSessionWithEvents(db, session, [{ type: 'session_start', ts }])
@@ -934,8 +936,8 @@ function ingestClaudeCode(
         sessionId,
         lazyTokensRead: lazyTokensReadByAgent.get(sub.agent.agentId) ?? 0,
       }))
-      const sumAgents = (pick: (a: SessionAgentRecord) => number) =>
-        agents.reduce((acc, a) => acc + pick(a), 0)
+      const sumAgents = (pick: (a: SessionAgentRecord) => number | null) =>
+        agents.reduce((acc, a) => acc + (pick(a) ?? 0), 0)
 
       const startedAt = existing?.startedAt ?? ts
       const endedAt = lower === 'sessionend' ? ts : (existing?.endedAt ?? null)
@@ -981,6 +983,7 @@ function ingestClaudeCode(
         toolErrors: parsed.toolErrors + sumAgents((a) => a.toolErrors),
         preCompacts: existing?.preCompacts ?? 0,
         subagentCount: agents.length,
+        subagentUsage: subagentUsageOf(agents),
         updatedAt: ts,
       }
       upsertSessionWithEvents(db, session, events, agents)
@@ -1251,6 +1254,8 @@ function ingestCursor(
         toolCalls: existing?.toolCalls ?? 0,
         toolErrors: existing?.toolErrors ?? 0,
         preCompacts: existing?.preCompacts ?? 0,
+        subagentCount: existing?.subagentCount ?? 0,
+        subagentUsage: existing?.subagentUsage ?? null,
         updatedAt: ts,
       }
       upsertSessionWithEvents(db, session, [{ type: 'session_start', ts }, ...alwaysApplyEvents])
@@ -1310,6 +1315,12 @@ function isCursorToolEvent(e: NormalizedEvent): boolean {
   )
 }
 
+/** Whether a session's totals count its subagents' usage; null when it spawned none. */
+function subagentUsageOf(agents: readonly SessionAgentRecord[]): SessionSubagentUsage | null {
+  if (!agents.length) return null
+  return agents.every((a) => a.inputTokens !== null) ? 'counted' : 'missing'
+}
+
 const isFailedEvent = (e: NormalizedEvent) =>
   e.ok === false || (e.exitCode !== undefined && e.exitCode !== null && e.exitCode !== 0)
 
@@ -1319,7 +1330,9 @@ type SubagentStopEntry = Extract<SpoolEntry, { kind: 'subagent_stop' }>
 /**
  * One row per Cursor subagent in the session: each conversation its events are tagged with, or
  * that a `subagentStop` names. Tool calls, errors and timings come from its events (Cursor's own
- * `tool_call_count` reads 0); tokens and cost only when `subagentStop` sends them.
+ * `tool_call_count` reads 0). Its tokens and cost come only from `subagentStop`, which today sends
+ * none, and are null without them: the parent's `stop` leaves subagents out, so nothing else
+ * counts them.
  */
 function buildCursorAgents(
   sessionId: string,
@@ -1360,6 +1373,9 @@ function buildCursorAgents(
       .filter((t) => Number.isFinite(t))
     const first = times.length ? Math.min(...times) : null
     const last = times.length ? Math.max(...times) : null
+    const reported =
+      stop !== undefined &&
+      [stop.input, stop.output, stop.cacheRead, stop.cacheWrite].some((n) => n !== undefined)
     const activeMs = computeActiveDurationFromEvents(own)
     const durationMs =
       stop?.durationMs ??
@@ -1382,10 +1398,10 @@ function buildCursorAgents(
       startedAt: first !== null ? new Date(first).toISOString() : null,
       endedAt: stop?.ts ?? (last !== null ? new Date(last).toISOString() : null),
       durationMs,
-      inputTokens: stop?.input ?? 0,
-      outputTokens: stop?.output ?? 0,
-      cacheReadTokens: stop?.cacheRead ?? 0,
-      cacheWriteTokens: stop?.cacheWrite ?? 0,
+      inputTokens: reported ? (stop?.input ?? 0) : null,
+      outputTokens: reported ? (stop?.output ?? 0) : null,
+      cacheReadTokens: reported ? (stop?.cacheRead ?? 0) : null,
+      cacheWriteTokens: reported ? (stop?.cacheWrite ?? 0) : null,
       toolCalls: toolEvents.length,
       toolErrors: toolEvents.filter(isFailedEvent).length,
       lazyTokensRead: lazyTokensReadByAgent.get(agentId) ?? 0,
@@ -1655,8 +1671,8 @@ function materializeCursorSession(
     lazyTokensReadByAgent,
   )
   const agents: SessionAgentRecord[] = agentsWithCost.map(({ costUsd: _cost, ...agent }) => agent)
-  const sumAgents = (pick: (a: SessionAgentRecord) => number) =>
-    agents.reduce((acc, a) => acc + pick(a), 0)
+  const sumAgents = (pick: (a: SessionAgentRecord) => number | null) =>
+    agents.reduce((acc, a) => acc + (pick(a) ?? 0), 0)
   for (const agent of agentsWithCost) {
     if (agent.costUsd !== undefined && agent.costUsd > 0) {
       costSum += agent.costUsd
@@ -1746,6 +1762,7 @@ function materializeCursorSession(
     toolErrors: effectiveToolErrors,
     preCompacts,
     subagentCount: agents.length,
+    subagentUsage: subagentUsageOf(agents),
     updatedAt: ts,
   }
   upsertSessionWithEvents(db, session, events, agents)

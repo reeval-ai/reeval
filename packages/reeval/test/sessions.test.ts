@@ -2444,6 +2444,7 @@ describe('Claude Code subagents', () => {
       const sess = getSession(db, 'cc-sub-1')
       assert.ok(sess)
       assert.equal(sess.subagentCount, 3)
+      assert.equal(sess.subagentUsage, 'counted')
       assert.equal(sess.turns, 1, 'subagent prompts are not human turns')
       // main: 2 calls; aaa: Read, Edit, Agent; bbb: Read, Bash; ccc: none
       assert.equal(sess.toolCalls, 7)
@@ -2543,6 +2544,8 @@ describe('Claude Code subagents', () => {
     const report = buildSessionsReport({ cwd: repo, verbose: true })
     const item = report.sessions.find((s) => s.sessionId === 'cc-sub-2')
     assert.equal(item?.subagents, 3)
+    assert.equal(item?.subagentUsage, 'counted')
+    assert.deepEqual(report.warnings, [])
     assert.equal(item?.agents?.length, 3)
     const text = formatSessionsReport(report, { verbose: true })
     assert.ok(text.includes('Subagents:'))
@@ -2747,7 +2750,8 @@ describe('Cursor subagents', () => {
       assert.equal(b.parentAgentId, null)
       assert.equal(b.depth, 1)
       assert.equal(b.toolCalls, 2)
-      assert.equal(b.inputTokens, 0, 'no tokens unless subagentStop sends them')
+      assert.equal(b.inputTokens, null, 'unreported tokens are null, not 0')
+      assert.equal(b.outputTokens, null)
 
       const c = byId.get(C)
       assert.ok(c)
@@ -2758,6 +2762,8 @@ describe('Cursor subagents', () => {
       assert.equal(c.description, 'Run the tests')
       assert.equal(c.finished, true)
       assert.equal(c.toolCalls, 1)
+      assert.equal(c.inputTokens, null)
+      assert.equal(sess.subagentUsage, 'missing', 'B and C sent no usage')
 
       assert.equal(sess.lazyTokensRead, a.lazyTokensRead, 'only A read the bundle')
 
@@ -2783,6 +2789,16 @@ describe('Cursor subagents', () => {
     } finally {
       db.close()
     }
+
+    const report = buildSessionsReport({ cwd: repo, verbose: true })
+    const item = report.sessions.find((s) => s.sessionId === P)
+    assert.equal(item?.subagentUsage, 'missing')
+    assert.equal(report.warnings.length, 1)
+    assert.match(report.warnings[0] ?? '', /leave out 3 Cursor subagents in 1 session/)
+    const text = formatSessionsReport(report, { verbose: true })
+    assert.ok(text.includes('Warning:        Tokens and cost leave out 3 Cursor subagents'))
+    assert.ok(text.includes('3 subagents (usage not reported)'))
+    assert.ok(text.includes('tokens n/a (not reported)'))
 
     const left = readdirSync(sessionsSpoolDir(repo), { recursive: true }).map(String)
     assert.deepEqual(
@@ -2837,6 +2853,8 @@ describe('Cursor subagents', () => {
     assert.equal(state.agents.get(A)?.spawnToolUseId, 'toolu_A', 'joined through the link')
     assert.equal(state.agents.get(B)?.agentType, 'explore')
     assert.equal(state.agents.get(B)?.toolErrors, 1)
+    assert.equal(state.agents.get(A)?.inputTokens, null)
+    assert.equal(state.sess?.subagentUsage, 'missing')
 
     subagentStop(repo, P, 'toolu_A', A, 20, { input_tokens: 40, output_tokens: 4 })
     state = rows()
@@ -2844,6 +2862,8 @@ describe('Cursor subagents', () => {
     assert.equal(state.agents.get(A)?.inputTokens, 40)
     assert.equal(state.sess?.inputTokens, 46)
     assert.equal(state.agents.get(B)?.finished, false, 'B never stops')
+    assert.equal(state.agents.get(B)?.inputTokens, null)
+    assert.equal(state.sess?.subagentUsage, 'missing', 'B still sent no usage')
 
     hook(repo, 'sessionEnd', P, 21)
     state = rows()

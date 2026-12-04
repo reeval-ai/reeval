@@ -15,6 +15,7 @@ import type {
   SessionEventType,
   SessionHarness,
   SessionRecord,
+  SessionSubagentUsage,
 } from './types.ts'
 
 const SESSIONS_DB_SCHEMA_VERSION = '1'
@@ -111,6 +112,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   tool_errors INTEGER NOT NULL DEFAULT 0,
   pre_compacts INTEGER NOT NULL DEFAULT 0,
   subagent_count INTEGER NOT NULL DEFAULT 0,
+  subagent_usage TEXT,
   updated_at TEXT NOT NULL
 );
 
@@ -161,6 +163,8 @@ CREATE TABLE IF NOT EXISTS session_agents (
   tool_calls INTEGER NOT NULL DEFAULT 0,
   tool_errors INTEGER NOT NULL DEFAULT 0,
   lazy_tokens_read INTEGER NOT NULL DEFAULT 0,
+  -- 0 when the harness didn't report the subagent's tokens: its token columns are 0, not counts.
+  tokens_reported INTEGER NOT NULL DEFAULT 1,
   PRIMARY KEY (session_id, agent_id)
 );
 
@@ -186,6 +190,15 @@ export function openSessionsDb(dbPath = sessionsDbPath()): DatabaseSync {
   }
   if (!cols.some((c) => c.name === 'subagent_count')) {
     db.exec('ALTER TABLE sessions ADD COLUMN subagent_count INTEGER NOT NULL DEFAULT 0')
+  }
+  if (!cols.some((c) => c.name === 'subagent_usage')) {
+    db.exec('ALTER TABLE sessions ADD COLUMN subagent_usage TEXT')
+  }
+  const agentCols = db.prepare('PRAGMA table_info(session_agents)').all() as Array<{
+    name?: string
+  }>
+  if (!agentCols.some((c) => c.name === 'tokens_reported')) {
+    db.exec('ALTER TABLE session_agents ADD COLUMN tokens_reported INTEGER NOT NULL DEFAULT 1')
   }
   const eventCols = db.prepare('PRAGMA table_info(events)').all() as Array<{ name?: string }>
   if (!eventCols.some((c) => c.name === 'detail')) {
@@ -339,6 +352,7 @@ function rowToSession(r: Record<string, unknown>): SessionRecord {
     toolErrors: Number(r.tool_errors ?? 0),
     preCompacts: Number(r.pre_compacts ?? 0),
     subagentCount: Number(r.subagent_count ?? 0),
+    subagentUsage: SUBAGENT_USAGES.find((u) => u === r.subagent_usage) ?? null,
     updatedAt: String(r.updated_at),
   }
 }
@@ -368,7 +382,10 @@ function rowToEvent(r: Record<string, unknown>): NormalizedEvent {
 
 const optionalString = (v: unknown): string | null => (typeof v === 'string' ? v : null)
 
+const SUBAGENT_USAGES: readonly SessionSubagentUsage[] = ['counted', 'missing', 'unknown']
+
 function rowToAgent(r: Record<string, unknown>): SessionAgentRecord {
+  const tokens = (v: unknown) => (Number(r.tokens_reported ?? 1) === 1 ? Number(v ?? 0) : null)
   return {
     sessionId: String(r.session_id),
     agentId: String(r.agent_id),
@@ -383,10 +400,10 @@ function rowToAgent(r: Record<string, unknown>): SessionAgentRecord {
     startedAt: optionalString(r.started_at),
     endedAt: optionalString(r.ended_at),
     durationMs: typeof r.duration_ms === 'number' ? r.duration_ms : null,
-    inputTokens: Number(r.input_tokens ?? 0),
-    outputTokens: Number(r.output_tokens ?? 0),
-    cacheReadTokens: Number(r.cache_read_tokens ?? 0),
-    cacheWriteTokens: Number(r.cache_write_tokens ?? 0),
+    inputTokens: tokens(r.input_tokens),
+    outputTokens: tokens(r.output_tokens),
+    cacheReadTokens: tokens(r.cache_read_tokens),
+    cacheWriteTokens: tokens(r.cache_write_tokens),
     toolCalls: Number(r.tool_calls ?? 0),
     toolErrors: Number(r.tool_errors ?? 0),
     lazyTokensRead: Number(r.lazy_tokens_read ?? 0),
@@ -447,14 +464,14 @@ export function upsertSessionWithEvents(
         input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, turn1_input_tokens,
         cost_usd, bundle_hash_start, bundle_hash_end, bundle_modified,
         eager_tokens, lazy_tokens_available, lazy_tokens_read,
-        tool_calls, tool_errors, pre_compacts, subagent_count, updated_at
+        tool_calls, tool_errors, pre_compacts, subagent_count, subagent_usage, updated_at
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?,
         ?, ?, ?, ?, ?,
         ?, ?, ?, ?,
         ?, ?, ?,
-        ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?
       )
       ON CONFLICT(session_id) DO UPDATE SET
         repo_root = excluded.repo_root,
@@ -484,6 +501,7 @@ export function upsertSessionWithEvents(
         tool_errors = excluded.tool_errors,
         pre_compacts = MAX(sessions.pre_compacts, excluded.pre_compacts),
         subagent_count = excluded.subagent_count,
+        subagent_usage = excluded.subagent_usage,
         updated_at = excluded.updated_at`,
     ).run(
       session.sessionId,
@@ -514,6 +532,7 @@ export function upsertSessionWithEvents(
       session.toolErrors,
       session.preCompacts,
       session.subagentCount ?? 0,
+      session.subagentUsage ?? null,
       session.updatedAt,
     )
 
@@ -558,8 +577,8 @@ export function upsertSessionWithEvents(
           session_id, agent_id, repo_root, parent_agent_id, spawn_tool_use_id, agent_type,
           description, model, depth, background, finished, started_at, ended_at, duration_ms,
           input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-          tool_calls, tool_errors, lazy_tokens_read
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          tool_calls, tool_errors, lazy_tokens_read, tokens_reported
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       for (const a of agents) {
         insertAgent.run(
@@ -577,13 +596,14 @@ export function upsertSessionWithEvents(
           a.startedAt,
           a.endedAt,
           a.durationMs,
-          a.inputTokens,
-          a.outputTokens,
-          a.cacheReadTokens,
-          a.cacheWriteTokens,
+          a.inputTokens ?? 0,
+          a.outputTokens ?? 0,
+          a.cacheReadTokens ?? 0,
+          a.cacheWriteTokens ?? 0,
           a.toolCalls,
           a.toolErrors,
           a.lazyTokensRead,
+          a.inputTokens === null ? 0 : 1,
         )
       }
     }
