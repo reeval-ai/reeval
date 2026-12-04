@@ -19,6 +19,7 @@ import type {
   JudgeOptions,
   ResolvedSnapshot,
   SandboxBase,
+  Service,
   TokenUsage,
   TrialContext,
   Turn,
@@ -26,6 +27,7 @@ import type {
 } from '../types.ts'
 import type { ProgressUpdate } from '../ui/events.ts'
 import type { McpStartupLog } from './mcp-startup.ts'
+import type { TrialServices } from './service.ts'
 
 /** Extra time a trial gets, outside its eval timeout, when its image may need building. */
 const SETUP_BUDGET_MS = 20 * 60_000
@@ -36,6 +38,8 @@ export type TrialSpec = PlannedTrial & {
   groups: string[]
   timeoutMs: number
   env: EnvVars
+  /** The services the eval declares, which `c.service` may start. */
+  services: Service[]
   judge: JudgeOptions
   capture: CaptureOptions
   snapshot: ResolvedSnapshot
@@ -78,6 +82,8 @@ export type Trial = {
   meter?: ResourceMeter
   session?: HarnessSession
   phases?: BrokerPhases
+  /** The eval's services, once the trial has its run. */
+  services?: TrialServices
   /**
    * Starts the sandbox and session on the first call that needs them (`who` names it in the
    * debug trace); every later or concurrent call shares that one start.

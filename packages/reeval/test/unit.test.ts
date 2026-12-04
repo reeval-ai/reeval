@@ -19,6 +19,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import type { AgentLog } from '@reeval/agents'
 import { shellQuote } from '@reeval/sandbox-docker/process'
+import { fakeAgent } from '../src/agent.ts'
 import { regressions } from '../src/commands.ts'
 import {
   CONFIG_FILES,
@@ -89,24 +90,35 @@ import { backoffMs, isApiError, isTransient } from '../src/judge/retry.ts'
 import { overTokenLimit, withInputSize } from '../src/judge/size.ts'
 import { fakeJudge } from '../src/judge.ts'
 import { cascade, checkOptions, expand, type Resolved } from '../src/options.ts'
+import { planEval } from '../src/plan-eval.ts'
 import { createBoat } from '../src/provider-boat.ts'
 import { createDaytona } from '../src/provider-daytona.ts'
 import { createVercel } from '../src/provider-vercel.ts'
 import { redactSecrets, registerSecret } from '../src/redact.ts'
 import { createFakeSandbox, posixShell } from '../src/sandbox/fake.ts'
 import { InfraError, type Sandbox } from '../src/sandbox/types.ts'
-import { fakeSandbox } from '../src/sandbox.ts'
+import { fakeSandbox, tart } from '../src/sandbox.ts'
+import { defineService } from '../src/service.ts'
 import { defineSuite } from '../src/suite.ts'
 import { clip } from '../src/text.ts'
 import { createChecks } from '../src/trial/checks.ts'
 import { traceEnvironment } from '../src/trial/debug.ts'
+import { reachScript, serviceFor, trialServices } from '../src/trial/service.ts'
 import { startWithRetry, writeFiles } from '../src/trial/session.ts'
 import type { Trial, TrialSpec } from '../src/trial/state.ts'
-import type { EvalOptions, ExecResult, Outcome, ResolvedSuite } from '../src/types.ts'
+import type {
+  EvalOptions,
+  ExecResult,
+  Outcome,
+  ResolvedSuite,
+  Service,
+  ServiceHandle,
+} from '../src/types.ts'
 import { gatePart } from '../src/view/gate.ts'
 import { runOutcome } from '../src/view/model.ts'
 import { splitPatch } from '../src/view/patch.ts'
-import { project } from './helpers.ts'
+import { project, tempDir } from './helpers.ts'
+import { dockerRunning } from './support/minio.ts'
 
 test("the -v broker line names each brokered endpoint's path matcher", () => {
   const brokerLine = (kind: AgentKind, model = 'm') => {
@@ -621,6 +633,7 @@ test('destroying an already-removed fake sandbox is a no-op', async () => {
   assert.equal(existsSync(box.home), false)
 })
 
+const hostDocker = await dockerRunning()
 const silentLog: AgentLog = { log() {}, trace() {} }
 
 test('a harness reports into the log it is given, not a global one', async () => {
@@ -2448,6 +2461,7 @@ const base: Resolved = {
   environment: [],
   compare: undefined,
   trials: 3,
+  services: [],
   env: {},
   egress: {},
   judge: {},
@@ -2458,6 +2472,267 @@ const base: Resolved = {
   tags: [],
   pin: [],
 }
+
+describe('services', () => {
+  test('defineService returns the service, named, with its url as a reference', () => {
+    const payments = defineService('payments', { image: 'node:22-slim', port: 8080 })
+    assert.deepEqual(payments, {
+      image: 'node:22-slim',
+      port: 8080,
+      kind: 'service',
+      name: 'payments',
+      url: { kind: 'service-url', service: 'payments' },
+    })
+    assert.ok(Object.isFrozen(payments))
+  })
+
+  test("defineService makes a Dockerfile's path absolute, and its context the Dockerfile's directory", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reeval-service-'))
+    mkdirSync(join(dir, 'api'))
+    writeFileSync(join(dir, 'api/Dockerfile'), 'FROM node:22-slim\n')
+    const api = defineService('api', { dockerfile: join(dir, 'api/Dockerfile'), port: 3000 })
+    assert.equal(api.dockerfile, join(dir, 'api/Dockerfile'))
+    assert.equal(api.context, join(dir, 'api'))
+    rmSync(dir, { recursive: true })
+  })
+
+  const payments = defineService('payments', { image: 'node:22-slim', port: 8080 })
+  const db = defineService('db', { image: 'postgres:16', port: 5432 })
+
+  test("cascade: a group's services and the eval's add up, the same service once", () => {
+    const { resolved } = cascade(
+      base,
+      [
+        { options: { services: [db] }, where: 'group("g")' },
+        { options: { services: [payments, structuredClone(db)] }, where: 'e' },
+      ],
+      'e',
+    )
+    assert.deepEqual(
+      resolved.services.map((s) => s.name),
+      ['db', 'payments'],
+    )
+  })
+
+  test('cascade: two different services with one name are refused', () => {
+    const other = defineService('db', { image: 'mysql:8', port: 3306 })
+    assert.throws(
+      () =>
+        cascade(
+          base,
+          [
+            { options: { services: [db] }, where: 'group("g")' },
+            { options: { services: [other] }, where: 'e' },
+          ],
+          'e',
+        ),
+      {
+        name: 'UsageError',
+        message: 'e declares two different services named db. Give each service its own name.',
+      },
+    )
+  })
+
+  const plan = (options: object) =>
+    planEval(
+      { name: 'e', mode: 'run', groups: [], options, source: { body: '0'.repeat(64) } },
+      {
+        config: resolveConfig(
+          { agents: fakeAgent(), sandbox: fakeSandbox() },
+          '/project',
+          'reeval.config.ts',
+        ),
+        suite: null,
+        tags: [],
+        concurrency: 1,
+        file: undefined,
+        order: 0,
+      },
+    )
+
+  test("a planned trial's spec carries the eval's services", () => {
+    const [test] = plan({ services: [payments] }).tests ?? []
+    assert.deepEqual(test?.spec?.services, [payments])
+    const [without] = plan({}).tests ?? []
+    assert.deepEqual(without?.spec?.services, [])
+  })
+
+  test('services beside a sandbox with no container engine are refused at plan time', () => {
+    assert.throws(
+      () =>
+        plan({
+          services: [payments],
+          sandbox: tart({ image: 'ghcr.io/cirruslabs/macos-sequoia-base:latest' }),
+          egress: 'allow-all',
+        }),
+      {
+        name: 'UsageError',
+        message: /evaluate\("e"\) declares the service payments, .* not tart\./,
+      },
+    )
+  })
+
+  test("an environment env that reads an undeclared service's URL is refused at plan time", () => {
+    const environment = defineEnvironment('e', { env: { DB_URL: db.url } })
+    assert.throws(() => plan({ services: [payments], environment }), {
+      name: 'UsageError',
+      message:
+        'evaluate("e"): env.DB_URL reads the service db, which the eval doesn\'t declare. Add it to the eval\'s services.',
+    })
+    assert.doesNotThrow(() => plan({ services: [payments, db], environment }))
+  })
+
+  const urls = new Map([['payments', 'http://payments.reeval.internal:8080']])
+
+  test('resolve: a service URL is a plain var beside strings and secrets, never a secret', async () => {
+    process.env.REEVAL_UNIT_SERVICE_KEY = 'sk-unit'
+    try {
+      const env = defineEnvironment('e', ({ secret, mcp }) => ({
+        env: {
+          PAYMENTS_URL: payments.url,
+          MODE: 'test',
+          KEY: secret.fromEnv('REEVAL_UNIT_SERVICE_KEY'),
+        },
+        mcp: { pay: mcp.stdio('pay-mcp', [], { env: { API: payments.url } }) },
+      }))
+      const r = await resolveEnvironment(
+        applied(env),
+        {},
+        '/p',
+        'e',
+        'AGENTS.md',
+        undefined,
+        undefined,
+        {
+          serviceUrls: urls,
+        },
+      )
+      assert.equal(r.vars.PAYMENTS_URL, 'http://payments.reeval.internal:8080')
+      assert.equal(r.vars.MODE, 'test')
+      assert.equal(r.vars.KEY, 'sk-unit')
+      assert.deepEqual(r.mcp.pay, {
+        transport: 'stdio',
+        command: 'pay-mcp',
+        args: [],
+        env: { API: 'http://payments.reeval.internal:8080' },
+      })
+      assert.deepEqual(r.record.secrets, ['KEY'])
+      assert.deepEqual(r.record.vars, ['MODE', 'PAYMENTS_URL'])
+    } finally {
+      delete process.env.REEVAL_UNIT_SERVICE_KEY
+    }
+  })
+
+  test('resolve: a service URL the map lacks is a UsageError', async () => {
+    const env = defineEnvironment('e', { env: { DB_URL: db.url } })
+    await assert.rejects(
+      resolveEnvironment(applied(env), {}, '/p', 't', 'AGENTS.md', undefined, undefined, {
+        serviceUrls: urls,
+      }),
+      {
+        name: 'UsageError',
+        message:
+          "env.DB_URL in environment e (t) reads the service db, which the eval doesn't declare. Add it to the eval's services.",
+      },
+    )
+  })
+
+  const trialWith = (services: Service[], handle?: ServiceHandle) => {
+    const starts: string[] = []
+    const a = {
+      spec: { services },
+      start: async (who: string) => {
+        starts.push(who)
+        return []
+      },
+      ...(handle && { services: { handle: () => handle } }),
+    } as unknown as Trial
+    return { a, starts }
+  }
+
+  test('c.service on a service the eval does not declare is a UsageError naming it', async () => {
+    const { a, starts } = trialWith([db])
+    await assert.rejects(serviceFor(a, payments), {
+      name: 'UsageError',
+      message:
+        'c.service("payments"): the eval doesn\'t declare the service payments. Add it to services in defineEval or a group.',
+    })
+    await assert.rejects(serviceFor(a, { name: 'db' } as unknown as Service), {
+      name: 'UsageError',
+      message: /^c\.service\(\) takes a service from defineService/,
+    })
+    assert.deepEqual(starts, [])
+  })
+
+  test('c.service starts the sandbox, then returns the same handle on every call', async () => {
+    const handle: ServiceHandle = {
+      name: 'payments',
+      url: 'http://payments.reeval.internal:8080',
+      hostUrl: 'http://127.0.0.1:49152',
+      host: 'payments.reeval.internal',
+      port: 8080,
+      stop: async () => {},
+    }
+    const { a, starts } = trialWith([payments], handle)
+    assert.equal(await serviceFor(a, payments), handle)
+    assert.equal(await serviceFor(a, structuredClone(payments)), handle)
+    assert.deepEqual(starts, ['c.service("payments")', 'c.service("payments")'])
+  })
+
+  for (const [when, wait] of [
+    ['at once', ''],
+    ['while its probe polls', 'sleep 1; '],
+  ]) {
+    test(`a service that exits ${when} fails the trial promptly, naming its exit code`, {
+      skip: !hostDocker && 'needs Docker and node:22-slim',
+    }, async () => {
+      const dies = defineService('dies', {
+        image: 'node:22-slim',
+        command: `${wait}echo "token=$TOKEN"; echo "giving up" >&2; exit 1`,
+        env: { TOKEN: { kind: 'secret', from: 'REEVAL_UNIT_DIES_TOKEN' } },
+        port: 8080,
+        ready: { path: '/health', timeout: '120s' },
+      })
+      process.env.REEVAL_UNIT_DIES_TOKEN = 'reeval-unit-dies-token-0c4f2a9e'
+      const logDir = tempDir('service-exits')
+      const services = trialServices({
+        services: [dies],
+        sandbox: fakeSandbox(),
+        runId: 'unit-run',
+        trial: 'unit-trial',
+        logDir,
+      })
+      const at = Date.now()
+      try {
+        await assert.rejects(services.start(new AbortController().signal), (error: Error) => {
+          assert.equal(error.name, 'InfraError')
+          assert.match(
+            error.message,
+            /^Service dies exited 1 before it was ready\. Its last log lines:\n[\s\S]*giving up/,
+          )
+          assert.ok(!error.message.includes('reeval-unit-dies-token'), error.message)
+          return true
+        })
+        assert.ok(Date.now() - at < 30_000, `took ${Date.now() - at}ms of a 120s ready.timeout`)
+      } finally {
+        delete process.env.REEVAL_UNIT_DIES_TOKEN
+        await services.removeNetwork()
+      }
+      assert.match(readFileSync(join(logDir, 'dies.log'), 'utf8'), /giving up/)
+    })
+  }
+
+  test('the sandbox checks it reaches a service over TCP with bash, else node, else says why', () => {
+    assert.equal(
+      reachScript('payments.reeval.internal', 8080),
+      [
+        `if ! command -v bash >/dev/null 2>&1 && ! command -v node >/dev/null 2>&1; then echo "the sandbox has neither bash nor node to check a TCP connection with" >&2; exit 1; fi`,
+        `probe() { if command -v bash >/dev/null 2>&1 && timeout 2 bash -c 'exec 3<>/dev/tcp/payments.reeval.internal/8080' 2>/dev/null; then return 0; fi; command -v node >/dev/null 2>&1 && node -e 'const s = require('\\''net'\\'').connect(8080, '\\''payments.reeval.internal'\\''); s.setTimeout(2000, () => process.exit(1)); s.on('\\''connect'\\'', () => process.exit(0)); s.on('\\''error'\\'', () => process.exit(1))' 2>/dev/null; }`,
+        `for i in 1 2 3 4 5 6 7 8 9 10; do probe && exit 0; sleep 0.5; done; echo "no TCP connection" >&2; exit 1`,
+      ].join('\n'),
+    )
+  })
+})
 
 test('expand: per harness, the baseline then each variant; labels name the role', () => {
   const plain = defineEnvironment('plain', { files: { 'from-baseline.txt': 'base' } })
