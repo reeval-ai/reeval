@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -2547,6 +2548,293 @@ describe('Claude Code subagents', () => {
     assert.ok(text.includes('Subagents:'))
     assert.ok(text.includes('Explore: Run the tests'))
     assert.ok(text.includes('background · unfinished'))
+  })
+})
+
+describe('Cursor subagents', () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 11, 4, 11, 0, s)).toISOString()
+  // Conversation ids shaped like Cursor 3.32's: the main chat P, its Task subagents A and B, and
+  // C, which B spawns.
+  const P = 'cb93b844-c2e1-4225-b71a-a16c5132da83'
+  const A = 'effdb8dc-2d73-4637-adc6-d54618e6aecb'
+  const B = '123a3f59-c3a9-49f8-9e52-13625114e6d2'
+  const C = '7f1d2e3c-4b5a-4c6d-8e9f-0a1b2c3d4e5f'
+
+  function makeCursorRepo(): string {
+    return makeTempRepo({
+      'okf-bundle/guide.md': '# Guide\nHow to validate a change.\n'.repeat(40),
+      'src/a.ts': 'export const a = 1\n',
+      '.reeval/specs.json': JSON.stringify({ name: 'okf', bundleGlobs: ['okf-bundle/**/*.md'] }),
+    })
+  }
+
+  /** Sends one hook as Cursor does: `conversation_id` and `session_id` are the firing agent's. */
+  function hook(
+    repo: string,
+    event: string,
+    conversation: string,
+    s: number,
+    fields: Record<string, unknown> = {},
+  ) {
+    ingestHookPayload(
+      'cursor',
+      {
+        conversation_id: conversation,
+        session_id: conversation,
+        hook_event_name: event,
+        workspace_roots: [repo],
+        cursor_version: '3.32.25',
+        transcript_path: null,
+        timestamp: at(s),
+        ...fields,
+      },
+      event,
+    )
+  }
+
+  /** A hook fired inside subagent `child`, which `parent`'s Task call `toolCallId` spawned. */
+  function childHook(
+    repo: string,
+    event: string,
+    child: string,
+    parent: string,
+    toolCallId: string,
+    s: number,
+    fields: Record<string, unknown> = {},
+  ) {
+    hook(repo, event, child, s, {
+      parent_agent_id: parent,
+      parent_tool_call_id: toolCallId,
+      ...fields,
+    })
+  }
+
+  const subagentStart = (repo: string, spawner: string, id: string, s: number, type: string) =>
+    hook(repo, 'subagentStart', spawner, s, {
+      subagent_id: id,
+      tool_call_id: id,
+      subagent_type: type,
+      task: `Working directory: ${repo}. Do the task.`,
+      parent_conversation_id: spawner,
+      parent_agent_id: spawner,
+      subagent_model: 'claude-sonnet-5-5-high',
+      is_parallel_worker: false,
+    })
+
+  const subagentStop = (
+    repo: string,
+    spawner: string,
+    id: string,
+    child: string,
+    s: number,
+    fields: Record<string, unknown> = {},
+  ) =>
+    hook(repo, 'subagentStop', spawner, s, {
+      subagent_id: id,
+      subagent_type: 'general-purpose',
+      status: 'completed',
+      parent_conversation_id: spawner,
+      child_conversation_id: child,
+      parent_agent_id: spawner,
+      message_count: 0,
+      tool_call_count: 0,
+      loop_count: 0,
+      agent_transcript_path: null,
+      ...fields,
+    })
+
+  const shell = (repo: string, command: string) => ({
+    tool_name: 'Shell',
+    tool_input: { command },
+    cwd: repo,
+  })
+
+  test('files subagent hooks under the parent session, with one row per subagent', () => {
+    const repo = makeCursorRepo()
+    hook(repo, 'sessionStart', P, 0)
+    hook(repo, 'beforeSubmitPrompt', P, 1, { prompt: 'Fix a.ts and validate it' })
+    subagentStart(repo, P, 'toolu_A', 2, 'general-purpose')
+    subagentStart(repo, P, 'toolu_B', 2, 'general-purpose')
+    childHook(repo, 'postToolUse', A, P, 'toolu_A', 3, {
+      tool_name: 'Read',
+      tool_input: { file_path: join(repo, 'okf-bundle/guide.md') },
+    })
+    // B's first hook is the subagent it spawns, so C works before B is linked to P.
+    subagentStart(repo, B, 'toolu_C', 4, 'explore')
+    childHook(repo, 'afterShellExecution', C, B, 'toolu_C', 5, { command: 'pnpm test' })
+    childHook(repo, 'postToolUse', C, B, 'toolu_C', 5, shell(repo, 'pnpm test'))
+    subagentStop(repo, B, 'toolu_C', C, 6, { description: 'Run the tests' })
+
+    // A report drains the live spools mid-session; B shows up as a session of its own until linked.
+    buildSessionsReport({ cwd: repo })
+    const midDb = openSessionsDb()
+    try {
+      assert.ok(getSession(midDb, B), 'B is recorded alone before its link arrives')
+      assert.equal(getSession(midDb, C), null, 'C is linked to B, so it is part of B')
+    } finally {
+      midDb.close()
+    }
+
+    childHook(repo, 'postToolUse', B, P, 'toolu_B', 6, {
+      tool_name: 'Task',
+      tool_input: { description: 'Run the tests', subagent_type: 'explore' },
+      tool_output: JSON.stringify({ status: 'success', agentId: C, isBackground: false }),
+    })
+    childHook(repo, 'afterFileEdit', B, P, 'toolu_B', 7, { file_path: join(repo, 'src/a.ts') })
+    childHook(repo, 'postToolUse', B, P, 'toolu_B', 7, {
+      tool_name: 'Write',
+      tool_input: { file_path: join(repo, 'src/a.ts') },
+    })
+    childHook(repo, 'postToolUse', A, P, 'toolu_A', 8, shell(repo, 'ls src'))
+    hook(repo, 'postToolUse', P, 9, { tool_name: 'Task', tool_input: { description: 'Read' } })
+    subagentStop(repo, P, 'toolu_A', A, 9, {
+      description: 'Read guide with sk-ant-api03-1234567890abcdef1234567890abcdef1234567890abcdef',
+      duration_ms: 6000,
+      input_tokens: 100,
+      output_tokens: 20,
+      cache_read_tokens: 50,
+      cache_write_tokens: 5,
+      estimated_cost: 0.01,
+    })
+    hook(repo, 'postToolUse', P, 10, { tool_name: 'Task', tool_input: { description: 'Edit' } })
+    subagentStop(repo, P, 'toolu_B', B, 10, { description: 'Comment a.ts' })
+    hook(repo, 'postToolUse', P, 11, shell(repo, 'echo done'))
+    hook(repo, 'stop', P, 12, {
+      model: 'claude-sonnet-5-5-high',
+      usage: { input_tokens: 1000, output_tokens: 200, cost_usd: 0.1 },
+    })
+    hook(repo, 'sessionEnd', P, 13)
+
+    const db = openSessionsDb()
+    try {
+      for (const child of [A, B, C]) {
+        assert.equal(getSession(db, child), null, `no orphan session for ${child}`)
+      }
+      const sess = getSession(db, P)
+      assert.ok(sess)
+      assert.equal(sess.subagentCount, 3)
+      assert.equal(sess.turns, 1, 'subagents add no turns')
+      // P: Task, Task, echo; A: Read, ls; B: Task, Write; C: pnpm test
+      assert.equal(sess.toolCalls, 8)
+      assert.equal(sess.inputTokens, 1100)
+      assert.equal(sess.outputTokens, 220)
+      assert.equal(sess.costUsd, 0.11)
+
+      const agents = listAgentsForSessions(db, [P]).get(P) ?? []
+      const byId = new Map(agents.map((a) => [a.agentId, a]))
+      assert.deepEqual([...byId.keys()].sort(), [A, B, C].sort())
+
+      const a = byId.get(A)
+      assert.ok(a)
+      assert.equal(a.parentAgentId, null)
+      assert.equal(a.spawnToolUseId, 'toolu_A')
+      assert.equal(a.agentType, 'general-purpose')
+      assert.equal(a.model, 'claude-sonnet-5-5-high')
+      assert.equal(a.depth, 1)
+      assert.equal(a.finished, true)
+      assert.equal(a.toolCalls, 2)
+      assert.equal(a.durationMs, 6000)
+      assert.equal(a.inputTokens, 100)
+      assert.equal(a.cacheReadTokens, 50)
+      assert.ok(a.lazyTokensRead > 0)
+      assert.ok(a.description?.startsWith('Read guide'))
+      assert.equal(a.description?.includes('sk-ant-api03'), false, 'descriptions are scrubbed')
+
+      const b = byId.get(B)
+      assert.ok(b)
+      assert.equal(b.parentAgentId, null)
+      assert.equal(b.depth, 1)
+      assert.equal(b.toolCalls, 2)
+      assert.equal(b.inputTokens, 0, 'no tokens unless subagentStop sends them')
+
+      const c = byId.get(C)
+      assert.ok(c)
+      assert.equal(c.parentAgentId, B)
+      assert.equal(c.depth, 2)
+      assert.equal(c.spawnToolUseId, 'toolu_C')
+      assert.equal(c.agentType, 'explore')
+      assert.equal(c.description, 'Run the tests')
+      assert.equal(c.finished, true)
+      assert.equal(c.toolCalls, 1)
+
+      assert.equal(sess.lazyTokensRead, a.lazyTokensRead, 'only A read the bundle')
+
+      const events = listSessionEvents(db, P)
+      const tests = events.filter((e) => e.command === 'pnpm test')
+      assert.equal(tests.length, 1, "C's afterShellExecution dedupes against its postToolUse")
+      assert.equal(tests[0]?.agentId, C)
+      assert.equal(tests[0]?.turn, 1)
+      assert.equal(
+        events.find((e) => e.type === 'file_edit')?.agentId,
+        B,
+        'paths and edits carry the subagent',
+      )
+      assert.ok(events.some((e) => !e.agentId && e.command === 'echo done'))
+
+      const spec: SessionSpec = {
+        name: 'okf',
+        slices: [{ name: 'src', globs: ['src/**'], requiredCommands: ['pnpm test'] }],
+      }
+      const summary = evaluateSpec([sess], new Map([[P, events]]), spec)
+      assert.equal(summary.verdicts[0]?.slice, 'src')
+      assert.deepEqual(summary.verdicts[0]?.omissionErrors, [], 'a command only C ran counts')
+    } finally {
+      db.close()
+    }
+
+    const left = readdirSync(sessionsSpoolDir(repo), { recursive: true }).map(String)
+    assert.deepEqual(
+      left.filter((f) => f.endsWith('.jsonl') || f.endsWith('.json')),
+      [],
+      'sessionEnd removes the subagent spools and links',
+    )
+  })
+
+  test('builds subagent rows when subagentStop comes after stop, or never comes', () => {
+    const repo = makeCursorRepo()
+    hook(repo, 'sessionStart', P, 0)
+    hook(repo, 'beforeSubmitPrompt', P, 1, { prompt: 'Start two background tasks' })
+    subagentStart(repo, P, 'toolu_A', 2, 'general-purpose')
+    subagentStart(repo, P, 'toolu_B', 2, 'explore')
+    childHook(repo, 'postToolUse', A, P, 'toolu_A', 3, shell(repo, 'pnpm lint'))
+    childHook(repo, 'postToolUseFailure', B, P, 'toolu_B', 4, shell(repo, 'pnpm test'))
+    // A link that would make P a child of its own subagent is refused.
+    hook(repo, 'postToolUse', P, 5, { ...shell(repo, 'git status'), parent_agent_id: A })
+    hook(repo, 'stop', P, 6)
+
+    const rows = () => {
+      const db = openSessionsDb()
+      try {
+        return {
+          sess: getSession(db, P),
+          agents: new Map((listAgentsForSessions(db, [P]).get(P) ?? []).map((a) => [a.agentId, a])),
+          orphans: [A, B].filter((id) => getSession(db, id) !== null),
+        }
+      } finally {
+        db.close()
+      }
+    }
+
+    let state = rows()
+    assert.equal(state.sess?.subagentCount, 2)
+    assert.deepEqual(state.orphans, [])
+    assert.equal(state.agents.get(A)?.finished, false, 'still running at stop')
+    assert.equal(state.agents.get(A)?.spawnToolUseId, 'toolu_A', 'joined through the link')
+    assert.equal(state.agents.get(B)?.agentType, 'explore')
+    assert.equal(state.agents.get(B)?.toolErrors, 1)
+
+    subagentStop(repo, P, 'toolu_A', A, 20, { input_tokens: 40, output_tokens: 4 })
+    state = rows()
+    assert.equal(state.agents.get(A)?.finished, true)
+    assert.equal(state.agents.get(A)?.inputTokens, 40)
+    assert.equal(state.sess?.inputTokens, 40)
+    assert.equal(state.agents.get(B)?.finished, false, 'B never stops')
+
+    hook(repo, 'sessionEnd', P, 21)
+    state = rows()
+    assert.equal(state.sess?.subagentCount, 2)
+    assert.equal(state.sess?.toolCalls, 3)
+    assert.deepEqual(state.orphans, [])
   })
 })
 

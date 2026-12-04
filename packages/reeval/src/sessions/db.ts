@@ -596,6 +596,15 @@ export function upsertSessionWithEvents(
   }
 }
 
+/** Removes sessions with their events and subagent rows. */
+export function deleteSessions(db: DatabaseSync, sessionIds: readonly string[]): void {
+  if (!sessionIds.length) return
+  const placeholders = sessionIds.map(() => '?').join(', ')
+  for (const table of ['events', 'session_agents', 'sessions']) {
+    db.prepare(`DELETE FROM ${table} WHERE session_id IN (${placeholders})`).run(...sessionIds)
+  }
+}
+
 export function listSessions(
   db: DatabaseSync,
   repoRoot: string,

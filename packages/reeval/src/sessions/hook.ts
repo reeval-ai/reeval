@@ -9,11 +9,13 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs'
-import { isAbsolute, join, relative } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import picomatch from 'picomatch'
 import {
+  deleteSessions,
   getSession,
   listSessionEvents,
   openSessionsDb,
@@ -124,6 +126,35 @@ export type SpoolEntry =
   | { kind: 'tool_call'; ok: boolean }
   | { kind: 'pre_compact' }
   | {
+      /** Cursor `subagentStart`, spooled in the root session's spool. */
+      kind: 'subagent_start'
+      ts: string
+      /** The spawning Task call's id, which `subagent_stop` and the child's link carry too. */
+      subagentId: string
+      /** The conversation that spawned it: the root session or another subagent. */
+      spawnerId: string
+      agentType?: string
+      model?: string
+    }
+  | {
+      /** Cursor `subagentStop`, spooled in the root session's spool. */
+      kind: 'subagent_stop'
+      ts: string
+      subagentId: string
+      spawnerId: string
+      /** The subagent's own conversation id, which its tool events are tagged with. */
+      childId?: string
+      status?: string
+      durationMs?: number
+      /** Secret-scrubbed, clipped like a session title. */
+      description?: string
+      input?: number
+      output?: number
+      cacheRead?: number
+      cacheWrite?: number
+      costUsd?: number
+    }
+  | {
       kind: 'usage'
       model?: string
       input?: number
@@ -201,9 +232,10 @@ function computeActiveDurationFromSpool(
   return capped > 0 ? capped : null
 }
 
+const safeSpoolId = (id: string) => id.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 128)
+
 function spoolPath(repoRoot: string, harness: SessionHarness, sessionId: string): string {
-  const safe = sessionId.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 128)
-  return join(sessionsSpoolDir(repoRoot), `${harness}_${safe}.jsonl`)
+  return join(sessionsSpoolDir(repoRoot), `${harness}_${safeSpoolId(sessionId)}.jsonl`)
 }
 
 function appendSpool(
@@ -244,6 +276,184 @@ function deleteSpool(repoRoot: string, harness: SessionHarness, sessionId: strin
   try {
     rmSync(spoolPath(repoRoot, harness, sessionId), { force: true })
   } catch {}
+}
+
+// A Cursor subagent is its own conversation, and only its tool hooks fire (never `sessionStart`,
+// `stop` or `sessionEnd`). Each carries `parent_agent_id`, the conversation that spawned it, so
+// each hook process records that child-to-parent link as a file here, and every later process
+// follows the links to the root conversation and files the event in the root's spool.
+const CURSOR_LINKS_DIR = 'cursor-links'
+const MAX_CURSOR_LINK_HOPS = 32
+const MAX_CURSOR_AGENT_TYPE_CHARS = 64
+
+type CursorLink = { child: string; parent: string; toolCallId?: string }
+
+const cursorLinkPath = (repoRoot: string, childId: string) =>
+  join(sessionsSpoolDir(repoRoot), CURSOR_LINKS_DIR, `${safeSpoolId(childId)}.json`)
+
+function parseCursorLink(raw: string): CursorLink | null {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!isObj(parsed)) return null
+    const child = asString(parsed.child)
+    const parent = asString(parsed.parent)
+    if (!child || !parent) return null
+    const toolCallId = asString(parsed.toolCallId)
+    return { child, parent, ...(toolCallId ? { toolCallId } : {}) }
+  } catch {
+    return null
+  }
+}
+
+function readCursorLink(repoRoot: string, childId: string): CursorLink | null {
+  try {
+    return parseCursorLink(readFileSync(cursorLinkPath(repoRoot, childId), 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/** Every recorded link in the checkout's spool directory, by child id. */
+function readCursorLinks(repoRoot: string): Map<string, CursorLink> {
+  const dir = join(sessionsSpoolDir(repoRoot), CURSOR_LINKS_DIR)
+  const links = new Map<string, CursorLink>()
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return links
+  }
+  for (const name of names) {
+    try {
+      const link = parseCursorLink(readFileSync(join(dir, name), 'utf8'))
+      if (link) links.set(link.child, link)
+    } catch {}
+  }
+  return links
+}
+
+/** `id`, then its parent, and so on up to the root conversation, stopping at a cycle. */
+function cursorAncestry(id: string, parentOf: (child: string) => string | undefined): string[] {
+  const chain = [id]
+  const seen = new Set(chain)
+  let current = id
+  while (chain.length <= MAX_CURSOR_LINK_HOPS) {
+    const parent = parentOf(current)
+    if (!parent || seen.has(parent)) break
+    chain.push(parent)
+    seen.add(parent)
+    current = parent
+  }
+  return chain
+}
+
+/** Records `childId`'s parent once; the first link wins, and a link that would close a cycle is dropped. */
+function recordCursorLink(
+  repoRoot: string,
+  childId: string,
+  parentId: string,
+  toolCallId: string | undefined,
+): void {
+  if (childId === parentId) return
+  const file = cursorLinkPath(repoRoot, childId)
+  if (existsSync(file)) return
+  if (cursorAncestry(parentId, (c) => readCursorLink(repoRoot, c)?.parent).includes(childId)) return
+  const link: CursorLink = {
+    child: childId,
+    parent: parentId,
+    ...(toolCallId ? { toolCallId } : {}),
+  }
+  try {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify(link), { encoding: 'utf8', flag: 'wx' })
+  } catch {}
+}
+
+/** The subagents whose links lead to `rootId`, at any depth. */
+function cursorDescendants(rootId: string, links: ReadonlyMap<string, CursorLink>): string[] {
+  const parentOf = (c: string) => links.get(c)?.parent
+  return [...links.keys()].filter(
+    (child) => child !== rootId && cursorAncestry(child, parentOf).at(-1) === rootId,
+  )
+}
+
+function spoolEntryTs(entry: SpoolEntry): number | undefined {
+  const ts =
+    entry.kind === 'event'
+      ? entry.event.ts
+      : 'ts' in entry && typeof entry.ts === 'string'
+        ? entry.ts
+        : undefined
+  const ms = ts ? Date.parse(ts) : Number.NaN
+  return Number.isFinite(ms) ? ms : undefined
+}
+
+/** Interleaves `extra` into `base` by timestamp, keeping each list's own order. */
+function mergeSpoolsByTime(base: SpoolEntry[], extra: SpoolEntry[]): SpoolEntry[] {
+  const keyed = (list: SpoolEntry[]) => {
+    let last = Number.NEGATIVE_INFINITY
+    return list.map((entry) => {
+      last = spoolEntryTs(entry) ?? last
+      return { entry, key: last }
+    })
+  }
+  const a = keyed(base)
+  const b = keyed(extra)
+  const out: SpoolEntry[] = []
+  let i = 0
+  let j = 0
+  while (i < a.length || j < b.length) {
+    const nextA = a[i]
+    const nextB = b[j]
+    if (nextB && (!nextA || nextB.key < nextA.key)) {
+      out.push(nextB.entry)
+      j++
+    } else if (nextA) {
+      out.push(nextA.entry)
+      i++
+    }
+  }
+  return out
+}
+
+/**
+ * A Cursor session's spool with its subagents' work. A subagent whose first hooks fired before
+ * its link was recorded (a nested subagent's link arrives with its parent's first finished tool
+ * call) has a spool of its own; those entries merge in by time, tagged with that subagent's id.
+ */
+function readCursorSessionSpool(
+  repoRoot: string,
+  sessionId: string,
+): { entries: SpoolEntry[]; links: Map<string, CursorLink>; descendants: string[] } {
+  const links = readCursorLinks(repoRoot)
+  const descendants = cursorDescendants(sessionId, links)
+  let entries = readSpool(repoRoot, 'cursor', sessionId)
+  for (const child of descendants) {
+    const own = readSpool(repoRoot, 'cursor', child)
+    if (!own.length) continue
+    const tagged = own.map(
+      (entry): SpoolEntry =>
+        entry.kind === 'event' && !entry.event.agentId
+          ? { kind: 'event', event: { ...entry.event, agentId: child } }
+          : entry,
+    )
+    entries = mergeSpoolsByTime(entries, tagged)
+  }
+  return { entries, links, descendants }
+}
+
+function deleteCursorSessionSpools(
+  repoRoot: string,
+  sessionId: string,
+  descendants: readonly string[],
+): void {
+  deleteSpool(repoRoot, 'cursor', sessionId)
+  for (const child of descendants) {
+    deleteSpool(repoRoot, 'cursor', child)
+    try {
+      rmSync(cursorLinkPath(repoRoot, child), { force: true })
+    } catch {}
+  }
 }
 
 /** Scales estimated tokens for a file read by `lineLimit / file.lines` when bounded. */
@@ -769,22 +979,45 @@ function ingestCursor(
   const { repoRoot, worktreeRoot } = checkout
   const lower = eventName.toLowerCase()
 
+  // A subagent's hooks carry its own conversation id and `parent_agent_id`; its work files under
+  // the root session's spool, each event tagged with the subagent's id.
+  const parentId = asString(payload.parent_agent_id)
+  if (parentId && parentId !== sessionId) {
+    recordCursorLink(repoRoot, sessionId, parentId, asString(payload.parent_tool_call_id))
+  }
+  const rootId =
+    cursorAncestry(sessionId, (c) => readCursorLink(repoRoot, c)?.parent).at(-1) ?? sessionId
+  const agentId = rootId !== sessionId ? sessionId : undefined
+  const spool = (entry: SpoolEntry) => appendSpool(repoRoot, 'cursor', rootId, entry)
+  const tag = (event: NormalizedEvent): NormalizedEvent => (agentId ? { ...event, agentId } : event)
+
+  // Session-level hooks never fire for a subagent.
+  if (
+    agentId &&
+    (lower === 'beforesubmitprompt' ||
+      lower === 'sessionstart' ||
+      lower === 'stop' ||
+      lower === 'sessionend')
+  ) {
+    return
+  }
+
   // Fast spool-only paths for mid-turn Cursor hooks (zero SQLite open, <30ms).
   if (lower === 'beforesubmitprompt') {
     if (worktreeRoot !== repoRoot) {
-      appendSpool(repoRoot, 'cursor', sessionId, { kind: 'worktree', path: worktreeRoot })
+      spool({ kind: 'worktree', path: worktreeRoot })
     }
-    appendSpool(repoRoot, 'cursor', sessionId, { kind: 'turn', ts })
+    spool({ kind: 'turn', ts })
     const rawPrompt =
       asString(payload.prompt) ?? asString(payload.user_prompt) ?? asString(payload.text)
     if (rawPrompt) {
       const title = sanitizeSessionTitle(rawPrompt)
       if (title) {
-        appendSpool(repoRoot, 'cursor', sessionId, { kind: 'title', title, ts })
+        spool({ kind: 'title', title, ts })
       }
     }
     const model = asString(payload.model)
-    if (model) appendSpool(repoRoot, 'cursor', sessionId, { kind: 'usage', model })
+    if (model) spool({ kind: 'usage', model })
     // Record only attachment file paths (metadata), never raw prompt text.
     const attachments = Array.isArray(payload.attachments) ? payload.attachments : []
     for (const att of attachments) {
@@ -794,7 +1027,7 @@ function ingestCursor(
       const path = normalizeSessionPath(worktreeRoot, rawPath)
       if (!path) continue
       const skillName = skillNameFromPath(path)
-      appendSpool(repoRoot, 'cursor', sessionId, {
+      spool({
         kind: 'event',
         event: {
           type: 'file_read',
@@ -811,7 +1044,7 @@ function ingestCursor(
   if (lower === 'posttooluse' || lower === 'posttoolusefailure') {
     const outMeta = extractToolOutputMeta(payload)
     const ok = lower === 'posttooluse' && outMeta.failed !== true
-    appendSpool(repoRoot, 'cursor', sessionId, { kind: 'tool_call', ok })
+    spool({ kind: 'tool_call', ok })
     const tool = asString(payload.tool_name) ?? asString(payload.toolName) ?? asString(payload.tool)
     if (!tool) return
     const input = parseToolInput(
@@ -839,7 +1072,7 @@ function ingestCursor(
         outMeta.contentLength !== undefined
           ? { ...event, estTokens: Math.max(1, Math.ceil(outMeta.contentLength / 4)) }
           : event
-      appendSpool(repoRoot, 'cursor', sessionId, { kind: 'event', event: enriched })
+      spool({ kind: 'event', event: tag(enriched) })
     }
     return
   }
@@ -852,9 +1085,9 @@ function ingestCursor(
     const durationMs = asNumber(payload.duration_ms) ?? asNumber(payload.duration)
     const command = sanitizeCommand(rawCmd)
     const program = summarizeShellProgram(command)
-    appendSpool(repoRoot, 'cursor', sessionId, {
+    spool({
       kind: 'event',
-      event: {
+      event: tag({
         type: 'shell_exec',
         ts,
         tool: 'afterShellExecution',
@@ -863,7 +1096,7 @@ function ingestCursor(
         ok,
         ...(outMeta.exitCode !== undefined ? { exitCode: outMeta.exitCode } : {}),
         ...(durationMs !== undefined ? { durationMs } : {}),
-      },
+      }),
     })
     return
   }
@@ -883,16 +1116,16 @@ function ingestCursor(
         payload.parameters,
     )
     const detail = summarizeToolDetail(toolName, input, worktreeRoot)
-    appendSpool(repoRoot, 'cursor', sessionId, {
+    spool({
       kind: 'event',
-      event: {
+      event: tag({
         type: 'tool_call',
         ts,
         tool: label,
         ok: true,
         ...(detail ? { detail } : {}),
         ...(durationMs !== undefined ? { durationMs } : {}),
-      },
+      }),
     })
     return
   }
@@ -903,22 +1136,69 @@ function ingestCursor(
     if (!rawPath) return
     const path = normalizeSessionPath(worktreeRoot, rawPath)
     if (!path) return
-    appendSpool(repoRoot, 'cursor', sessionId, {
+    spool({
       kind: 'event',
-      event: {
+      event: tag({
         type: 'file_edit',
         ts,
         path,
         tool: 'afterFileEdit',
         ok: true,
-      },
+      }),
     })
     return
   }
 
   if (lower === 'precompact') {
-    appendSpool(repoRoot, 'cursor', sessionId, { kind: 'pre_compact' })
+    spool({ kind: 'pre_compact' })
     return
+  }
+
+  // `subagentStart` and `subagentStop` fire in the spawning conversation, keyed by the Task call's
+  // id. Only the stop names the subagent's own conversation, and links it to its spawner.
+  const subagentId = asString(payload.subagent_id) ?? asString(payload.tool_call_id)
+  if (lower === 'subagentstart') {
+    if (!subagentId) return
+    const agentType = asString(payload.subagent_type)?.slice(0, MAX_CURSOR_AGENT_TYPE_CHARS)
+    const model = asString(payload.subagent_model)
+    spool({
+      kind: 'subagent_start',
+      ts,
+      subagentId,
+      spawnerId: sessionId,
+      ...(agentType ? { agentType } : {}),
+      ...(model ? { model } : {}),
+    })
+    return
+  }
+  if (lower === 'subagentstop') {
+    if (!subagentId) return
+    const childId = asString(payload.child_conversation_id)
+    if (childId) recordCursorLink(repoRoot, childId, sessionId, subagentId)
+    const rawDescription = asString(payload.description)
+    const description = rawDescription ? sanitizeSessionTitle(rawDescription) : null
+    const status = asString(payload.status)
+    const durationMs = asNumber(payload.duration_ms)
+    const input = asNumber(payload.input_tokens)
+    const output = asNumber(payload.output_tokens)
+    const cacheRead = asNumber(payload.cache_read_tokens)
+    const cacheWrite = asNumber(payload.cache_write_tokens)
+    const costUsd = asNumber(payload.estimated_cost)
+    spool({
+      kind: 'subagent_stop',
+      ts,
+      subagentId,
+      spawnerId: sessionId,
+      ...(childId ? { childId } : {}),
+      ...(status ? { status } : {}),
+      ...(durationMs !== undefined ? { durationMs } : {}),
+      ...(description ? { description } : {}),
+      ...(input !== undefined ? { input } : {}),
+      ...(output !== undefined ? { output } : {}),
+      ...(cacheRead !== undefined ? { cacheRead } : {}),
+      ...(cacheWrite !== undefined ? { cacheWrite } : {}),
+      ...(costUsd !== undefined ? { costUsd } : {}),
+    })
   }
 
   const specs = readSpecsForCheckout(worktreeRoot, repoRoot)
@@ -963,29 +1243,38 @@ function ingestCursor(
       return
     }
 
-    if (lower === 'stop' || lower === 'sessionend') {
-      if (lower === 'stop') {
-        appendSpool(repoRoot, 'cursor', sessionId, { kind: 'turn_end', ts })
+    // A subagent's stop records the session again, so a subagent that outlives its turn is
+    // recorded, but only once the root session has a row: a nested subagent's spawner may not be
+    // linked to its root yet.
+    if (lower === 'subagentstop' && !getSession(db, rootId)) return
+
+    if (lower === 'stop' || lower === 'sessionend' || lower === 'subagentstop') {
+      if (lower === 'stop') spool({ kind: 'turn_end', ts })
+      if (lower !== 'subagentstop') {
+        const usageDelta = parseUsagePayload(payload)
+        if (
+          usageDelta.input !== undefined ||
+          usageDelta.output !== undefined ||
+          usageDelta.cacheRead !== undefined ||
+          usageDelta.cacheWrite !== undefined ||
+          usageDelta.model !== undefined
+        ) {
+          spool({ kind: 'usage', ...usageDelta })
+        }
       }
-      const usageDelta = parseUsagePayload(payload)
-      if (
-        usageDelta.input !== undefined ||
-        usageDelta.output !== undefined ||
-        usageDelta.cacheRead !== undefined ||
-        usageDelta.cacheWrite !== undefined ||
-        usageDelta.model !== undefined
-      ) {
-        appendSpool(repoRoot, 'cursor', sessionId, { kind: 'usage', ...usageDelta })
-      }
-      const spool = readSpool(repoRoot, 'cursor', sessionId)
-      materializeCursorSession(db, repoRoot, worktreeRoot, sessionId, spool, {
+      const family = readCursorSessionSpool(repoRoot, rootId)
+      materializeCursorSession(db, repoRoot, worktreeRoot, rootId, family.entries, {
         specs,
         ts,
         isEnd: lower === 'sessionend',
-        payload,
+        links: family.links,
+        // A subagent's stop carries its own duration and model, not the session's.
+        ...(lower === 'subagentstop' ? {} : { payload }),
         checkout,
       })
-      if (lower === 'sessionend') deleteSpool(repoRoot, 'cursor', sessionId)
+      if (lower === 'sessionend') {
+        deleteCursorSessionSpools(repoRoot, rootId, family.descendants)
+      }
     }
   } finally {
     db.close()
@@ -993,7 +1282,102 @@ function ingestCursor(
 }
 
 function eventDedupKey(e: NormalizedEvent): string {
-  return `${e.type}|${e.ts}|${e.tool ?? ''}|${e.path ?? ''}|${e.command ?? ''}|${e.detail ?? ''}|${e.loadReason ?? ''}`
+  return `${e.type}|${e.ts}|${e.tool ?? ''}|${e.path ?? ''}|${e.command ?? ''}|${e.detail ?? ''}|${e.loadReason ?? ''}|${e.agentId ?? ''}`
+}
+
+/** A tool call the agent made, as opposed to session markers, attachments and skill-file loads. */
+function isCursorToolEvent(e: NormalizedEvent): boolean {
+  return (
+    e.type !== 'session_end' &&
+    e.type !== 'session_start' &&
+    e.type !== 'turn_start' &&
+    !(e.type === 'file_read' && e.loadReason === 'attachment') &&
+    !(e.type === 'skill_load' && e.loadReason === 'skill_file_read')
+  )
+}
+
+const isFailedEvent = (e: NormalizedEvent) =>
+  e.ok === false || (e.exitCode !== undefined && e.exitCode !== null && e.exitCode !== 0)
+
+type SubagentStartEntry = Extract<SpoolEntry, { kind: 'subagent_start' }>
+type SubagentStopEntry = Extract<SpoolEntry, { kind: 'subagent_stop' }>
+
+/**
+ * One row per Cursor subagent in the session: each conversation its events are tagged with, or
+ * that a `subagentStop` names. Tool calls, errors and timings come from its events (Cursor's own
+ * `tool_call_count` reads 0); tokens and cost only when `subagentStop` sends them.
+ */
+function buildCursorAgents(
+  sessionId: string,
+  events: readonly NormalizedEvent[],
+  starts: ReadonlyMap<string, SubagentStartEntry>,
+  stops: ReadonlyMap<string, SubagentStopEntry>,
+  links: ReadonlyMap<string, CursorLink>,
+  lazyTokensReadByAgent: ReadonlyMap<string, number>,
+): Array<SessionAgentRecord & { costUsd?: number }> {
+  const stopByChild = new Map<string, SubagentStopEntry>()
+  for (const stop of stops.values()) if (stop.childId) stopByChild.set(stop.childId, stop)
+  const eventsByAgent = new Map<string, NormalizedEvent[]>()
+  for (const e of events) {
+    if (!e.agentId) continue
+    const list = eventsByAgent.get(e.agentId) ?? []
+    list.push(e)
+    eventsByAgent.set(e.agentId, list)
+  }
+  const ids = new Set([...eventsByAgent.keys(), ...stopByChild.keys()])
+  ids.delete(sessionId)
+
+  const parentOf = (id: string): string | undefined => {
+    const parent = links.get(id)?.parent ?? stopByChild.get(id)?.spawnerId
+    return parent && parent !== id ? parent : undefined
+  }
+
+  return [...ids].map((agentId) => {
+    const chain = cursorAncestry(agentId, (c) => (c === sessionId ? undefined : parentOf(c)))
+    const parent = chain[1]
+    const spawnToolUseId = stopByChild.get(agentId)?.subagentId ?? links.get(agentId)?.toolCallId
+    const start = spawnToolUseId ? starts.get(spawnToolUseId) : undefined
+    const stop =
+      stopByChild.get(agentId) ?? (spawnToolUseId ? stops.get(spawnToolUseId) : undefined)
+    const own = eventsByAgent.get(agentId) ?? []
+    const toolEvents = own.filter(isCursorToolEvent)
+    const times = [start?.ts, ...own.map((e) => e.ts), stop?.ts]
+      .map((t) => (t ? Date.parse(t) : Number.NaN))
+      .filter((t) => Number.isFinite(t))
+    const first = times.length ? Math.min(...times) : null
+    const last = times.length ? Math.max(...times) : null
+    const activeMs = computeActiveDurationFromEvents(own)
+    const durationMs =
+      stop?.durationMs ??
+      (activeMs !== null && activeMs > 0
+        ? activeMs
+        : first !== null && last !== null
+          ? last - first
+          : null)
+    return {
+      sessionId,
+      agentId,
+      parentAgentId: parent && parent !== sessionId ? parent : null,
+      spawnToolUseId: spawnToolUseId ?? null,
+      agentType: start?.agentType ?? null,
+      description: stop?.description ?? null,
+      model: start?.model ?? null,
+      depth: Math.max(1, chain.length - 1),
+      background: false,
+      finished: stop?.status === 'completed',
+      startedAt: first !== null ? new Date(first).toISOString() : null,
+      endedAt: stop?.ts ?? (last !== null ? new Date(last).toISOString() : null),
+      durationMs,
+      inputTokens: stop?.input ?? 0,
+      outputTokens: stop?.output ?? 0,
+      cacheReadTokens: stop?.cacheRead ?? 0,
+      cacheWriteTokens: stop?.cacheWrite ?? 0,
+      toolCalls: toolEvents.length,
+      toolErrors: toolEvents.filter(isFailedEvent).length,
+      lazyTokensRead: lazyTokensReadByAgent.get(agentId) ?? 0,
+      ...(stop?.costUsd !== undefined ? { costUsd: stop.costUsd } : {}),
+    }
+  })
 }
 
 /**
@@ -1065,6 +1449,8 @@ function materializeCursorSession(
     payload?: Record<string, unknown>
     /** The hook event's resolved checkout, reused when the snapshot is taken in its worktree. */
     checkout?: GitCheckout
+    /** Recorded Cursor subagent links, by child id. */
+    links?: ReadonlyMap<string, CursorLink>
   },
 ): void {
   const { specs, ts, isEnd, payload, checkout } = options
@@ -1144,6 +1530,8 @@ function materializeCursorSession(
   let model = existing?.model ?? (payload ? asString(payload.model) : undefined) ?? null
   let spoolTitle: string | null = null
   const spoolEvents: NormalizedEvent[] = []
+  const subagentStarts = new Map<string, SubagentStartEntry>()
+  const subagentStops = new Map<string, SubagentStopEntry>()
   let currentTurn = prevHasEndedTurn ? prevMaxTurn : 0
 
   for (const entry of spool) {
@@ -1155,6 +1543,10 @@ function materializeCursorSession(
       }
     } else if (entry.kind === 'title') {
       if (spoolTitle === null) spoolTitle = entry.title
+    } else if (entry.kind === 'subagent_start') {
+      subagentStarts.set(entry.subagentId, entry)
+    } else if (entry.kind === 'subagent_stop') {
+      subagentStops.set(entry.subagentId, entry)
     } else if (entry.kind === 'pre_compact') preCompacts++
     else if (entry.kind === 'tool_call') {
       spoolToolCalls++
@@ -1197,14 +1589,7 @@ function materializeCursorSession(
   }
 
   const mergedToolEvents = dedupeCursorEvents(rawMerged)
-  const realToolEvents = mergedToolEvents.filter(
-    (e) =>
-      e.type !== 'session_end' &&
-      e.type !== 'session_start' &&
-      e.type !== 'turn_start' &&
-      !(e.type === 'file_read' && e.loadReason === 'attachment') &&
-      !(e.type === 'skill_load' && e.loadReason === 'skill_file_read'),
-  )
+  const realToolEvents = mergedToolEvents.filter(isCursorToolEvent)
   const effectiveToolCalls =
     realToolEvents.length > 0
       ? realToolEvents.length
@@ -1213,10 +1598,7 @@ function materializeCursorSession(
         : (parsed?.toolCalls ?? 0)
   const effectiveToolErrors =
     realToolEvents.length > 0
-      ? realToolEvents.filter(
-          (e) =>
-            e.ok === false || (e.exitCode !== undefined && e.exitCode !== null && e.exitCode !== 0),
-        ).length
+      ? realToolEvents.filter(isFailedEvent).length
       : spoolToolCalls > 0
         ? spoolToolErrors
         : (parsed?.toolErrors ?? 0)
@@ -1245,7 +1627,28 @@ function materializeCursorSession(
     ...mergedToolEvents,
     ...(isEnd && !lastIsEnd ? [{ type: 'session_end' as const, ts }] : []),
   ]
-  const { events, lazyTokensRead } = attributeReadTokens(combined, snapshotFiles, 'cursor')
+  const { events, lazyTokensRead, lazyTokensReadByAgent } = attributeReadTokens(
+    combined,
+    snapshotFiles,
+    'cursor',
+  )
+  const agentsWithCost = buildCursorAgents(
+    sessionId,
+    events,
+    subagentStarts,
+    subagentStops,
+    options.links ?? new Map(),
+    lazyTokensReadByAgent,
+  )
+  const agents: SessionAgentRecord[] = agentsWithCost.map(({ costUsd: _cost, ...agent }) => agent)
+  const sumAgents = (pick: (a: SessionAgentRecord) => number) =>
+    agents.reduce((acc, a) => acc + pick(a), 0)
+  for (const agent of agentsWithCost) {
+    if (agent.costUsd !== undefined && agent.costUsd > 0) {
+      costSum += agent.costUsd
+      hasCost = true
+    }
+  }
 
   const endedAt = isEnd ? ts : (existing?.endedAt ?? null)
   const wallDurationMs =
@@ -1278,10 +1681,18 @@ function materializeCursorSession(
                 Number.isFinite(wallDurationMs) ? wallDurationMs : 0,
               )
 
-  const finalInput = inputTokens > 0 ? inputTokens : (parsed?.inputTokens ?? 0)
-  const finalOutput = outputTokens > 0 ? outputTokens : (parsed?.outputTokens ?? 0)
-  const finalCacheRead = cacheReadTokens > 0 ? cacheReadTokens : (parsed?.cacheReadTokens ?? 0)
-  const finalCacheWrite = cacheWriteTokens > 0 ? cacheWriteTokens : (parsed?.cacheWriteTokens ?? 0)
+  // Each subagent is its own conversation, so its tokens add to the main agent's.
+  const finalInput =
+    (inputTokens > 0 ? inputTokens : (parsed?.inputTokens ?? 0)) + sumAgents((a) => a.inputTokens)
+  const finalOutput =
+    (outputTokens > 0 ? outputTokens : (parsed?.outputTokens ?? 0)) +
+    sumAgents((a) => a.outputTokens)
+  const finalCacheRead =
+    (cacheReadTokens > 0 ? cacheReadTokens : (parsed?.cacheReadTokens ?? 0)) +
+    sumAgents((a) => a.cacheReadTokens)
+  const finalCacheWrite =
+    (cacheWriteTokens > 0 ? cacheWriteTokens : (parsed?.cacheWriteTokens ?? 0)) +
+    sumAgents((a) => a.cacheWriteTokens)
   const endedTurnCount = events.filter((e) => e.type === 'session_end').length
 
   const session: SessionRecord = {
@@ -1320,9 +1731,17 @@ function materializeCursorSession(
     toolCalls: effectiveToolCalls,
     toolErrors: effectiveToolErrors,
     preCompacts,
+    subagentCount: agents.length,
     updatedAt: ts,
   }
-  upsertSessionWithEvents(db, session, events)
+  upsertSessionWithEvents(db, session, events, agents)
+  // A subagent recorded on its own before its link arrived is part of this session now.
+  if (options.links) {
+    const orphans = cursorDescendants(sessionId, options.links).filter(
+      (id) => getSession(db, id)?.harness === 'cursor',
+    )
+    deleteSessions(db, orphans)
+  }
 }
 
 export type LiveSpoolFile = {
@@ -1333,7 +1752,10 @@ export type LiveSpoolFile = {
   entries: SpoolEntry[]
 }
 
-/** Lists all non-empty spool files currently in `.reeval/sessions-spool/` for real-time views. */
+/**
+ * Lists all non-empty spool files currently in `.reeval/sessions-spool/` for real-time views. A
+ * Cursor subagent's own spool is part of its root session's, so it isn't listed.
+ */
 export function listLiveSpools(repoRoot: string): LiveSpoolFile[] {
   const dir = sessionsSpoolDir(repoRoot)
   if (!existsSync(dir)) return []
@@ -1343,10 +1765,12 @@ export function listLiveSpools(repoRoot: string): LiveSpoolFile[] {
   } catch {
     return []
   }
+  const cursorLinks = readCursorLinks(repoRoot)
   const out: LiveSpoolFile[] = []
   for (const name of names) {
     const match = /^(cursor|claude-code)_(.+)\.jsonl$/.exec(name)
     if (!match?.[1] || !match[2]) continue
+    if (match[1] === 'cursor' && cursorLinks.has(match[2])) continue
     const file = join(dir, name)
     try {
       const st = statSync(file)
@@ -1377,10 +1801,10 @@ export function drainPendingSpools(repoRoot: string, dbPath = sessionsDbPath()):
   const db = openSessionsDb(dbPath)
   try {
     for (const item of cursorSpools) {
-      const spool = item.entries
-      if (!spool.length) continue
+      const spool = readCursorSessionSpool(repoRoot, item.sessionId)
+      if (!spool.entries.length) continue
       const existing = getSession(db, item.sessionId)
-      const spoolToolCalls = spool.filter((e) => e.kind === 'tool_call').length
+      const spoolToolCalls = spool.entries.filter((e) => e.kind === 'tool_call').length
       const existingUpdatedMs = existing ? Date.parse(existing.updatedAt) : Number.NaN
       if (
         existing &&
@@ -1392,10 +1816,11 @@ export function drainPendingSpools(repoRoot: string, dbPath = sessionsDbPath()):
         continue
       }
       const ts = new Date(item.mtimeMs).toISOString()
-      materializeCursorSession(db, repoRoot, repoRoot, item.sessionId, spool, {
+      materializeCursorSession(db, repoRoot, repoRoot, item.sessionId, spool.entries, {
         specs,
         ts,
         isEnd: false,
+        links: spool.links,
       })
     }
   } finally {
@@ -1408,7 +1833,8 @@ const CURSOR_DEDUP_WINDOW_MS = 5_000
 /**
  * Drops duplicate secondary Cursor hook events (`afterFileEdit`, `afterShellExecution`) when a
  * primary `postToolUse` event for the same file edit or shell command occurs within 5 seconds
- * (in either order — Cursor often fires `afterFileEdit` slightly before `postToolUse`).
+ * (in either order — Cursor often fires `afterFileEdit` slightly before `postToolUse`), from the
+ * same agent.
  */
 export function dedupeCursorEvents(events: readonly NormalizedEvent[]): NormalizedEvent[] {
   const isNearPrimary = (candidate: NormalizedEvent, idx: number): boolean => {
@@ -1424,6 +1850,7 @@ export function dedupeCursorEvents(events: readonly NormalizedEvent[]): Normaliz
       ) {
         continue
       }
+      if (other.agentId !== candidate.agentId) continue
       if (
         candidate.type === 'file_edit' &&
         candidate.tool === 'afterFileEdit' &&
