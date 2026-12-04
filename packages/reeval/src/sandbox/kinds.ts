@@ -9,9 +9,11 @@ import type {
   Agent,
   DockerSandboxDescriptor,
   FakeSandboxDescriptor,
+  HostSandboxDescriptor,
   SandboxDescriptor,
 } from '../types.ts'
 import { createFakeSandbox, FAKE_EGRESS } from './fake.ts'
+import { createHostSandbox, HOST_EGRESS, HOST_OPT_IN_ENV } from './host.ts'
 import { recipeId } from './id-part.ts'
 import type { SandboxOptions } from './index.ts'
 import { kindOf } from './machine.ts'
@@ -223,6 +225,32 @@ const FAKE: SandboxKind<FakeSandboxDescriptor> = {
   create: (sandbox, options) => createFakeSandbox(sandbox, options.env),
 }
 
+const HOST: SandboxKind<HostSandboxDescriptor> = {
+  helpers: ['host'],
+  capabilities: {
+    platform: process.platform,
+    egress: HOST_EGRESS,
+    brokers: false,
+    harnessSession: true,
+    isolated: false,
+    processTable: false,
+    listeners: 'host',
+    images: false,
+    preflight: false,
+    pluginBuilds: false,
+  },
+  provider: () => 'host',
+  id: () => 'host',
+  hostPaths: { dir: 'dir' },
+  buildsAtStart: () => false,
+  privileges: () => ({ root: false, capabilities: [] }),
+  planWarnings: () => [
+    `host() runs agents directly on this machine with no container isolation or credential brokering (pass --allow-host or set ${HOST_OPT_IN_ENV}=1 to run)`,
+  ],
+  create: (sandbox, options) =>
+    createHostSandbox(sandbox, { env: options.env, egress: options.egress }),
+}
+
 type Kinds = {
   [K in SandboxDescriptor['kind']]: SandboxKind<Extract<SandboxDescriptor, { kind: K }>>
 }
@@ -230,6 +258,7 @@ type Kinds = {
 export const SANDBOX_KINDS: Kinds = {
   docker: DOCKER,
   fake: FAKE,
+  host: HOST,
   tart: kindOf(TART_MACHINE),
   boat: kindOf(BOAT_MACHINE),
   daytona: kindOf(DAYTONA_MACHINE),
@@ -262,10 +291,10 @@ export function sandboxHelpers(
 
 /**
  * Whether a sandbox can run a real harness whose bootstrap installs its CLI for `platforms`: it
- * gives the harness a session, keeps the credential out and runs one of them.
+ * gives the harness a session and runs one of them.
  */
 export const runsAgent = (platforms: readonly NodeJS.Platform[]) => (c: SandboxCapabilities) =>
-  c.harnessSession && c.brokers && platforms.includes(c.platform)
+  c.harnessSession && platforms.includes(c.platform)
 
 /** The first helper of each kind that can, for a fix: `docker()`. */
 export const suggestedSandbox = (which: (capabilities: SandboxCapabilities) => boolean) =>

@@ -1,7 +1,15 @@
 // setupOf(), the install modes and the marker they share with the AI SDK, on local() with a toy
 // adapter whose install counts its runs, so key-free and with no Docker.
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -253,4 +261,66 @@ test("a runner without pnpm gets the images' pnpm before an install that runs it
     'pnpm install --frozen-lockfile',
     'pnpm install --frozen-lockfile',
   ])
+})
+
+test('concurrent auto installs sharing a symlinked .ai-sdk-harness run the recipe once', async () => {
+  const sharedCache = mkdtempSync(join(tmpdir(), 'reeval-agents-shared-cache-'))
+  const homeA = mkdtempSync(join(tmpdir(), 'reeval-agents-home-a-'))
+  const homeB = mkdtempSync(join(tmpdir(), 'reeval-agents-home-b-'))
+  const logDir = mkdtempSync(join(tmpdir(), 'reeval-agents-concurrent-'))
+  try {
+    symlinkSync(sharedCache, join(homeA, '.ai-sdk-harness'), 'dir')
+    symlinkSync(sharedCache, join(homeB, '.ai-sdk-harness'), 'dir')
+    const id = `concurrent-${++toys}`
+    const recipe: HarnessV1Bootstrap = {
+      harnessId: id,
+      bootstrapDir: `.harness-bootstrap/${id}`,
+      files: [
+        {
+          path: `.harness-bootstrap/${id}/install.sh`,
+          content: 'sleep 0.15\necho ran >> runs\n',
+        },
+      ],
+      commands: [
+        {
+          command: `cd '${logDir}' && sh "$HOME/.ai-sdk-harness/.harness-bootstrap/${id}/install.sh"`,
+        },
+      ],
+    }
+    const adapter = {
+      harnessId: recipe.harnessId,
+      getBootstrap: async () => recipe,
+    } as unknown as HarnessV1
+    const runnerA = local({ cwd: workspace(), home: homeA, inherit: false })
+    const runnerB = local({ cwd: workspace(), home: homeB, inherit: false })
+    try {
+      await Promise.all([
+        installHarness({
+          runner: runnerA,
+          home: homeA,
+          adapter,
+          name: 'Toy',
+          mode: 'auto',
+          workDir: '.',
+        }),
+        installHarness({
+          runner: runnerB,
+          home: homeB,
+          adapter,
+          name: 'Toy',
+          mode: 'auto',
+          workDir: '.',
+        }),
+      ])
+    } finally {
+      await Promise.all([runnerA.close(), runnerB.close()])
+    }
+    const runs = readFileSync(join(logDir, 'runs'), 'utf8').trim().split('\n').filter(Boolean)
+    assert.equal(runs.length, 1, 'second concurrent install reuses the first install')
+  } finally {
+    rmSync(sharedCache, { recursive: true, force: true })
+    rmSync(homeA, { recursive: true, force: true })
+    rmSync(homeB, { recursive: true, force: true })
+    rmSync(logDir, { recursive: true, force: true })
+  }
 })

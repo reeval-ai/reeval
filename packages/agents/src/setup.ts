@@ -143,6 +143,60 @@ export async function recipeMarker(recipe: HarnessV1Bootstrap, home: string): Pr
   return posix.join(dir, `.bootstrap-${await recipeIdentity(recipe)}.ok`)
 }
 
+/** Stale install lock age in seconds: broken if a previous installer crashed without releasing. */
+const INSTALL_LOCK_STALE_SECS = 600
+const INSTALL_LOCK_POLL_MS = 100
+
+/**
+ * Serializes cold installs targeting the same `.ai-sdk-harness` directory across concurrent
+ * trials and worker processes using an atomic POSIX `mkdir` lock directory.
+ */
+async function withInstallLock<T>(
+  runner: Runner,
+  home: string,
+  identity: string,
+  signal: AbortSignal | undefined,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const stateDir = stateDirectory(home)
+  const lockDir = posix.join(stateDir, `.lock-${identity}`)
+  const acquireScript = `mkdir -p -- "$1" && mkdir -- "$2" 2>/dev/null && exit 0
+now=$(date +%s 2>/dev/null || echo 0)
+mtime=$(stat -c %Y -- "$2" 2>/dev/null || stat -f %m -- "$2" 2>/dev/null || echo "$now")
+if [ "$now" -gt 0 ] && [ $((now - mtime)) -gt ${INSTALL_LOCK_STALE_SECS} ]; then
+  rmdir -- "$2" 2>/dev/null && mkdir -- "$2" 2>/dev/null && exit 0
+fi
+exit 75`
+  for (;;) {
+    signal?.throwIfAborted()
+    const proc = runner.spawn(['sh', '-c', acquireScript, 'sh', stateDir, lockDir], {
+      ...(signal ? { signal } : {}),
+    })
+    const exit = await proc.exited
+    if (signal?.aborted) throw signal.reason
+    if (exit.code === 0) break
+    if (exit.code !== 75) {
+      throw new AgentError(`Couldn't acquire install lock ${lockDir} (exit ${exit.code ?? 1})`)
+    }
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort)
+        resolve()
+      }, INSTALL_LOCK_POLL_MS)
+      const onAbort = () => {
+        clearTimeout(timer)
+        reject(signal?.reason)
+      }
+      signal?.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+  try {
+    return await fn()
+  } finally {
+    await runner.spawn(['rmdir', '--', lockDir]).exited.catch(() => {})
+  }
+}
+
 /**
  * Installs `adapter`'s CLI on `runner` as `mode` says, before its session starts; the session
  * would otherwise install it as it starts, untimed. False when there was nothing to install.
@@ -158,7 +212,11 @@ export async function installHarness(o: {
 }): Promise<boolean> {
   const recipe = await o.adapter.getBootstrap?.({})
   if (!recipe) return false
-  const marker = await recipeMarker(recipe, o.home)
+  const identity = await recipeIdentity(recipe)
+  const marker = posix.join(
+    posix.resolve(stateDirectory(o.home), recipe.bootstrapDir),
+    `.bootstrap-${identity}.ok`,
+  )
   if (o.mode === 'skip') {
     if ((await o.runner.readFile(marker)) === null) {
       throw new AgentError(
@@ -167,27 +225,35 @@ export async function installHarness(o: {
     }
     return false
   }
-  if (o.mode === 'always') {
-    const removed = await o.runner.spawn(['rm', '-f', '--', marker]).exited
-    if (removed.code !== 0) throw new AgentError(`Couldn't remove ${marker} to install again`)
+  if (o.mode === 'auto' && (await o.runner.readFile(marker)) !== null) {
+    return true
   }
-  const session = await runnerSession(o.runner, { id: 'install' })
-  const installs = recipe.commands.some((c) => /\bpnpm\b/.test(c.command))
-  if (installs && (await o.runner.readFile(marker)) === null) {
-    const r = await session.run({
-      command: `command -v pnpm > /dev/null 2>&1 || npm install --global --no-fund --no-audit pnpm@${PNPM_VERSION}`,
-      ...(o.signal ? { abortSignal: o.signal } : {}),
-    })
-    if (r.exitCode !== 0) {
-      throw new Error(
-        `its install runs pnpm, which the runner doesn't have, and npm install --global pnpm@${PNPM_VERSION} exited ${r.exitCode}: ${(r.stderr || r.stdout).trim().slice(-500)}`,
-      )
+  return withInstallLock(o.runner, o.home, identity, o.signal, async () => {
+    if (o.mode === 'auto' && (await o.runner.readFile(marker)) !== null) {
+      return true
     }
-  }
-  const template = await createHarnessSandboxTemplate({
-    harnesses: [o.adapter],
-    sandboxConfig: { workDir: o.workDir },
+    if (o.mode === 'always') {
+      const removed = await o.runner.spawn(['rm', '-f', '--', marker]).exited
+      if (removed.code !== 0) throw new AgentError(`Couldn't remove ${marker} to install again`)
+    }
+    const session = await runnerSession(o.runner, { id: 'install' })
+    const installs = recipe.commands.some((c) => /\bpnpm\b/.test(c.command))
+    if (installs && (await o.runner.readFile(marker)) === null) {
+      const r = await session.run({
+        command: `command -v pnpm > /dev/null 2>&1 || npm install --global --no-fund --no-audit pnpm@${PNPM_VERSION}`,
+        ...(o.signal ? { abortSignal: o.signal } : {}),
+      })
+      if (r.exitCode !== 0) {
+        throw new Error(
+          `its install runs pnpm, which the runner doesn't have, and npm install --global pnpm@${PNPM_VERSION} exited ${r.exitCode}: ${(r.stderr || r.stdout).trim().slice(-500)}`,
+        )
+      }
+    }
+    const template = await createHarnessSandboxTemplate({
+      harnesses: [o.adapter],
+      sandboxConfig: { workDir: o.workDir },
+    })
+    await template?.prepare({ session, ...(o.signal ? { abortSignal: o.signal } : {}) })
+    return true
   })
-  await template?.prepare({ session, ...(o.signal ? { abortSignal: o.signal } : {}) })
-  return true
 }

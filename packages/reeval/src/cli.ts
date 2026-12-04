@@ -2303,6 +2303,7 @@ async function prepareRun(
     /** What loading the config read, for `--dry-run --json`'s `inputs`. */
     configInputs,
     force: !!flags.force,
+    allowHost: !!flags['allow-host'],
     /** `--registry`: where a missing sandbox image is pulled from before it's built. */
     registry,
     verbosity: verbosityOf(flags),
@@ -2923,6 +2924,12 @@ async function executeRun(
       sandboxWarnings: plan.sandboxWarnings,
     })
     if (setup.dryRun) return false
+    const { hostOptInProblem } = await import('./sandbox/host.ts')
+    const hostProblem = hostOptInProblem(
+      [...plan.sandboxes, ...plan.graderSandboxes],
+      setup.allowHost,
+    )
+    if (hostProblem) throw new UsageError(hostProblem)
     await reapOrphans([...plan.sandboxes, ...plan.graderSandboxes])
     if (continuing) {
       // startRun cleared this machine and the config's Boat accounts before the plan named the
