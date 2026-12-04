@@ -48,7 +48,12 @@ export function agentSandboxProblem(agent: Agent, sandbox: SandboxDescriptor): s
       ? []
       : [`runs ${can.platform}, not ${agent.platforms.join(' or ')}`]),
   ]
-  const fix = suggestedSandbox(fits)
+  const brokered = suggestedSandbox((c) => fits(c) && c.brokers)
+  const unbrokered = suggestedSandbox((c) => fits(c) && !c.brokers)
+  const fix =
+    brokered && unbrokered
+      ? `${brokered} (or ${unbrokered} without key brokering)`
+      : brokered || unbrokered
   return `The ${agent.name} harness can't run in the ${sandboxKind(sandbox).provider(sandbox)} sandbox, which ${lacks.join(' and ')}: ${fix ? `set sandbox: ${fix} for this eval, or ` : ''}use fakeAgent() with fakeSandbox()`
 }
 

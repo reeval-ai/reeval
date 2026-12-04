@@ -20,7 +20,7 @@ export const hostSandboxSchema = z.strictObject({
 /** `host()`'s argument: the descriptor's fields, with `dir` relative or a `file:` URL. */
 export const hostOptionsSchema = z.strictObject({
   ...fields,
-  dir: z.union([nonEmpty(), z.instanceof(URL)]).optional(),
+  dir: z.union([nonEmpty(), z.instanceof(URL).refine((u) => u.protocol === 'file:')]).optional(),
 })
 
 /** `host()`'s argument, as users write it. */

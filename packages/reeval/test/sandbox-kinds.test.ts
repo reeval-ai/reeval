@@ -64,9 +64,9 @@ describe('sandbox kinds', () => {
     assert.equal(SANDBOX_KINDS.boat.internal, true, 'boat() is a provider')
     assert.equal(SANDBOX_KINDS.daytona.internal, true, 'daytona() is a provider')
     assert.equal(SANDBOX_KINDS.vercel.internal, true, 'vercel() is a provider')
-    assert.doesNotMatch(
+    assert.equal(
       suggestedSandbox(() => true),
-      /cloud/,
+      'docker(), fakeSandbox(), host() or tart()',
     )
     assert.equal(
       suggestedSandbox((c) => c.pluginBuilds),
@@ -212,7 +212,7 @@ describe('which sandbox a real harness runs in', () => {
   test('the fake sandbox names what it lacks and the sandbox that has it', () => {
     assert.equal(
       agentSandboxProblem(AGENTS.cursor, fakeSandbox()),
-      "The Cursor harness can't run in the fake sandbox, which has no harness session and can't keep CURSOR_API_KEY out of it: set sandbox: docker() or host() or tart() for this eval, or use fakeAgent() with fakeSandbox()",
+      "The Cursor harness can't run in the fake sandbox, which has no harness session and can't keep CURSOR_API_KEY out of it: set sandbox: docker() or tart() (or host() without key brokering) for this eval, or use fakeAgent() with fakeSandbox()",
     )
   })
 

@@ -296,12 +296,15 @@ export function sandboxHelpers(
 export const runsAgent = (platforms: readonly NodeJS.Platform[]) => (c: SandboxCapabilities) =>
   c.harnessSession && platforms.includes(c.platform)
 
-/** The first helper of each kind that can, for a fix: `docker()`. */
-export const suggestedSandbox = (which: (capabilities: SandboxCapabilities) => boolean) =>
-  Object.values(SANDBOX_KINDS)
+/** The first helper of each kind that can, for a fix: `docker()`, `host()` or `tart()`. */
+export const suggestedSandbox = (which: (capabilities: SandboxCapabilities) => boolean) => {
+  const helpers = Object.values(SANDBOX_KINDS)
     .filter((k) => !k.internal && which(k.capabilities))
     .map((k) => `${k.helpers[0]}()`)
-    .join(' or ')
+  return helpers.length > 1
+    ? `${helpers.slice(0, -1).join(', ')} or ${helpers.at(-1)}`
+    : (helpers[0] ?? '')
+}
 
 /** Why `sandbox.maxConcurrent` (in `where`) is wrong, or undefined. */
 export function maxConcurrentProblem(sandbox: SandboxDescriptor, where: string) {

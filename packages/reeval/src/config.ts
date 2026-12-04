@@ -382,6 +382,9 @@ function normalizeSandboxData(value: unknown, field: string, file: string): unkn
         `${field}.host in ${file} must be an object (got ${JSON.stringify(opts)})`,
       )
     }
+    if ('kind' in opts) {
+      throw new UsageError('Unknown host() option "kind".')
+    }
     return { kind: 'host', ...opts }
   }
   return value
@@ -392,7 +395,12 @@ function normalizeSandboxData(value: unknown, field: string, file: string): unkn
  * spec without `kind: 'environment'`) and any `host` sandbox shorthand inside environment layers
  * into canonical `EnvironmentData`.
  */
-function normalizeEnvironmentData(value: unknown, field: string, file: string): unknown {
+function normalizeEnvironmentData(
+  value: unknown,
+  field: string,
+  file: string,
+  defaultName = 'default',
+): unknown {
   if (!isRecord(value)) return value
   if ('kind' in value) {
     if (!Array.isArray(value.layers)) return value
@@ -414,13 +422,16 @@ function normalizeEnvironmentData(value: unknown, field: string, file: string): 
       }),
     }
   }
+  // Leave malformed `EnvironmentData` (missing `kind`, e.g. `{ name, layers }`) alone so config
+  // validation reports the real shape error instead of wrapping it in a default layer.
+  if ('layers' in value || 'name' in value) return value
   const spec = {
     ...value,
     ...('sandbox' in value
       ? { sandbox: normalizeSandboxData(value.sandbox, `${field}.sandbox`, file) }
       : {}),
   }
-  return { kind: 'environment', name: 'default', layers: [{ name: 'default', spec }] }
+  return { kind: 'environment', name: defaultName, layers: [{ name: defaultName, spec }] }
 }
 
 function normalizeConfigData(
@@ -433,7 +444,14 @@ function normalizeConfigData(
   }
   if ('environment' in out) {
     out.environment = Array.isArray(out.environment)
-      ? out.environment.map((e, i) => normalizeEnvironmentData(e, `environment[${i}]`, file))
+      ? out.environment.map((e, i, arr) =>
+          normalizeEnvironmentData(
+            e,
+            `environment[${i}]`,
+            file,
+            arr.length > 1 ? `default-${i + 1}` : 'default',
+          ),
+        )
       : normalizeEnvironmentData(out.environment, 'environment', file)
   }
   return out

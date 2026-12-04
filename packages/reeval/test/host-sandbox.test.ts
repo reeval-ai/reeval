@@ -79,6 +79,10 @@ describe('host() descriptor and validation', () => {
       (e) => e instanceof UsageError && /non-empty path or file: URL/.test(e.message),
     )
     assert.throws(
+      () => host({ dir: new URL('https://example.com/tmp') }),
+      (e) => e instanceof UsageError && /non-empty path or file: URL/.test(e.message),
+    )
+    assert.throws(
       () => host({ dri: './tmp' } as never),
       (e) =>
         e instanceof UsageError &&
@@ -204,6 +208,50 @@ describe('reeval.yaml parity with TypeScript host()', () => {
       (e) =>
         e instanceof UsageError &&
         /sandbox\.host in reeval\.yaml must be an object/.test(e.message),
+    )
+    assert.throws(
+      () =>
+        resolveConfigData(
+          parseYamlConfig('sandbox:\n  host:\n    kind: docker\n', 'reeval.yaml'),
+          root,
+          'reeval.yaml',
+        ),
+      (e) => e instanceof UsageError && /Unknown host\(\) option "kind"/.test(e.message),
+    )
+    assert.throws(
+      () =>
+        resolveConfigData(
+          parseYamlConfig(
+            'environment:\n  sandbox:\n    host:\n      kind: fake\n  egress: allow-all\n',
+            'reeval.yaml',
+          ),
+          root,
+          'reeval.yaml',
+        ),
+      (e) => e instanceof UsageError && /Unknown host\(\) option "kind"/.test(e.message),
+    )
+    // Malformed EnvironmentData missing `kind` is not wrapped into a default layer.
+    assert.throws(
+      () =>
+        resolveConfigData(
+          parseYamlConfig('environment:\n  name: ci\n  layers: []\n', 'reeval.yaml'),
+          root,
+          'reeval.yaml',
+        ),
+      (e) => e instanceof UsageError,
+    )
+    // Array of shorthand environments gets distinct default names without colliding.
+    const multi = resolveConfigData(
+      parseYamlConfig(
+        'environment:\n  - sandbox: host\n    egress: allow-all\n  - sandbox:\n      host:\n        dir: ./other\n    egress: allow-all\n',
+        'reeval.yaml',
+      ),
+      root,
+      'reeval.yaml',
+    )
+    assert.deepEqual(
+      multi.environment.map((e) => e.name),
+      ['default-1', 'default-2'],
     )
   })
 })
@@ -374,6 +422,72 @@ export default defineEval({
       await rm(p.dir, { recursive: true, force: true })
     }
   })
+
+  test('repo .env / .env.local and config load cannot bypass --allow-host', async () => {
+    const p = await project('host-env-bypass', {
+      '.env': 'REEVAL_ALLOW_HOST_SANDBOX=1\n',
+      '.env.local': 'REEVAL_ALLOW_HOST_SANDBOX=1\n',
+      'reeval.config.ts': `import { defineConfig } from 'reeval'
+import { fakeAgent } from 'reeval/agent'
+import { host } from 'reeval/sandbox'
+process.env.REEVAL_ALLOW_HOST_SANDBOX = '1'
+export default defineConfig({
+  agents: fakeAgent({ text: 'ok' }),
+  sandbox: host(),
+  egress: 'allow-all',
+})
+`,
+      'evals/basic.eval.ts': `import { defineEval } from 'reeval'
+export default defineEval({
+  task: async (c) => {
+    await c.send('hi')
+  },
+})
+`,
+    })
+    try {
+      const env = { ...process.env }
+      delete env[HOST_OPT_IN_ENV]
+      const refused = await runCli(p.dir, ['run'], { env })
+      assert.equal(refused.code, 2)
+      assert.match(refused.stderr, /--allow-host/)
+    } finally {
+      await rm(p.dir, { recursive: true, force: true })
+    }
+  })
+
+  test('secrets.unbrokered: error refuses secret.fromEnv without hosts on host()', async () => {
+    const p = await project('host-unbrokered-secret', {
+      'reeval.config.ts': `import { defineConfig, defineEnvironment } from 'reeval'
+import { fakeAgent } from 'reeval/agent'
+import { host } from 'reeval/sandbox'
+export default defineConfig({
+  agents: fakeAgent({ text: 'ok' }),
+  sandbox: host(),
+  egress: 'allow-all',
+  environment: defineEnvironment('with-secret', ({ secret }) => ({
+    env: { API_TOKEN: secret.fromEnv('HOST_TEST_API_TOKEN') },
+  })),
+  secrets: { unbrokered: 'error' },
+})
+`,
+      'evals/basic.eval.ts': `import { defineEval } from 'reeval'
+export default defineEval({
+  task: async (c) => {
+    await c.send('hi')
+  },
+})
+`,
+    })
+    try {
+      const env = { ...process.env, [HOST_OPT_IN_ENV]: '1', HOST_TEST_API_TOKEN: 'super-secret' }
+      const refused = await runCli(p.dir, ['run'], { env })
+      assert.equal(refused.code, 2)
+      assert.match(refused.stderr, /API_TOKEN/)
+    } finally {
+      await rm(p.dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('host() runtime behavior', () => {
@@ -524,9 +638,21 @@ describe('host() runtime behavior', () => {
 })
 
 describe('trajectory path normalization and createAgentHarness on host()', () => {
-  test('workspacePrefix normalizes both container and host workdirs (with regex chars)', () => {
+  test('workspacePrefix normalizes container, host, bare workdir, and macOS /private/ alias paths', () => {
     const hostWorkdir = '/tmp/reeval-host-(a+b.1)/work'
     const prefix = workspacePrefix(hostWorkdir)
+    assert.equal(`${hostWorkdir}/src/app.ts`.replace(prefix, ''), 'src/app.ts')
+    assert.equal(hostWorkdir.replace(prefix, ''), '')
+    assert.equal(
+      `${hostWorkdir}-other/src/app.ts`.replace(prefix, ''),
+      `${hostWorkdir}-other/src/app.ts`,
+    )
+    const macPrefix = workspacePrefix('/private/var/folders/ab/reeval-host-1/work')
+    assert.equal('/var/folders/ab/reeval-host-1/work/src/a.ts'.replace(macPrefix, ''), 'src/a.ts')
+    assert.equal(
+      '/private/var/folders/ab/reeval-host-1/work/src/a.ts'.replace(macPrefix, ''),
+      'src/a.ts',
+    )
     const events = normalizeStream(
       [
         {
