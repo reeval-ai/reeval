@@ -3,10 +3,12 @@
 import {
   appendFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -15,8 +17,8 @@ import { dirname, isAbsolute, join, relative } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import picomatch from 'picomatch'
 import {
-  deleteSessions,
   getSession,
+  listAgentsForSessions,
   listSessionEvents,
   openSessionsDb,
   readSnapshotFiles,
@@ -28,6 +30,7 @@ import {
   normalizeSessionPath,
   resolveCheckout,
   SESSIONS_SPECS_RELATIVE,
+  safeRealpath,
   sanitizeCommand,
   sanitizeSessionTitle,
   sessionsDbPath,
@@ -163,6 +166,18 @@ export type SpoolEntry =
       cacheRead?: number
       cacheWrite?: number
       costUsd?: number
+    }
+  | {
+      /**
+       * Main-agent usage and total cost persisted before a resumed turn or late `subagentStop`
+       * started a new spool, so re-materializing across `stop` and `sessionEnd` stays idempotent.
+       */
+      kind: 'prior_usage'
+      input: number
+      output: number
+      cacheRead: number
+      cacheWrite: number
+      costUsd: number | null
     }
 
 const IDLE_GAP_MS = 2 * 60_000
@@ -325,6 +340,7 @@ function readCursorLinks(repoRoot: string): Map<string, CursorLink> {
     return links
   }
   for (const name of names) {
+    if (!name.endsWith('.json')) continue
     try {
       const link = parseCursorLink(readFileSync(join(dir, name), 'utf8'))
       if (link) links.set(link.child, link)
@@ -348,7 +364,11 @@ function cursorAncestry(id: string, parentOf: (child: string) => string | undefi
   return chain
 }
 
-/** Records `childId`'s parent once; the first link wins, and a link that would close a cycle is dropped. */
+/**
+ * Records `childId`'s parent atomically via temp file + link/rename so concurrent hook readers
+ * never see a partial file. The first parent wins (later hooks for the same parent can backfill a
+ * missing `toolCallId`), and a link that would close a cycle is dropped.
+ */
 function recordCursorLink(
   repoRoot: string,
   childId: string,
@@ -357,17 +377,39 @@ function recordCursorLink(
 ): void {
   if (childId === parentId) return
   const file = cursorLinkPath(repoRoot, childId)
-  if (existsSync(file)) return
-  if (cursorAncestry(parentId, (c) => readCursorLink(repoRoot, c)?.parent).includes(childId)) return
+  const existing = readCursorLink(repoRoot, childId)
+  if (existing) {
+    if (existing.parent !== parentId || existing.toolCallId || !toolCallId) return
+  } else if (
+    cursorAncestry(parentId, (c) => readCursorLink(repoRoot, c)?.parent).includes(childId)
+  ) {
+    return
+  }
   const link: CursorLink = {
     child: childId,
     parent: parentId,
     ...(toolCallId ? { toolCallId } : {}),
   }
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`
   try {
     mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, JSON.stringify(link), { encoding: 'utf8', flag: 'wx' })
-  } catch {}
+    writeFileSync(tmp, JSON.stringify(link), 'utf8')
+    if (existing) {
+      renameSync(tmp, file)
+    } else {
+      try {
+        linkSync(tmp, file)
+      } catch (error) {
+        if ((error as { code?: string }).code === 'EEXIST') return
+        if (!existsSync(file)) renameSync(tmp, file)
+      }
+    }
+  } catch {
+  } finally {
+    try {
+      rmSync(tmp, { force: true })
+    } catch {}
+  }
 }
 
 /** The subagents whose links lead to `rootId`, at any depth. */
@@ -566,6 +608,28 @@ function resolvePayloadCwd(
   return asString(env.CURSOR_PROJECT_DIR) ?? asString(env.CLAUDE_PROJECT_DIR) ?? fallbackCwd
 }
 
+function resolveHookCheckout(
+  payload: Record<string, unknown>,
+  fallbackCwd: string,
+  env: Record<string, string | undefined>,
+): GitCheckout {
+  const direct = asString(payload.cwd)
+  const workspaceRoot = Array.isArray(payload.workspace_roots)
+    ? asString(payload.workspace_roots[0])
+    : undefined
+  if (workspaceRoot) {
+    const wsCheckout = resolveCheckout(workspaceRoot)
+    // A tool running inside a nested git repo under the workspace (such as `.agents/`) still
+    // belongs to the workspace's checkout and spool; only an external directory (such as a linked
+    // worktree) resolves its own.
+    if (!direct || isWithin(wsCheckout.worktreeRoot, safeRealpath(direct))) {
+      return wsCheckout
+    }
+    return resolveCheckout(direct)
+  }
+  return resolveCheckout(resolvePayloadCwd(payload, fallbackCwd, env))
+}
+
 function resolveSessionId(payload: Record<string, unknown>): string | null {
   return (
     asString(payload.session_id) ??
@@ -737,8 +801,7 @@ export function ingestHookPayload(
     asString(rawPayload.ts) ??
     options.now?.() ??
     new Date().toISOString()
-  const cwd = resolvePayloadCwd(rawPayload, options.cwd ?? process.cwd(), env)
-  const checkout = resolveCheckout(cwd)
+  const checkout = resolveHookCheckout(rawPayload, options.cwd ?? process.cwd(), env)
   const { worktreeRoot, repoRoot } = checkout
   const dbPath = options.dbPath ?? sessionsDbPath(env)
 
@@ -1226,26 +1289,7 @@ function ingestCursor(
     })
     return
   }
-  if (lower === 'subagentstop') {
-    if (!subagentId) return
-    const childId = asString(payload.child_conversation_id)
-    if (childId) recordCursorLink(repoRoot, childId, sessionId, subagentId)
-    const rawDescription = asString(payload.description)
-    const description = rawDescription ? sanitizeSessionTitle(rawDescription) : null
-    const status = asString(payload.status)
-    const durationMs = asNumber(payload.duration_ms)
-    spool({
-      kind: 'subagent_stop',
-      ts,
-      subagentId,
-      spawnerId: sessionId,
-      ...(childId ? { childId } : {}),
-      ...(status ? { status } : {}),
-      ...(durationMs !== undefined ? { durationMs } : {}),
-      ...(description ? { description } : {}),
-      ...cursorTopLevelUsage(payload),
-    })
-  }
+  if (lower === 'subagentstop' && !subagentId) return
 
   const specs = readSpecsForCheckout(worktreeRoot, repoRoot)
   const db = openSessionsDb(dbPath)
@@ -1291,13 +1335,47 @@ function ingestCursor(
       return
     }
 
-    // A subagent's stop records the session again, so a subagent that outlives its turn is
-    // recorded, but only once the root session has a row: a nested subagent's spawner may not be
-    // linked to its root yet.
-    if (lower === 'subagentstop' && !getSession(db, rootId)) return
-
     if (lower === 'stop' || lower === 'sessionend' || lower === 'subagentstop') {
-      if (lower === 'stop') spool({ kind: 'turn_end', ts })
+      // Keep the parent session's canonical repo and worktree when a hook fires from a nested git
+      // repository or another worktree without `workspace_roots`.
+      const initialExisting = getSession(db, rootId)
+      const sessionRepoRoot = initialExisting?.repoRoot ?? repoRoot
+      const sessionWorktreeRoot = initialExisting?.worktreePath ?? worktreeRoot
+      const effectiveRootId =
+        sessionRepoRoot === repoRoot
+          ? rootId
+          : (cursorAncestry(sessionId, (c) => readCursorLink(sessionRepoRoot, c)?.parent).at(-1) ??
+            rootId)
+      const existing =
+        effectiveRootId === rootId ? initialExisting : getSession(db, effectiveRootId)
+      const sessionSpool = (entry: SpoolEntry) =>
+        appendSpool(sessionRepoRoot, 'cursor', effectiveRootId, entry)
+
+      if (lower === 'subagentstop') {
+        const childId = asString(payload.child_conversation_id)
+        if (childId) recordCursorLink(sessionRepoRoot, childId, sessionId, subagentId)
+        const rawDescription = asString(payload.description)
+        const description = rawDescription ? sanitizeSessionTitle(rawDescription) : null
+        const status = asString(payload.status)
+        const durationMs = asNumber(payload.duration_ms)
+        sessionSpool({
+          kind: 'subagent_stop',
+          ts,
+          subagentId: subagentId as string,
+          spawnerId: sessionId,
+          ...(childId ? { childId } : {}),
+          ...(status ? { status } : {}),
+          ...(durationMs !== undefined ? { durationMs } : {}),
+          ...(description ? { description } : {}),
+          ...cursorTopLevelUsage(payload),
+        })
+        // A subagent's stop records the session again, so a subagent that outlives its turn is
+        // recorded, but only once the root session has a row: a nested subagent's spawner may not
+        // be linked to its root yet.
+        if (!existing) return
+      }
+
+      if (lower === 'stop') sessionSpool({ kind: 'turn_end', ts })
       if (lower !== 'subagentstop') {
         const usageDelta = parseUsagePayload(payload)
         if (
@@ -1305,23 +1383,74 @@ function ingestCursor(
           usageDelta.output !== undefined ||
           usageDelta.cacheRead !== undefined ||
           usageDelta.cacheWrite !== undefined ||
+          usageDelta.costUsd !== undefined ||
           usageDelta.model !== undefined
         ) {
-          spool({ kind: 'usage', ...usageDelta })
+          sessionSpool({ kind: 'usage', ...usageDelta })
         }
       }
-      const family = readCursorSessionSpool(repoRoot, rootId)
-      materializeCursorSession(db, repoRoot, worktreeRoot, rootId, family.entries, {
-        specs,
-        ts,
-        isEnd: lower === 'sessionend',
-        links: family.links,
-        // A subagent's stop carries its own duration and model, not the session's.
-        ...(lower === 'subagentstop' ? {} : { payload }),
-        checkout,
-      })
-      if (lower === 'sessionend') {
-        deleteCursorSessionSpools(repoRoot, rootId, family.descendants)
+
+      const sessionCheckout =
+        sessionRepoRoot === repoRoot && sessionWorktreeRoot === worktreeRoot
+          ? checkout
+          : existsSync(sessionWorktreeRoot)
+            ? resolveCheckout(sessionWorktreeRoot)
+            : checkout
+      const sessionSpecs =
+        sessionRepoRoot === repoRoot && sessionWorktreeRoot === worktreeRoot
+          ? specs
+          : readSpecsForCheckout(sessionWorktreeRoot, sessionRepoRoot)
+
+      const family = readCursorSessionSpool(sessionRepoRoot, effectiveRootId)
+      const prevHasEnded = existing
+        ? listSessionEvents(db, effectiveRootId).some((e) => e.type === 'session_end')
+        : false
+      if (prevHasEnded && existing && !family.entries.some((e) => e.kind === 'prior_usage')) {
+        const prevAgents = listAgentsForSessions(db, [effectiveRootId]).get(effectiveRootId) ?? []
+        const sumPrev = (pick: (a: SessionAgentRecord) => number | null) =>
+          prevAgents.reduce((acc, a) => acc + (pick(a) ?? 0), 0)
+        const prior: SpoolEntry = {
+          kind: 'prior_usage',
+          input: Math.max(0, existing.inputTokens - sumPrev((a) => a.inputTokens)),
+          output: Math.max(0, existing.outputTokens - sumPrev((a) => a.outputTokens)),
+          cacheRead: Math.max(0, existing.cacheReadTokens - sumPrev((a) => a.cacheReadTokens)),
+          cacheWrite: Math.max(0, existing.cacheWriteTokens - sumPrev((a) => a.cacheWriteTokens)),
+          costUsd: existing.costUsd,
+        }
+        sessionSpool(prior)
+        family.entries.push(prior)
+      }
+
+      materializeCursorSession(
+        db,
+        sessionRepoRoot,
+        sessionWorktreeRoot,
+        effectiveRootId,
+        family.entries,
+        {
+          specs: sessionSpecs,
+          ts,
+          isEnd: lower === 'sessionend',
+          links: family.links,
+          // A subagent's stop carries its own duration and model, not the session's.
+          ...(lower === 'subagentstop' ? {} : { payload }),
+          checkout: sessionCheckout,
+        },
+      )
+
+      const isLateSubagentStopAfterEnd =
+        lower === 'subagentstop' &&
+        existing?.endedAt !== null &&
+        !family.entries.some(
+          (e) =>
+            e.kind === 'turn' ||
+            e.kind === 'turn_end' ||
+            e.kind === 'usage' ||
+            e.kind === 'title' ||
+            (e.kind === 'event' && !e.event.agentId),
+        )
+      if (lower === 'sessionend' || isLateSubagentStopAfterEnd) {
+        deleteCursorSessionSpools(sessionRepoRoot, effectiveRootId, family.descendants)
       }
     }
   } finally {
@@ -1370,6 +1499,7 @@ function buildCursorAgents(
   stops: ReadonlyMap<string, SubagentStopEntry>,
   links: ReadonlyMap<string, CursorLink>,
   lazyTokensReadByAgent: ReadonlyMap<string, number>,
+  prevAgentsById: ReadonlyMap<string, SessionAgentRecord> = new Map(),
 ): Array<SessionAgentRecord & { costUsd?: number }> {
   const stopByChild = new Map<string, SubagentStopEntry>()
   for (const stop of stops.values()) if (stop.childId) stopByChild.set(stop.childId, stop)
@@ -1380,24 +1510,33 @@ function buildCursorAgents(
     list.push(e)
     eventsByAgent.set(e.agentId, list)
   }
-  const ids = new Set([...eventsByAgent.keys(), ...stopByChild.keys()])
+  const ids = new Set([...prevAgentsById.keys(), ...eventsByAgent.keys(), ...stopByChild.keys()])
   ids.delete(sessionId)
 
   const parentOf = (id: string): string | undefined => {
-    const parent = links.get(id)?.parent ?? stopByChild.get(id)?.spawnerId
+    const prev = prevAgentsById.get(id)
+    const parent =
+      links.get(id)?.parent ??
+      stopByChild.get(id)?.spawnerId ??
+      (prev ? (prev.parentAgentId ?? sessionId) : undefined)
     return parent && parent !== id ? parent : undefined
   }
 
   return [...ids].map((agentId) => {
+    const prev = prevAgentsById.get(agentId)
     const chain = cursorAncestry(agentId, (c) => (c === sessionId ? undefined : parentOf(c)))
     const parent = chain[1]
-    const spawnToolUseId = stopByChild.get(agentId)?.subagentId ?? links.get(agentId)?.toolCallId
+    const spawnToolUseId =
+      stopByChild.get(agentId)?.subagentId ??
+      links.get(agentId)?.toolCallId ??
+      prev?.spawnToolUseId ??
+      undefined
     const start = spawnToolUseId ? starts.get(spawnToolUseId) : undefined
     const stop =
       stopByChild.get(agentId) ?? (spawnToolUseId ? stops.get(spawnToolUseId) : undefined)
     const own = eventsByAgent.get(agentId) ?? []
     const toolEvents = own.filter(isCursorToolEvent)
-    const times = [start?.ts, ...own.map((e) => e.ts), stop?.ts]
+    const times = [prev?.startedAt, start?.ts, ...own.map((e) => e.ts), prev?.endedAt, stop?.ts]
       .map((t) => (t ? Date.parse(t) : Number.NaN))
       .filter((t) => Number.isFinite(t))
     const first = times.length ? Math.min(...times) : null
@@ -1405,35 +1544,49 @@ function buildCursorAgents(
     const reported =
       stop !== undefined &&
       [stop.input, stop.output, stop.cacheRead, stop.cacheWrite].some((n) => n !== undefined)
+    const prevReported = prev !== undefined && prev.inputTokens !== null
     const activeMs = computeActiveDurationFromEvents(own)
-    const durationMs =
-      stop?.durationMs ??
-      (activeMs !== null && activeMs > 0
+    const computedDurationMs =
+      activeMs !== null && activeMs > 0
         ? activeMs
         : first !== null && last !== null
           ? last - first
-          : null)
+          : null
+    const durationMs =
+      stop?.durationMs ??
+      (!stop && prev?.durationMs !== null && prev?.durationMs !== undefined
+        ? prev.durationMs
+        : computedDurationMs)
     return {
       sessionId,
       agentId,
-      parentAgentId: parent && parent !== sessionId ? parent : null,
+      parentAgentId: parent && parent !== sessionId ? parent : (prev?.parentAgentId ?? null),
       spawnToolUseId: spawnToolUseId ?? null,
-      agentType: start?.agentType ?? null,
-      description: stop?.description ?? null,
-      model: start?.model ?? null,
-      depth: Math.max(1, chain.length - 1),
-      background: false,
-      finished: stop?.status === 'completed',
+      agentType: start?.agentType ?? prev?.agentType ?? null,
+      description: stop?.description ?? prev?.description ?? null,
+      model: start?.model ?? prev?.model ?? null,
+      depth: chain.length > 1 ? chain.length - 1 : (prev?.depth ?? 1),
+      background: prev?.background ?? false,
+      finished: stop !== undefined ? stop.status === 'completed' : (prev?.finished ?? false),
       startedAt: first !== null ? new Date(first).toISOString() : null,
-      endedAt: stop?.ts ?? (last !== null ? new Date(last).toISOString() : null),
+      endedAt: stop?.ts ?? prev?.endedAt ?? (last !== null ? new Date(last).toISOString() : null),
       durationMs,
-      inputTokens: reported ? (stop?.input ?? 0) : null,
-      outputTokens: reported ? (stop?.output ?? 0) : null,
-      cacheReadTokens: reported ? (stop?.cacheRead ?? 0) : null,
-      cacheWriteTokens: reported ? (stop?.cacheWrite ?? 0) : null,
-      toolCalls: toolEvents.length,
-      toolErrors: toolEvents.filter(isFailedEvent).length,
-      lazyTokensRead: lazyTokensReadByAgent.get(agentId) ?? 0,
+      inputTokens: reported ? (stop?.input ?? 0) : prevReported ? prev.inputTokens : null,
+      outputTokens: reported ? (stop?.output ?? 0) : prevReported ? prev.outputTokens : null,
+      cacheReadTokens: reported
+        ? (stop?.cacheRead ?? 0)
+        : prevReported
+          ? prev.cacheReadTokens
+          : null,
+      cacheWriteTokens: reported
+        ? (stop?.cacheWrite ?? 0)
+        : prevReported
+          ? prev.cacheWriteTokens
+          : null,
+      toolCalls: own.length > 0 ? toolEvents.length : (prev?.toolCalls ?? 0),
+      toolErrors:
+        own.length > 0 ? toolEvents.filter(isFailedEvent).length : (prev?.toolErrors ?? 0),
+      lazyTokensRead: lazyTokensReadByAgent.get(agentId) ?? prev?.lazyTokensRead ?? 0,
       ...(stop?.costUsd !== undefined ? { costUsd: stop.costUsd } : {}),
     }
   })
@@ -1514,13 +1667,17 @@ function materializeCursorSession(
 ): void {
   const { specs, ts, isEnd, payload, checkout } = options
   const existing = getSession(db, sessionId)
+  const sessionRepoRoot = existing?.repoRoot ?? repoRoot
   const spoolWorktree =
     spool.find(
       (entry): entry is Extract<SpoolEntry, { kind: 'worktree' }> => entry.kind === 'worktree',
     )?.path ?? null
   const effectiveWorktree = existing?.worktreePath ?? spoolWorktree ?? worktreeRoot
-  const snapshotDir = existsSync(effectiveWorktree) ? effectiveWorktree : repoRoot
-  const snapshotTarget = checkout?.worktreeRoot === snapshotDir ? checkout : snapshotDir
+  const snapshotDir = existsSync(effectiveWorktree) ? effectiveWorktree : sessionRepoRoot
+  const snapshotTarget =
+    checkout?.worktreeRoot === snapshotDir && checkout?.repoRoot === sessionRepoRoot
+      ? checkout
+      : snapshotDir
 
   let startHash = existing?.bundleHashStart ?? null
   let eagerTokens = 0
@@ -1539,7 +1696,7 @@ function materializeCursorSession(
   } else {
     // Always derive Cursor eager/lazy tokens from the snapshot so prior rows can never retain
     // Claude Code's eager/lazy classification.
-    const files = readSnapshotFiles(db, repoRoot, startHash)
+    const files = readSnapshotFiles(db, sessionRepoRoot, startHash)
     eagerTokens = files.reduce((acc, f) => acc + f.eagerTokensCursor, 0)
     lazyTokensAvailable = snapshotLazyTokensForHarness(files, 'cursor')
   }
@@ -1570,6 +1727,11 @@ function materializeCursorSession(
       )
     : []
   const prevHasEndedTurn = prevPersisted.some((e) => e.type === 'session_end')
+  const prevAgents =
+    existing && prevHasEndedTurn
+      ? (listAgentsForSessions(db, [sessionId]).get(sessionId) ?? [])
+      : []
+  const prevAgentsById = new Map(prevAgents.map((a) => [a.agentId, a]))
   const prevMaxTurn = prevPersisted.reduce(
     (max, e) => Math.max(max, e.turn ?? 0),
     prevPersisted.filter((e) => e.type === 'session_end').length,
@@ -1669,7 +1831,7 @@ function materializeCursorSession(
         .map((e) => e.path as string),
     ),
   ]
-  const snapshotFiles = startHash ? readSnapshotFiles(db, repoRoot, startHash) : []
+  const snapshotFiles = startHash ? readSnapshotFiles(db, sessionRepoRoot, startHash) : []
   const eventTimestamps = mergedToolEvents
     .map((e) => Date.parse(e.ts))
     .filter((t) => Number.isFinite(t))
@@ -1698,6 +1860,7 @@ function materializeCursorSession(
     subagentStops,
     options.links ?? new Map(),
     lazyTokensReadByAgent,
+    prevAgentsById,
   )
   const agents: SessionAgentRecord[] = agentsWithCost.map(({ costUsd: _cost, ...agent }) => agent)
   const sumAgents = (pick: (a: SessionAgentRecord) => number | null) =>
@@ -1740,23 +1903,62 @@ function materializeCursorSession(
                 Number.isFinite(wallDurationMs) ? wallDurationMs : 0,
               )
 
+  // Preserve prior main-agent usage across resumed turns or a late `subagentStop` after `sessionEnd`.
+  const priorUsage = spool.find(
+    (entry): entry is Extract<SpoolEntry, { kind: 'prior_usage' }> => entry.kind === 'prior_usage',
+  )
+  const sumPrevAgents = (pick: (a: SessionAgentRecord) => number | null) =>
+    prevAgents.reduce((acc, a) => acc + (pick(a) ?? 0), 0)
+  const baseMainInput = priorUsage
+    ? priorUsage.input
+    : prevHasEndedTurn && existing
+      ? Math.max(0, existing.inputTokens - sumPrevAgents((a) => a.inputTokens))
+      : 0
+  const baseMainOutput = priorUsage
+    ? priorUsage.output
+    : prevHasEndedTurn && existing
+      ? Math.max(0, existing.outputTokens - sumPrevAgents((a) => a.outputTokens))
+      : 0
+  const baseMainCacheRead = priorUsage
+    ? priorUsage.cacheRead
+    : prevHasEndedTurn && existing
+      ? Math.max(0, existing.cacheReadTokens - sumPrevAgents((a) => a.cacheReadTokens))
+      : 0
+  const baseMainCacheWrite = priorUsage
+    ? priorUsage.cacheWrite
+    : prevHasEndedTurn && existing
+      ? Math.max(0, existing.cacheWriteTokens - sumPrevAgents((a) => a.cacheWriteTokens))
+      : 0
+  const baseCostUsd = priorUsage
+    ? priorUsage.costUsd
+    : prevHasEndedTurn && existing
+      ? existing.costUsd
+      : null
+
   // Each subagent is its own conversation, so its tokens add to the main agent's.
   const finalInput =
-    (inputTokens > 0 ? inputTokens : (parsed?.inputTokens ?? 0)) + sumAgents((a) => a.inputTokens)
+    (inputTokens > 0
+      ? baseMainInput + inputTokens
+      : Math.max(baseMainInput, parsed?.inputTokens ?? 0)) + sumAgents((a) => a.inputTokens)
   const finalOutput =
-    (outputTokens > 0 ? outputTokens : (parsed?.outputTokens ?? 0)) +
-    sumAgents((a) => a.outputTokens)
+    (outputTokens > 0
+      ? baseMainOutput + outputTokens
+      : Math.max(baseMainOutput, parsed?.outputTokens ?? 0)) + sumAgents((a) => a.outputTokens)
   const finalCacheRead =
-    (cacheReadTokens > 0 ? cacheReadTokens : (parsed?.cacheReadTokens ?? 0)) +
+    (cacheReadTokens > 0
+      ? baseMainCacheRead + cacheReadTokens
+      : Math.max(baseMainCacheRead, parsed?.cacheReadTokens ?? 0)) +
     sumAgents((a) => a.cacheReadTokens)
   const finalCacheWrite =
-    (cacheWriteTokens > 0 ? cacheWriteTokens : (parsed?.cacheWriteTokens ?? 0)) +
+    (cacheWriteTokens > 0
+      ? baseMainCacheWrite + cacheWriteTokens
+      : Math.max(baseMainCacheWrite, parsed?.cacheWriteTokens ?? 0)) +
     sumAgents((a) => a.cacheWriteTokens)
   const endedTurnCount = events.filter((e) => e.type === 'session_end').length
 
   const session: SessionRecord = {
     sessionId,
-    repoRoot,
+    repoRoot: sessionRepoRoot,
     worktreePath: effectiveWorktree,
     harness: 'cursor',
     model: model ?? parsed?.model ?? null,
@@ -1778,9 +1980,10 @@ function materializeCursorSession(
     cacheReadTokens: finalCacheRead,
     cacheWriteTokens: finalCacheWrite,
     turn1InputTokens: turn1InputTokens ?? parsed?.turn1InputTokens ?? null,
-    costUsd: hasCost
-      ? Math.round(costSum * 1e6) / 1e6
-      : (parsed?.costUsd ?? existing?.costUsd ?? null),
+    costUsd:
+      baseCostUsd !== null || hasCost
+        ? Math.round(((baseCostUsd ?? 0) + costSum) * 1e6) / 1e6
+        : (parsed?.costUsd ?? existing?.costUsd ?? null),
     bundleHashStart: startHash,
     bundleHashEnd: endHash,
     bundleModified,
@@ -1794,14 +1997,13 @@ function materializeCursorSession(
     subagentUsage: subagentUsageOf(agents),
     updatedAt: ts,
   }
-  upsertSessionWithEvents(db, session, events, agents)
-  // A subagent recorded on its own before its link arrived is part of this session now.
-  if (options.links) {
-    const orphans = cursorDescendants(sessionId, options.links).filter(
-      (id) => getSession(db, id)?.harness === 'cursor',
-    )
-    deleteSessions(db, orphans)
-  }
+  // Any subagent recorded on its own before its link arrived is removed in the same transaction.
+  const orphans = options.links
+    ? cursorDescendants(sessionId, options.links).filter(
+        (id) => getSession(db, id)?.harness === 'cursor',
+      )
+    : []
+  upsertSessionWithEvents(db, session, events, agents, orphans)
 }
 
 export type LiveSpoolFile = {
@@ -1849,6 +2051,23 @@ export function listLiveSpools(repoRoot: string): LiveSpoolFile[] {
   return out.sort((a, b) => b.mtimeMs - a.mtimeMs)
 }
 
+function cursorFamilyLatestMtimeMs(
+  repoRoot: string,
+  rootMtimeMs: number,
+  descendants: readonly string[],
+): number {
+  let latest = rootMtimeMs
+  for (const child of descendants) {
+    for (const file of [spoolPath(repoRoot, 'cursor', child), cursorLinkPath(repoRoot, child)]) {
+      try {
+        const mtime = statSync(file).mtimeMs
+        if (mtime > latest) latest = mtime
+      } catch {}
+    }
+  }
+  return latest
+}
+
 /**
  * Flushes any pending spool files (e.g. active Cursor sessions or sessions interrupted before
  * `sessionEnd`) into SQLite without deleting the spools, so `reeval sessions` and `to-eval` stay current.
@@ -1865,17 +2084,21 @@ export function drainPendingSpools(repoRoot: string, dbPath = sessionsDbPath()):
       if (!spool.entries.length) continue
       const existing = getSession(db, item.sessionId)
       const spoolToolCalls = spool.entries.filter((e) => e.kind === 'tool_call').length
+      const latestMtimeMs = cursorFamilyLatestMtimeMs(repoRoot, item.mtimeMs, spool.descendants)
+      const hasOrphan = spool.descendants.some((id) => getSession(db, id)?.harness === 'cursor')
       const existingUpdatedMs = existing ? Date.parse(existing.updatedAt) : Number.NaN
       if (
         existing &&
         existing.harness === 'cursor' &&
         Number.isFinite(existingUpdatedMs) &&
-        existingUpdatedMs >= item.mtimeMs &&
-        existing.toolCalls >= spoolToolCalls
+        existingUpdatedMs >= latestMtimeMs &&
+        existing.toolCalls >= spoolToolCalls &&
+        !hasOrphan &&
+        (existing.subagentCount ?? 0) >= spool.descendants.length
       ) {
         continue
       }
-      const ts = new Date(item.mtimeMs).toISOString()
+      const ts = new Date(latestMtimeMs).toISOString()
       materializeCursorSession(db, repoRoot, repoRoot, item.sessionId, spool.entries, {
         specs,
         ts,

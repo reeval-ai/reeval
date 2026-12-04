@@ -12,20 +12,24 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { configDir } from '../src/login/credentials.ts'
 import { sessionsCommand, shouldUseSessionsTui } from '../src/sessions/command.ts'
 import {
+  deleteSessions,
   getSession,
   listAgentsForSessions,
   listSessionEvents,
   openSessionsDb,
+  upsertSessionWithEvents,
 } from '../src/sessions/db.ts'
-import { ingestHookPayload, isCursorInvocation } from '../src/sessions/hook.ts'
+import { drainPendingSpools, ingestHookPayload, isCursorInvocation } from '../src/sessions/hook.ts'
 import {
   buildHookCommand,
   CLAUDE_CODE_EVENTS,
@@ -63,7 +67,7 @@ import {
   reduceTuiKey,
   renderTuiFrame,
 } from '../src/sessions/tui-model.ts'
-import type { SessionSpec } from '../src/sessions/types.ts'
+import type { SessionRecord, SessionSpec } from '../src/sessions/types.ts'
 import { colors } from '../src/ui/colors.ts'
 import { runCli } from './helpers.ts'
 
@@ -2956,6 +2960,573 @@ describe('Cursor subagents', () => {
     assert.equal(state.sess?.subagentCount, 2)
     assert.equal(state.sess?.toolCalls, 3)
     assert.deepEqual(state.orphans, [])
+  })
+
+  test('preserves Turn 1 subagent metadata, tokens, and cost across Cursor --resume idempotently', () => {
+    const repo = makeCursorRepo()
+    const D = '99999999-8888-4777-8666-555555555555'
+    // Turn 1: parent spawns A (with tool + tokens), nested C under A (with tool), and B (0 tools, tokens).
+    hook(repo, 'sessionStart', P, 0)
+    hook(repo, 'beforeSubmitPrompt', P, 1, { prompt: 'First turn' })
+    subagentStart(repo, P, 'toolu_A', 2, 'general-purpose')
+    subagentStart(repo, P, 'toolu_B', 2, 'explore')
+    childHook(repo, 'postToolUse', A, P, 'toolu_A', 3, {
+      tool_name: 'Read',
+      tool_input: { file_path: join(repo, 'okf-bundle/guide.md') },
+    })
+    subagentStart(repo, A, 'toolu_C', 4, 'explore')
+    childHook(repo, 'postToolUse', C, A, 'toolu_C', 5, shell(repo, 'pnpm test'))
+    subagentStop(repo, A, 'toolu_C', C, 6, {
+      description: 'Nested test runner',
+      duration_ms: 1500,
+      input_tokens: 30,
+      output_tokens: 10,
+      estimated_cost: 0.01,
+    })
+    subagentStop(repo, P, 'toolu_A', A, 7, {
+      description: 'Investigate guide',
+      duration_ms: 4200,
+      input_tokens: 120,
+      output_tokens: 40,
+      cache_read_tokens: 20,
+      cache_write_tokens: 0,
+      estimated_cost: 0.02,
+    })
+    // B makes zero tool calls and finishes with reported tokens.
+    subagentStop(repo, P, 'toolu_B', B, 8, {
+      description: 'Quick answer',
+      duration_ms: 900,
+      input_tokens: 50,
+      output_tokens: 15,
+      estimated_cost: 0.005,
+    })
+    hook(repo, 'stop', P, 9, {
+      model: 'claude-sonnet-5-5-high',
+      input_tokens: 550,
+      output_tokens: 100,
+      cache_read_tokens: 50,
+      cache_write_tokens: 0,
+      estimated_cost: 0.1,
+    })
+    hook(repo, 'sessionEnd', P, 10)
+
+    // Turn 2 (--resume): parent spawns D and finishes with stop + sessionEnd.
+    hook(repo, 'beforeSubmitPrompt', P, 20, { prompt: 'Second turn' })
+    subagentStart(repo, P, 'toolu_D', 21, 'general-purpose')
+    childHook(repo, 'postToolUse', D, P, 'toolu_D', 22, shell(repo, 'pnpm lint'))
+    subagentStop(repo, P, 'toolu_D', D, 23, {
+      description: 'Run linter',
+      duration_ms: 2100,
+      input_tokens: 60,
+      output_tokens: 12,
+      estimated_cost: 0.015,
+    })
+    hook(repo, 'stop', P, 24, {
+      model: 'claude-sonnet-5-5-high',
+      input_tokens: 330,
+      output_tokens: 80,
+      cache_read_tokens: 30,
+      cache_write_tokens: 0,
+      estimated_cost: 0.05,
+    })
+
+    const checkTotals = (label: string) => {
+      const db = openSessionsDb()
+      try {
+        const sess = getSession(db, P)
+        assert.ok(sess, label)
+        assert.equal(sess.subagentCount, 4, label)
+        assert.equal(sess.subagentUsage, 'counted', label)
+        // Main Turn 1 (500) + Main Turn 2 (300) + A (100) + B (50) + C (30) + D (60) = 1040
+        assert.equal(sess.inputTokens, 1040, label)
+        // Main Turn 1 (100) + Main Turn 2 (80) + A (40) + B (15) + C (10) + D (12) = 257
+        assert.equal(sess.outputTokens, 257, label)
+        // Main Turn 1 (50) + Main Turn 2 (30) + A (20) = 100
+        assert.equal(sess.cacheReadTokens, 100, label)
+        // 0.10 + 0.02 + 0.01 + 0.005 + 0.05 + 0.015 = 0.20
+        assert.equal(sess.costUsd, 0.2, label)
+
+        const agents = new Map(
+          (listAgentsForSessions(db, [P]).get(P) ?? []).map((a) => [a.agentId, a]),
+        )
+        assert.deepEqual([...agents.keys()].sort(), [A, B, C, D].sort(), label)
+
+        const a = agents.get(A)
+        assert.equal(a?.agentType, 'general-purpose', label)
+        assert.equal(a?.description, 'Investigate guide', label)
+        assert.equal(a?.model, 'claude-sonnet-5-5-high', label)
+        assert.equal(a?.durationMs, 4200, label)
+        assert.equal(a?.finished, true, label)
+        assert.equal(a?.inputTokens, 100, label)
+        assert.equal(a?.outputTokens, 40, label)
+        assert.equal(a?.cacheReadTokens, 20, label)
+
+        const b = agents.get(B)
+        assert.equal(b?.agentType, 'explore', label)
+        assert.equal(b?.description, 'Quick answer', label)
+        assert.equal(b?.toolCalls, 0, label)
+        assert.equal(b?.finished, true, label)
+        assert.equal(b?.inputTokens, 50, label)
+        assert.equal(b?.outputTokens, 15, label)
+
+        const c = agents.get(C)
+        assert.equal(c?.parentAgentId, A, label)
+        assert.equal(c?.depth, 2, label)
+        assert.equal(c?.description, 'Nested test runner', label)
+        assert.equal(c?.inputTokens, 30, label)
+
+        const d = agents.get(D)
+        assert.equal(d?.description, 'Run linter', label)
+        assert.equal(d?.inputTokens, 60, label)
+      } finally {
+        db.close()
+      }
+    }
+
+    checkTotals('after Turn 2 stop')
+    hook(repo, 'sessionEnd', P, 25)
+    checkTotals('after Turn 2 sessionEnd (idempotent)')
+
+    const left = readdirSync(sessionsSpoolDir(repo), { recursive: true }).map(String)
+    assert.deepEqual(
+      left.filter((f) => f.endsWith('.jsonl') || f.endsWith('.json')),
+      [],
+      'Turn 2 sessionEnd removes spools and links',
+    )
+  })
+
+  test('late subagentStop after sessionEnd preserves parent tokens/cost, merges late subagents, and cleans spools', () => {
+    const repo = makeCursorRepo()
+    hook(repo, 'sessionStart', P, 0)
+    hook(repo, 'beforeSubmitPrompt', P, 1, { prompt: 'Run background workers' })
+    subagentStart(repo, P, 'toolu_A', 2, 'general-purpose')
+    childHook(repo, 'postToolUse', A, P, 'toolu_A', 3, shell(repo, 'echo a'))
+    subagentStop(repo, P, 'toolu_A', A, 4, {
+      description: 'First worker',
+      input_tokens: 100,
+      output_tokens: 20,
+      estimated_cost: 0.02,
+    })
+    hook(repo, 'stop', P, 5, {
+      model: 'claude-sonnet-5-5-high',
+      input_tokens: 450,
+      output_tokens: 90,
+      cache_read_tokens: 50,
+      estimated_cost: 0.1,
+    })
+    hook(repo, 'sessionEnd', P, 6)
+
+    // Late subagent B emits a tool event and then stops after sessionEnd.
+    childHook(repo, 'postToolUse', B, P, 'toolu_B', 15, shell(repo, 'pnpm test'))
+    subagentStop(repo, P, 'toolu_B', B, 16, {
+      description: 'Late worker B',
+      input_tokens: 80,
+      output_tokens: 15,
+      estimated_cost: 0.03,
+    })
+    // A second late subagent C stops without any tool calls.
+    subagentStop(repo, P, 'toolu_C', C, 18, {
+      description: 'Late worker C',
+      input_tokens: 40,
+      output_tokens: 5,
+      estimated_cost: 0.01,
+    })
+
+    const db = openSessionsDb()
+    try {
+      const sess = getSession(db, P)
+      assert.ok(sess)
+      assert.equal(sess.endedAt, at(6), 'original sessionEnd timestamp preserved')
+      assert.equal(sess.subagentCount, 3)
+      assert.equal(sess.subagentUsage, 'counted')
+      // Main (400) + A (100) + B (80) + C (40) = 620
+      assert.equal(sess.inputTokens, 620)
+      // Main (90) + A (20) + B (15) + C (5) = 130
+      assert.equal(sess.outputTokens, 130)
+      assert.equal(sess.cacheReadTokens, 50)
+      // 0.10 + 0.02 + 0.03 + 0.01 = 0.16
+      assert.equal(sess.costUsd, 0.16)
+
+      const agents = new Map(
+        (listAgentsForSessions(db, [P]).get(P) ?? []).map((a) => [a.agentId, a]),
+      )
+      assert.equal(agents.get(A)?.description, 'First worker')
+      assert.equal(agents.get(A)?.inputTokens, 100)
+      assert.equal(agents.get(B)?.description, 'Late worker B')
+      assert.equal(agents.get(B)?.inputTokens, 80)
+      assert.equal(agents.get(B)?.toolCalls, 1)
+      assert.equal(agents.get(C)?.description, 'Late worker C')
+      assert.equal(agents.get(C)?.inputTokens, 40)
+    } finally {
+      db.close()
+    }
+
+    const left = readdirSync(sessionsSpoolDir(repo), { recursive: true }).map(String)
+    assert.deepEqual(
+      left.filter((f) => f.endsWith('.jsonl') || f.endsWith('.json')),
+      [],
+      'late subagentStop cleans up temporary spools and links',
+    )
+  })
+
+  test('subagent hooks and subagentStop from a nested git repo keep parent repoRoot and unified spool', () => {
+    const repo = makeCursorRepo()
+    const nested = join(repo, '.agents')
+    mkdirSync(nested, { recursive: true })
+    writeFileSync(join(nested, 'notes.md'), '# Nested repo\n', 'utf8')
+    execFileSync('git', ['init', '-b', 'main'], { cwd: nested, stdio: 'ignore' })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], {
+      cwd: nested,
+      stdio: 'ignore',
+    })
+    execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: nested, stdio: 'ignore' })
+    execFileSync('git', ['add', '-A'], { cwd: nested, stdio: 'ignore' })
+    execFileSync('git', ['commit', '-m', 'nested init'], { cwd: nested, stdio: 'ignore' })
+
+    hook(repo, 'sessionStart', P, 0)
+    hook(repo, 'beforeSubmitPrompt', P, 1, { prompt: 'Inspect nested repo' })
+    subagentStart(repo, P, 'toolu_A', 2, 'explore')
+    // Subagent runs inside `.agents` with `workspace_roots: [repo]`.
+    childHook(repo, 'postToolUse', A, P, 'toolu_A', 3, {
+      cwd: nested,
+      tool_name: 'Read',
+      tool_input: { file_path: join(repo, 'okf-bundle/guide.md') },
+    })
+    // `subagentStop` fires from `.agents` even when `workspace_roots` is absent.
+    ingestHookPayload(
+      'cursor',
+      {
+        conversation_id: P,
+        session_id: P,
+        hook_event_name: 'subagentStop',
+        cwd: nested,
+        subagent_id: 'toolu_A',
+        child_conversation_id: A,
+        status: 'completed',
+        description: 'Checked nested repo',
+        input_tokens: 75,
+        output_tokens: 15,
+        timestamp: at(4),
+      },
+      'subagentStop',
+    )
+    hook(repo, 'stop', P, 5, {
+      model: 'claude-sonnet-5-5-high',
+      input_tokens: 200,
+      output_tokens: 40,
+    })
+    hook(repo, 'sessionEnd', P, 6)
+
+    const db = openSessionsDb()
+    try {
+      const sess = getSession(db, P)
+      assert.ok(sess)
+      assert.equal(sess.repoRoot, realpathSync(repo), 'parent repoRoot is not overwritten')
+      assert.equal(sess.subagentCount, 1)
+      assert.equal(sess.inputTokens, 275)
+      assert.ok(sess.lazyTokensRead > 0, 'lazy read attributed against parent snapshot')
+      assert.equal(getSession(db, A), null, 'no orphan created in nested repo')
+      const agents = listAgentsForSessions(db, [P]).get(P) ?? []
+      assert.equal(agents.length, 1)
+      assert.equal(agents[0]?.agentId, A)
+      assert.equal(agents[0]?.description, 'Checked nested repo')
+      assert.equal(agents[0]?.inputTokens, 75)
+    } finally {
+      db.close()
+    }
+
+    assert.equal(existsSync(sessionsSpoolDir(nested)), false, 'no spool created under nested repo')
+  })
+
+  test('TuiThread exposes unified subagentCount (not subagents) and renders subagent metadata', () => {
+    const repo = makeCursorRepo()
+    hook(repo, 'sessionStart', P, 0)
+    hook(repo, 'beforeSubmitPrompt', P, 1, { prompt: 'Check TUI thread fields' })
+    subagentStart(repo, P, 'toolu_A', 2, 'explore')
+    childHook(repo, 'postToolUse', A, P, 'toolu_A', 3, shell(repo, 'pnpm lint'))
+    subagentStop(repo, P, 'toolu_A', A, 4, { description: 'Lint only' })
+    hook(repo, 'stop', P, 5, {
+      model: 'claude-sonnet-5-5-high',
+      input_tokens: 100,
+      output_tokens: 20,
+    })
+    hook(repo, 'sessionEnd', P, 6)
+
+    const snapshot = loadTuiSnapshot({ cwd: repo })
+    const thread = [...snapshot.active, ...snapshot.historic].find((t) => t.sessionId === P)
+    assert.ok(thread)
+    assert.equal(thread.subagentCount, 1)
+    assert.equal(thread.subagentUsage, 'missing')
+    assert.equal(Object.hasOwn(thread, 'subagents'), false, 'no duplicate subagents property')
+
+    let st = createInitialTuiState(snapshot)
+    st = reduceTuiKey(st, { input: '', return: true })
+    const body = renderTuiFrame(st, 120, colors(false))
+      .body.map((l) => l.text)
+      .join('\n')
+    assert.ok(body.includes('Subagents'), 'expanded thread meta displays Subagents line')
+    assert.ok(
+      body.includes('Tokens and cost leave out 1 subagent'),
+      'expanded thread meta renders missing usage warning',
+    )
+  })
+
+  test('upsertSessionWithEvents removes orphan sessions atomically and deleteSessions is transactional', () => {
+    const repo = makeCursorRepo()
+    const makeRow = (id: string): SessionRecord => ({
+      sessionId: id,
+      repoRoot: realpathSync(repo),
+      worktreePath: realpathSync(repo),
+      harness: 'cursor',
+      model: 'claude-sonnet-5-5-high',
+      title: id,
+      startedAt: at(0),
+      endedAt: at(10),
+      durationMs: 10_000,
+      gitSha: null,
+      gitBranch: 'main',
+      turns: 1,
+      inputTokens: 100,
+      outputTokens: 20,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      turn1InputTokens: 100,
+      costUsd: null,
+      bundleHashStart: null,
+      bundleHashEnd: null,
+      bundleModified: false,
+      eagerTokens: 0,
+      lazyTokensAvailable: 0,
+      lazyTokensRead: 0,
+      toolCalls: 1,
+      toolErrors: 0,
+      preCompacts: 0,
+      subagentCount: 0,
+      subagentUsage: null,
+      updatedAt: at(10),
+    })
+
+    const db = openSessionsDb()
+    try {
+      upsertSessionWithEvents(db, makeRow(A), [
+        { type: 'shell_exec', ts: at(2), command: 'echo a' },
+      ])
+      upsertSessionWithEvents(db, makeRow(B), [
+        { type: 'shell_exec', ts: at(3), command: 'echo b' },
+      ])
+      upsertSessionWithEvents(
+        db,
+        { ...makeRow(P), subagentCount: 1 },
+        [{ type: 'shell_exec', ts: at(4), command: 'echo p' }],
+        [],
+        [A, P], // P itself must never be deleted even if passed in orphans
+      )
+      assert.ok(getSession(db, P), 'parent session persisted')
+      assert.equal(getSession(db, A), null, 'orphan A deleted atomically')
+      assert.deepEqual(listSessionEvents(db, A), [], 'orphan A events deleted atomically')
+
+      deleteSessions(db, [B])
+      assert.equal(getSession(db, B), null, 'deleteSessions removes session B')
+      assert.deepEqual(listSessionEvents(db, B), [], 'deleteSessions removes B events')
+    } finally {
+      db.close()
+    }
+  })
+
+  test('openSessionsDb migrates legacy pre-subagent schema atomically and is idempotent', () => {
+    const dbFile = process.env.REEVAL_SESSIONS_DB as string
+    const legacy = new DatabaseSync(dbFile)
+    try {
+      legacy.exec(`
+        CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE sessions (
+          session_id TEXT PRIMARY KEY,
+          repo_root TEXT NOT NULL,
+          worktree_path TEXT,
+          harness TEXT NOT NULL,
+          model TEXT,
+          title TEXT,
+          started_at TEXT NOT NULL,
+          ended_at TEXT,
+          duration_ms INTEGER,
+          git_sha TEXT,
+          git_branch TEXT,
+          turns INTEGER NOT NULL DEFAULT 0,
+          input_tokens INTEGER NOT NULL DEFAULT 0,
+          output_tokens INTEGER NOT NULL DEFAULT 0,
+          cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+          cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+          turn1_input_tokens INTEGER,
+          cost_usd REAL,
+          bundle_hash_start TEXT,
+          bundle_hash_end TEXT,
+          bundle_modified INTEGER NOT NULL DEFAULT 0,
+          eager_tokens INTEGER NOT NULL DEFAULT 0,
+          lazy_tokens_available INTEGER NOT NULL DEFAULT 0,
+          lazy_tokens_read INTEGER NOT NULL DEFAULT 0,
+          tool_calls INTEGER NOT NULL DEFAULT 0,
+          tool_errors INTEGER NOT NULL DEFAULT 0,
+          pre_compacts INTEGER NOT NULL DEFAULT 0,
+          subagent_count INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          session_id TEXT NOT NULL,
+          repo_root TEXT NOT NULL,
+          seq INTEGER NOT NULL,
+          type TEXT NOT NULL,
+          ts TEXT NOT NULL,
+          turn INTEGER,
+          path TEXT,
+          tool TEXT,
+          command TEXT,
+          program TEXT,
+          exit_code INTEGER,
+          ok INTEGER,
+          skill_name TEXT,
+          duration_ms INTEGER,
+          line_offset INTEGER,
+          line_limit INTEGER,
+          est_tokens INTEGER,
+          load_reason TEXT
+        );
+        CREATE TABLE session_agents (
+          session_id TEXT NOT NULL,
+          agent_id TEXT NOT NULL,
+          parent_agent_id TEXT,
+          spawn_tool_use_id TEXT,
+          agent_type TEXT,
+          description TEXT,
+          model TEXT,
+          depth INTEGER NOT NULL DEFAULT 1,
+          background INTEGER NOT NULL DEFAULT 0,
+          finished INTEGER NOT NULL DEFAULT 1,
+          started_at TEXT,
+          ended_at TEXT,
+          duration_ms INTEGER,
+          input_tokens INTEGER NOT NULL DEFAULT 0,
+          output_tokens INTEGER NOT NULL DEFAULT 0,
+          cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+          cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+          tool_calls INTEGER NOT NULL DEFAULT 0,
+          tool_errors INTEGER NOT NULL DEFAULT 0,
+          lazy_tokens_read INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (session_id, agent_id)
+        );
+      `)
+    } finally {
+      legacy.close()
+    }
+
+    const db1 = openSessionsDb(dbFile)
+    const db2 = openSessionsDb(dbFile)
+    try {
+      const colsOf = (table: string) =>
+        (db1.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(
+          (c) => c.name,
+        )
+      assert.ok(colsOf('sessions').includes('subagent_usage'))
+      assert.ok(colsOf('events').includes('detail'))
+      assert.ok(colsOf('events').includes('agent_id'))
+      assert.ok(colsOf('session_agents').includes('tokens_reported'))
+    } finally {
+      db1.close()
+      db2.close()
+    }
+  })
+
+  test('drainPendingSpools re-materializes when child link/spool updates arrive with unchanged root mtime', () => {
+    const repo = makeCursorRepo()
+    hook(repo, 'sessionStart', P, 0)
+    hook(repo, 'beforeSubmitPrompt', P, 1, { prompt: 'Parent task' })
+    hook(repo, 'postToolUse', P, 2, shell(repo, 'echo parent'))
+    // Child B starts before its link to P exists, so draining creates an orphan row for B.
+    subagentStart(repo, B, 'toolu_C', 3, 'explore')
+    childHook(repo, 'afterFileEdit', C, B, 'toolu_C', 4, { file_path: join(repo, 'src/a.ts') })
+    drainPendingSpools(repo)
+
+    const midDb = openSessionsDb()
+    try {
+      assert.ok(getSession(midDb, P), 'P materialized')
+      assert.ok(getSession(midDb, B), 'B materialized as temporary orphan')
+    } finally {
+      midDb.close()
+    }
+
+    // Backdate P's root spool so its mtime is strictly older than existing.updatedAt, then link B -> P
+    // via an `afterFileEdit` (no `tool_call` spool entry).
+    const rootSpool = join(sessionsSpoolDir(repo), `cursor_${P}.jsonl`)
+    const oldDate = new Date(Date.now() - 60_000)
+    utimesSync(rootSpool, oldDate, oldDate)
+    childHook(repo, 'afterFileEdit', B, P, 'toolu_B', 10, { file_path: join(repo, 'src/a.ts') })
+    utimesSync(rootSpool, oldDate, oldDate)
+
+    drainPendingSpools(repo)
+
+    const afterDb = openSessionsDb()
+    try {
+      const sess = getSession(afterDb, P)
+      assert.ok(sess)
+      assert.equal(sess.subagentCount, 2, 'B and C merged into P on drain')
+      assert.equal(getSession(afterDb, B), null, 'orphan B removed on drain')
+    } finally {
+      afterDb.close()
+    }
+  })
+
+  test('cursor link files are written atomically, ignore stray .tmp files, keep first parent, and backfill toolCallId', () => {
+    const repo = makeCursorRepo()
+    hook(repo, 'sessionStart', P, 0)
+    hook(repo, 'beforeSubmitPrompt', P, 1, { prompt: 'Link atomicity test' })
+    subagentStart(repo, P, 'toolu_A', 2, 'explore')
+
+    // First child hook omits parent_tool_call_id; second supplies it; third tries a different parent.
+    hook(repo, 'postToolUse', A, 3, {
+      ...shell(repo, 'echo step1'),
+      parent_agent_id: P,
+    })
+    childHook(repo, 'postToolUse', A, P, 'toolu_A', 4, shell(repo, 'echo step2'))
+    hook(repo, 'postToolUse', A, 5, {
+      ...shell(repo, 'echo step3'),
+      parent_agent_id: B,
+      parent_tool_call_id: 'toolu_wrong',
+    })
+
+    const linkDir = join(sessionsSpoolDir(repo), 'cursor-links')
+    const files = readdirSync(linkDir)
+    assert.equal(
+      files.some((f) => f.includes('.tmp')),
+      false,
+      'no leftover .tmp files in cursor-links',
+    )
+
+    // Drop a stray corrupt .tmp file to verify readCursorLinks ignores non-.json entries.
+    writeFileSync(join(linkDir, `${A}.json.12345.tmp`), '{corrupt', 'utf8')
+
+    hook(repo, 'stop', P, 6, {
+      model: 'claude-sonnet-5-5-high',
+      input_tokens: 100,
+      output_tokens: 10,
+    })
+    hook(repo, 'sessionEnd', P, 7)
+
+    const db = openSessionsDb()
+    try {
+      const agents = listAgentsForSessions(db, [P]).get(P) ?? []
+      assert.equal(agents.length, 1)
+      assert.equal(agents[0]?.agentId, A)
+      assert.equal(agents[0]?.parentAgentId, null, 'first parent P preserved')
+      assert.equal(agents[0]?.spawnToolUseId, 'toolu_A', 'toolCallId backfilled for same parent')
+      assert.equal(
+        agents[0]?.agentType,
+        'explore',
+        'joined with subagentStart via backfilled toolCallId',
+      )
+      assert.equal(agents[0]?.toolCalls, 3)
+    } finally {
+      db.close()
+    }
   })
 })
 

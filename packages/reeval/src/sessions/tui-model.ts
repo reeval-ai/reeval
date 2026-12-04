@@ -101,13 +101,12 @@ export type TuiThread = {
   toolCalls: number
   toolErrors: number
   subagentCount: number
+  /** `missing` when the session's tokens and cost leave out some subagent's usage. */
+  subagentUsage: SessionSubagentUsage | null
   eagerTokens: number
   lazyTokensAvailable: number
   lazyTokensRead: number
   costUsd: number | null
-  subagents: number
-  /** `missing` when the session's tokens and cost leave out some subagent's usage. */
-  subagentUsage: SessionSubagentUsage | null
   bundleHashStart: string | null
   bundleHashEnd: string | null
   bundleModified: boolean
@@ -634,12 +633,11 @@ function buildThreadFromRecord(
     toolCalls,
     toolErrors,
     subagentCount: session.subagentCount ?? 0,
+    subagentUsage: session.subagentUsage ?? null,
     eagerTokens: session.eagerTokens,
     lazyTokensAvailable: session.lazyTokensAvailable,
     lazyTokensRead: session.lazyTokensRead,
     costUsd: session.costUsd,
-    subagents: session.subagentCount ?? 0,
-    subagentUsage: session.subagentUsage ?? null,
     bundleHashStart: session.bundleHashStart,
     bundleHashEnd: session.bundleHashEnd,
     bundleModified: session.bundleModified,
@@ -1779,7 +1777,7 @@ function renderThreadMetaLines(
   out.push({ text: `${pad}${metaParts.join(c.dim('  ·  '))}`, itemId: t.sessionId })
   if (t.subagentUsage === 'missing') {
     out.push({
-      text: `${pad}${c.yellow(`⚠ Tokens and cost leave out ${plural(t.subagents, 'subagent')}: usage not reported, so this session used more`)}`,
+      text: `${pad}${c.yellow(`⚠ Tokens and cost leave out ${plural(t.subagentCount, 'subagent')}: usage not reported, so this session used more`)}`,
       itemId: t.sessionId,
     })
   }
