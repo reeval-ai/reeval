@@ -26,6 +26,7 @@ import type {
   NormalizedEvent,
   SessionHarness,
   SessionRecord,
+  SessionSubagentUsage,
 } from './types.ts'
 
 export { normalizeToolDisplayName } from './paths.ts'
@@ -103,6 +104,9 @@ export type TuiThread = {
   lazyTokensAvailable: number
   lazyTokensRead: number
   costUsd: number | null
+  subagents: number
+  /** `missing` when the session's tokens and cost leave out some subagent's usage. */
+  subagentUsage: SessionSubagentUsage | null
   bundleHashStart: string | null
   bundleHashEnd: string | null
   bundleModified: boolean
@@ -632,6 +636,8 @@ function buildThreadFromRecord(
     lazyTokensAvailable: session.lazyTokensAvailable,
     lazyTokensRead: session.lazyTokensRead,
     costUsd: session.costUsd,
+    subagents: session.subagentCount ?? 0,
+    subagentUsage: session.subagentUsage ?? null,
     bundleHashStart: session.bundleHashStart,
     bundleHashEnd: session.bundleHashEnd,
     bundleModified: session.bundleModified,
@@ -1642,6 +1648,7 @@ export function renderTuiFrame(
     eagerParts.length > 0 ? `${c.dim('Eager')} ${c.teal(`${eagerParts.join(' / ')} tok`)}` : null,
     `${c.dim('Lazy read')} ${c.teal(`~${formatNum(r.contextTokens.medianLazyRead)} tok`)} ${c.dim(`/ ~${formatNum(r.contextTokens.latestLazyAvailable)} avail`)}`,
     r.deadAssets.length > 0 ? `${c.dim('Unread')} ${c.muted(String(r.deadAssets.length))}` : null,
+    r.warnings.length > 0 ? c.yellow('⚠ Token totals incomplete (see Overview)') : null,
   ].filter(Boolean)
   const summaryLine = `  ${summaryParts.join(c.dim('  ·  '))}`
 
@@ -1767,6 +1774,12 @@ function renderThreadMetaLines(
     t.costUsd !== null ? `${c.dim('Cost')} ${c.green(`$${t.costUsd.toFixed(4)}`)}` : null,
   ].filter(Boolean)
   out.push({ text: `${pad}${metaParts.join(c.dim('  ·  '))}`, itemId: t.sessionId })
+  if (t.subagentUsage === 'missing') {
+    out.push({
+      text: `${pad}${c.yellow(`⚠ Tokens and cost leave out ${plural(t.subagents, 'subagent')}: usage not reported, so this session used more`)}`,
+      itemId: t.sessionId,
+    })
+  }
   if (t.worktreePath) {
     out.push({
       text: `${pad}${c.dim('Worktree')} ${c.muted(clip(t.worktreePath, Math.max(20, width - pad.length - 10)))}`,
@@ -2253,6 +2266,11 @@ function renderOverviewLines(state: TuiState, width: number, c: Colors): Rendere
   if (r.models.length > 0) {
     const modelStr = r.models.map((m) => `${m.model} ${c.dim(`(${m.sessions})`)}`).join(', ')
     push(`            ${c.dim('Models')} ${modelStr}`)
+  }
+  for (const warning of r.warnings) {
+    const [first, ...rest] = wrapText(warning, width - 24)
+    push(`            ${c.yellow('⚠ Warning')} ${c.yellow(first ?? '')}`)
+    for (const line of rest) push(`                      ${c.yellow(line)}`)
   }
 
   const sortMark = (active: boolean, label: string) =>

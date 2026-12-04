@@ -2800,6 +2800,21 @@ describe('Cursor subagents', () => {
     assert.ok(text.includes('3 subagents (usage not reported)'))
     assert.ok(text.includes('tokens n/a (not reported)'))
 
+    // The TUI says so in its header, on the Overview tab and in the session's details.
+    let st = createInitialTuiState(loadTuiSnapshot({ cwd: repo }))
+    assert.equal(st.selectedId, P)
+    let frame = renderTuiFrame(st, 120, colors(false))
+    assert.ok(frame.header.some((l) => l.includes('⚠ Token totals incomplete (see Overview)')))
+    st = reduceTuiKey(st, { input: '', return: true })
+    frame = renderTuiFrame(st, 120, colors(false))
+    assert.ok(
+      frame.body.some((l) => l.text.includes('⚠ Tokens and cost leave out 3 subagents')),
+      'the expanded session warns',
+    )
+    st = reduceTuiKey(st, { input: '', tab: true })
+    frame = renderTuiFrame(st, 120, colors(false))
+    assert.ok(frame.body.some((l) => l.text.includes('⚠ Warning Tokens and cost leave out 3')))
+
     const left = readdirSync(sessionsSpoolDir(repo), { recursive: true }).map(String)
     assert.deepEqual(
       left.filter((f) => f.endsWith('.jsonl') || f.endsWith('.json')),
