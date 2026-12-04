@@ -644,21 +644,44 @@ function extractToolOutputMeta(payload: Record<string, unknown>): {
   }
 }
 
-function parseUsagePayload(payload: Record<string, unknown>): {
+type UsageDelta = {
   model?: string
   input?: number
   output?: number
   cacheRead?: number
   cacheWrite?: number
   costUsd?: number
-} {
+}
+
+/**
+ * Cursor's `stop` and `subagentStop` token fields, sent at the payload's top level. Its
+ * `input_tokens` counts cache reads and writes too, so the uncached input is what's left of it.
+ */
+function cursorTopLevelUsage(payload: Record<string, unknown>): Omit<UsageDelta, 'model'> {
+  const total = asNumber(payload.input_tokens)
+  const output = asNumber(payload.output_tokens)
+  const cacheRead = asNumber(payload.cache_read_tokens)
+  const cacheWrite = asNumber(payload.cache_write_tokens)
+  const costUsd = asNumber(payload.estimated_cost)
+  const input =
+    total !== undefined ? Math.max(0, total - (cacheRead ?? 0) - (cacheWrite ?? 0)) : undefined
+  return {
+    ...(input !== undefined ? { input } : {}),
+    ...(output !== undefined ? { output } : {}),
+    ...(cacheRead !== undefined ? { cacheRead } : {}),
+    ...(cacheWrite !== undefined ? { cacheWrite } : {}),
+    ...(costUsd !== undefined ? { costUsd } : {}),
+  }
+}
+
+function parseUsagePayload(payload: Record<string, unknown>): UsageDelta {
   const usage = isObj(payload.usage)
     ? payload.usage
     : isObj(payload.token_usage)
       ? payload.token_usage
       : undefined
   const model = asString(payload.model) ?? (usage ? asString(usage.model) : undefined)
-  if (!usage) return model ? { model } : {}
+  if (!usage) return { ...(model ? { model } : {}), ...cursorTopLevelUsage(payload) }
   const input =
     asNumber(usage.input_tokens) ?? asNumber(usage.inputTokens) ?? asNumber(usage.prompt_tokens)
   const output =
@@ -1179,11 +1202,6 @@ function ingestCursor(
     const description = rawDescription ? sanitizeSessionTitle(rawDescription) : null
     const status = asString(payload.status)
     const durationMs = asNumber(payload.duration_ms)
-    const input = asNumber(payload.input_tokens)
-    const output = asNumber(payload.output_tokens)
-    const cacheRead = asNumber(payload.cache_read_tokens)
-    const cacheWrite = asNumber(payload.cache_write_tokens)
-    const costUsd = asNumber(payload.estimated_cost)
     spool({
       kind: 'subagent_stop',
       ts,
@@ -1193,11 +1211,7 @@ function ingestCursor(
       ...(status ? { status } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),
       ...(description ? { description } : {}),
-      ...(input !== undefined ? { input } : {}),
-      ...(output !== undefined ? { output } : {}),
-      ...(cacheRead !== undefined ? { cacheRead } : {}),
-      ...(cacheWrite !== undefined ? { cacheWrite } : {}),
-      ...(costUsd !== undefined ? { costUsd } : {}),
+      ...cursorTopLevelUsage(payload),
     })
   }
 

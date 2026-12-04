@@ -2716,7 +2716,8 @@ describe('Cursor subagents', () => {
       assert.equal(sess.turns, 1, 'subagents add no turns')
       // P: Task, Task, echo; A: Read, ls; B: Task, Write; C: pnpm test
       assert.equal(sess.toolCalls, 8)
-      assert.equal(sess.inputTokens, 1100)
+      // A's 100 input tokens include its 55 cache tokens, as Cursor counts them.
+      assert.equal(sess.inputTokens, 1045)
       assert.equal(sess.outputTokens, 220)
       assert.equal(sess.costUsd, 0.11)
 
@@ -2734,8 +2735,9 @@ describe('Cursor subagents', () => {
       assert.equal(a.finished, true)
       assert.equal(a.toolCalls, 2)
       assert.equal(a.durationMs, 6000)
-      assert.equal(a.inputTokens, 100)
+      assert.equal(a.inputTokens, 45)
       assert.equal(a.cacheReadTokens, 50)
+      assert.equal(a.cacheWriteTokens, 5)
       assert.ok(a.lazyTokensRead > 0)
       assert.ok(a.description?.startsWith('Read guide'))
       assert.equal(a.description?.includes('sk-ant-api03'), false, 'descriptions are scrubbed')
@@ -2800,7 +2802,15 @@ describe('Cursor subagents', () => {
     childHook(repo, 'postToolUseFailure', B, P, 'toolu_B', 4, shell(repo, 'pnpm test'))
     // A link that would make P a child of its own subagent is refused.
     hook(repo, 'postToolUse', P, 5, { ...shell(repo, 'git status'), parent_agent_id: A })
-    hook(repo, 'stop', P, 6)
+    // Token fields as Cursor 3.32 sends them on stop: top level, input counting the cache.
+    hook(repo, 'stop', P, 6, {
+      model: 'claude-sonnet-5-5-high',
+      status: 'completed',
+      input_tokens: 70533,
+      output_tokens: 461,
+      cache_read_tokens: 44229,
+      cache_write_tokens: 26298,
+    })
 
     const rows = () => {
       const db = openSessionsDb()
@@ -2816,6 +2826,11 @@ describe('Cursor subagents', () => {
     }
 
     let state = rows()
+    assert.equal(state.sess?.inputTokens, 6)
+    assert.equal(state.sess?.outputTokens, 461)
+    assert.equal(state.sess?.cacheReadTokens, 44229)
+    assert.equal(state.sess?.cacheWriteTokens, 26298)
+    assert.equal(state.sess?.turn1InputTokens, 70533)
     assert.equal(state.sess?.subagentCount, 2)
     assert.deepEqual(state.orphans, [])
     assert.equal(state.agents.get(A)?.finished, false, 'still running at stop')
@@ -2827,7 +2842,7 @@ describe('Cursor subagents', () => {
     state = rows()
     assert.equal(state.agents.get(A)?.finished, true)
     assert.equal(state.agents.get(A)?.inputTokens, 40)
-    assert.equal(state.sess?.inputTokens, 40)
+    assert.equal(state.sess?.inputTokens, 46)
     assert.equal(state.agents.get(B)?.finished, false, 'B never stops')
 
     hook(repo, 'sessionEnd', P, 21)
