@@ -73,6 +73,7 @@ import type {
   Egress,
   EgressPolicy,
   GatewayName,
+  MelliferaSandboxDescriptor,
   PlannedEgress,
   ResolvedConfig,
   SandboxDescriptor,
@@ -146,6 +147,15 @@ export type DoctorDeps = {
    * configured credentials; throws with why not.
    */
   vercelAccount: (sandbox: VercelSandboxDescriptor, root: string, online: boolean) => Promise<void>
+  /**
+   * Offline: validates the Mellifera key shape. Online: probes the core (trust auth/role and wait
+   * API for the sandbox kind) and reports the minted service default concurrent grant cap.
+   */
+  melliferaAccount: (
+    sandbox: MelliferaSandboxDescriptor,
+    root: string,
+    online: boolean,
+  ) => Promise<Array<Pick<Check, 'status' | 'summary' | 'fix'>>>
 }
 
 const run = (command: string, args: string[], cwd?: string) =>
@@ -234,6 +244,12 @@ export function defaultDeps(env: NodeJS.ProcessEnv = process.env): DoctorDeps {
     vercelAccount: async (sandbox, root, online) => {
       const vercel = await import('./sandbox/vercel.ts')
       await vercel.checkVercel(sandbox, root, online)
+    },
+    melliferaAccount: async (sandbox, _root, online) => {
+      const { probeMelliferaAccount } = await import('./sandbox/mellifera.ts')
+      // hostEnv() restores held secrets; process.env alone would see only the placeholder.
+      const { hostEnv } = await import('./secrets-file.ts')
+      return probeMelliferaAccount(sandbox, online, hostEnv(env))
     },
   }
 }
@@ -1366,7 +1382,16 @@ export async function doctor(
     })
   } else {
     try {
-      config = await loadConfig(configPath, 'doctor')
+      // Env files first so a defineConfig callback can read keys that live only in `.env.local`,
+      // then the suite selectSuite picks (`REEVAL_SUITE` or defaultSuite) so the callback sees it.
+      loadEnvFiles(configPath)
+      const named = process.env.REEVAL_SUITE || undefined
+      let loaded = await loadConfig(configPath, 'doctor', named)
+      const picked = selectSuite(loaded, undefined, process.env)
+      if (picked && picked.name !== named) {
+        loaded = await loadConfig(configPath, 'doctor', picked.name)
+      }
+      config = loaded
       checks.push({
         id: 'config',
         status: 'ok',
@@ -1382,7 +1407,6 @@ export async function doctor(
     }
   }
   if (config) {
-    loadEnvFiles(configPath)
     const envFile = fromCwd(join(config.root, '.env.local')) || '.env.local'
     const planned = await planUses(config, deps)
     if ('error' in planned) {

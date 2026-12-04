@@ -1,0 +1,3 @@
+no suite · 1 evals · 1 cells · 1 trials
+mellifera-auto  fake/auto/mellifera  baseline  ungated  ×1  egress "allow-all"
+excluded: —

@@ -196,6 +196,8 @@ export const EXAMPLES: Record<string, Example> = {
     },
   },
   'with-podman': { run: { needs: 'Podman' }, ...ownSandbox('podman') },
+  // No realAgent() / shared profiles: REEVAL_AGENT leaves the fake agent and sandbox.
+  'with-mellifera': { run: { 'fake/-/fake': pass(1) }, shared: () => fakePlan },
   'with-resource-limits': {
     run: { 'fake/small/docker': pass(1) },
     docker: true,

@@ -66,6 +66,10 @@
       "types": "./dist/store/s3.d.ts",
       "default": "./dist/store/s3.js"
     },
+    "./internal/mellifera": {
+      "types": "./dist/internal/mellifera.d.ts",
+      "default": "./dist/internal/mellifera.js"
+    },
     "./internal/vm": {
       "types": "./dist/internal/vm.d.ts",
       "default": "./dist/internal/vm.js"

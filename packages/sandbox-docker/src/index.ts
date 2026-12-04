@@ -49,6 +49,7 @@ export {
   pluginBuildDir,
   pluginBuildKey,
   pluginLayerTag,
+  probeHarness,
   pruneImages,
   REEVAL_BASE_ARG,
   reevalImageKey,
@@ -164,6 +165,7 @@ export {
   type BakedHarness,
   BRIDGE_PORT,
   DEFAULT_IMAGE,
+  darwinStateDir,
   HARNESS_PACKAGES,
   type HarnessBootstrap,
   harnessLabel,
@@ -218,7 +220,7 @@ export {
   type Spawned,
   sizeBytes,
 } from './session.ts'
-export { darwinShell } from './shells.ts'
+export { darwinShell, SYSTEM_PATH } from './shells.ts'
 export {
   connectSsh,
   keepHomeCopy,
@@ -226,6 +228,7 @@ export {
   resetSlot,
   type SshMachine,
   type SshSessionOptions,
+  seedBakedHarness,
 } from './ssh-session.ts'
 export {
   extractTar,

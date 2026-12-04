@@ -1281,6 +1281,25 @@ export const inventory: InventoryFeature[] = [
     ],
   },
   {
+    id: 'mellifera.sandbox',
+    area: 'Sandbox',
+    name: '`mellifera()` and `createMellifera({ apiKey, baseUrl, knownHosts, requesterKey })` (internal, `reeval/internal/mellifera`): one Mellifera pool grant per trial over the bastion `connectUrl`, under `allow-all`, with `kind` one of `macos-self-hosted`, `linux-self-hosted` or `linux-nested-virt-self-hosted`, optional `requires` (`arch`/`os`/`image`/`size` S|M|L/`xcode`), `trialsPerMachine` 1, and deny-all or proxy refused at plan time; descriptor creation is safe without a key (plan names `MELLIFERA_API_KEY`); an mlf1 `MELLIFERA_API_KEY` supplies the core origin and CA pins, and unset known-hosts / requester-key paths are filled from GET /v1/trust and a cached ed25519 key at prepare',
+    plan: [
+      'environments/mellifera',
+      'environments/mellifera-keyless',
+      'environments/mellifera-mlf1',
+    ],
+    unit: [
+      'reeval/test/sandbox-kinds.test.ts',
+      'reeval/test/sandbox-provider-conformance.test.ts',
+      'reeval/test/mellifera-sdk.test.ts',
+      'reeval/test/mellifera-host.test.ts',
+      'reeval/test/mellifera-errors.test.ts',
+      'reeval/test/mellifera-grant-id.test.ts',
+      'reeval/test/refusals.test.ts',
+    ],
+  },
+  {
     id: 'daytona.sandbox',
     area: 'Sandbox',
     name: "`daytona()` and `createDaytona({ apiKey, prefix })`: a Daytona sandbox of `size` per trial, started from a snapshot of reeval's image for the harness, over Daytona's SSH gateway with a token per machine, under `allow-all`, labeled with the run and deleted when it ends, with a TTL past the trial in case it never is; its machine pool is `boat()`'s (`reuse`, `trialsPerMachine`, a 429 holding every start for its `Retry-After`), capped by `maxConcurrent` alone",

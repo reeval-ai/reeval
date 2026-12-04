@@ -25,7 +25,9 @@ import {
 } from '../src/sandbox/kinds.ts'
 import { kindOf, type MachineProvider } from '../src/sandbox/machine.ts'
 import { MACHINE_PROVIDERS } from '../src/sandbox/machines.ts'
+import { melliferaPoolMachines } from '../src/sandbox/mellifera.ts'
 import { classifyTart, createProviders, tartHostProblem } from '../src/sandbox/providers.ts'
+import { GUEST_PATH } from '../src/sandbox/tart.ts'
 import { docker, fakeSandbox, host, podman, tart } from '../src/sandbox.ts'
 import { setupAllowance } from '../src/trial/index.ts'
 import type {
@@ -47,6 +49,7 @@ describe('sandbox kinds', () => {
       'docker',
       'fake',
       'host',
+      'mellifera',
       'tart',
       'vercel',
     ])
@@ -61,6 +64,7 @@ describe('sandbox kinds', () => {
   test('each kind names its helpers, and messages list every one but the internal kinds', () => {
     assert.equal(sandboxHelpers(), 'docker(), podman(), fakeSandbox(), host() or tart()')
     assert.equal(SANDBOX_KINDS.cloud.internal, true)
+    assert.equal(SANDBOX_KINDS.mellifera.internal, true)
     assert.equal(SANDBOX_KINDS.boat.internal, true, 'boat() is a provider')
     assert.equal(SANDBOX_KINDS.daytona.internal, true, 'daytona() is a provider')
     assert.equal(SANDBOX_KINDS.vercel.internal, true, 'vercel() is a provider')
@@ -304,9 +308,34 @@ describe('how many sandboxes run at once', () => {
     assert.equal(providerLimit(docker({ maxConcurrent: 8 })), 8)
     assert.equal(maxConcurrentProblem(docker({ maxConcurrent: 64 }), 'e'), undefined)
   })
+
+  test("mellifera's pool machines follow maxConcurrent and stay uncapped when it is unset", () => {
+    assert.equal(melliferaPoolMachines({ maxConcurrent: 6 }), 6)
+    assert.equal(melliferaPoolMachines({ maxConcurrent: 6, trialsPerMachine: 2 }), 3)
+    assert.equal(melliferaPoolMachines({}), 1_000)
+    assert.equal(
+      providerLimit({
+        kind: 'mellifera',
+        maxConcurrent: 6,
+        size: 'linux-self-hosted',
+        apiKey: { kind: 'secret', from: 'K' },
+        baseUrl: { kind: 'secret', from: 'U' },
+        knownHosts: { kind: 'file', path: '/dev/null' },
+        requesterKey: { kind: 'file', path: '/dev/null' },
+      }),
+      6,
+    )
+  })
 })
 
 describe('the Tart provider', () => {
+  test('darwin guest PATH keeps Homebrew ahead of system bins', () => {
+    assert.equal(
+      GUEST_PATH,
+      '/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+    )
+  })
+
   test('runs on Apple Silicon Macs only', () => {
     assert.equal(tartHostProblem('darwin', 'arm64'), null)
     assert.match(tartHostProblem('darwin', 'x64') ?? '', /this machine is darwin-x64/)

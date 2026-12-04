@@ -60,6 +60,7 @@ import {
 import { defineGrader } from '../../src/grade/define.ts'
 import { judge } from '../../src/grade/judge-grader.ts'
 import { refusedMcp } from '../../src/harness/agents.ts'
+import { createMellifera } from '../../src/internal-mellifera.ts'
 import { cloud } from '../../src/internal-vm.ts'
 import { judgeRoute } from '../../src/judge/index.ts'
 import { checkHarnesses, checkOptions } from '../../src/options.ts'
@@ -940,6 +941,33 @@ export const CASES: Record<string, Case[]> = {
       "boat() under egress 'deny-all'",
       onProvider(boat(), { agents: cursor({ model: 'composer-2.5' }), egress: 'deny-all' }),
     ],
+    [
+      "mellifera() under egress 'proxy'",
+      planned(
+        {},
+        {
+          agents: cursor({ model: 'composer-2.5' }),
+          sandbox: createMellifera({
+            knownHosts: { kind: 'file', path: '/dev/null' },
+            requesterKey: { kind: 'file', path: '/dev/null' },
+          })({ kind: 'linux-self-hosted' }),
+        },
+      ),
+    ],
+    [
+      'mellifera() under deny-all',
+      planned(
+        {},
+        {
+          agents: cursor({ model: 'composer-2.5' }),
+          sandbox: createMellifera({
+            knownHosts: { kind: 'file', path: '/dev/null' },
+            requesterKey: { kind: 'file', path: '/dev/null' },
+          })({ kind: 'linux-self-hosted' }),
+          egress: 'deny-all',
+        },
+      ),
+    ],
     ['boat() reuse not a boolean', any(boat, { reuse: 'yes' })],
     ['boat() trialsPerMachine over 8', any(boat, { trialsPerMachine: 9 })],
     ['boat() trialsPerMachine not whole', any(boat, { trialsPerMachine: 1.5 })],
@@ -1086,6 +1114,56 @@ export const CASES: Record<string, Case[]> = {
         agents: cursor({ model: 'composer-2.5' }),
         egress: 'deny-all',
       }),
+    ],
+    [
+      'mellifera() kind unknown',
+      any(
+        createMellifera({
+          knownHosts: { kind: 'file', path: '/dev/null' },
+          requesterKey: { kind: 'file', path: '/dev/null' },
+        }),
+        { kind: 'huge' },
+      ),
+    ],
+    [
+      'mellifera() size instead of kind',
+      any(
+        createMellifera({
+          knownHosts: { kind: 'file', path: '/dev/null' },
+          requesterKey: { kind: 'file', path: '/dev/null' },
+        }),
+        { size: 'linux-self-hosted' },
+      ),
+    ],
+    [
+      'mellifera() floors',
+      any(
+        createMellifera({
+          knownHosts: { kind: 'file', path: '/dev/null' },
+          requesterKey: { kind: 'file', path: '/dev/null' },
+        }),
+        { kind: 'linux-self-hosted', floors: ['linux-self-hosted'] },
+      ),
+    ],
+    [
+      'mellifera() kinds list',
+      any(
+        createMellifera({
+          knownHosts: { kind: 'file', path: '/dev/null' },
+          requesterKey: { kind: 'file', path: '/dev/null' },
+        }),
+        { kind: 'linux-self-hosted', kinds: ['linux-self-hosted'] },
+      ),
+    ],
+    [
+      'mellifera() requires.arch unknown',
+      any(
+        createMellifera({
+          knownHosts: { kind: 'file', path: '/dev/null' },
+          requesterKey: { kind: 'file', path: '/dev/null' },
+        }),
+        { kind: 'linux-self-hosted', requires: { arch: 'riscv' } },
+      ),
     ],
     [
       'cursor on cloud()',

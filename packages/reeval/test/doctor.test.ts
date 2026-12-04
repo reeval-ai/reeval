@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -59,6 +61,7 @@ const deps = (over: Partial<DoctorDeps> = {}): DoctorDeps => ({
   boatAccount: async () => [],
   daytonaAccount: async () => {},
   vercelAccount: async () => {},
+  melliferaAccount: async () => [],
   ...over,
 })
 
@@ -162,6 +165,108 @@ export default defineConfig({
       '.env.local',
     )
     assert.deepEqual(docker, [], 'no rows without boat()')
+  })
+
+  test('mellifera(): OpenSSH, missing key, offline shape, online probe rows', async () => {
+    const p = await project('doctor-mellifera', {
+      known_hosts: 'host ssh-ed25519 AAAA\n',
+      requester_key: '-----BEGIN OPENSSH PRIVATE KEY-----\nprobe\n',
+      'reeval.config.ts': `import { defineConfig } from 'reeval'
+import { fakeAgent } from 'reeval/agent'
+import { createMellifera } from 'reeval/internal/mellifera'
+const mellifera = createMellifera({
+  knownHosts: { kind: 'file', path: './known_hosts' },
+  requesterKey: { kind: 'file', path: './requester_key' },
+})
+export default defineConfig({
+  agents: fakeAgent(),
+  sandbox: mellifera({ kind: 'linux-self-hosted' }),
+  egress: 'allow-all',
+})
+`,
+    })
+    const config = await loadConfig(join(p.dir, 'reeval.config.ts'))
+    const uses = configuredUses(config).map((u) => ({
+      id: '',
+      harness: u.harness,
+      sandbox: u.sandbox,
+    }))
+    const rows = (over: Partial<DoctorDeps>, online = false) =>
+      checkSandboxes(config, deps(over), online, { uses }, '.env.local')
+
+    const missingKey = await rows({
+      env: {},
+      melliferaAccount: async () => [
+        {
+          status: 'fail',
+          summary: "mellifera() needs a Mellifera bearer key in MELLIFERA_API_KEY, which isn't set",
+          fix: 'set MELLIFERA_API_KEY to an mlf1 service envelope in your environment',
+        },
+      ],
+    })
+    assert.deepEqual(
+      missingKey.map((c) => `${c.id} ${c.status}`),
+      ['ssh ok', 'mellifera fail'],
+    )
+    assert.match(missingKey[1]?.summary ?? '', /MELLIFERA_API_KEY/)
+
+    const noSsh = await rows({
+      env: { MELLIFERA_API_KEY: SECRET, MELLIFERA_BASE_URL: 'http://127.0.0.1:9' },
+      missingSshTool: async () => 'ssh',
+      melliferaAccount: async () => [{ status: 'ok', summary: 'set' }],
+    })
+    assert.equal(noSsh[0]?.status, 'fail')
+    assert.match(noSsh[0]?.summary ?? '', /no ssh on PATH/)
+
+    const offline = await rows({
+      env: { MELLIFERA_API_KEY: SECRET, MELLIFERA_BASE_URL: 'http://127.0.0.1:9' },
+      melliferaAccount: async (_sandbox, _root, online) => [
+        {
+          status: 'ok',
+          summary: online
+            ? 'online-should-not-run'
+            : 'MELLIFERA_API_KEY and MELLIFERA_BASE_URL are set (--online asks Mellifera whether it takes the key)',
+        },
+      ],
+    })
+    assert.match(offline[1]?.summary ?? '', /--online asks Mellifera/)
+    assert.doesNotMatch(offline[1]?.summary ?? '', /accepts|authenticated|role service/)
+
+    const online = await rows(
+      {
+        env: { MELLIFERA_API_KEY: SECRET, MELLIFERA_BASE_URL: 'http://127.0.0.1:9' },
+        melliferaAccount: async (_sandbox, _root, isOnline) => {
+          assert.equal(isOnline, true)
+          return [
+            {
+              status: 'ok',
+              summary:
+                "Mellifera at http://core accepts MELLIFERA_API_KEY as role service, minted service default concurrent grant cap 32; size 'linux-self-hosted' is usable on the wait API",
+            },
+          ]
+        },
+      },
+      true,
+    )
+    assert.match(online[1]?.summary ?? '', /role service/)
+    assert.match(online[1]?.summary ?? '', /cap 32/)
+    assert.doesNotMatch(JSON.stringify(online), /the global|TRUST_BASTION/)
+
+    const garbage = await rows(
+      {
+        env: { MELLIFERA_API_KEY: 'not-a-key', MELLIFERA_BASE_URL: 'https://example.invalid' },
+        melliferaAccount: async () => [
+          {
+            status: 'fail',
+            summary:
+              "couldn't GET /v1/trust at https://example.invalid (ENOTFOUND (DNS lookup failed))",
+          },
+        ],
+      },
+      true,
+    )
+    assert.equal(garbage[1]?.status, 'fail')
+    assert.doesNotMatch(garbage[1]?.summary ?? '', /takes the key/)
   })
 
   test('daytona(): the OpenSSH client, then each organization by its key', async () => {
@@ -1263,6 +1368,77 @@ console.log('localhost/reeval-sandbox:cursor-0.1.5')
 })
 
 describe('reeval doctor', () => {
+  test('loads .env.local and the selected suite before the config; wrong Mellifera key fails', async () => {
+    // Fake core: any bearer is rejected, so --online yields ✗ mellifera once the config sees the suite.
+    let server: Server
+    const baseUrl = await new Promise<string>((resolve) => {
+      server = createServer((_req, res) => {
+        res.writeHead(401, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: 'Authorization Bearer required' }))
+      })
+      server.listen(0, '127.0.0.1', () => {
+        const { port } = server.address() as AddressInfo
+        resolve(`http://127.0.0.1:${port}`)
+      })
+    })
+    try {
+      const p = await project('doctor-suite-env', {
+        known_hosts: 'host ssh-ed25519 AAAA\n',
+        requester_key: '-----BEGIN OPENSSH PRIVATE KEY-----\nprobe\n',
+        'reeval.config.ts': `import { defineConfig, defineSuite } from 'reeval'
+import { fakeAgent } from 'reeval/agent'
+import { createMellifera } from 'reeval/internal/mellifera'
+import { fakeSandbox } from 'reeval/sandbox'
+const mellifera = createMellifera({
+  knownHosts: { kind: 'file', path: './known_hosts' },
+  requesterKey: { kind: 'file', path: './requester_key' },
+})
+export default defineConfig(({ hostEnv, suite }) => {
+  // Gate on a var that lives only in .env.local, and on the suite name.
+  const ready = Boolean(hostEnv.MELLIFERA_DEMO?.trim())
+  const kind = suite === 'linux-self-hosted' ? suite : undefined
+  return {
+    agents: fakeAgent(),
+    sandbox: ready && kind ? mellifera({ kind }) : fakeSandbox(),
+    ...(ready && kind ? { egress: 'allow-all' as const } : {}),
+    suites: ready ? [defineSuite('linux-self-hosted', {})] : [],
+    defaultSuite: ready ? { local: 'linux-self-hosted' } : undefined,
+  }
+})
+`,
+        '.gitignore': '.reeval/\n.env*\n',
+        // Key and gate var only here: doctor must load env files before the config callback.
+        '.env.local': `MELLIFERA_DEMO=1\nMELLIFERA_API_KEY=wrong-key\nMELLIFERA_BASE_URL=${baseUrl}\n`,
+      })
+
+      const offline = await runCli(p.dir, ['doctor'], {
+        env: { REEVAL_SUITE: 'linux-self-hosted' },
+      })
+      assert.match(offline.stdout, /mellifera/, offline.stdout + offline.stderr)
+      assert.match(
+        offline.stdout,
+        /✓ mellifera\s+MELLIFERA_API_KEY and MELLIFERA_BASE_URL are set/,
+        offline.stdout,
+      )
+
+      // defaultSuite picks linux-self-hosted without REEVAL_SUITE once .env.local is loaded.
+      const viaDefault = await runCli(p.dir, ['doctor'])
+      assert.match(viaDefault.stdout, /mellifera/, viaDefault.stdout + viaDefault.stderr)
+
+      const online = await runCli(p.dir, ['doctor', '--online'], {
+        env: { REEVAL_SUITE: 'linux-self-hosted' },
+      })
+      assert.equal(online.code, 1, online.stdout + online.stderr)
+      assert.match(online.stdout, /✗ mellifera\b/, online.stdout)
+      assert.match(online.stdout, /rejected MELLIFERA_API_KEY|MELLIFERA_API_KEY/, online.stdout)
+      assert.doesNotMatch(online.stdout, /wrong-key/)
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close((err) => (err ? reject(err) : resolve())),
+      )
+    }
+  })
+
   test('a healthy fake project exits 0, as text and JSON', async () => {
     const p = await project('doctor-healthy', {
       'reeval.config.ts': fakeConfig(),

@@ -140,6 +140,7 @@ export const OWN_EXPORTS: Record<string, () => Promise<unknown>> = {
   '/judge': () => import('./judge.ts'),
   '/graders': () => import('./graders.ts'),
   '/graders/match': () => import('./graders-match.ts'),
+  '/internal/mellifera': () => import('./internal-mellifera.ts'),
   '/internal/vm': () => import('./internal-vm.ts'),
   '/internal/vm-api': () => import('./internal-vm-api.ts'),
   '/internal/vm-api/boat': () => import('./internal-vm-api-boat.ts'),

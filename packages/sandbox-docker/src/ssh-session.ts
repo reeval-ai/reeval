@@ -8,10 +8,17 @@ import {
   sshArgv,
   sshTransport,
 } from './egress/transport.ts'
-import { SANDBOX_HOME, SANDBOX_USER, type SlotLayout, slotLayout } from './image.ts'
+import {
+  darwinStateDir,
+  SANDBOX_HOME,
+  SANDBOX_USER,
+  type SlotLayout,
+  slotLayout,
+  WORKSPACE_DIR,
+} from './image.ts'
 import { shellQuote as q, run as runHost } from './process.ts'
 import type { DockerSession } from './session.ts'
-import { EXEC_UMASK, linuxShell, SYSTEM_PATH } from './shells.ts'
+import { darwinShell, EXEC_UMASK, linuxShell, SYSTEM_PATH } from './shells.ts'
 import { traceDocker } from './trace.ts'
 import { type SessionShell, transportSession } from './transport-session.ts'
 
@@ -43,14 +50,30 @@ export type SshSessionOptions = {
   reset?: boolean
   /** The label of the home the machine's image kept ({@link keepHomeCopy}), which {@link SshMachine.home} copies in. */
   home?: string
+  /** `darwin` skips `useradd` and runs every command as the login user. */
+  guestOs?: 'linux' | 'darwin'
 }
 
 /** A Linux VM reeval set up over SSH, before its session: what the egress gateway starts on. */
 export type SshMachine = {
   /** Runs the gateway's forwarder as root, over the session's connection. */
   root: ExecTransport
-  /** Gives the sandbox user the home the machine's image kept under `home`, when it kept one. */
-  home(): Promise<void>
+  /**
+   * Where reeval's own privileged commands run on a darwin guest (`$HOME/.reeval-state`). Linux
+   * leaves this unset: the pool passes {@link SlotLayout.state} when the machine is shared, else
+   * the session defaults to {@link SANDBOX_STATE}.
+   */
+  stateDir?: string
+  /**
+   * Gives the sandbox user the home the machine's image kept under `home`, when it kept one.
+   * Darwin guests that have no machine home copy resolve immediately with `restored: false`.
+   */
+  home(): Promise<void | { restored: boolean; waitedMs: number; copyFailed?: string }>
+  /**
+   * Keeps the sandbox user's home as it is now as the machine's copy under `home`, for its other
+   * slots and later resets. No-op when the guest keeps no copy.
+   */
+  snapshotHome?(): Promise<void>
   /**
    * The VM as a harness session, on `gateway` when it started (or with why it didn't). Its
    * `destroy` is the caller's: close the gateway, then {@link SshMachine.close}, then the VM.
@@ -101,6 +124,24 @@ export function imageEnv(kept: string): Record<string, string> {
     if (at > 0 && !BUILD_ONLY.has(kv.slice(0, at))) env[kv.slice(0, at)] = kv.slice(at + 1)
   }
   return env
+}
+
+/**
+ * Root commands that copy a baked `~/.ai-sdk-harness` from another home on the machine into the
+ * sandbox user's. Boat/mellifera guest images bake the harness under the placer login's home
+ * (`admin`); the agent runs as {@link SANDBOX_USER}, and probeHarness finds the copy and skips the
+ * npm install. chown always runs after cp so a partial copy is still writable by the agent; a
+ * failed cp still fails setup once ownership is fixed.
+ */
+export function seedBakedHarness(home: string, user: string): string {
+  const [h, u] = [q(home), q(user)]
+  return [
+    `{ [ -e ${h}/.ai-sdk-harness ] || for src in /home/*/.ai-sdk-harness /Users/*/.ai-sdk-harness; do`,
+    `case $src in ${h}/.ai-sdk-harness) continue ;; esac;`,
+    `[ -d "$src" ] || continue;`,
+    `cp -a "$src" ${h}/.ai-sdk-harness; _cp=$?; chown -R -h ${u}:${u} ${h}/.ai-sdk-harness || exit $?; [ $_cp -eq 0 ] && break; exit $_cp;`,
+    'done; true; }',
+  ].join(' ')
 }
 
 /**
@@ -177,6 +218,7 @@ function slotHome(layout: SlotLayout, label: string): string {
  * egress gateway's tunnel. When setting up fails, the connection is closed.
  */
 export async function connectSsh(options: SshSessionOptions): Promise<SshMachine> {
+  if (options.guestOs === 'darwin') return connectSshDarwin(options)
   const { target, abortSignal: signal } = options
   const layout = options.layout ?? slotLayout(0)
   const userEnv = {
@@ -224,6 +266,7 @@ export async function connectSsh(options: SshSessionOptions): Promise<SshMachine
           `{ id -u ${user} >/dev/null 2>&1 || useradd --no-create-home --home-dir ${SANDBOX_HOME} --shell /bin/bash --user-group ${user}; }`,
           `{ [ -d ${layout.home} ] || { cp -a /etc/skel ${layout.home} && chown -R ${user}:${user} ${layout.home}; }; }`,
         ]),
+    seedBakedHarness(layout.home, user),
     `mkdir -p ${layout.root} && chown ${user}:${user} ${layout.root}`,
     // Slots sharing a machine are users of one host: neither reads the other's work.
     `chmod 700 ${layout.root} ${layout.home}`,
@@ -273,7 +316,7 @@ export async function connectSsh(options: SshSessionOptions): Promise<SshMachine
     run: hostRun,
     remote: (command) => sshArgv(target, command),
     // Slots on one machine number their commands alike, so the marker kill finds names the slot.
-    id: `${target.hostKeyAlias}-${layout.user}`,
+    id: `${target.hostKeyAlias ?? `${target.host}:${target.port}`}-${layout.user}`,
     user: baseEnv,
     signal,
     layout,
@@ -298,11 +341,119 @@ export async function connectSsh(options: SshSessionOptions): Promise<SshMachine
     },
     session: ({ gateway, noGateway, destroy }) =>
       transportSession({
-        id: target.hostKeyAlias,
+        id: target.hostKeyAlias ?? `${target.host}:${target.port}`,
         description: options.description,
         defaultWorkingDirectory: layout.root,
         shell,
         env: (env) => ({ ...userEnv, ...gateway?.env, ...env }),
+        gateway,
+        egress: gateway ? { active: true } : { active: false, reason: noGateway ?? '' },
+        async portWithoutGateway(port) {
+          throw new Error(
+            `Port ${port} of ${options.description} isn't reachable: the egress gateway ${gateway?.stopped ? `stopped: ${gateway.stopped}` : "isn't running"}`,
+          )
+        },
+        destroy,
+      }),
+  }
+}
+
+/**
+ * Sets up a macOS guest over SSH: no `useradd`, the login user runs the agent and reeval's own
+ * commands, and {@link darwinShell} keeps variables off argv.
+ */
+async function connectSshDarwin(options: SshSessionOptions): Promise<SshMachine> {
+  const { target, abortSignal: signal } = options
+  // baseEnv.PATH is absolute; execScript exports it after prepending, so keep SYSTEM_PATH or `/bin` drops.
+  const guestPath = [
+    ...(options.path ?? []),
+    '/opt/homebrew/bin',
+    '/opt/homebrew/sbin',
+    '/usr/local/bin',
+    SYSTEM_PATH,
+  ]
+    .filter(Boolean)
+    .join(':')
+  const hostRun: SessionShell['run'] = async (argv, o) => {
+    const [bin = 'ssh', ...args] = argv
+    const startedAt = Date.now()
+    try {
+      const r = await runHost(bin, args, { input: o.input ?? '', signal: o.signal, binary: true })
+      traceDocker(args, startedAt, { ...r, stdin: o.input?.length ?? 0 }, 'ssh')
+      return r
+    } catch (error) {
+      traceDocker(args, startedAt, { error }, 'ssh')
+      throw error
+    }
+  }
+  const ssh = (remote: string) => hostRun(sshArgv(target, remote), { input: '', signal })
+  const closeConnection = async () => {
+    if (!controlOptions(target.controlPath, 0).length) return
+    const [bin = 'ssh', ...args] = sshArgv(target, '')
+    await runHost(bin, ['-O', 'exit', ...args.slice(0, -1)]).catch(() => {})
+  }
+  const fail = async (error: unknown): Promise<never> => {
+    await closeConnection()
+    throw signal?.aborted ? signal.reason : error
+  }
+  // As the login user: darwin guests do not need passwordless sudo, and a root-owned
+  // `.reeval-state` mode 700 blocks the pid files darwinShell writes there.
+  const setup = [
+    EXEC_UMASK,
+    ...(options.prepare ? [options.prepare] : []),
+    `h=$HOME; mkdir -p "$h/${WORKSPACE_DIR}" "$h/.reeval-state" && chmod 700 "$h/.reeval-state"`,
+  ].join(' && ')
+  const deadline = Date.now() + (options.connectTimeoutMs ?? 60_000)
+  for (let wait = 500; ; wait = Math.min(wait * 2, 5_000)) {
+    const made = await ssh(`/bin/sh -c ${q(setup)} sh "$PATH"`).catch(fail)
+    if (made.exitCode === 0) break
+    if (made.exitCode !== SSH_FAILED || Date.now() + wait > deadline) {
+      const why = made.stderr.trim() || made.stdout.toString('utf8').trim()
+      return fail(new Error(`Couldn't set up ${options.description}: ${why.slice(-500)}`))
+    }
+    await new Promise((resolve) => setTimeout(resolve, wait))
+    if (signal?.aborted) return fail(signal.reason)
+  }
+  const home = (await ssh('printf %s "$HOME"').catch(fail)).stdout.toString('utf8').trim()
+  const workdir = posix.join(home, WORKSPACE_DIR)
+  const stateDir = darwinStateDir(home)
+  const shell = darwinShell({
+    run: hostRun,
+    guest: (argv) => sshArgv(target, argv.map(q).join(' ')),
+    stateDir,
+    path: guestPath,
+  })
+  const baseEnv = {
+    PATH: guestPath,
+    HOME: home,
+    USER: target.user,
+    SHELL: '/bin/bash',
+    LANG: 'C.UTF-8',
+  }
+  const userEnv = {
+    NPM_CONFIG_UPDATE_NOTIFIER: 'false',
+    NPM_CONFIG_PREFIX: `${home}/.local`,
+    ...options.env,
+  }
+  return {
+    root: sshTransport(target),
+    // Snapshot GIT_DIR and privileged cwd: not SANDBOX_STATE (/var/lib/reeval), which darwin
+    // guests do not create (and /var → /private/var makes git report that path as missing).
+    stateDir,
+    async home() {
+      return { restored: false, waitedMs: 0 }
+    },
+    async snapshotHome() {},
+    async close() {
+      await closeConnection()
+    },
+    session: ({ gateway, noGateway, destroy }) =>
+      transportSession({
+        id: target.hostKeyAlias ?? `${target.host}:${target.port}`,
+        description: options.description,
+        defaultWorkingDirectory: workdir,
+        shell,
+        env: (env) => ({ ...baseEnv, ...userEnv, ...gateway?.env, ...env }),
         gateway,
         egress: gateway ? { active: true } : { active: false, reason: noGateway ?? '' },
         async portWithoutGateway(port) {
