@@ -206,24 +206,27 @@ export const out = { a, fromB: fromB(), cjs, named, data, m, c, waited, req: req
   })
 
   test('reloading the same file re-executes the file and its local helpers without stale cache', async () => {
-    const root = tree({
-      'evals/helper.ts': 'export const value: number = 1\n',
-      'evals/reload.eval.ts': `import { value } from './helper.ts'
+    for (const pkg of [undefined, '{"type":"module"}\n']) {
+      const root = tree({
+        ...(pkg ? { 'package.json': pkg } : {}),
+        'evals/helper.ts': 'export const value: number = 1\n',
+        'evals/reload.eval.ts': `import { value } from './helper.ts'
 ;(globalThis as { __reloadCount?: number }).__reloadCount =
   ((globalThis as { __reloadCount?: number }).__reloadCount ?? 0) + 1
 export const out = { value, count: (globalThis as { __reloadCount?: number }).__reloadCount }
 `,
-    })
-    const file = join(root, 'evals/reload.eval.ts')
-    ;(globalThis as { __reloadCount?: number }).__reloadCount = 0
-    try {
-      const first = (await loadEvalFile(file, root)) as { out: { value: number; count: number } }
-      writeFileSync(join(root, 'evals/helper.ts'), 'export const value: number = 2\n')
-      const second = (await loadEvalFile(file, root)) as { out: { value: number; count: number } }
-      assert.deepEqual(first.out, { value: 1, count: 1 })
-      assert.deepEqual(second.out, { value: 2, count: 2 })
-    } finally {
-      delete (globalThis as { __reloadCount?: number }).__reloadCount
+      })
+      const file = join(root, 'evals/reload.eval.ts')
+      ;(globalThis as { __reloadCount?: number }).__reloadCount = 0
+      try {
+        const first = (await loadEvalFile(file, root)) as { out: { value: number; count: number } }
+        writeFileSync(join(root, 'evals/helper.ts'), 'export const value: number = 2\n')
+        const second = (await loadEvalFile(file, root)) as { out: { value: number; count: number } }
+        assert.deepEqual(first.out, { value: 1, count: 1 })
+        assert.deepEqual(second.out, { value: 2, count: 2 })
+      } finally {
+        delete (globalThis as { __reloadCount?: number }).__reloadCount
+      }
     }
   })
 
