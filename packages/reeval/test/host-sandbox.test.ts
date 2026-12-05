@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { agent } from '@reeval/agents'
+import { resolveBridgeEndpoint, resolveBridgePort } from '@ai-sdk/harness/utils'
+import { agent, runnerSession } from '@reeval/agents'
 import { writeTar } from '@reeval/sandbox-docker'
-import { claudeCode, cursor, fakeAgent } from '../src/agent.ts'
+import { claudeCode, cursor, fakeAgent, fx, goose, grokBuild, opencode } from '../src/agent.ts'
 import { parseYamlConfig, resolveConfig, resolveConfigData } from '../src/config.ts'
 import { reevalConfigDataSchema } from '../src/contract/config.ts'
 import { declaredSandboxSchema } from '../src/contract/environment.ts'
@@ -635,6 +637,107 @@ describe('host() runtime behavior', () => {
       (e) => e instanceof InfraError && /allow-all/.test(e.message),
     )
   })
+
+  test('exposes a bindable bridge port on network.ports and releases it on destroy', async () => {
+    const parent = await makeTemp('reeval-host-port-')
+    const sharedCache = await makeTemp('reeval-host-port-cache-')
+    const box = await createHostSandbox(host({ dir: parent }), {
+      env: {},
+      egress: ALLOW_ALL,
+      cacheDir: sharedCache,
+    })
+    try {
+      assert.equal(box.network.ports.length, 1)
+      const [port] = box.network.ports
+      assert.ok(port !== undefined && Number.isInteger(port) && port > 0 && port <= 65_535)
+      assert.equal(
+        resolveBridgePort({ sandboxSession: box.network, portOverride: undefined }),
+        port,
+      )
+
+      const { runner, session } = runnerOf(box)
+      assert.deepEqual(session.ports, [port])
+      assert.equal(runner.network, undefined)
+
+      const over = await runnerSession(runner, session)
+      try {
+        assert.equal(resolveBridgePort({ sandboxSession: over, portOverride: undefined }), port)
+        assert.deepEqual(
+          await resolveBridgeEndpoint({
+            sandboxSession: over,
+            port,
+            portEndpointOverride: undefined,
+          }),
+          { url: `ws://127.0.0.1:${port}` },
+        )
+
+        const script = `require('http').createServer((_, s) => s.end('bridge-ok')).listen(${port}, '0.0.0.0', () => console.log('READY'))`
+        const server = await over.spawn({
+          command: `node -e ${JSON.stringify(script)}`,
+        })
+        const ready = await server.stdout.getReader().read()
+        assert.match(new TextDecoder().decode(ready.value), /READY/)
+
+        const { url } = await over.getPortEndpoint({ port, protocol: 'http' })
+        assert.equal(url, `http://127.0.0.1:${port}`)
+        assert.equal(await (await fetch(url)).text(), 'bridge-ok')
+      } finally {
+        await over.destroy()
+      }
+
+      // Destroying the sandbox kills the spawned server and frees the port (idempotently).
+      await box.destroy()
+      await box.destroy()
+
+      await new Promise<void>((resolveBind, rejectBind) => {
+        const probe = createServer()
+        probe.once('error', rejectBind)
+        probe.listen(port, '0.0.0.0', () => probe.close(() => resolveBind()))
+      })
+    } finally {
+      await box.destroy()
+    }
+  })
+
+  test('allocates distinct bridge ports across concurrent host() sandboxes without collisions', async () => {
+    const parent = await makeTemp('reeval-host-multi-')
+    const sharedCache = await makeTemp('reeval-host-multi-cache-')
+    const boxes = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        createHostSandbox(host({ dir: parent }), {
+          env: {},
+          egress: ALLOW_ALL,
+          cacheDir: sharedCache,
+        }),
+      ),
+    )
+    try {
+      const ports = boxes.map((b) =>
+        resolveBridgePort({ sandboxSession: b.network, portOverride: undefined }),
+      )
+      assert.equal(new Set(ports).size, boxes.length, `expected unique ports, got ${ports}`)
+
+      // Bind a listener on every sandbox's bridge port simultaneously.
+      await Promise.all(
+        boxes.map(async (box, i) => {
+          const port = ports[i]!
+          const script = `require('http').createServer((_, s) => s.end('box-${i}')).listen(${port}, '0.0.0.0', () => console.log('READY'))`
+          const proc = await box.network.spawn({
+            command: `node -e ${JSON.stringify(script)}`,
+          })
+          const ready = await proc.stdout.getReader().read()
+          assert.match(new TextDecoder().decode(ready.value), /READY/)
+        }),
+      )
+
+      for (const [i, box] of boxes.entries()) {
+        const { url } = await box.network.getPortEndpoint({ port: ports[i]!, protocol: 'http' })
+        assert.equal(await (await fetch(url)).text(), `box-${i}`)
+      }
+    } finally {
+      await Promise.all(boxes.map((b) => b.destroy()))
+    }
+  })
 })
 
 describe('trajectory path normalization and createAgentHarness on host()', () => {
@@ -798,6 +901,129 @@ describe('trajectory path normalization and createAgentHarness on host()', () =>
         assert.equal(result.text, `${box.workdir}\n${box.home}`)
         // Rules file placed in workdir (`work/AGENTS.md`)
         assert.equal(await readFile(join(box.workdir, 'AGENTS.md'), 'utf8'), '# Host rules\n')
+      } finally {
+        await started.close()
+      }
+    } finally {
+      await box.destroy()
+    }
+  })
+
+  test('createAgentHarness accepts bridge-backed harnesses on host() and exposes bridge ports', async () => {
+    if (process.platform !== 'linux' && process.platform !== 'darwin') return
+    for (const descriptor of [
+      claudeCode({ model: 'claude-sonnet-4-6' }),
+      fx({ model: 'openai/gpt-4o-mini' }),
+      opencode({ model: 'anthropic/claude-sonnet-4-6' }),
+      goose({ model: 'anthropic/claude-sonnet-4-6' }),
+      grokBuild({ model: 'grok-code-fast-1' }),
+    ]) {
+      assert.doesNotThrow(() => createAgentHarness(descriptor, host()))
+    }
+
+    const parent = await makeTemp('reeval-host-bridge-')
+    const sharedCache = await makeTemp('reeval-host-bridge-cache-')
+    const box = await createHostSandbox(host({ dir: parent }), {
+      env: {},
+      egress: ALLOW_ALL,
+      cacheDir: sharedCache,
+    })
+    try {
+      const { runner, session } = runnerOf(box)
+      let seenRequireBrokering: boolean | undefined
+      let resolvedPort: number | undefined
+      let resolvedWsUrl: string | undefined
+      let bridgeReply: string | undefined
+
+      const started = await agent({
+        harness: { kind: 'fx', model: 'openai/gpt-4o-mini' },
+        runner,
+        session,
+        credentials: { AI_GATEWAY_API_KEY: 'real-host-key' },
+        install: 'skip',
+        workDir: 'work',
+        workspace: workspacePrefix(box.workdir),
+        adapter: async (input) => {
+          seenRequireBrokering = input.requireBrokering
+          return {
+            specificationVersion: 'harness-v1',
+            harnessId: 'fx',
+            builtinTools: {},
+            supportsBuiltinToolFiltering: false,
+            async doStart({ sandboxSession }: { sandboxSession: typeof box.network }) {
+              const port = resolveBridgePort({ sandboxSession, portOverride: undefined })
+              resolvedPort = port
+              resolvedWsUrl = (
+                await resolveBridgeEndpoint({
+                  sandboxSession,
+                  port,
+                  portEndpointOverride: undefined,
+                })
+              ).url
+              const script = `require('http').createServer((_, s) => s.end('acp-bridge')).listen(${port}, '0.0.0.0', () => console.log('READY'))`
+              const proc = await sandboxSession.spawn({
+                command: `node -e ${JSON.stringify(script)}`,
+              })
+              const ready = await proc.stdout.getReader().read()
+              assert.match(new TextDecoder().decode(ready.value), /READY/)
+              const { url } = await sandboxSession.getPortEndpoint({ port, protocol: 'http' })
+              bridgeReply = await (await fetch(url)).text()
+              const done = { submitToolResult: async () => {}, done: Promise.resolve() }
+              return {
+                sessionId: 's-bridge',
+                isResume: false,
+                async doPromptTurn({ emit }) {
+                  emit({ type: 'stream-start', modelId: 'openai/gpt-4o-mini' })
+                  emit({ type: 'text-start', id: 't1' })
+                  emit({ type: 'text-delta', id: 't1', delta: bridgeReply ?? '' })
+                  emit({ type: 'text-end', id: 't1' })
+                  emit({
+                    type: 'finish-step',
+                    finishReason: { unified: 'stop', raw: 'stop' },
+                    usage: {
+                      inputTokens: { total: 4, noCache: 4, cacheRead: 0, cacheWrite: 0 },
+                      outputTokens: { total: 2, text: 2, reasoning: 0 },
+                    },
+                  })
+                  emit({
+                    type: 'finish',
+                    finishReason: { unified: 'stop', raw: 'stop' },
+                    totalUsage: {
+                      inputTokens: { total: 4, noCache: 4, cacheRead: 0, cacheWrite: 0 },
+                      outputTokens: { total: 2, text: 2, reasoning: 0 },
+                    },
+                  })
+                  return done
+                },
+                async doCompact() {},
+                async doContinueTurn() {
+                  return done
+                },
+                async doSuspendTurn() {
+                  return {}
+                },
+                async doDetach() {
+                  return {}
+                },
+                async doStop() {
+                  return {}
+                },
+                async doDestroy() {
+                  await proc.kill()
+                },
+              }
+            },
+          } as never
+        },
+      }).start()
+      try {
+        const result = await started.send('hi').result
+        assert.equal(seenRequireBrokering, false)
+        assert.equal(resolvedPort, box.network.ports[0])
+        assert.equal(resolvedWsUrl, `ws://127.0.0.1:${box.network.ports[0]}`)
+        assert.equal(bridgeReply, 'acp-bridge')
+        assert.equal(result.status, 'completed')
+        assert.equal(result.text, 'acp-bridge')
       } finally {
         await started.close()
       }
