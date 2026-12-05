@@ -1465,6 +1465,35 @@ for (const file of mdxFiles()) {
   }
 }
 
+// ---- Public CLI name and internal-subpath boundary ---------------------------------------------
+
+// Docs, consumer skills, README and examples always write `reeval` (`npx re` fetches an unrelated
+// npm package), and internal VM subpaths (`reeval/internal/vm`, `cloud()`) stay out of user docs.
+const walkFiles = (dir) =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.reeval')
+      return []
+    const full = join(dir, entry.name)
+    return entry.isDirectory() ? walkFiles(full) : [full]
+  })
+for (const file of [
+  ...mdxFiles(),
+  ...walkFiles(join(root, 'skills')),
+  join(root, 'README.md'),
+  ...walkFiles(join(root, 'examples')).filter((f) => /\.(md|ts|json)$/.test(f)),
+]) {
+  const rel = relative(root, file).split('\\').join('/')
+  const text = read(file)
+  if (/\bnpx\s+re\b/.test(text)) {
+    problems.push(`${rel} uses \`npx re\`: always write \`npx reeval\``)
+  }
+  if (!rel.startsWith('examples/')) {
+    if (/reeval\/internal\/vm\b/.test(text) || /\bcloud\s*\(/.test(text)) {
+      problems.push(`${rel} names internal \`reeval/internal/vm\` or \`cloud()\``)
+    }
+  }
+}
+
 if (problems.length) {
   console.error(`docs: ${problems.length} problem${problems.length === 1 ? '' : 's'}`)
   for (const p of problems) console.error(`  - ${p}`)

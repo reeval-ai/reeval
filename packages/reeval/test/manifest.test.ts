@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readdirSync, readFileSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { HARNESS_PACKAGES } from '@reeval/sandbox-docker'
 import { OWN_EXPORTS } from '../src/jiti.ts'
 import { baseEnv, pkgRoot, spawnTool, tempDir } from './helpers.ts'
 
@@ -77,4 +78,80 @@ test('a compiled or preview reeval gives eval files every module subpath of its 
     .filter((key) => key !== './package.json')
     .map((key) => key.slice(1))
   assert.deepEqual(Object.keys(OWN_EXPORTS).sort(), subpaths.sort())
+})
+
+test('consumer skills/ and maintainer .agents/skills/ stay strictly separate', () => {
+  const consumerDir = join(repoRoot, 'skills')
+  const maintainerDir = join(repoRoot, '.agents/skills')
+  const listDirs = (dir: string) =>
+    readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+  const consumerNames = listDirs(consumerDir)
+  const maintainerNames = listDirs(maintainerDir)
+  const overlap = consumerNames.filter((n) => maintainerNames.includes(n))
+  assert.deepEqual(overlap, [], 'consumer and maintainer skill names must not overlap')
+
+  const walk = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = join(dir, entry.name)
+      assert.ok(!lstatSync(full).isSymbolicLink(), `${full} must not be a symlink`)
+      return entry.isDirectory() ? walk(full) : [full]
+    })
+  const consumerFiles = walk(consumerDir)
+  walk(maintainerDir)
+  const maintainerRef = new RegExp(`\\.agents/skills/(${maintainerNames.join('|')})\\b`)
+  for (const file of consumerFiles) {
+    assert.doesNotMatch(
+      readFileSync(file, 'utf8'),
+      maintainerRef,
+      `consumer skill ${file} must not reference maintainer skills`,
+    )
+  }
+})
+
+test('every example depends on reeval via workspace:*', () => {
+  const examplesDir = join(repoRoot, 'examples')
+  const examples = readdirSync(examplesDir, { withFileTypes: true }).filter(
+    (e) => e.isDirectory() && e.name.startsWith('with-'),
+  )
+  assert.ok(examples.length > 0)
+  for (const entry of examples) {
+    const pkg = JSON.parse(readFileSync(join(examplesDir, entry.name, 'package.json'), 'utf8'))
+    const spec = pkg.dependencies?.reeval ?? pkg.devDependencies?.reeval
+    assert.equal(
+      spec,
+      'workspace:*',
+      `examples/${entry.name} must depend on "reeval": "workspace:*"`,
+    )
+  }
+})
+
+test('workspace harness adapter versions match HARNESS_PACKAGES and reeval devDependencies', () => {
+  const reevalPkg = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8'))
+  for (const [harness, entry] of Object.entries(HARNESS_PACKAGES)) {
+    const devSpec = reevalPkg.devDependencies?.[entry.name]
+    if (entry.name.startsWith('@reeval/harness-')) {
+      const folder = entry.name.slice('@reeval/'.length)
+      const pkg = JSON.parse(
+        readFileSync(join(repoRoot, 'packages', folder, 'package.json'), 'utf8'),
+      )
+      assert.equal(
+        pkg.version,
+        entry.version,
+        `${entry.name} package.json version must match HARNESS_PACKAGES.${harness}`,
+      )
+      assert.equal(
+        devSpec,
+        `workspace:${entry.version}`,
+        `packages/reeval devDependencies[${entry.name}] must match HARNESS_PACKAGES.${harness}`,
+      )
+    } else {
+      assert.equal(
+        devSpec,
+        entry.version,
+        `packages/reeval devDependencies[${entry.name}] must match HARNESS_PACKAGES.${harness}`,
+      )
+    }
+  }
 })

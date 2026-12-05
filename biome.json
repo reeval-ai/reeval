@@ -27,7 +27,13 @@
       "linter": { "rules": { "suspicious": { "noShadowRestrictedNames": "off" } } }
     },
     {
-      "includes": ["packages/agents/**"],
+      "includes": [
+        "packages/agents/**",
+        "packages/harness-*/**",
+        "packages/sandbox-docker/**",
+        "packages/vm-api/**",
+        "packages/api/**"
+      ],
       "linter": {
         "rules": {
           "style": {
@@ -35,12 +41,52 @@
               "level": "error",
               "options": {
                 "paths": {
-                  "reeval": "@reeval/agents is under reeval: it imports nothing of reeval's"
+                  "reeval": "Internal workspace packages sit under reeval and import nothing from it"
                 },
                 "patterns": [
                   {
                     "group": ["reeval/**", "**/reeval/src/**"],
-                    "message": "@reeval/agents is under reeval: it imports nothing of reeval's"
+                    "message": "Internal workspace packages sit under reeval and import nothing from it"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/vm-api/src/**", "packages/api/src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["node:*"],
+                    "message": "This package must stay runtime-agnostic and import no node: builtins"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/reeval/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["@reeval/agents/src/**", "**/packages/agents/src/**"],
+                    "message": "Import @reeval/agents by package name so src and dist share one class identity"
                   }
                 ]
               }
