@@ -7,6 +7,7 @@ import { format } from 'node:util'
 import { processError } from '@vitest/utils/error'
 import { TimeoutError } from '../errors.ts'
 import { redactSecrets, redactStrings, redactValue } from '../redact.ts'
+import { CREDENTIAL_BROKERING_FALLBACK_WARNING, hostWarningSilenced } from '../sandbox/host.ts'
 import { acquire, type Lease } from '../scheduler/client.ts'
 import type { EvalMeta } from '../types.ts'
 import type { Progress } from '../ui/events.ts'
@@ -93,7 +94,15 @@ export function routeConsole(
         original.apply(target, args)
         return
       }
-      reporter.log(trial, Date.now(), stream, redactSecrets(`${format(...args)}\n`))
+      const message = format(...args)
+      if (
+        method === 'warn' &&
+        hostWarningSilenced() &&
+        message === CREDENTIAL_BROKERING_FALLBACK_WARNING
+      ) {
+        return
+      }
+      reporter.log(trial, Date.now(), stream, redactSecrets(`${message}\n`))
     }
     wrappers[method] = wrapper
     target[method] = wrapper

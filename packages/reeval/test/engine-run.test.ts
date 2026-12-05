@@ -6,6 +6,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { stripVTControlCharacters } from 'node:util'
+import { warnCredentialBrokeringUnavailable } from '@ai-sdk/harness/utils'
 import { backstops, backstopTimer } from '../src/engine/backstop.ts'
 import { budgetMarker } from '../src/engine/budget.ts'
 import { type CollectedTest, collect, registerTest } from '../src/engine/collector.ts'
@@ -14,6 +15,7 @@ import type { WireResult } from '../src/engine/protocol.ts'
 import { type Reporter, routeConsole, runTests, serializeError } from '../src/engine/run.ts'
 import type { Settled, TestHandle, TestOptions } from '../src/engine/runtime.ts'
 import { registerExecEnv } from '../src/redact.ts'
+import { CREDENTIAL_BROKERING_FALLBACK_WARNING, HOST_NO_WARNING_ENV } from '../src/sandbox/host.ts'
 import { useSchedulerChannel } from '../src/scheduler/client.ts'
 import type { EvalMeta } from '../src/types.ts'
 import { tempDir } from './helpers.ts'
@@ -440,6 +442,84 @@ describe('console routing and error serialization', () => {
     }
     assert.deepEqual(outside, [['after-restore']])
     assert.deepEqual(events, [])
+  })
+
+  test('routeConsole silences the @ai-sdk/harness credential-forwarding warning only when REEVAL_NO_HOST_WARNING is set', async () => {
+    const emitFallbackWarning = () =>
+      warnCredentialBrokeringUnavailable({
+        environment: { OPENAI_API_KEY: 'sk-test' },
+        forwardedEnvironment: { OPENAI_API_KEY: 'sk-test' },
+        credentialEnvironmentVariables: ['OPENAI_API_KEY'],
+      })
+    const prev = process.env[HOST_NO_WARNING_ENV]
+    try {
+      for (const value of [undefined, '', '0', 'false']) {
+        if (value === undefined) delete process.env[HOST_NO_WARNING_ENV]
+        else process.env[HOST_NO_WARNING_ENV] = value
+        const { events, reporter } = recorder()
+        const restore = routeConsole(reporter)
+        try {
+          const collected = await tests([
+            'default',
+            {},
+            async () => {
+              emitFallbackWarning()
+              console.warn('keep-me')
+            },
+          ])
+          await runTests(collected, new Set([0]), {
+            file: '/f',
+            stagingDir: stagingDir(),
+            signal: new AbortController().signal,
+            reporter,
+            onReady: () => {},
+          })
+        } finally {
+          restore()
+        }
+        assert.deepEqual(
+          events.filter((e) => e[0] === 'log'),
+          [
+            ['log', 0, `stderr:${CREDENTIAL_BROKERING_FALLBACK_WARNING}\n`],
+            ['log', 0, 'stderr:keep-me\n'],
+          ],
+          `expected warning for ${HOST_NO_WARNING_ENV}=${String(value)}`,
+        )
+      }
+
+      process.env[HOST_NO_WARNING_ENV] = '1'
+      for (const trialOnly of [false, true]) {
+        const { events, reporter } = recorder()
+        const restore = routeConsole(reporter, { trialOnly })
+        try {
+          const collected = await tests([
+            'silenced',
+            {},
+            async () => {
+              emitFallbackWarning()
+              console.warn('keep-me')
+            },
+          ])
+          await runTests(collected, new Set([0]), {
+            file: '/f',
+            stagingDir: stagingDir(),
+            signal: new AbortController().signal,
+            reporter,
+            onReady: () => {},
+          })
+        } finally {
+          restore()
+        }
+        assert.deepEqual(
+          events.filter((e) => e[0] === 'log'),
+          [['log', 0, 'stderr:keep-me\n']],
+          `expected fallback warning silenced (trialOnly=${trialOnly})`,
+        )
+      }
+    } finally {
+      if (prev === undefined) delete process.env[HOST_NO_WARNING_ENV]
+      else process.env[HOST_NO_WARNING_ENV] = prev
+    }
   })
 
   test('serializeError maps stacks, and serializes anything thrown', async () => {
