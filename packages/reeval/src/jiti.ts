@@ -1,9 +1,11 @@
 // jiti as reeval uses it, for the config and eval files.
 
+import { readFileSync } from 'node:fs'
 import { createRequire, isBuiltin } from 'node:module'
-import { dirname, join } from 'node:path'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Jiti, JitiOptions } from 'jiti'
+import { asOwnReads } from './own-reads.ts'
 import { COMPILED, ownDir, ownRequire, PACKAGE_NAMES, PREVIEW } from './root.ts'
 
 type Transform = NonNullable<JitiOptions['transform']>
@@ -12,6 +14,89 @@ let babel: Transform | undefined
 
 /** Every file jiti has transformed in this process: the TypeScript and ESM modules it loaded. */
 export const transformedFiles = new Set<string>()
+
+/** Nesting depth of active `trackLoad()` scopes; while > 0, native `import()` yields to jiti. */
+export const loadTracking = { depth: 0 }
+
+/** Whether Node can strip TypeScript natively via `import()`, skipping jiti and Babel. */
+export function canNativeTypeScriptImport(): boolean {
+  return (
+    (process.features as { typescript?: unknown } | undefined)?.typescript === 'strip' &&
+    !process.versions.bun &&
+    !COMPILED &&
+    !PREVIEW &&
+    loadTracking.depth === 0
+  )
+}
+
+const EXPLICIT_NATIVE_EXTS = new Set(['.mts', '.mjs', '.cjs'])
+const PACKAGE_TYPED_EXTS = new Set(['.ts', '.js'])
+
+/**
+ * True when the nearest `package.json` above `file` (stopping before `node_modules`) declares
+ * `"type": "module"`, so Node imports `.ts`/`.js` as ESM without emitting
+ * `MODULE_TYPELESS_PACKAGE_JSON` or CommonJS-fallback warnings to stderr.
+ */
+function hasModulePackageType(file: string): boolean {
+  return asOwnReads(() => {
+    for (let dir = dirname(resolve(file)); basename(dir) !== 'node_modules'; dir = dirname(dir)) {
+      try {
+        const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+          type?: unknown
+        }
+        return pkg.type === 'module'
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') return false
+      }
+      if (dirname(dir) === dir) return false
+    }
+    return false
+  })
+}
+
+/**
+ * Whether `file` can be imported directly by Node without warnings: explicit `.mts`/`.mjs`/`.cjs`,
+ * or `.ts`/`.js` under a `"type": "module"` `package.json`. Typeless, `"type": "commonjs"`, and
+ * `.cts` files go through jiti so Node never prints stderr warnings.
+ */
+export function canNativeImportFile(file: string): boolean {
+  if (!canNativeTypeScriptImport()) return false
+  const ext = extname(file).toLowerCase()
+  if (EXPLICIT_NATIVE_EXTS.has(ext)) return true
+  if (PACKAGE_TYPED_EXTS.has(ext)) return hasModulePackageType(file)
+  return false
+}
+
+const PRE_EXEC_CODES = new Set([
+  'ERR_INVALID_TYPESCRIPT_SYNTAX',
+  'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX',
+  'ERR_UNKNOWN_FILE_EXTENSION',
+  'ERR_IMPORT_ATTRIBUTE_MISSING',
+  'ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING',
+  'ERR_REQUIRE_ESM',
+  'ERR_REQUIRE_ASYNC_MODULE',
+])
+
+const LINK_OR_COMPILE_FRAME =
+  /(?:\b(?:ModuleJob\.(?:syncLink|link)|compileSourceTextModule|moduleStrategy)|#asyncInstantiate\b|wrapSafe \(node:internal\/modules\/cjs\/loader:)/
+
+/**
+ * True when a native `import()` failure happened while loading, parsing, or statically linking a
+ * module (before top-level user code ran), so falling back to jiti never re-executes side effects.
+ */
+export function shouldFallbackToJiti(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const { code, stack } = error as { code?: unknown; stack?: unknown }
+  const text = typeof stack === 'string' ? stack : ''
+  if (typeof code === 'string') {
+    if (PRE_EXEC_CODES.has(code)) return true
+    if (code === 'ERR_MODULE_NOT_FOUND' || code === 'ERR_UNSUPPORTED_DIR_IMPORT') {
+      return LINK_OR_COMPILE_FRAME.test(text)
+    }
+    return false
+  }
+  return error instanceof SyntaxError && LINK_OR_COMPILE_FRAME.test(text)
+}
 
 /**
  * jiti's own Babel transform. jiti requires it lazily from beside its code, which a compiled reeval

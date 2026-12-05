@@ -107,6 +107,19 @@ describe('runnerOf on a harness session', () => {
     await assert.rejects(runnerOf(fakeSession('Plan9\nmips\n').sandbox).runner.info(), /Plan9/)
   })
 
+  test('info uses sandbox.runnerInfo directly without spawning uname when provided', async () => {
+    const { sandbox, spawns } = fakeSession('Plan9\nmips\n')
+    const preset = {
+      platform: 'linux-x64' as const,
+      home: '/home/host',
+      cwd: '/host',
+      shell: '/bin/sh',
+    }
+    const { runner } = runnerOf({ ...sandbox, runnerInfo: preset })
+    assert.deepEqual(await runner.info(), preset)
+    assert.equal(spawns.length, 0)
+  })
+
   test('a spawn passes its command, cwd, env, signal and stdin to the session', async () => {
     const { sandbox, spawns, stdin } = fakeSession()
     const { runner } = runnerOf(sandbox)

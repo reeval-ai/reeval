@@ -31,10 +31,15 @@ function platformOf(): RunnerInfo['platform'] {
   return `${os}-${arch}`
 }
 
+let cachedLibc: RunnerInfo['libc'] | null = null
+
 function libcOf(): RunnerInfo['libc'] {
   if (process.platform !== 'linux') return undefined
-  const report = process.report.getReport() as { header?: { glibcVersionRuntime?: string } }
-  return report.header?.glibcVersionRuntime ? 'glibc' : 'musl'
+  if (cachedLibc === null) {
+    const report = process.report.getReport() as { header?: { glibcVersionRuntime?: string } }
+    cachedLibc = report.header?.glibcVersionRuntime ? 'glibc' : 'musl'
+  }
+  return cachedLibc
 }
 
 /** Signals a process group, which is gone once its last process has exited. */
@@ -77,9 +82,10 @@ export function local(options: LocalOptions): Runner {
   return {
     local: true,
     async info() {
+      const libc = libcOf()
       return {
         platform: platformOf(),
-        ...(libcOf() && { libc: libcOf() }),
+        ...(libc && { libc }),
         home,
         cwd,
         user: userInfo().username,

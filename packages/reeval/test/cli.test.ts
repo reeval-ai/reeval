@@ -273,6 +273,17 @@ Run reeval --help to see every command
     }
   })
 
+  test('--version entry point stays free of static third-party imports', () => {
+    const entry = readFileSync(join(import.meta.dirname, '../dist/cli.js'), 'utf8')
+    for (const match of entry.matchAll(/(?:^|\n)import\s+(?:[^'"]*from\s+)?['"]([^'"]+)['"]/g)) {
+      const spec = match[1] as string
+      assert.ok(
+        spec.startsWith('node:') || spec.startsWith('.'),
+        `dist/cli.js should not statically import ${spec}`,
+      )
+    }
+  })
+
   test('every flag of every command parses, long, short and with =', () => {
     for (const { path, spec } of PATHS) {
       for (const flag of [...spec.flags, ...GLOBAL] as FlagName[]) {

@@ -6,7 +6,7 @@ import fs, { statSync } from 'node:fs'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { transformedFiles } from './jiti.ts'
+import { loadTracking, transformedFiles } from './jiti.ts'
 import { ownReads } from './own-reads.ts'
 import { PACKAGE_DIR } from './root.ts'
 import type { LocalInput } from './types.ts'
@@ -87,8 +87,14 @@ export function trackLoad(root: string) {
   syncBuiltinESMExports()
   const required = new Set(Object.keys(createRequire(join(root, 'x')).cache))
   const transformed = new Set(transformedFiles)
+  loadTracking.depth++
+  let stopped = false
   return {
     stop(main: string, mainKind: LocalInput['kind']): LocalInput[] {
+      if (!stopped) {
+        stopped = true
+        loadTracking.depth--
+      }
       fs.readFileSync = sync
       fs.readFile = callback
       fs.promises.readFile = promised

@@ -17,7 +17,7 @@
   "variables": {
     "pkg": "reeval",
     "cli": "reeval",
-    "node": "22.16",
+    "node": "24",
     "podman": "4"
   },
   "agent": {

@@ -22,11 +22,19 @@ export async function gitInfo(
 ): Promise<GitInfo | null> {
   const sha = await text(root, ['rev-parse', '--verify', '-q', 'HEAD'])
   if (!sha) return null
-  const top = (await repoTop(root)) ?? root
+  const envBranch = env.GITHUB_HEAD_REF || env.GITHUB_REF_NAME || env.CI_COMMIT_REF_NAME
+  const [foundTop, status, branchText, remote, commitTime, shallowText] = await Promise.all([
+    repoTop(root),
+    git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']),
+    envBranch ? Promise.resolve(envBranch) : text(root, ['symbolic-ref', '--short', '-q', 'HEAD']),
+    text(root, ['remote', 'get-url', 'origin']),
+    text(root, ['show', '-s', '--format=%cI', 'HEAD']),
+    text(root, ['rev-parse', '--is-shallow-repository']),
+  ])
+  const top = foundTop ?? root
   const ignored = ignore.map((dir) => `${relative(top, dir).split(sep).join('/')}/`)
   const isEsOutput = (path: string) =>
     path.split('/').includes('.reeval') || ignored.some((dir) => path.startsWith(dir))
-  const status = await git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
   const entries = status.stdout
     .toString('utf8')
     .split('\0')
@@ -34,23 +42,16 @@ export async function gitInfo(
     .map((line) => ({ code: line.slice(0, 2), path: line.slice(3) }))
     .filter((e) => e.path && !isEsOutput(e.path))
   const dirty = entries.length > 0
-  const branch =
-    env.GITHUB_HEAD_REF ||
-    env.GITHUB_REF_NAME ||
-    env.CI_COMMIT_REF_NAME ||
-    (await text(root, ['symbolic-ref', '--short', '-q', 'HEAD'])) ||
-    null
-  const remote = await text(root, ['remote', 'get-url', 'origin'])
   return {
     sha,
-    branch,
+    branch: branchText || null,
     dirty,
     // Filled in with worktree.patch when the run is assembled.
     diffHash: null,
     worktreePatch: null,
     worktreePatchNote: null,
-    commitTime: (await text(root, ['show', '-s', '--format=%cI', 'HEAD'])) ?? '',
-    shallow: (await text(root, ['rev-parse', '--is-shallow-repository'])) === 'true',
+    commitTime: commitTime ?? '',
+    shallow: shallowText === 'true',
     remote: remote ? stripCredentials(remote) : null,
   }
 }
@@ -98,8 +99,10 @@ export function runnerInfo(env = process.env): RunnerInfo {
 /** Who a run belongs to, as a file-name segment: `ci` in CI, else the git user. */
 export async function author(root: string, env = process.env): Promise<string> {
   if (inCI(env)) return 'ci'
-  const name = await text(root, ['config', 'user.name'])
-  const email = await text(root, ['config', 'user.email'])
+  const [name, email] = await Promise.all([
+    text(root, ['config', 'user.name']),
+    text(root, ['config', 'user.email']),
+  ])
   let user = ''
   try {
     user = userInfo().username

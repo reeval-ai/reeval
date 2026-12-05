@@ -6,7 +6,7 @@ If you are looking for how to use `reeval`, see the [documentation](https://docs
 
 ## Prerequisites
 
-- **Node.js** 22.16 or later
+- **Node.js** 24 or later
 - **pnpm** 10 (see `packageManager` in `package.json`)
 - **Docker** (optional; required only for Docker/sandbox tests and real-agent runs)
 
