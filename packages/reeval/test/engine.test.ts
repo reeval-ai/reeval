@@ -708,6 +708,22 @@ export default first
       [],
     )
   })
+
+  test('every runtime file in src/engine/ is covered by scripts/coverage.mjs ENGINE', () => {
+    const engineDir = join(pkgRoot, 'src/engine')
+    const coverageScript = readFileSync(join(pkgRoot, '../../scripts/coverage.mjs'), 'utf8')
+    const listMatch = coverageScript.match(/const ENGINE = \[([\s\S]*?)\]\.map/)
+    assert.ok(listMatch, 'scripts/coverage.mjs defines ENGINE')
+    const listed = new Set([...listMatch[1].matchAll(/'([^']+)'/g)].map((m) => `${m[1]}.ts`))
+    const runtimeFiles = readdirSync(engineDir)
+      .filter((f) => f.endsWith('.ts') && f !== 'types.ts')
+      .sort()
+    assert.deepEqual(
+      runtimeFiles.filter((f) => !listed.has(f)),
+      [],
+      'new runtime files in src/engine/ must be added to ENGINE in scripts/coverage.mjs',
+    )
+  })
 })
 
 describe('evaluate wrapper with the fake harness', () => {
