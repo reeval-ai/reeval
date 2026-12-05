@@ -406,34 +406,37 @@ export class InteractiveRenderer implements Renderer {
   }
 
   #finish(e: RunEnd, host: string | undefined) {
-    const listOf = (verbose: boolean) =>
-      statusList({
-        record: e.record,
-        suite: suiteResult(e.record),
-        remarks: e.remarks ?? null,
-        verbose,
-        ...(e.notRun ? { notRun: e.notRun } : {}),
-        ...(host ? { host } : {}),
-      })
-    const list = listOf(false)
-    const verbose = (this.#o.verbosity ?? 0) > 0
     if (!this.#app) {
       // Nothing was listed (every eval skipped), so there's nothing to browse.
       this.#plain.onEvent(e)
       return
     }
+    const suite = suiteResult(e.record)
+    const listOf = (verbose: boolean, interactive = false) =>
+      statusList({
+        record: e.record,
+        suite,
+        remarks: e.remarks ?? null,
+        verbose,
+        ...(interactive ? { interactive } : {}),
+        ...(e.notRun ? { notRun: e.notRun } : {}),
+        ...(host ? { host } : {}),
+      })
+    const verbose = (this.#o.verbosity ?? 0) > 0
+    const scrollback = listOf(verbose)
+    const interactive = listOf(verbose, true)
     this.#flush()
     this.#stopPolling()
     const pointer = pointerLine(e.summaryPath, host)
-    this.#ended = { scrollback: verbose ? listOf(true) : list, verbose, pointer, event: e }
+    this.#ended = { scrollback, verbose, pointer, event: e }
     this.#store.set({
-      files: list.files,
+      files: interactive.files,
       ...(this.#store.get().phase ? { phase: endText(e.record.status) } : {}),
       finished: {
-        done: list.done,
-        notes: list.notes,
+        done: interactive.done,
+        notes: interactive.notes,
         pointer,
-        errors: list.errors,
+        errors: interactive.errors,
       },
     })
   }

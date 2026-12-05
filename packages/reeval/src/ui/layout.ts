@@ -731,6 +731,7 @@ export function trialBreakdownEntries(
   cells: CellResult[],
   verbose: boolean,
   indent = 2,
+  interactive = false,
 ): Array<{ text: string; full?: true; compact?: true; capped?: true }> {
   const byKey = new Map(cells.map((cell) => [cell.key, cell]))
   const targetKeys = [...new Set(e.scored.map((a) => a.cell))]
@@ -755,14 +756,30 @@ export function trialBreakdownEntries(
   }
   for (const key of targetKeys) {
     const group = e.scored.filter((a) => a.cell === key)
-    const hasProblem = group.some((a) => a.outcome !== 'pass' || a.failure !== null)
-    if (!verbose && multipleCells && !hasProblem) continue
-    const filtered =
-      !verbose && group.length > COMPACT_TRIALS
-        ? group.filter((a) => a.outcome !== 'pass' || a.failure !== null)
-        : group
-    const hiddenFailed = !verbose ? Math.max(0, filtered.length - COMPACT_TRIALS) : 0
-    const hiddenPassed = group.length - filtered.length
+    const problems = group.filter((a) => a.outcome !== 'pass' || a.failure !== null)
+    const passing = group.filter((a) => a.outcome === 'pass' && a.failure === null)
+    if (!verbose && !interactive && multipleCells && !problems.length) continue
+    const overCap = !verbose && group.length > COMPACT_TRIALS
+    const filtered = overCap
+      ? interactive
+        ? problems.length
+          ? [...problems, ...passing]
+          : group
+        : problems
+      : group
+    const shownCount =
+      overCap && interactive && problems.length
+        ? Math.min(problems.length, COMPACT_TRIALS)
+        : COMPACT_TRIALS
+    const hiddenFailed = !verbose
+      ? Math.max(0, (overCap && interactive ? problems.length : filtered.length) - COMPACT_TRIALS)
+      : 0
+    const hiddenPassed =
+      overCap && interactive
+        ? problems.length
+          ? passing.length
+          : Math.max(0, group.length - COMPACT_TRIALS)
+        : group.length - filtered.length
     if (!filtered.length) continue
     if (multipleCells) {
       out.push({ text: `${' '.repeat(indent)}${c.dim(`trials · ${cellLabel(key)}`)}` })
@@ -786,7 +803,7 @@ export function trialBreakdownEntries(
     for (let idx = 0; idx < filtered.length; idx++) {
       const a = filtered[idx]!
       const overflow: Pick<TaggedItem, 'full' | 'capped'> =
-        !verbose && idx >= COMPACT_TRIALS ? { full: true, capped: true } : {}
+        !verbose && idx >= shownCount ? { full: true, capped: true } : {}
       const id =
         a.case !== null ? (severalPerCase ? `#${a.case} · #${a.n}` : `#${a.case}`) : `#${a.n}`
       const what = a.outcome === 'pass' ? '' : clip(a.whatHappened, ASSERTION_MAX)
@@ -827,13 +844,16 @@ export function trialBreakdownEntries(
     }
     const hiddenParts = [
       hiddenFailed > 0 ? `${hiddenFailed} more failed` : '',
-      hiddenPassed > 0 ? `${hiddenPassed} passed` : '',
+      hiddenPassed > 0
+        ? `${hiddenPassed}${interactive && !problems.length ? ' more' : ''} passed`
+        : '',
     ].filter(Boolean)
+    const compactOverflow = interactive ? hiddenFailed > 0 || hiddenPassed > 0 : hiddenFailed > 0
     if (hiddenParts.length) {
       items.push({
         indent,
-        free: t(`+${hiddenParts.join(' · ')} (-v)`, c.dim),
-        ...(hiddenFailed > 0 ? { compact: true, capped: true } : {}),
+        free: t(`+${hiddenParts.join(' · ')} (${interactive ? '→ to show' : '-v'})`, c.dim),
+        ...(compactOverflow ? { compact: true, capped: true } : {}),
       })
     }
     const rendered = table(items, 0)
@@ -877,6 +897,7 @@ export function environmentLines(
   verbose: boolean,
   explained: Set<string>,
   indent: number,
+  includeSingleCell = false,
 ): string[] {
   const shape = layout(e.across, e.family, false)
   const all = e.cells ?? (e.cases ?? []).flatMap((k) => k.cells)
@@ -890,7 +911,10 @@ export function environmentLines(
   if (shape.kind === 'measure') return measureBody(c, cells, indent, o)
   if (shape.kind === 'both') return bothBody(c, cells, indent, o)
   if (shape.kind === 'agents') return agentsBody(c, cells, indent, o)
-  if (cells.length === 1 && (e.outcome !== 'pass' || verbose || (cells[0]?.trials ?? 0) >= 2)) {
+  if (
+    cells.length === 1 &&
+    (e.outcome !== 'pass' || verbose || includeSingleCell || (cells[0]?.trials ?? 0) >= 2)
+  ) {
     return agentsBody(c, cells, indent, o)
   }
   return []

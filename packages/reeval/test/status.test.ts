@@ -480,6 +480,57 @@ export default defineEval({
   )
 })
 
+test('interactive evalRow populates detail for passing report-only and multi-trial evals without changing plain output', async () => {
+  const p = await project('status-interactive-detail', {
+    'reeval.config.ts': fakeConfig({ harness: '{ turnMs: 1000 }' }),
+    'evals/add.eval.ts': `import { defineEval } from 'reeval'
+export default defineEval({
+  gate: false,
+  async task(c) {
+    await c.send('add 1 + 1')
+  },
+})
+`,
+    'evals/many.eval.ts': `import { defineEval } from 'reeval'
+export default defineEval({
+  trials: 10,
+  async task(c) {
+    await c.send('go')
+  },
+})
+`,
+  })
+  const plain = await runCli(p.dir, ['run', '--ui', 'plain'])
+  assert.equal(plain.code, 0, plain.stdout + plain.stderr)
+  const { run } = readRun(p.dir)
+  const evals = suiteResult(run).files.flatMap((f) => f.evals)
+  const add = evals.find((e) => e.name === 'add')
+  const many = evals.find((e) => e.name === 'many')
+  assert.ok(add && many)
+
+  const plainAdd = evalRow(run, add, [], false, undefined, false)
+  assert.deepEqual(plainAdd.detail, [], 'plain report-only passing eval stays single-line')
+  const interactiveAdd = evalRow(run, add, [], false, undefined, true)
+  assert.equal(interactiveAdd.icon, 'observe')
+  assert.equal(interactiveAdd.target, 'report-only')
+  const addLines = interactiveAdd.detail.map((d) => d.text).join('\n')
+  assert.match(addLines, /agent +pass rate/)
+  assert.match(addLines, /trial +result/)
+  assert.match(addLines, /#1 +Pass/)
+
+  const interactiveMany = evalRow(run, many, [], false, undefined, true)
+  const compactRows = interactiveMany.detail.filter((d) => !d.only || d.only === 'compact')
+  const fullRows = interactiveMany.detail.filter((d) => !d.only || d.only === 'full')
+  assert.ok(
+    compactRows.some((d) => d.text.includes('+2 more passed (→ to show)')),
+    JSON.stringify(compactRows.map((d) => d.text)),
+  )
+  assert.ok(
+    fullRows.some((d) => d.text.includes('#10')),
+    JSON.stringify(fullRows.map((d) => d.text)),
+  )
+})
+
 test('a long single-line infra error prints its full unclipped message', async () => {
   const msg =
     "The API rejected CURSOR_API_KEY: set a valid key in the environment or .env.local. Cursor harness failed to start: Cursor's model catalog request failed: HTTP 401"

@@ -1184,6 +1184,47 @@ describe('interactive renderer', () => {
     assert.equal(list(text()), list(piped))
   })
 
+  test('finished TUI rows keep detail for passing/report-only evals while scrollback stays compact', async () => {
+    let store: ListStore | undefined
+    let text = ''
+    const out = {
+      isTTY: true,
+      write: (chunk: string) => {
+        text += chunk
+        return true
+      },
+    }
+    const renderer = new InteractiveRenderer({
+      out,
+      stdout: out as never,
+      stdin: {} as never,
+      colors: colors(false),
+      output: options({ statusLine: true, interactive: true, outputLogs: 'none' }),
+      harness: 'cursor',
+      now: () => T0,
+      timers: false,
+      load: async () => ({
+        mountList: (o) => {
+          store = o.store
+          return { waitUntilExit: async () => {}, unmount: () => {} }
+        },
+      }),
+    })
+    for (const e of interleaved) renderer.onEvent(e)
+    renderer.close()
+    await renderer.wait()
+    const rows = store?.get().files.flatMap((f) => f.rows) ?? []
+    const passing = rows.find((r) => r.icon === 'pass')
+    assert.ok(passing, 'passing eval row exists in finished store')
+    assert.ok(passing.detail.length > 0, 'passing eval has inspectable detail in the finished TUI')
+    assert.ok(
+      passing.detail.some((l) => l.text.includes('Pass')),
+      `expected trial Pass detail, got: ${JSON.stringify(passing.detail.map((l) => l.text))}`,
+    )
+    // Scrollback printed after quitting stays compact (one line for passing evals).
+    assert.equal(text, lines('  ◆  Finished.', ...RESULT))
+  })
+
   test("if Ink can't load, the run prints as a pipe's does, and wait resolves", async () => {
     const { renderer, text } = interactive(() =>
       Promise.reject(new Error("Cannot find package 'ink'")),

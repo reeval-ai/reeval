@@ -11,6 +11,7 @@ import {
   createElement as h,
   type ReactElement,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react'
@@ -174,6 +175,37 @@ const tall = (lines: string[], columns: number) =>
 /** The rows in list order. */
 const rowsOf = (state: ListState): StatusRow[] => state.files.flatMap((f) => f.rows)
 
+const isRunning = (row: StatusRow) => row.icon === 'running' || row.icon === 'failing'
+
+type Selection = { id: string | null; index: number }
+
+function resolveSelected(rows: StatusRow[], sel: Selection): number {
+  if (!rows.length) return 0
+  if (sel.id !== null) {
+    const idx = rows.findIndex((r) => r.id === sel.id)
+    if (idx >= 0) return idx
+  }
+  return Math.max(0, Math.min(rows.length - 1, sel.index))
+}
+
+function initialView(state: ListState): {
+  selection: Selection
+  expanded: string | null
+  autoOpened: boolean
+} {
+  const all = rowsOf(state)
+  const running = state.finished ? -1 : all.findIndex(isRunning)
+  const runningId = running >= 0 ? (all[running]?.id ?? null) : null
+  return {
+    selection: {
+      id: runningId ?? all[0]?.id ?? null,
+      index: Math.max(running, 0),
+    },
+    expanded: runningId,
+    autoOpened: running >= 0,
+  }
+}
+
 /** The lines that fit `height`, scrolled so the selected row is on screen. */
 function windowOf(lines: Line[], selected: number, height: number): Line[] {
   if (lines.length <= height) return lines
@@ -217,9 +249,12 @@ export function ListApp({
   const state = useSyncExternalStore(store.subscribe, store.get)
   const { exit } = useApp()
   const { stdout } = useStdout()
-  const [selected, setSelected] = useState(0)
-  const [expanded, setExpanded] = useState<string | null>(null)
+  const [init] = useState(() => initialView(store.get()))
+  const [selection, setSelection] = useState<Selection>(init.selection)
+  const [expanded, setExpanded] = useState<string | null>(init.expanded)
   const [full, setFull] = useState(false)
+  const autoOpened = useRef(init.autoOpened)
+  const userActed = useRef(false)
   const [frame, setFrame] = useState(0)
   const [confirming, setConfirming] = useState(false)
   const [quitting, setQuitting] = useState(false)
@@ -227,7 +262,9 @@ export function ListApp({
   const [refused, setRefused] = useState(false)
   const [size, setSize] = useState(() => sizeOf(stdout))
   const rows = rowsOf(state)
+  const active = resolveSelected(rows, selection)
   const finished = state.finished
+  const isFinished = finished !== null
 
   useEffect(() => {
     const resize = () => setSize(sizeOf(stdout))
@@ -258,17 +295,31 @@ export function ListApp({
     if (state.quit) setQuitting(true)
   }, [state.quit])
 
+  // Open the first running eval once at the start of a run, unless the user already interacted.
+  useEffect(() => {
+    if (isFinished || autoOpened.current || userActed.current) return
+    const all = state.files.flatMap((f) => f.rows)
+    const running = all.findIndex(isRunning)
+    if (running < 0) return
+    autoOpened.current = true
+    const id = all[running]?.id ?? null
+    setSelection({ id, index: running })
+    setExpanded(id)
+    setFull(false)
+  }, [isFinished, state.files])
+
   // Once the run ends, the first failure (else the first eval with remarks) is selected and open.
   useEffect(() => {
-    if (!finished) return
+    if (!isFinished) return
     const all = rowsOf(store.get())
     const failed = all.findIndex((r) => r.icon === 'fail')
     const first = failed >= 0 ? failed : all.findIndex((r) => r.remarks > 0)
     if (first < 0) return
-    setSelected(first)
-    setExpanded(all[first]?.id ?? null)
+    const id = all[first]?.id ?? null
+    setSelection({ id, index: first })
+    setExpanded(id)
     setFull(false)
-  }, [finished, store])
+  }, [isFinished, store])
 
   const attached = !!detach && !owned
   const cancelable = attached && !!cancel && state.cancelable === true && !canceled
@@ -306,20 +357,34 @@ export function ListApp({
         return
       }
     }
-    const id = rows[selected]?.id ?? null
+    const row = rows[active]
+    const id = row?.id ?? null
+    const move = (delta: -1 | 1) => {
+      userActed.current = true
+      setSelection((sel) => {
+        if (!rows.length) return { id: null, index: 0 }
+        const cur = resolveSelected(rows, sel)
+        const next = Math.max(0, Math.min(rows.length - 1, cur + delta))
+        return { id: rows[next]?.id ?? null, index: next }
+      })
+    }
     // → opens an eval, and on an open one shows its full detail; ← steps back the same way.
-    if (key.upArrow) setSelected((s) => Math.max(0, s - 1))
-    else if (key.downArrow) setSelected((s) => Math.min(rows.length - 1, s + 1))
+    if (key.upArrow) move(-1)
+    else if (key.downArrow) move(1)
     else if (key.rightArrow) {
-      if (expanded === id) setFull(true)
-      else {
+      userActed.current = true
+      if (expanded === id) {
+        if (row && hasMore(row.detail)) setFull(true)
+      } else {
         setExpanded(id)
         setFull(false)
       }
     } else if (key.return) {
+      userActed.current = true
       setExpanded(expanded === id ? null : id)
       setFull(false)
     } else if (key.leftArrow || key.escape) {
+      userActed.current = true
       if (full && !key.escape) setFull(false)
       else {
         setExpanded(null)
@@ -337,7 +402,7 @@ export function ListApp({
   if (quitting) return h(Box, { flexDirection: 'column' }, logs)
 
   const { rows: rowsTall, columns } = size
-  const here = rows[selected]
+  const here = rows[active]
   const open = here && here.id === expanded ? here : undefined
   const more = open && !full && hasMore(open.detail)
   const step = more ? '→ more' : '→ open'
@@ -370,8 +435,8 @@ export function ListApp({
   // One line spare, so Ink never draws a frame as tall as the terminal (it clears the screen then).
   const height = Math.max(3, rowsTall - tall(head, columns) - tall(footer, columns) - 1)
   const lines = windowOf(
-    frameLines(state, c, selected, expanded, frame, columns, full),
-    selected,
+    frameLines(state, c, active, expanded, frame, columns, full),
+    active,
     height,
   )
   return h(
