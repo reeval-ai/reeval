@@ -415,7 +415,7 @@ export function agent(options: AgentOptions): Agent {
             env,
             ...(options.describeModel ? { describeModel: options.describeModel } : {}),
             ...(options.fetch ? { fetch: options.fetch } : {}),
-            ...(box.local ? { local: true } : {}),
+            ...(box.local && !box.network ? { local: true } : {}),
           })
       doc.adapter = { name: adapter.harnessId }
       const installed = await starting(() =>

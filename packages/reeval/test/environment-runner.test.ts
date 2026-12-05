@@ -198,6 +198,24 @@ describe('runnerOf on a harness session', () => {
     const { runner } = runnerOf(sandbox)
     assert.equal(runner.network, undefined)
   })
+
+  test('sets runner.local only for explicit unbrokered local sandboxes, never from id prefix alone', () => {
+    // A brokered sandbox whose id happens to start with host- must not become local.
+    const brokeredHostId = fakeSession().sandbox
+    ;(brokeredHostId.network as { id: string }).id = 'host-brokered-1'
+    assert.equal(runnerOf(brokeredHostId).runner.local, undefined)
+
+    // Even sandbox.local: true is suppressed when network controls/brokering are attached.
+    const brokeredLocal = { ...fakeSession().sandbox, local: true }
+    assert.equal(runnerOf(brokeredLocal).runner.local, undefined)
+
+    // An unbrokered sandbox with explicit local: true sets runner.local = true.
+    const unbrokeredLocal = { ...fakeSession().sandbox, local: true }
+    delete (unbrokeredLocal.network as Partial<typeof unbrokeredLocal.network>).setNetworkPolicy
+    delete (unbrokeredLocal.network as Partial<typeof unbrokeredLocal.network>)
+      .addRequestTransformations
+    assert.equal(runnerOf(unbrokeredLocal).runner.local, true)
+  })
 })
 
 const dockerReady = (() => {

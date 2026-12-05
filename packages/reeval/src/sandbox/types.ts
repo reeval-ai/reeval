@@ -90,7 +90,11 @@ export interface Sandbox {
 }
 
 /** A sandbox that also exposes its harness session, so a real harness drives the same machine. */
-export type NetworkSandbox = Sandbox & { readonly network: HarnessV1NetworkSandboxSession }
+export type NetworkSandbox = Sandbox & {
+  readonly network: HarnessV1NetworkSandboxSession
+  /** True when commands run directly on this host process's network (e.g. `host()`). */
+  readonly local?: boolean
+}
 
 export const hasNetworkSession = (s: Sandbox): s is NetworkSandbox => 'network' in s
 

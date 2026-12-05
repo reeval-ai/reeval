@@ -1,6 +1,7 @@
 import { appendFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { Readable, Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { StringDecoder } from 'node:string_decoder'
 
 /** Default localhost port the container relay binds (`fx-relay.mjs`). */
@@ -21,10 +22,15 @@ export const FX_RELAY_USAGE_FILE = '/tmp/reeval-fx-usage.ndjson'
  * and thinking-token counts into `reasoning_tokens`, and appends each call's last `usage` object
  * as one JSON line to `usageLog` before fx sees the stream end.
  */
-const FX_RELAY_CORE = `function createFxRelayServer({ createServer, Readable, Transform, StringDecoder, appendFileSync, fetch }, { upstream, effort, usageLog }) {
+const FX_RELAY_CORE = `function createFxRelayServer({ createServer, Readable, Transform, pipeline, StringDecoder, appendFileSync, fetch }, { upstream, effort, usageLog }) {
   const signatures = new Map()
+  const active = new Set()
   const drop = new Set(['host', 'connection', 'content-length', 'transfer-encoding', 'keep-alive'])
   const chat = (req) => req.method === 'POST' && /\\/chat\\/completions(\\?|$)/.test(req.url)
+  const abortAll = () => {
+    for (const controller of active) controller.abort()
+    active.clear()
+  }
   async function request(req) {
     let text = ''
     req.setEncoding('utf8')
@@ -98,38 +104,69 @@ const FX_RELAY_CORE = `function createFxRelayServer({ createServer, Readable, Tr
       },
     })
   }
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
+    const controller = new AbortController()
+    active.add(controller)
+    const onClose = () => {
+      if (!res.writableFinished) controller.abort()
+    }
+    res.on('close', onClose)
     try {
       const headers = Object.entries(req.headers).filter(([k]) => !drop.has(k))
       const rewrite = chat(req) && (effort || signatures.size)
       const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : rewrite ? await request(req) : Readable.toWeb(req)
-      const r = await fetch(upstream + req.url, { method: req.method, headers, body, duplex: 'half' })
+      const r = await fetch(upstream + req.url, {
+        method: req.method,
+        headers,
+        body,
+        duplex: 'half',
+        signal: controller.signal,
+      })
+      if (res.destroyed || controller.signal.aborted) {
+        await r.body?.cancel().catch(() => {})
+        return
+      }
       const out = {}
       r.headers.forEach((v, k) => { if (k !== 'content-encoding' && k !== 'content-length') out[k] = v })
       res.writeHead(r.status, out)
       const events = chat(req) && /event-stream/.test(r.headers.get('content-type') ?? '')
-      if (r.body) (events ? Readable.fromWeb(r.body).pipe(stream()) : Readable.fromWeb(r.body)).pipe(res)
-      else res.end()
+      if (r.body) {
+        const source = Readable.fromWeb(r.body)
+        if (events) await pipeline(source, stream(), res)
+        else await pipeline(source, res)
+      } else {
+        res.end()
+      }
     } catch (error) {
       if (!res.headersSent) {
-        res.writeHead(502, { 'content-type': 'text/plain' })
-        res.end(String(error))
-      } else {
+        if (!res.destroyed && !controller.signal.aborted) {
+          res.writeHead(502, { 'content-type': 'text/plain' })
+          res.end(String(error))
+        } else if (!res.destroyed) {
+          res.destroy()
+        }
+      } else if (!res.destroyed) {
         res.destroy()
       }
+    } finally {
+      res.off('close', onClose)
+      active.delete(controller)
     }
   })
+  server.on('close', abortAll)
+  return { server, abortAll }
 }`
 
 /** Standalone ESM script installed as `$HOME/.local/bin/fx-relay.mjs` for container sandboxes. */
 export const FX_RELAY_SCRIPT = `import { createServer } from 'node:http'
 import { Readable, Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { StringDecoder } from 'node:string_decoder'
 import { appendFileSync, writeFileSync } from 'node:fs'
 ${FX_RELAY_CORE}
 const [port, upstream, ready] = process.argv.slice(2)
-const server = createFxRelayServer(
-  { createServer, Readable, Transform, StringDecoder, appendFileSync, fetch },
+const { server } = createFxRelayServer(
+  { createServer, Readable, Transform, pipeline, StringDecoder, appendFileSync, fetch },
   { upstream, effort: process.env.FX_RELAY_EFFORT, usageLog: process.env.FX_RELAY_USAGE },
 )
 server.on('error', (error) => {
@@ -144,6 +181,7 @@ type RelayDeps = {
   readonly createServer: typeof createServer
   readonly Readable: typeof Readable
   readonly Transform: typeof Transform
+  readonly pipeline: typeof pipeline
   readonly StringDecoder: typeof StringDecoder
   readonly appendFileSync: typeof appendFileSync
   readonly fetch: typeof globalThis.fetch
@@ -158,7 +196,7 @@ type RelayConfig = {
 const buildRelayServer = new Function(`${FX_RELAY_CORE}\nreturn createFxRelayServer`)() as (
   deps: RelayDeps,
   config: RelayConfig,
-) => Server
+) => { server: Server; abortAll: () => void }
 
 export type FxRelayOptions = {
   /** Upstream origin (and optional base path) forwarded to via Node's `fetch`. */
@@ -188,11 +226,12 @@ export type FxRelay = {
 export async function startFxRelay(options: FxRelayOptions): Promise<FxRelay> {
   const host = options.host ?? '127.0.0.1'
   const requestedPort = options.port ?? 0
-  const server = buildRelayServer(
+  const { server, abortAll } = buildRelayServer(
     {
       createServer,
       Readable,
       Transform,
+      pipeline,
       StringDecoder,
       appendFileSync,
       fetch: options.fetch ?? globalThis.fetch,
@@ -227,6 +266,7 @@ export async function startFxRelay(options: FxRelayOptions): Promise<FxRelay> {
   let closing: Promise<void> | undefined
   const close = () => {
     closing ??= new Promise<void>((resolve) => {
+      abortAll()
       if (!server.listening) return resolve()
       server.close(() => resolve())
       server.closeAllConnections()

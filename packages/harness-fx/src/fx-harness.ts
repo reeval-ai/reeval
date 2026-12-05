@@ -188,7 +188,7 @@ export function fxEnv(
       : providerUrl(configured, gatewayUrl),
     FX_RELAY_EFFORT: effort ?? '',
     FX_RELAY_USAGE: usageFile,
-    ...(skipRelay ? { FX_RELAY_SKIP: '1' } : {}),
+    FX_RELAY_SKIP: skipRelay ? '1' : '',
   }
 }
 
@@ -223,10 +223,15 @@ export function fxSettings(
   return [{ path: '.fx/settings.json', content: `${JSON.stringify(settings, null, 2)}\n` }]
 }
 
-/** True when `sandbox` is a host-native sandbox session sharing this process's loopback network. */
+/**
+ * True when `sandbox` is an unbrokered host-native sandbox session sharing this process's loopback
+ * network. Brokered sandboxes (those exposing `addRequestTransformations`) never auto-enable the
+ * in-process relay, since their model traffic must stay inside the sandbox's egress gateway.
+ */
 const isHostSandboxSession = (sandbox: unknown): boolean => {
-  const id = (sandbox as { id?: unknown } | undefined)?.id
-  return typeof id === 'string' && id.startsWith('host-')
+  const s = sandbox as { id?: unknown; addRequestTransformations?: unknown } | undefined
+  if (typeof s?.addRequestTransformations === 'function') return false
+  return typeof s?.id === 'string' && s.id.startsWith('host-')
 }
 
 /**
