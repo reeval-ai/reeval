@@ -119,10 +119,10 @@ evals/two-checks-fail.eval.ts
      trial  result  what happened  steps  tools  time  cost
      #1  Fail  first check 1 !== 2  –  0  <t>  –
        after turn 1
-       at task (evals/two-checks-fail.eval.ts:7:42)
+       at task (evals/two-checks-fail.eval.ts:7:33)
      #2  Fail  second check 'a' !== 'b'  –  0  <t>  –
        after turn 1
-       at task (evals/two-checks-fail.eval.ts:8:21)
+       at task (evals/two-checks-fail.eval.ts:8:17)
 
 Done in <time> · 5 evals · 2 passed · 3 failed gates (allPass)`
 

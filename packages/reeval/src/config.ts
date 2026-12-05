@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { availableParallelism, totalmem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -39,7 +39,7 @@ import {
 } from './harness/agents.ts'
 import type { ExportFormat } from './history/types.ts'
 import { fromCwd } from './ids.ts'
-import { canNativeTypeScriptImport, reevalJiti, shouldFallbackToJiti } from './jiti.ts'
+import { canNativeImportFile, reevalJiti, shouldFallbackToJiti } from './jiti.ts'
 import {
   checkModelString,
   judgeCredentials,
@@ -247,10 +247,13 @@ export async function loadConfig(
 let configImportSeq = 0
 
 async function importConfigModule(path: string): Promise<Record<string, unknown>> {
-  if (canNativeTypeScriptImport()) {
-    const abs = resolve(path)
+  const abs = resolve(path)
+  if (canNativeImportFile(abs)) {
     // Cache-busting query + CJS eviction keep reload semantics aligned with `{ moduleCache: false }`.
     delete ownRequire.cache[abs]
+    try {
+      delete ownRequire.cache[realpathSync(abs)]
+    } catch {}
     const url = pathToFileURL(abs)
     url.searchParams.set('r', String(++configImportSeq))
     try {

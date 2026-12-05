@@ -8,16 +8,15 @@ import { PACKAGE_VERSION } from './root.ts'
 import { takeSecretsFile } from './secrets-file-take.ts'
 import { pinStartEnv } from './startup.ts'
 
-const CONFIG_NAMES = [
+const SCRIPT_CONFIGS = [
   'reeval.config.ts',
   'reeval.config.mts',
   'reeval.config.cts',
   'reeval.config.js',
   'reeval.config.mjs',
   'reeval.config.cjs',
-  'reeval.yaml',
-  'reeval.yml',
 ]
+const YAML_CONFIGS = ['reeval.yaml', 'reeval.yml']
 
 function fastVersion(): void {
   const startedAt = Date.now()
@@ -28,9 +27,11 @@ function fastVersion(): void {
   try {
     let root = process.cwd()
     for (let dir = resolve(root); ; dir = dirname(dir)) {
-      const found = CONFIG_NAMES.filter((name) => existsSync(join(dir, name)))
+      const script = SCRIPT_CONFIGS.find((name) => existsSync(join(dir, name)))
+      const yaml = YAML_CONFIGS.filter((name) => existsSync(join(dir, name)))
+      const found = [...(script ? [script] : []), ...yaml]
       if (found.length > 1) break
-      if (found.length === 1) {
+      if (found[0]) {
         root = dir
         break
       }

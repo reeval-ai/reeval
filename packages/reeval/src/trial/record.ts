@@ -146,9 +146,14 @@ const CAUSE_DEPTH = 5
 /** Convert native ESM `file://` stack frames to local paths so project roots strip cleanly. */
 const stripFileUrls = (stack: string): string =>
   stack.replace(
-    /^(\s+at (?:.*\()?)(file:\/\/.+?)(:\d+:\d+\)?)$/gm,
-    (_whole, before: string, url: string, after: string) =>
-      `${before}${fileURLToPath(url)}${after}`,
+    /^(\s+at (?:async )?(?:.*\()?)(file:\/\/.+?)(:\d+:\d+\)?)$/gm,
+    (_whole, before: string, url: string, after: string) => {
+      try {
+        return `${before}${fileURLToPath(url)}${after}`
+      } catch {
+        return `${before}${url}${after}`
+      }
+    },
   )
 
 /** `error`'s stack, then each of its `cause`s' as `Caused by: …`, as Python's traceback chains them. */
