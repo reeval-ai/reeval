@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { local, type Runner, runnerSession } from '@reeval/agents'
@@ -70,6 +71,72 @@ async function execVia(
   return { exitCode: exit.code ?? 1, stdout, stderr }
 }
 
+const HOST_BRIDGE_PORT_RANGE = { min: 20_000, max: 32_767 } as const
+const PORT_PICK_TRIES = 64
+
+/** Bridge ports reserved by live `host()` sandboxes in this process. */
+const activeBridgePorts = new Set<number>()
+
+function canListen(port: number, host: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = createServer()
+    server.unref()
+    server.once('error', () => resolve(false))
+    server.listen(port, host, () => server.close(() => resolve(true)))
+  })
+}
+
+/**
+ * `@ai-sdk/harness` bridges bind `0.0.0.0` while `local().forwardPort()` connects via `127.0.0.1`;
+ * checking both avoids ports already held on only one address (notably on macOS).
+ */
+async function portAvailable(port: number): Promise<boolean> {
+  return (await canListen(port, '0.0.0.0')) && (await canListen(port, '127.0.0.1'))
+}
+
+function ephemeralPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer()
+    server.unref()
+    server.once('error', reject)
+    server.listen(0, '0.0.0.0', () => {
+      const address = server.address()
+      const port = typeof address === 'object' && address ? address.port : 0
+      server.close((error) => {
+        if (error) reject(error)
+        else if (port > 0) resolve(port)
+        else reject(new Error('OS assigned no TCP port'))
+      })
+    })
+  })
+}
+
+/**
+ * Reserves a free host TCP port for a `host()` sandbox's harness bridge. Picks below the OS
+ * ephemeral range (32768+ on Linux, 49152+ on macOS) so outbound connections during a cold
+ * harness install do not claim it before the bridge binds, falling back to an OS-assigned port
+ * if random probes are all busy.
+ */
+async function allocateBridgePort(): Promise<number> {
+  const span = HOST_BRIDGE_PORT_RANGE.max - HOST_BRIDGE_PORT_RANGE.min + 1
+  for (let i = 0; i < PORT_PICK_TRIES; i++) {
+    const port = HOST_BRIDGE_PORT_RANGE.min + Math.floor(Math.random() * span)
+    if (activeBridgePorts.has(port)) continue
+    // Reserve before awaiting so concurrent createHostSandbox() calls never pick the same port.
+    activeBridgePorts.add(port)
+    if (await portAvailable(port)) return port
+    activeBridgePorts.delete(port)
+  }
+  for (let i = 0; i < 8; i++) {
+    const port = await ephemeralPort()
+    if (activeBridgePorts.has(port)) continue
+    activeBridgePorts.add(port)
+    if (await canListen(port, '127.0.0.1')) return port
+    activeBridgePorts.delete(port)
+  }
+  throw new InfraError('host() could not allocate a free TCP port for the harness bridge')
+}
+
 /**
  * Runs a trial directly on the current machine with an isolated temporary `HOME` and workspace
  * (`work/`), sharing `<cacheDir>/host-harness-cache` via `<home>/.ai-sdk-harness`.
@@ -95,6 +162,13 @@ export async function createHostSandbox(
   const workdir = join(base, 'work')
   const stateDir = `${base}.state`
   let runner: Runner | undefined
+  let bridgePort: number | undefined
+  let portReleased = false
+  const releasePort = () => {
+    if (portReleased || bridgePort === undefined) return
+    portReleased = true
+    activeBridgePorts.delete(bridgePort)
+  }
   try {
     await mkdir(workdir)
     await mkdir(stateDir)
@@ -107,9 +181,11 @@ export async function createHostSandbox(
       env: withoutOtel(options.env ?? {}),
       inherit: false,
     })
+    bridgePort = await allocateBridgePort()
     const network = await runnerSession(runner, {
       id: `host-${randomUUID()}`,
       description: `Commands start in ${base}.`,
+      ports: [bridgePort],
     })
     const activeRunner = runner
     let destroyed: Promise<void> | undefined
@@ -143,6 +219,7 @@ export async function createHostSandbox(
         destroyed ??= (async () => {
           await Promise.resolve(network.destroy()).catch(() => {})
           await activeRunner.close().catch(() => {})
+          releasePort()
           await rm(stateDir, { recursive: true, force: true }).catch(() => {})
           await rm(base, { recursive: true, force: true }).catch(() => {})
         })().finally(() => {
@@ -153,6 +230,7 @@ export async function createHostSandbox(
     }
   } catch (error) {
     await runner?.close().catch(() => {})
+    releasePort()
     await rm(stateDir, { recursive: true, force: true }).catch(() => {})
     await rm(base, { recursive: true, force: true }).catch(() => {})
     throw error

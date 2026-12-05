@@ -190,6 +190,14 @@ describe('runnerOf on a harness session', () => {
     assert.equal('addRequestTransformations' in over, true)
     assert.equal('setRequestTransformations' in over, false)
   })
+
+  test('omits runner.network when the sandbox session has no network controls', () => {
+    const { sandbox } = fakeSession()
+    delete (sandbox.network as Partial<typeof sandbox.network>).setNetworkPolicy
+    delete (sandbox.network as Partial<typeof sandbox.network>).addRequestTransformations
+    const { runner } = runnerOf(sandbox)
+    assert.equal(runner.network, undefined)
+  })
 })
 
 const dockerReady = (() => {
