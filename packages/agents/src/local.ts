@@ -75,6 +75,7 @@ export function local(options: LocalOptions): Runner {
   const at = (path: string) => resolve(cwd, path)
 
   return {
+    local: true,
     async info() {
       return {
         platform: platformOf(),

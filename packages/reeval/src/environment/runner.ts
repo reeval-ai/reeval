@@ -99,6 +99,7 @@ export function runnerOf(sandbox: NetworkSandbox): {
     }),
   }
   const runner: Runner = {
+    ...(network.id.startsWith('host-') && { local: true }),
     info: () => {
       info ??= probe(network, sandbox.home)
       return info

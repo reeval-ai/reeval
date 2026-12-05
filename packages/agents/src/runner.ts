@@ -44,6 +44,8 @@ export type Proc = {
 
 /** Where an agent's CLI runs: this machine, a container, a VM. The core never asks which. */
 export interface Runner {
+  /** True when commands run directly on this machine, sharing its loopback network. */
+  readonly local?: boolean
   info(): Promise<RunnerInfo>
   /** An argv runs as is; a string runs through {@link RunnerInfo.shell}. */
   spawn(cmd: string | string[], options?: SpawnOptions): Proc
@@ -177,6 +179,7 @@ export function withFallbacks(
 ): Runner & Required<Pick<Runner, 'upload' | 'download'>> {
   const { upload, download, forwardPort } = runner
   return {
+    ...(runner.local && { local: true }),
     info: () => runner.info(),
     spawn: (cmd, options) => runner.spawn(cmd, options),
     readFile: (path) => runner.readFile(path),
