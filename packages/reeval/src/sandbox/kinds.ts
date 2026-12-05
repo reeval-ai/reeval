@@ -13,7 +13,7 @@ import type {
   SandboxDescriptor,
 } from '../types.ts'
 import { createFakeSandbox, FAKE_EGRESS } from './fake.ts'
-import { createHostSandbox, HOST_EGRESS, HOST_OPT_IN_ENV } from './host.ts'
+import { createHostSandbox, HOST_EGRESS, HOST_OPT_IN_ENV, hostWarningSilenced } from './host.ts'
 import { recipeId } from './id-part.ts'
 import type { SandboxOptions } from './index.ts'
 import { kindOf } from './machine.ts'
@@ -244,9 +244,12 @@ const HOST: SandboxKind<HostSandboxDescriptor> = {
   hostPaths: { dir: 'dir' },
   buildsAtStart: () => false,
   privileges: () => ({ root: false, capabilities: [] }),
-  planWarnings: () => [
-    `host() runs agents directly on this machine with no container isolation or credential brokering (pass --allow-host or set ${HOST_OPT_IN_ENV}=1 to run)`,
-  ],
+  planWarnings: () =>
+    hostWarningSilenced()
+      ? []
+      : [
+          `host() runs agents directly on this machine with no container isolation or credential brokering (pass --allow-host or set ${HOST_OPT_IN_ENV}=1 to run)`,
+        ],
   create: (sandbox, options) =>
     createHostSandbox(sandbox, { env: options.env, egress: options.egress }),
 }

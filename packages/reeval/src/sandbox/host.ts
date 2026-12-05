@@ -26,6 +26,25 @@ export const HOST_EGRESS: EgressCapabilities = { enforce: 'none', record: false,
 /** Environment variable that opts a run into unisolated `host()` sandboxes. */
 export const HOST_OPT_IN_ENV = 'REEVAL_ALLOW_HOST_SANDBOX'
 
+/** Environment variable that silences `host()` plan and credential-forwarding warnings. */
+export const HOST_NO_WARNING_ENV = 'REEVAL_NO_HOST_WARNING'
+
+/**
+ * Warning `@ai-sdk/harness`'s `warnCredentialBrokeringUnavailable` emits via `console.warn`
+ * when a harness starts in a sandbox without request transformations (such as `host()`).
+ */
+export const CREDENTIAL_BROKERING_FALLBACK_WARNING =
+  'The sandbox implementation does not support configuring request transformations, so credential brokering does not work. Falling back to less secure credential forwarding.'
+
+/**
+ * Whether `host()` warnings are silenced: `REEVAL_NO_HOST_WARNING` set to a non-empty value
+ * other than `0` or `false`.
+ */
+export function hostWarningSilenced(env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = env[HOST_NO_WARNING_ENV]
+  return Boolean(value) && value !== '0' && value !== 'false'
+}
+
 /**
  * Shared host cache directory for `.ai-sdk-harness` CLI bootstraps so `install: 'auto'` does not
  * re-download or re-install agent CLIs on every `host()` trial.
