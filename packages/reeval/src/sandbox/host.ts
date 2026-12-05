@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { local, type Runner, runnerSession } from '@reeval/agents'
+import type { Runner } from '@reeval/agents'
 import type { EgressCapabilities } from '@reeval/sandbox-docker'
 import { shellQuote } from '@reeval/sandbox-docker/process'
 import { withoutOtel } from '../otel-env.ts'
@@ -175,12 +175,14 @@ export async function createHostSandbox(
     const sharedCache = options.cacheDir ?? hostHarnessCacheDir()
     await mkdir(sharedCache, { recursive: true })
     await symlink(sharedCache, join(base, '.ai-sdk-harness'), 'dir')
+    const { local, runnerSession } = await import('@reeval/agents')
     runner = local({
       cwd: base,
       home: base,
       env: withoutOtel(options.env ?? {}),
       inherit: false,
     })
+    const runnerInfo = await runner.info()
     bridgePort = await allocateBridgePort()
     const network = await runnerSession(runner, {
       id: `host-${randomUUID()}`,
@@ -198,6 +200,7 @@ export async function createHostSandbox(
       home: base,
       network,
       local: true,
+      runnerInfo,
       execOwn: (command, { signal } = {}) =>
         execVia(activeRunner, command, { cwd: workdir, ...(signal ? { signal } : {}) }),
       exec: (command, { cwd, env: extra, signal } = {}) =>

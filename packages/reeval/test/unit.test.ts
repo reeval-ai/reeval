@@ -475,7 +475,17 @@ test("the snapshot keeps one commit and no placed file's earlier content", async
       'nothing beside the workspace',
     )
     await box.writeFile('src/sum.js', 'fixed\n')
-    const { diff } = await diffSinceSnapshot(box)
+    let execCalls = 0
+    const origExecOwn = (box.execOwn ?? box.exec).bind(box)
+    const counted = {
+      ...box,
+      execOwn: (...args: Parameters<typeof box.exec>) => {
+        execCalls++
+        return origExecOwn(...args)
+      },
+    }
+    const { diff } = await diffSinceSnapshot(counted)
+    assert.equal(execCalls, 1, 'diffSinceSnapshot runs in a single shell invocation')
     assert.deepEqual(diff.files, [{ path: 'src/sum.js', status: 'modified' }])
     assert.match(diff.patch, /^-bug\n\+fixed\n/m)
   } finally {

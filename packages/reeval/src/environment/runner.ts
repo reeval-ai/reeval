@@ -86,7 +86,9 @@ export function runnerOf(sandbox: NetworkSandbox): {
   session: RunnerSessionOptions
 } {
   const { network } = sandbox
-  let info: Promise<RunnerInfo> | undefined
+  let info: Promise<RunnerInfo> | undefined = sandbox.runnerInfo
+    ? Promise.resolve(sandbox.runnerInfo)
+    : undefined
   const net = {
     ...(network.setNetworkPolicy && {
       setNetworkPolicy: network.setNetworkPolicy.bind(network),

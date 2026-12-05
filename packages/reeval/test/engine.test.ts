@@ -990,7 +990,7 @@ export default defineEval({
         '    trial  result  what happened  steps  tools  time  cost',
         '    #1  Fail  not ok  –  0  <t>  –',
         '      after turn 1',
-        '      at task (evals/agent.eval.ts:8:11)',
+        '      at task (evals/agent.eval.ts:8:9)',
         '    Snapshot: <path>',
         '',
         'evals/passes.eval.ts',

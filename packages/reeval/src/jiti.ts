@@ -13,6 +13,42 @@ let babel: Transform | undefined
 /** Every file jiti has transformed in this process: the TypeScript and ESM modules it loaded. */
 export const transformedFiles = new Set<string>()
 
+/** Nesting depth of active `trackLoad()` scopes; while > 0, native `import()` yields to jiti. */
+export const loadTracking = { depth: 0 }
+
+/** Whether Node can load TypeScript files natively via `import()`, skipping jiti and Babel. */
+export function canNativeTypeScriptImport(): boolean {
+  return (
+    Boolean((process.features as { typescript?: unknown } | undefined)?.typescript) &&
+    !process.versions.bun &&
+    !COMPILED &&
+    !PREVIEW &&
+    loadTracking.depth === 0
+  )
+}
+
+const NATIVE_FALLBACK_CODES = new Set([
+  'ERR_MODULE_NOT_FOUND',
+  'ERR_UNSUPPORTED_DIR_IMPORT',
+  'ERR_UNKNOWN_FILE_EXTENSION',
+  'ERR_IMPORT_ATTRIBUTE_MISSING',
+  'ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING',
+  'ERR_INVALID_TYPESCRIPT_SYNTAX',
+  'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX',
+  'ERR_REQUIRE_ESM',
+  'ERR_REQUIRE_ASYNC_MODULE',
+])
+
+/**
+ * True when a native `import()` failure came from module resolution or TypeScript syntax that jiti
+ * may handle (or format with a code frame), rather than user code throwing at runtime.
+ */
+export function shouldFallbackToJiti(error: unknown): boolean {
+  if (error instanceof SyntaxError) return true
+  const code = (error as { code?: unknown } | null)?.code
+  return typeof code === 'string' && NATIVE_FALLBACK_CODES.has(code)
+}
+
 /**
  * jiti's own Babel transform. jiti requires it lazily from beside its code, which a compiled reeval
  * doesn't have, so reeval requires the same file: from the jiti package on disk, or, compiled, from

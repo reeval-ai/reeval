@@ -445,7 +445,10 @@ describe('console routing and error serialization', () => {
   test('serializeError maps stacks, and serializes anything thrown', async () => {
     const root = tempDir('serialize')
     const file = join(root, 'x.ts')
-    writeFileSync(file, 'type T = 1\nexport function f(): void {\n  throw new Error("mapped")\n}\n')
+    writeFileSync(
+      file,
+      'enum T { A = 1 }\nexport function f(): void {\n  throw new Error("mapped")\n}\n',
+    )
     const { f } = (await loadEvalFile(file, root)) as { f: () => void }
     let thrown: Error | undefined
     try {

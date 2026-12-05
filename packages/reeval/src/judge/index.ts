@@ -25,7 +25,7 @@ import type {
   JudgeState,
   TokenUsage,
 } from '../types.ts'
-import { isApiError, isTransient, judgeRetry, type RetryPolicy, withRetries } from './retry.ts'
+import type { RetryPolicy } from './retry.ts'
 import { overTokenLimit, withInputSize } from './size.ts'
 
 /** The judge the docs recommend, pinned so a model update never silently moves scores. */
@@ -326,7 +326,7 @@ export async function askJudge(
   state: JudgeState,
   options: Required<Pick<JudgeOptions, 'model'>> & JudgeOptions,
   signal: AbortSignal,
-  retry: RetryPolicy = judgeRetry(),
+  retry?: RetryPolicy,
 ): Promise<JudgeAnswer> {
   const { model } = options
   const { gateway, fallbacks, vertex } = gatewaySettings(options.gateway)
@@ -351,7 +351,8 @@ export async function askJudge(
     const problem = checkModelString(model)
     if (problem) throw new Error(problem)
   }
-  const { decideWithModel } = await import('./model.ts')
+  const [{ decideWithModel }, { isApiError, isTransient, judgeRetry, withRetries }] =
+    await Promise.all([import('./model.ts'), import('./retry.ts')])
   const decided = await withRetries(
     () =>
       decideWithModel(
@@ -365,10 +366,10 @@ export async function askJudge(
         fallbacks,
         vertex,
       ),
-    retry,
+    retry ?? judgeRetry(),
     signal,
   ).catch((error: unknown) => {
-    throw sized(error, state, question)
+    throw sized(error, state, question, isApiError, isTransient)
   })
   const { answer, probability, resolvedModel, usage, ...billing } = decided.value
   return {
@@ -384,7 +385,13 @@ export async function askJudge(
 }
 
 /** The input's size can explain a request the provider refused, never an outage. */
-function sized(error: unknown, judged: JudgeState, question: string): unknown {
+function sized(
+  error: unknown,
+  judged: JudgeState,
+  question: string,
+  isApiError: (error: unknown) => boolean,
+  isTransient: (error: unknown) => boolean,
+): unknown {
   const state = Array.isArray(judged) ? judged.find((part) => part.type === 'json')?.value : judged
   if (!(error instanceof Error) || !isApiError(error) || !state) return error
   if (isTransient(error) && !overTokenLimit(error.message, state, question)) return error

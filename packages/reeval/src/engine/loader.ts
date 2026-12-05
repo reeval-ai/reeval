@@ -4,12 +4,14 @@
 // own, not the load's inputs.
 import { readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import { DecodedMap, getOriginalPosition } from '@vitest/utils/source-map'
 import { getTsconfig } from 'get-tsconfig'
 import { relativeFile } from '../ids.ts'
-import { reevalJiti } from '../jiti.ts'
+import { canNativeTypeScriptImport, reevalJiti, shouldFallbackToJiti } from '../jiti.ts'
 import { asOwnReads } from '../own-reads.ts'
+import { registerOriginalStack, registerOriginalText } from '../source-lookup.ts'
 import { codeFrame } from './errors.ts'
 
 export class TsconfigError extends Error {
@@ -23,12 +25,27 @@ export class TsconfigError extends Error {
 type Transformed = { map: DecodedMap; shift: number; source: string; code: string }
 const transformed = new Map<string, Transformed>()
 
+/** Raw source of each file loaded directly by Node's native TypeScript import. */
+const nativeSources = new Map<string, string>()
+
 const INLINE_MAP =
   /\/\/# sourceMappingURL=data:application\/json;(?:charset=utf-8;)?base64,([A-Za-z0-9+/=]+)\s*$/
 
 /** Imports `file` and whatever it imports. */
 export async function loadEvalFile(file: string, root: string): Promise<unknown> {
   asOwnReads(() => checkTsconfig(dirname(file), root))
+  if (canNativeTypeScriptImport() && !nativeSources.has(file)) {
+    try {
+      const loaded = await import(pathToFileURL(file).href)
+      nativeSources.set(
+        file,
+        asOwnReads(() => readFileSync(file, 'utf8')),
+      )
+      return loaded
+    } catch (error) {
+      if (!shouldFallbackToJiti(error)) throw error
+    }
+  }
   const options = { moduleCache: false, fsCache: false, sourceMaps: true }
   const base = await reevalJiti(file, options)
   const jiti = await reevalJiti(file, {
@@ -92,11 +109,13 @@ export function syntaxError(error: unknown, root: string): SyntaxError | undefin
 export function originalStack(stack: string): string {
   return stack.replace(
     /^(\s+at (?:.*\()?)(.+?):(\d+):(\d+)(\)?)$/gm,
-    (whole, before: string, file: string, line: string, column: string, after: string) => {
+    (whole, before: string, rawFile: string, line: string, column: string, after: string) => {
+      const file = rawFile.startsWith('file://') ? fileURLToPath(rawFile) : rawFile
       const loaded = transformed.get(file)
       const at0 = Number(column) - 1 - (line === '1' ? (loaded?.shift ?? 0) : 0)
       // Not a transformed file, or a frame in jiti's own wrapper.
-      if (!loaded || at0 < 0) return whole
+      if (!loaded || at0 < 0)
+        return file === rawFile ? whole : `${before}${file}:${line}:${column}${after}`
       const at = getOriginalPosition(loaded.map, { line: Number(line), column: at0 })
       if (!at) return whole
       const original = at.line as number
@@ -108,8 +127,9 @@ export function originalStack(stack: string): string {
 /**
  * A function's text as its file has it, from its `toString`, which is the transformed code: there
  * Babel names each import's binding after the imports around it (`_helpers` is `_helpers2` once
- * another `helpers` module is imported first). Looks in `file` first, then in every other
- * transformed file; undefined when none holds the text.
+ * another `helpers` module is imported first), and Node's type stripping replaces erased types with
+ * spaces. Looks in `file` first, then in every other loaded file; undefined when none holds the
+ * text.
  */
 export function originalText(text: string, file?: string): string | undefined {
   const preferred = file === undefined ? [] : [transformed.get(file)]
@@ -123,6 +143,46 @@ export function originalText(text: string, file?: string): string | undefined {
     const end = originalOffset(loaded, last)
     while (tokenStart > at && originalOffset(loaded, tokenStart - 1) === end) tokenStart--
     return loaded.source.slice(originalOffset(loaded, at), end + last - tokenStart + 1)
+  }
+  const preferredNative = file === undefined ? [] : [nativeSources.get(file)]
+  for (const source of [...preferredNative, ...nativeSources.values()]) {
+    if (!source) continue
+    const found = findNativeOriginal(source, text)
+    if (found !== undefined) return found
+  }
+  return undefined
+}
+
+registerOriginalStack(originalStack)
+registerOriginalText(originalText)
+
+/**
+ * Maps a function's `toString()` from a natively imported TypeScript module back to its unstripped
+ * source: Node replaces erased type syntax with spaces 1-for-1, preserving length and line breaks.
+ */
+function findNativeOriginal(source: string, text: string): string | undefined {
+  if (source.includes(text)) return text
+  let anchor = ''
+  let offset = 0
+  for (const match of text.matchAll(/\S+/g)) {
+    if (match[0].length > anchor.length) {
+      anchor = match[0]
+      offset = match.index
+    }
+  }
+  /* c8 ignore next -- Function.prototype.toString() always contains non-whitespace */
+  if (!anchor) return undefined
+  for (let from = source.indexOf(anchor); from >= 0; from = source.indexOf(anchor, from + 1)) {
+    const start = from - offset
+    if (start < 0 || start + text.length > source.length) continue
+    let ok = true
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === source[start + i]) continue
+      if (text[i] === ' ' && !/[\r\n]/.test(source[start + i] as string)) continue
+      ok = false
+      break
+    }
+    if (ok) return source.slice(start, start + text.length)
   }
   return undefined
 }

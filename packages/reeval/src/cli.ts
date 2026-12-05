@@ -33,6 +33,7 @@ import {
   UsageError,
   withSuiteHistory,
 } from './config.ts'
+import { ORACLE_NAME } from './contract/shared.ts'
 import { ciRunner, directOnCloud, isDirect, rootlessPodmanSwitch, setupEgress } from './egress.ts'
 import { budgetMarker } from './engine/budget.ts'
 import type { CollectedPlan, EngineRun, PlannedItem } from './engine/node.ts'
@@ -53,8 +54,6 @@ import {
   teeRenderer,
 } from './events.ts'
 import { gatewayScope, modelGatewayOrNone, resolveModelGateway } from './gateway/models.ts'
-import { openRouterFallbacks } from './gateway/openrouter-models.ts'
-import { vertexSettingsIn } from './gateway/vertex.ts'
 import { author, gitInfo, runnerInfo, runtimeInfo } from './history/provenance.ts'
 import type { GitInfo, RunInvocation } from './history/types.ts'
 import {
@@ -69,10 +68,9 @@ import {
 import { judgeModelName, unusedGatewayKey } from './judge/index.ts'
 import { type LiveKept, type LiveProgressWriter, writeLiveProgress } from './live.ts'
 import { checkSuiteAgents, harnessId, plannedSandboxes, plannedSandboxIds } from './options.ts'
-import { ORACLE_NAME } from './oracle/define.ts'
 import { asOwnReads } from './own-reads.ts'
 import type { PlanDocument, RunPlan } from './plan.ts'
-import { preflight, type SandboxVersions } from './preflight.ts'
+import type { SandboxVersions } from './preflight.ts'
 import type { PlannedEvalQuestionCall } from './questions/runner.ts'
 import { isPlaceholder, redactSecrets, registerSecret, stripCredentials } from './redact.ts'
 import { logInvocation } from './report/invocations.ts'
@@ -117,7 +115,6 @@ import {
 } from './sandbox/kinds.ts'
 import { heldSecrets, hostEnv, readSecretsFile, SECRETS_SERVICE } from './secrets-file.ts'
 import { localStudio } from './store/resolve.ts'
-import { isRemote, pullStore, storeCredentials } from './store/sync.ts'
 import { clip, formatDuration } from './text.ts'
 import { checkTraitKeys, traitFilters, traitFlags } from './traits.ts'
 import type {
@@ -594,14 +591,17 @@ async function historyConfig(
   const history = values['all-branches']
     ? { ...config.history, scope: 'all' as const }
     : config.history
-  if (isRemote(history) && command in PULLS && !values.offline) {
-    const { cachedAt, unreachable } = await pullStore(history)
-    if (unreachable) {
-      console.error(
-        yellow(
-          `${history.store.name} is unreachable (${unreachable}); showing the runs pulled at ${cachedAt}`,
-        ),
-      )
+  if (history.store.kind !== 'local' && command in PULLS && !values.offline) {
+    const { isRemote, pullStore } = await import('./store/sync.ts')
+    if (isRemote(history)) {
+      const { cachedAt, unreachable } = await pullStore(history)
+      if (unreachable) {
+        console.error(
+          yellow(
+            `${history.store.name} is unreachable (${unreachable}); showing the runs pulled at ${cachedAt}`,
+          ),
+        )
+      }
     }
   }
   return { ...config, history }
@@ -1431,7 +1431,10 @@ async function cloudTarget(
     const why = result.why.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())
     if (!setup.dryRun) {
       console.log(dim(`Running here, not in the cloud: ${why}`))
-      if (setup.recording) storeCredentials(setup.config.history)
+      if (setup.recording && setup.config.history.store.kind !== 'local') {
+        const { storeCredentials } = await import('./store/sync.ts')
+        storeCredentials(setup.config.history)
+      }
     }
     return {
       target: { kind: 'local', why },
@@ -2243,7 +2246,13 @@ async function prepareRun(
       (suite?.record ?? config.record) === 'always' ||
       ((suite?.record ?? config.record) === 'ci' && inCI()))
   // A cloud run's credentials are checked once it's known to run here.
-  if (recording && !flags['dry-run'] && !wantsCloud(flags, config)) {
+  if (
+    recording &&
+    !flags['dry-run'] &&
+    !wantsCloud(flags, config) &&
+    config.history.store.kind !== 'local'
+  ) {
+    const { storeCredentials } = await import('./store/sync.ts')
     storeCredentials(config.history)
   }
   let trials: number | undefined
@@ -2391,9 +2400,10 @@ async function startRun(
 ): Promise<StartedRun> {
   const startedAt = new Date()
   const git = bundled ? bundled.git : await gitInfo(config.root, [config.history.dir])
-  const { worktreePatch } = await import('./history/state.ts')
   const patch =
-    git?.dirty && !bundled ? await worktreePatch(config.root, [config.history.dir]) : null
+    git?.dirty && !bundled && !dryRun
+      ? await (await import('./history/state.ts')).worktreePatch(config.root, [config.history.dir])
+      : null
   const who = bundled?.author ?? (await author(config.root))
   const { stagingDir } = await import('./results.ts')
   const { scratchDir } = await import('./history/files.ts')
@@ -2954,23 +2964,28 @@ async function executeRun(
       if (row.plan.skip || !models) continue
       const evalKey = row.family?.id ?? row.id
       if (plannedQuestions.has(evalKey)) continue
-      const qs = (row.plan.questions ?? [])
-        .filter((q) => !q.skipped)
-        .map((q): PlannedEvalQuestionCall => {
-          const model = models.questionModel(config, q, row.id, judge)
-          const gateway = resolveModelGateway(model, undefined, scope, 'the question model')
-          return {
-            n: q.n,
-            question: q.question,
-            ...(q.pairwise ? { pairwise: true } : {}),
-            model,
-            ...(gateway ? { gateway } : {}),
-            ...(gateway === 'openrouter' && openRouterFallbacks(scope.gateways)
-              ? { fallbacks: true }
-              : {}),
-            ...(gateway === 'vertex' ? { vertex: vertexSettingsIn(scope.gateways) } : {}),
-          }
+      const active = (row.plan.questions ?? []).filter((q) => !q.skipped)
+      const qs: PlannedEvalQuestionCall[] = []
+      for (const q of active) {
+        const model = models.questionModel(config, q, row.id, judge)
+        const gateway = resolveModelGateway(model, undefined, scope, 'the question model')
+        const fallbacks =
+          gateway === 'openrouter' &&
+          (await import('./gateway/openrouter-models.ts')).openRouterFallbacks(scope.gateways)
+        const vertex =
+          gateway === 'vertex'
+            ? (await import('./gateway/vertex.ts')).vertexSettingsIn(scope.gateways)
+            : undefined
+        qs.push({
+          n: q.n,
+          question: q.question,
+          ...(q.pairwise ? { pairwise: true } : {}),
+          model,
+          ...(gateway ? { gateway } : {}),
+          ...(fallbacks ? { fallbacks: true } : {}),
+          ...(vertex ? { vertex } : {}),
         })
+      }
       for (const q of qs) if (typeof q.model === 'string') questionModels.add(q.model)
       if (qs.length) plannedQuestions.set(evalKey, qs)
     }
@@ -3043,7 +3058,10 @@ async function executeRun(
       renderer.onEvent({ type: 'notice', at: Date.now(), level: 'warn', text })
     }
     try {
-      const { GRADER_HARNESS } = await import('./grade/sandbox.ts')
+      const [{ GRADER_HARNESS }, { preflight }] = await Promise.all([
+        import('./grade/sandbox.ts'),
+        import('./preflight.ts'),
+      ])
       sandboxVersions = await preflight(
         skipped
           .filter((p) => !p.trial.plan.skip)

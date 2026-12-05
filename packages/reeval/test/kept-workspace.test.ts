@@ -488,4 +488,21 @@ describe('recording a kept workspace', () => {
     const history = join(p.dir, 'evals/.history', runId, ...ref.path.split('/'))
     assert.equal(sha256(readFileSync(history)), sha256(leak), 'copied into the history by path')
   })
+
+  test('REEVAL_SKIP_WORKSPACE_ARCHIVE=1 skips archiving the workspace on trial teardown', async () => {
+    const p = await project('skip-workspace-archive', {
+      'reeval.config.ts': fakeConfig({
+        harness: "{ script: [[{ write: { 'src/app.js': 'export {}\\n' } }]] }",
+        extra: "record: 'manual',",
+      }),
+      'evals/a.eval.ts':
+        "import { defineEval } from 'reeval'\nexport default defineEval({ async task(c) { await c.send('go') } })\n",
+    })
+    const ran = await runCli(p.dir, ['run'], { env: { REEVAL_SKIP_WORKSPACE_ARCHIVE: '1' } })
+    assert.equal(ran.code, 0, ran.stdout + ran.stderr)
+    const runs = join(p.dir, '.reeval/runs')
+    const runId = (readdirSync(runs).find((f) => f.endsWith('.json')) ?? '').replace(/\.json$/, '')
+    const record = JSON.parse(readFileSync(join(runs, `${runId}.json`), 'utf8'))
+    assert.equal(record.evals[0].trials[0].finalState.files.workspace, undefined)
+  })
 })

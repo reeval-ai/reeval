@@ -267,16 +267,24 @@ export const out = { value, count: (globalThis as { __reloadCount?: number }).__
         `Cannot find module './nope.ts' imported from ${join(root, 'evals/m.eval.ts')}`,
     )
     await assert.rejects(loadEvalFile(join(root, 'evals/throws.eval.ts'), root), /^Error: odd$/)
-    const other = tree({ 'evals/nothing.eval.ts': 'throw undefined\n' })
+    const other = tree({
+      'evals/nothing.eval.ts': 'throw undefined\n',
+      'evals/nothing-jiti.eval.ts': 'enum _ { A }\nthrow undefined\n',
+    })
     await assert.rejects(
       loadEvalFile(join(other, 'evals/nothing.eval.ts'), other),
+      (e) => e === undefined,
+    )
+    await assert.rejects(
+      loadEvalFile(join(other, 'evals/nothing-jiti.eval.ts'), other),
       (e) => e === undefined,
     )
   })
 
   test("loading leaves Error.prepareStackTrace as it was: Babel's hook breaks Bun's", () => {
     // Babel installs its hook once per process, so this needs a process where nothing has loaded.
-    const root = tree({ 'evals/x.eval.ts': 'export const x: number = 1\n' })
+    // `enum` triggers the jiti/Babel fallback so Babel's hook actually runs.
+    const root = tree({ 'evals/x.eval.ts': 'enum E { A = 1 }\nexport const x: number = E.A\n' })
     const loader = pathToFileURL(join(import.meta.dirname, '../src/engine/loader.ts')).href
     const script = `import { loadEvalFile } from ${JSON.stringify(loader)}
 const own = () => 'own'
@@ -291,6 +299,59 @@ process.stdout.write(String(Error.prepareStackTrace === own))`
     assert.equal(r.stderr, '')
     assert.equal(r.status, 0)
     assert.equal(r.stdout, 'true')
+  })
+
+  test('erasable TypeScript loads natively via Node without loading jiti or Babel', () => {
+    const root = tree({
+      'evals/plain.eval.ts': 'export const add = (a: number, b: number): number => a + b\n',
+    })
+    const loader = pathToFileURL(join(import.meta.dirname, '../src/engine/loader.ts')).href
+    const jitiMod = pathToFileURL(join(import.meta.dirname, '../src/jiti.ts')).href
+    const script = `import { loadEvalFile } from ${JSON.stringify(loader)}
+import { transformedFiles } from ${JSON.stringify(jitiMod)}
+const mod = await loadEvalFile(${JSON.stringify(join(root, 'evals/plain.eval.ts'))}, ${JSON.stringify(root)})
+process.stdout.write(JSON.stringify({ sum: mod.add(2, 3), transformed: transformedFiles.size }))`
+    const r = spawnSync(
+      process.execPath,
+      ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', script],
+      { encoding: 'utf8', timeout: 60_000 },
+    )
+    assert.equal(r.stderr, '')
+    assert.equal(r.status, 0)
+    assert.deepEqual(JSON.parse(r.stdout), { sum: 5, transformed: 0 })
+  })
+
+  test('loadConfig loads erasable TypeScript configs natively and falls back to jiti for enums', () => {
+    const root = tree({
+      'reeval.config.ts': 'const n: number = 2\nexport default { trials: n }\n',
+      'enum.config.ts': 'enum T { N = 3 }\nexport default { trials: T.N }\n',
+    })
+    const configMod = pathToFileURL(join(import.meta.dirname, '../src/config.ts')).href
+    const jitiMod = pathToFileURL(join(import.meta.dirname, '../src/jiti.ts')).href
+    const script = `import { loadConfig } from ${JSON.stringify(configMod)}
+import { transformedFiles } from ${JSON.stringify(jitiMod)}
+const a = await loadConfig(${JSON.stringify(join(root, 'reeval.config.ts'))}, ${JSON.stringify(root)})
+const afterPlain = transformedFiles.size
+const b = await loadConfig(${JSON.stringify(join(root, 'enum.config.ts'))}, ${JSON.stringify(root)})
+const afterEnum = transformedFiles.size
+process.stdout.write(JSON.stringify({ a: a.trials, afterPlain, b: b.trials, afterEnum }))`
+    const r = spawnSync(
+      process.execPath,
+      ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', script],
+      { encoding: 'utf8', timeout: 60_000 },
+    )
+    assert.equal(r.stderr, '')
+    assert.equal(r.status, 0)
+    const out = JSON.parse(r.stdout) as {
+      a: number
+      afterPlain: number
+      b: number
+      afterEnum: number
+    }
+    assert.equal(out.a, 2)
+    assert.equal(out.afterPlain, 0)
+    assert.equal(out.b, 3)
+    assert.ok(out.afterEnum > 0)
   })
 
   test('syntaxError reads only jiti parse errors, and still reports one whose file is gone', () => {
@@ -384,7 +445,9 @@ export function run(): void {
   })
 
   test('other frames, unmapped positions and line 1 are handled', async () => {
-    const root = tree({ 'evals/one.ts': 'export const f = () => { throw new Error("x") }\n' })
+    const root = tree({
+      'evals/one.ts': 'export const f = () => { throw new Error("x") }; enum _ { A }\n',
+    })
     const file = join(root, 'evals/one.ts')
     const { f } = (await loadEvalFile(file, root)) as { f: () => void }
     let raw = ''
@@ -407,6 +470,24 @@ export function run(): void {
     rmSync(file)
     assert.throws(() => originalStack(raw), /ENOENT/)
   })
+
+  test('native ESM frames strip file:// URLs and keep exact source positions', async () => {
+    const root = tree({
+      'evals/native.ts': 'export const boom = (): never => {\n  throw new Error("native")\n}\n',
+    })
+    const file = join(root, 'evals/native.ts')
+    const { boom } = (await loadEvalFile(file, root)) as { boom: () => void }
+    let raw = ''
+    try {
+      boom()
+    } catch (error) {
+      raw = (error as Error).stack ?? ''
+    }
+    assert.match(raw, /file:\/\//)
+    const mapped = originalStack(raw)
+    assert.match(mapped, new RegExp(`at boom \\(${pathRe(file)}:2:9\\)`))
+    assert.doesNotMatch(mapped, /file:\/\//)
+  })
 })
 
 describe('originalText', () => {
@@ -416,7 +497,8 @@ describe('originalText', () => {
   }`
     const root = tree({
       'evals/helpers.ts': "export const prompt = 'go'\n",
-      'x/helpers.ts': "export const other = 'x'\nexport const pick = (n: number) => n * 2\n",
+      'x/helpers.ts':
+        "// 100\nconst bogus = (a: number) => a + 100\nexport const other = 'x'\nexport const pick = (n: number) => n * 2\nexport const typed = (n: number) => n + 100\nexport const untyped = () => 42\n// 100",
       'evals/main.ts': `import { other } from '../x/helpers'
 import { prompt } from './helpers'
 export const fns = {
@@ -428,16 +510,24 @@ export const fns = {
 `,
     })
     const file = join(root, 'evals/main.ts')
+    const helpersFile = join(root, 'x/helpers.ts')
     const { fns } = (await loadEvalFile(file, root)) as { fns: Record<string, () => void> }
-    const { pick } = (await loadEvalFile(join(root, 'x/helpers.ts'), root)) as {
+    const { pick, typed, untyped } = (await loadEvalFile(helpersFile, root)) as {
       pick: () => void
+      typed: () => void
+      untyped: () => void
     }
     assert.match(String(fns.body), /_helpers2\.prompt/, 'the transform renamed the import')
     assert.equal(originalText(String(fns.body), file), body)
     assert.equal(originalText(String(fns.word), file), '(n: number) => n')
     assert.equal(originalText(String(fns.text)), "() => 'a string'")
     assert.equal(originalText(String(pick), file), '(n: number) => n * 2', 'found in another file')
+    assert.equal(originalText(String(pick), helpersFile), '(n: number) => n * 2')
+    assert.equal(originalText(String(typed), helpersFile), '(n: number) => n + 100')
+    assert.equal(originalText(String(untyped), helpersFile), '() => 42')
+    assert.equal(originalText(String(pick)), '(n: number) => n * 2')
     assert.equal(originalText('() => "nowhere"', file), undefined)
+    assert.equal(originalText('(z        ) => z + 100', helpersFile), undefined)
     assert.equal(originalText(String(pick), join(root, 'not-loaded.ts')), '(n: number) => n * 2')
   })
 })

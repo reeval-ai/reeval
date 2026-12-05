@@ -13,7 +13,7 @@ import { createReadStream, createWriteStream } from 'node:fs'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream } from 'node:stream/web'
-import { S3Client, S3Errors } from '@bradenmacdonald/s3-lite-client'
+import type { S3Client } from '@bradenmacdonald/s3-lite-client'
 import { UsageError } from '../errors.ts'
 import { RUN_ID } from '../ids.ts'
 import type { HistoryStore, S3StoreDescriptor, StoredRun, StoredRunVersion } from '../types.ts'
@@ -67,7 +67,11 @@ export function s3Settings(descriptor: S3StoreDescriptor, env: Env = process.env
   }
 }
 
-const statusOf = (error: unknown) =>
+type S3Module = typeof import('@bradenmacdonald/s3-lite-client')
+let s3Module: Promise<S3Module> | undefined
+const loadS3 = () => (s3Module ??= import('@bradenmacdonald/s3-lite-client'))
+
+const statusOf = (error: unknown, S3Errors: S3Module['S3Errors']) =>
   error instanceof S3Errors.ServerError ? error.statusCode : undefined
 
 /** How much of a file one request of a multipart upload sends, and so holds in memory. */
@@ -96,9 +100,10 @@ export function s3Store(descriptor: S3StoreDescriptor, env: Env = process.env): 
   const base = descriptor.prefix ? `${descriptor.prefix}/` : ''
   let client: S3Client | undefined
   let marked: Promise<void> | undefined
-  const s3 = () => {
-    client ??= new S3Client(s3Settings(descriptor, env))
-    return client
+  const s3 = async () => {
+    const mod = await loadS3()
+    client ??= new mod.S3Client(s3Settings(descriptor, env))
+    return { client, S3Errors: mod.S3Errors }
   }
   const runKey = (runId: string) => {
     if (!RUN_ID.test(runId)) throw new UsageError(`${runId} isn't a run id`)
@@ -118,7 +123,8 @@ export function s3Store(descriptor: S3StoreDescriptor, env: Env = process.env): 
   const put = async (key: string, bytes: Uint8Array | string, condition?: [string, string]) => {
     const headers = new Headers({ 'Content-Type': contentType(key) })
     if (condition) headers.set(condition[0], condition[1])
-    const response = await s3().makeRequest({
+    const { client: c } = await s3()
+    const response = await c.makeRequest({
       method: 'PUT',
       objectName: key,
       headers,
@@ -127,20 +133,22 @@ export function s3Store(descriptor: S3StoreDescriptor, env: Env = process.env): 
     return unquote(response.headers.get('etag') ?? '')
   }
   const get = async (key: string) => {
+    const { client: c, S3Errors } = await s3()
     try {
-      const response = await s3().getObject(key)
+      const response = await c.getObject(key)
       return {
         bytes: new Uint8Array(await response.arrayBuffer()),
         version: unquote(response.headers.get('etag') ?? ''),
       }
     } catch (error) {
-      if (statusOf(error) === 404) return null
+      if (statusOf(error, S3Errors) === 404) return null
       throw error
     }
   }
   const list = async (prefix: string) => {
+    const { client: c } = await s3()
     const keys: string[] = []
-    for await (const object of s3().listObjects({ prefix })) keys.push(object.key)
+    for await (const object of c.listObjects({ prefix })) keys.push(object.key)
     return keys
   }
   /** Creates the bucket's marker once, and refuses a prefix something else wrote. */
@@ -156,10 +164,11 @@ export function s3Store(descriptor: S3StoreDescriptor, env: Env = process.env): 
         }
         return
       }
+      const { S3Errors } = await loadS3()
       try {
         await put(`${base}${MARKER}`, MARKER_BYTES, ['If-None-Match', '*'])
       } catch (error) {
-        if (statusOf(error) !== 412) throw error
+        if (statusOf(error, S3Errors) !== 412) throw error
       }
     })()
     marked.catch(() => {
@@ -170,11 +179,12 @@ export function s3Store(descriptor: S3StoreDescriptor, env: Env = process.env): 
   return {
     name: s3Name(descriptor),
     async listRuns(): Promise<StoredRunVersion[]> {
+      const { client: c } = await s3()
       const record = new RegExp(
         `^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}runs/\\d{4}-\\d{2}/([^/]+)\\.json$`,
       )
       const runs: StoredRunVersion[] = []
-      for await (const object of s3().listObjects({ prefix: `${base}runs/` })) {
+      for await (const object of c.listObjects({ prefix: `${base}runs/` })) {
         const runId = record.exec(object.key)?.[1]
         if (runId && RUN_ID.test(runId)) runs.push({ runId, version: unquote(object.etag) })
       }
@@ -201,9 +211,10 @@ export function s3Store(descriptor: S3StoreDescriptor, env: Env = process.env): 
     },
     async writeRun(run: StoredRun, options: { replaces?: string }) {
       await mark()
+      const { client: c, S3Errors } = await s3()
       const key = runKey(run.runId)
       // The conditional write below refuses a second create too, but only after the files.
-      if (!options.replaces && (await s3().exists(`${key}.json`))) return { ok: false }
+      if (!options.replaces && (await c.exists(`${key}.json`))) return { ok: false }
       for (const [path, bytes] of run.files) await put(`${key}/${path}`, bytes)
       let version: string
       try {
@@ -214,12 +225,14 @@ export function s3Store(descriptor: S3StoreDescriptor, env: Env = process.env): 
         )
       } catch (error) {
         // 409: a conditional write raced another one to the same key (S3 and R2).
-        if (statusOf(error) === 412 || statusOf(error) === 409) return { ok: false }
+        if (statusOf(error, S3Errors) === 412 || statusOf(error, S3Errors) === 409) {
+          return { ok: false }
+        }
         throw error
       }
       if (options.replaces) {
         for (const file of await list(`${key}/`)) {
-          if (!run.files.has(file.slice(key.length + 1))) await s3().deleteObject(file)
+          if (!run.files.has(file.slice(key.length + 1))) await c.deleteObject(file)
         }
       }
       return { ok: true, version }
@@ -230,7 +243,8 @@ export function s3Store(descriptor: S3StoreDescriptor, env: Env = process.env): 
         await put(key, data)
         return
       }
-      await s3().putObject(
+      const { client: c } = await s3()
+      await c.putObject(
         key,
         Readable.toWeb(
           createReadStream(data.file),
@@ -242,11 +256,12 @@ export function s3Store(descriptor: S3StoreDescriptor, env: Env = process.env): 
       return (await get(fileKey(runId, path)))?.bytes ?? null
     },
     async saveFile(runId, path, file) {
+      const { client: c, S3Errors } = await s3()
       let response: Response
       try {
-        response = await s3().getObject(fileKey(runId, path))
+        response = await c.getObject(fileKey(runId, path))
       } catch (error) {
-        if (statusOf(error) === 404) return false
+        if (statusOf(error, S3Errors) === 404) return false
         throw error
       }
       if (!response.body) throw new Error(`${fileKey(runId, path)} came back with no body`)

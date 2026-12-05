@@ -1,5 +1,5 @@
 import type { HarnessV1NetworkSandboxSession } from '@ai-sdk/harness'
-import { AgentError } from '@reeval/agents'
+import { AgentError, type RunnerInfo } from '@reeval/agents'
 import type { EgressTraffic, NetworkPolicy, Substitution } from '@reeval/sandbox-docker'
 import type { SecretWarning } from '../history/types.ts'
 import type { ModelCall } from '../model-calls.ts'
@@ -94,6 +94,8 @@ export type NetworkSandbox = Sandbox & {
   readonly network: HarnessV1NetworkSandboxSession
   /** True when commands run directly on this host process's network (e.g. `host()`). */
   readonly local?: boolean
+  /** Known in-process machine info when the sandbox already runs on this host, avoiding `uname`. */
+  readonly runnerInfo?: RunnerInfo
 }
 
 export const hasNetworkSession = (s: Sandbox): s is NetworkSandbox => 'network' in s
