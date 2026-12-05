@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.34.0](https://github.com/reeval-ai/reeval/compare/v0.33.0...v0.34.0) (2026-12-05)
+
+
+### Features
+
+* **fx:** run fx-relay in-process on host() sandboxes ([#1218](https://github.com/reeval-ai/reeval/issues/1218)) ([f0fc055](https://github.com/reeval-ai/reeval/commit/f0fc055f0e95181f1649a15b5efaed185db294af))
+
+
+### Bug Fixes
+
+* **sandbox:** expose allocated bridge port on host() sandboxes ([#1216](https://github.com/reeval-ai/reeval/issues/1216)) ([f737b25](https://github.com/reeval-ai/reeval/commit/f737b259be231c339097e81ea44f22116da853f3))
+
+
+### Performance Improvements
+
+* **cli:** cut startup imports, use native Node TypeScript, and require Node &gt;=24 ([#1219](https://github.com/reeval-ai/reeval/issues/1219)) ([bc60ed3](https://github.com/reeval-ai/reeval/commit/bc60ed325fba05b5b0d019dd3584e1027949e26c))
+* **engine:** reuse collect workers and support in-process worker and foreground TUI ([#1220](https://github.com/reeval-ai/reeval/issues/1220)) ([6020204](https://github.com/reeval-ai/reeval/commit/6020204bf67edfc02b3bd2cfebfe8c0bea0d6ff1))
+
 ## [0.33.0](https://github.com/reeval-ai/reeval/compare/v0.32.0...v0.33.0) (2026-12-04)
 
 
