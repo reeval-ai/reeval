@@ -197,6 +197,7 @@ export async function createHostSandbox(
       stateDir,
       home: base,
       network,
+      local: true,
       execOwn: (command, { signal } = {}) =>
         execVia(activeRunner, command, { cwd: workdir, ...(signal ? { signal } : {}) }),
       exec: (command, { cwd, env: extra, signal } = {}) =>

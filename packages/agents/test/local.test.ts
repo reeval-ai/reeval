@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { local } from '../src/local.ts'
+import { withFallbacks } from '../src/runner.ts'
 import { run, runnerConformance, text } from './runner-conformance.ts'
 
 const dirs: string[] = []
@@ -19,6 +20,8 @@ runnerConformance('local()', async () => local({ cwd: await workspace() }))
 test('local() resolves its workspace and reports this machine', async () => {
   const cwd = await workspace()
   const runner = local({ cwd: join(cwd, '.') })
+  assert.equal(runner.local, true)
+  assert.equal(withFallbacks(runner).local, true)
   const info = await runner.info()
   assert.equal(info.cwd, cwd)
   assert.equal(info.platform, `${process.platform}-${process.arch}`)

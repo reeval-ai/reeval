@@ -106,6 +106,8 @@ export type AdapterContext = AdapterInput & {
   describeModel?: (model: string) => Promise<PiModelInfo | undefined>
   /** The fetch the adapter's own calls from the host go through (Cursor's model list); the global one by default. */
   fetch?: typeof fetch
+  /** True when the runner executes directly on this machine, sharing its loopback network. */
+  local?: boolean
 }
 
 /** `each`'s entry for the routing gateway `route` names; undefined on direct and Vertex AI. */
@@ -325,6 +327,7 @@ export async function catalogAdapter(c: AdapterContext): Promise<HarnessV1> {
         ...effortOf(effort),
         ...servers<Record<string, unknown>>(mcpServers),
         requireCredentialBrokering: c.requireBrokering ?? true,
+        ...(c.local ? { inProcessRelay: true } : {}),
       }) as unknown as HarnessV1
     case 'grok-build': {
       const grok = await import('@reeval/harness-grok-build')

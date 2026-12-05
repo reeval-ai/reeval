@@ -152,3 +152,50 @@ test("Cursor's adapter reads its model list through the context's fetch", async 
   )
   assert.ok(urls.length > 0 && urls.every((u) => u.startsWith('https://')), urls.join(', '))
 })
+
+test('catalogAdapter enables the in-process fx relay when local is true', async () => {
+  let spawnedEnv: Record<string, string> | undefined
+  const adapter = await catalogAdapter({
+    harness: { kind: 'fx', model: 'gpt-4.1-mini' },
+    route: { kind: 'direct' },
+    auth: { OPENAI_API_KEY: 'k' },
+    model: 'gpt-4.1-mini',
+    plugins: [],
+    env: {},
+    local: true,
+    requireBrokering: false,
+  })
+  await assert.rejects(
+    adapter.doStart({
+      sessionId: 's-fx-local',
+      sandboxSession: {
+        id: 'plain-uuid',
+        defaultWorkingDirectory: '/tmp',
+        ports: [31998],
+        run: async ({ command }: { command: string }) => ({
+          exitCode: 0,
+          stdout: command.includes('$HOME') ? '/tmp' : '',
+          stderr: '',
+        }),
+        readTextFile: async () => null,
+        writeTextFile: async () => {},
+        spawn: async ({ env }: { env?: Record<string, string> }) => {
+          spawnedEnv = env
+          throw new Error('stop-after-inspect')
+        },
+        getPortEndpoint: async ({ port }: { port: number }) => ({
+          url: `http://127.0.0.1:${port}`,
+        }),
+        restricted() {
+          return this
+        },
+      } as never,
+      sessionWorkDir: '/tmp/work',
+      permissionMode: 'allow-all',
+    } as never),
+    /stop-after-inspect/,
+  )
+  assert.equal(spawnedEnv?.FX_RELAY_SKIP, '1')
+  assert.match(spawnedEnv?.FX_GATEWAY_BASE_URL ?? '', /^http:\/\/127\.0\.0\.1:\d+$/)
+  assert.notEqual(spawnedEnv?.FX_GATEWAY_BASE_URL, 'http://127.0.0.1:24823')
+})

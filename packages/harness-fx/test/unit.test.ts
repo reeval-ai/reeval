@@ -14,6 +14,7 @@ import {
   FX_CLI_VERSION,
   FX_INSTALL_COMMAND,
   FX_QUIET_ENV,
+  FX_RELAY_PORT,
   FX_RELAY_USAGE_FILE,
   FxUsageLedger,
   fxEnv,
@@ -23,6 +24,7 @@ import {
   fxVertexBaseUrl,
   withSandboxEnv,
 } from '../src/fx-harness.ts'
+import { startFxRelay } from '../src/fx-relay.ts'
 import { FxStreamTranslator, fxCallsSplit, fxMcpSegment, withUsageSplit } from '../src/fx-stream.ts'
 import { VERSION } from '../src/version.ts'
 
@@ -94,6 +96,7 @@ test('a gateway id runs on AI Gateway, a bare id on OpenAI', () => {
     FX_RELAY_UPSTREAM: 'https://api.openai.com',
     FX_RELAY_EFFORT: '',
     FX_RELAY_USAGE: FX_RELAY_USAGE_FILE,
+    FX_RELAY_SKIP: '',
   })
   assert.equal(fxEnv('openai/gpt-5.6').FX_RELAY_USAGE, FX_RELAY_USAGE_FILE)
   assert.deepEqual(
@@ -126,6 +129,7 @@ test('on OpenRouter, an OpenRouter id runs on its Chat Completions API through t
     FX_RELAY_UPSTREAM: 'https://openrouter.ai',
     FX_RELAY_EFFORT: '',
     FX_RELAY_USAGE: FX_RELAY_USAGE_FILE,
+    FX_RELAY_SKIP: '',
   })
   const [file] = fxSettings('openai/gpt-5-mini', { provider: 'openrouter' })
   assert.deepEqual(JSON.parse(file?.content ?? ''), {
@@ -923,5 +927,712 @@ test('a toolbox call that opens a skill becomes a named skill call, while other 
     assert.deepEqual(t.push(call), call)
     const result = { type: 'tool-result', toolCallId: id, toolName: 'toolbox', result: output }
     assert.deepEqual(t.push(result), result)
+  }
+})
+
+/** Extracts the `fx-acp` launcher script from `FX_INSTALL_COMMAND`. */
+const launchScript = () => {
+  const start = FX_INSTALL_COMMAND.indexOf("<<'FX_LAUNCH'\n") + "<<'FX_LAUNCH'\n".length
+  return FX_INSTALL_COMMAND.slice(start, FX_INSTALL_COMMAND.indexOf('FX_LAUNCH\nchmod', start))
+}
+
+/** Starts an upstream stub and an in-process relay in front of it, stopping both after `run`. */
+async function withInProcessRelay(
+  upstream: (req: IncomingMessage, text: string) => string,
+  options: { effort?: string; usageLog?: string },
+  run: (relay: Awaited<ReturnType<typeof startFxRelay>>, requests: string[]) => Promise<void>,
+) {
+  const requests: string[] = []
+  const server = createServer(async (req, res) => {
+    const text = await body(req)
+    requests.push(text)
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    const out = upstream(req, text)
+    res.write(out.slice(0, 40))
+    res.end(out.slice(40))
+  })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  const { port: upstreamPort } = server.address() as AddressInfo
+  const relay = await startFxRelay({
+    upstream: `http://127.0.0.1:${upstreamPort}`,
+    ...options,
+  })
+  try {
+    await run(relay, requests)
+  } finally {
+    await relay.close()
+    await new Promise<void>((done) => server.close(() => done()))
+  }
+}
+
+test('in-process relay normalizes Gemini streams, injects effort across split UTF-8, and records usage', async () => {
+  const toolCall = {
+    id: 'call_inproc_1',
+    type: 'function',
+    function: { name: 'read_file', arguments: '{}' },
+  }
+  const stream = sse(
+    {
+      model: 'google/gemini-3.8-flash',
+      choices: [
+        {
+          index: 0,
+          delta: {
+            role: 'assistant',
+            tool_calls: [
+              { ...toolCall, extra_content: { google: { thought_signature: 'sig-a' } } },
+            ],
+          },
+        },
+      ],
+    },
+    {
+      model: 'google/gemini-3.8-flash',
+      choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: 'stop' }],
+      usage: {
+        prompt_tokens: 200,
+        completion_tokens: 15,
+        total_tokens: 265,
+        prompt_tokens_details: { cached_tokens: 120 },
+      },
+    },
+  )
+  const log = join(mkdtempSync(join(tmpdir(), 'fx-inproc-usage-')), 'usage.ndjson')
+  await withInProcessRelay(
+    () => stream,
+    { effort: 'medium', usageLog: log },
+    async (relay, requests) => {
+      assert.ok(relay.port > 0 && relay.port !== FX_RELAY_PORT)
+      assert.equal(relay.url, `http://127.0.0.1:${relay.port}`)
+
+      const content = 'héllo — 日本語 🎉'
+      const sent = Buffer.from(
+        JSON.stringify({ model: 'google/gemini-3.8-flash', messages: [{ role: 'user', content }] }),
+      )
+      const cut = sent.indexOf(Buffer.from('日')) + 1
+      const halves = [sent.subarray(0, cut), sent.subarray(cut)]
+      const text = await fetch(
+        `${relay.url}/v1/projects/p/locations/global/endpoints/openapi/chat/completions`,
+        {
+          method: 'POST',
+          body: new ReadableStream({
+            async pull(controller) {
+              const half = halves.shift()
+              if (!half) return controller.close()
+              controller.enqueue(half)
+              await sleep(10)
+            },
+          }),
+          duplex: 'half',
+        } as RequestInit,
+      ).then((r) => r.text())
+
+      const firstReq = JSON.parse(requests[0] ?? '')
+      assert.equal(firstReq.messages[0].content, content)
+      assert.equal(firstReq.reasoning_effort, 'medium')
+
+      const [first, last] = events(text)
+      assert.equal(first.choices[0].delta.tool_calls[0].index, 0)
+      assert.equal(last.choices[0].finish_reason, 'tool_calls')
+      assert.deepEqual(last.usage, {
+        prompt_tokens: 200,
+        completion_tokens: 65,
+        total_tokens: 265,
+        prompt_tokens_details: { cached_tokens: 120 },
+        completion_tokens_details: { reasoning_tokens: 50 },
+      })
+
+      // Usage ledger reads the per-trial file and splits cached + reasoning tokens.
+      const ledger = await FxUsageLedger.open(
+        { readTextFile: async ({ path }) => readFileSync(path, 'utf8') },
+        log,
+      )
+      assert.ok(ledger)
+      // Trigger a second call so the ledger sees a new turn's usage line.
+      const unseen = { ...toolCall, id: 'call_unseen' }
+      await fetch(`${relay.url}/v1/chat/completions`, {
+        method: 'POST',
+        body: JSON.stringify({
+          model: 'google/gemini-3.8-flash',
+          messages: [{ role: 'assistant', tool_calls: [toolCall, unseen] }],
+        }),
+      }).then((r) => r.text())
+
+      const secondReq = JSON.parse(requests[1] ?? '')
+      assert.deepEqual(
+        secondReq.messages[0].tool_calls.map(
+          (c: { extra_content: { google: { thought_signature: string } } }) =>
+            c.extra_content.google.thought_signature,
+        ),
+        ['sig-a', 'skip_thought_signature_validator'],
+      )
+      const settled = await ledger.settle({
+        type: 'finish',
+        totalUsage: { inputTokens: { total: 200 }, outputTokens: { total: 65 } },
+      })
+      assert.deepEqual(settled.totalUsage, {
+        inputTokens: { total: 200, noCache: 80, cacheRead: 120, cacheWrite: undefined },
+        outputTokens: { total: 65, reasoning: 50 },
+      })
+    },
+  )
+})
+
+test('concurrent in-process relays bind distinct ephemeral ports with isolated effort, signatures, and usage logs', async () => {
+  const mkUpstream = (tag: string, usage: { prompt_tokens: number; completion_tokens: number }) => {
+    const requests: string[] = []
+    const server = createServer(async (req, res) => {
+      requests.push(await body(req))
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.end(
+        sse(
+          {
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  tool_calls: [
+                    {
+                      id: 'shared_id',
+                      type: 'function',
+                      function: { name: 'f', arguments: '{}' },
+                      extra_content: { google: { thought_signature: `sig-${tag}` } },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage },
+        ),
+      )
+    })
+    return { server, requests }
+  }
+  const u1 = mkUpstream('one', { prompt_tokens: 11, completion_tokens: 2 })
+  const u2 = mkUpstream('two', { prompt_tokens: 22, completion_tokens: 4 })
+  await Promise.all([
+    new Promise<void>((done) => u1.server.listen(0, '127.0.0.1', done)),
+    new Promise<void>((done) => u2.server.listen(0, '127.0.0.1', done)),
+  ])
+  const dir = mkdtempSync(join(tmpdir(), 'fx-inproc-concurrent-'))
+  const log1 = join(dir, 'trial-1.ndjson')
+  const log2 = join(dir, 'trial-2.ndjson')
+  const [r1, r2] = await Promise.all([
+    startFxRelay({
+      upstream: `http://127.0.0.1:${(u1.server.address() as AddressInfo).port}`,
+      effort: 'low',
+      usageLog: log1,
+    }),
+    startFxRelay({
+      upstream: `http://127.0.0.1:${(u2.server.address() as AddressInfo).port}`,
+      effort: 'high',
+      usageLog: log2,
+    }),
+  ])
+  try {
+    assert.notEqual(r1.port, r2.port)
+    assert.notEqual(r1.port, FX_RELAY_PORT)
+    assert.notEqual(r2.port, FX_RELAY_PORT)
+
+    const post = (url: string, messages: unknown[]) =>
+      fetch(`${url}/v1/chat/completions`, {
+        method: 'POST',
+        body: JSON.stringify({ model: 'm', messages }),
+      }).then((r) => r.text())
+
+    await Promise.all([post(r1.url, []), post(r2.url, [])])
+    await Promise.all([
+      post(r1.url, [{ role: 'assistant', tool_calls: [{ id: 'shared_id' }] }]),
+      post(r2.url, [{ role: 'assistant', tool_calls: [{ id: 'shared_id' }] }]),
+    ])
+
+    assert.equal(JSON.parse(u1.requests[0] ?? '').reasoning_effort, 'low')
+    assert.equal(JSON.parse(u2.requests[0] ?? '').reasoning_effort, 'high')
+    assert.equal(
+      JSON.parse(u1.requests[1] ?? '').messages[0].tool_calls[0].extra_content.google
+        .thought_signature,
+      'sig-one',
+    )
+    assert.equal(
+      JSON.parse(u2.requests[1] ?? '').messages[0].tool_calls[0].extra_content.google
+        .thought_signature,
+      'sig-two',
+    )
+    assert.deepEqual(
+      readFileSync(log1, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l)),
+      [
+        { prompt_tokens: 11, completion_tokens: 2 },
+        { prompt_tokens: 11, completion_tokens: 2 },
+      ],
+    )
+    assert.deepEqual(
+      readFileSync(log2, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l)),
+      [
+        { prompt_tokens: 22, completion_tokens: 4 },
+        { prompt_tokens: 22, completion_tokens: 4 },
+      ],
+    )
+  } finally {
+    await Promise.all([r1.close(), r2.close()])
+    await Promise.all([
+      new Promise<void>((done) => u1.server.close(() => done())),
+      new Promise<void>((done) => u2.server.close(() => done())),
+    ])
+  }
+})
+
+test('in-process relay closes cleanly on close() even after keep-alive traffic and is idempotent', async () => {
+  const upstream = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain' })
+    res.end('ok')
+  })
+  await new Promise<void>((done) => upstream.listen(0, '127.0.0.1', done))
+  const relay = await startFxRelay({
+    upstream: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
+  })
+  try {
+    assert.equal(await fetch(`${relay.url}/v1/models`).then((r) => r.text()), 'ok')
+    assert.equal(relay.server.listening, true)
+    await relay.close()
+    assert.equal(relay.server.listening, false)
+    await relay.close()
+    await assert.rejects(fetch(`${relay.url}/v1/models`))
+  } finally {
+    await relay.close()
+    await new Promise<void>((done) => upstream.close(() => done()))
+  }
+})
+
+test('fx-acp skips spawning fx-relay.mjs when FX_RELAY_SKIP=1 and spawns it otherwise', () => {
+  const bin = mkdtempSync(join(tmpdir(), 'fx-acp-test-'))
+  const marker = join(bin, 'relay-spawned')
+  writeFileSync(join(bin, 'fx-acp'), launchScript())
+  chmodSync(join(bin, 'fx-acp'), 0o755)
+  writeFileSync(
+    join(bin, 'fx'),
+    `#!/bin/bash\nprintf 'args=%s base=%s chat=%s skip=%s\\n' "$*" "$FX_GATEWAY_BASE_URL" "$FX_GATEWAY_CHAT_URL" "$FX_RELAY_SKIP"\n`,
+  )
+  chmodSync(join(bin, 'fx'), 0o755)
+  writeFileSync(
+    join(bin, 'fx-relay.mjs'),
+    `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(marker)}, process.argv.slice(2).join(' '))\nwriteFileSync(process.argv[4], '1')\n`,
+  )
+
+  // With FX_RELAY_SKIP=1: execs fx acp directly, never spawns fx-relay.mjs.
+  const skipped = spawnSync(join(bin, 'fx-acp'), [], {
+    env: {
+      PATH: process.env.PATH,
+      FX_RELAY_SKIP: '1',
+      FX_GATEWAY_BASE_URL: 'http://127.0.0.1:43210',
+      FX_GATEWAY_CHAT_URL: 'http://127.0.0.1:43210/v4/ai/language-model',
+      FX_RELAY_UPSTREAM: 'https://api.openai.com',
+    },
+    encoding: 'utf8',
+  })
+  assert.equal(skipped.status, 0, skipped.stderr)
+  assert.equal(
+    skipped.stdout,
+    'args=acp base=http://127.0.0.1:43210 chat=http://127.0.0.1:43210/v4/ai/language-model skip=1\n',
+  )
+  assert.equal(existsSync(marker), false, 'fx-relay.mjs must not be spawned when FX_RELAY_SKIP=1')
+
+  // With FX_RELAY_SKIP='' (explicitly cleared): spawns fx-relay.mjs, waits for ready, then execs fx acp.
+  const spawned = spawnSync(join(bin, 'fx-acp'), [], {
+    env: {
+      PATH: process.env.PATH,
+      FX_RELAY_SKIP: '',
+      FX_GATEWAY_BASE_URL: `http://127.0.0.1:${FX_RELAY_PORT}`,
+      FX_GATEWAY_CHAT_URL: `http://127.0.0.1:${FX_RELAY_PORT}/v4/ai/language-model`,
+      FX_RELAY_UPSTREAM: 'https://api.openai.com',
+    },
+    encoding: 'utf8',
+  })
+  assert.equal(spawned.status, 0, spawned.stderr)
+  assert.equal(
+    spawned.stdout,
+    `args=acp base=http://127.0.0.1:${FX_RELAY_PORT} chat=http://127.0.0.1:${FX_RELAY_PORT}/v4/ai/language-model skip=\n`,
+  )
+  assert.equal(existsSync(marker), true, 'fx-relay.mjs must be spawned when FX_RELAY_SKIP is empty')
+  assert.match(
+    readFileSync(marker, 'utf8'),
+    new RegExp(`^${FX_RELAY_PORT} https://api\\.openai\\.com `),
+  )
+})
+
+test('fxEnv and fxSettings apply custom relayUrl, usageFile, and skipRelay overrides', () => {
+  const env = fxEnv('gpt-4.1-mini', {
+    relayUrl: 'http://127.0.0.1:51234',
+    usageFile: '/tmp/custom-usage.ndjson',
+    skipRelay: true,
+  })
+  assert.equal(env.FX_GATEWAY_BASE_URL, 'http://127.0.0.1:51234')
+  assert.equal(env.FX_GATEWAY_CHAT_URL, 'http://127.0.0.1:51234/v4/ai/language-model')
+  assert.equal(env.FX_RELAY_USAGE, '/tmp/custom-usage.ndjson')
+  assert.equal(env.FX_RELAY_SKIP, '1')
+
+  const [openaiFile] = fxSettings('gpt-4.1-mini', { relayUrl: 'http://127.0.0.1:51234' })
+  assert.equal(
+    JSON.parse(openaiFile?.content ?? '').providers.openai.base_url,
+    'http://127.0.0.1:51234/v1',
+  )
+  const [openrouterFile] = fxSettings('openai/gpt-5-mini', {
+    provider: 'openrouter',
+    relayUrl: 'http://127.0.0.1:51234',
+  })
+  assert.equal(
+    JSON.parse(openrouterFile?.content ?? '').providers.openrouter.base_url,
+    'http://127.0.0.1:51234/api/v1',
+  )
+  const [vertexFile] = fxSettings('google/gemini-3.8-flash', {
+    vertex: { project: 'p', location: 'global' },
+    relayUrl: 'http://127.0.0.1:51234',
+  })
+  assert.equal(
+    JSON.parse(vertexFile?.content ?? '').providers.vertex.base_url,
+    'http://127.0.0.1:51234/v1/projects/p/locations/global/endpoints/openapi',
+  )
+})
+
+test('fxSession invokes onClose after doDestroy and doStop even when the session rejects', async () => {
+  let closed = 0
+  const onClose = async () => {
+    closed++
+  }
+  const ok = fxSession(
+    {
+      doStop: async () => ({ type: 'resume-session' }),
+      doDestroy: async () => {},
+    } as never,
+    [],
+    undefined,
+    onClose,
+  )
+  await ok.doStop()
+  assert.equal(closed, 1)
+  await ok.doDestroy()
+  assert.equal(closed, 2)
+
+  const failing = fxSession(
+    {
+      doStop: async () => {
+        throw new Error('stop failed')
+      },
+      doDestroy: async () => {
+        throw new Error('destroy failed')
+      },
+    } as never,
+    [],
+    undefined,
+    onClose,
+  )
+  await assert.rejects(failing.doStop(), /stop failed/)
+  assert.equal(closed, 3)
+  await assert.rejects(failing.doDestroy(), /destroy failed/)
+  assert.equal(closed, 4)
+})
+
+test('createFx starts an in-process relay on host() sandboxes, passes FX_RELAY_SKIP=1, and cleans up on start failure', async () => {
+  let writtenSettings: string | undefined
+  let spawnedEnv: Record<string, string> | undefined
+  let relayReachableDuringStart = false
+
+  const home = mkdtempSync(join(tmpdir(), 'fx-host-start-'))
+  const workDir = join(home, 'work')
+  const makeSandbox = (id: string) => ({
+    id,
+    defaultWorkingDirectory: home,
+    ports: [31999],
+    run: async ({ command }: { command: string }) => {
+      if (command.includes('printf') && command.includes('$HOME')) {
+        return { exitCode: 0, stdout: home, stderr: '' }
+      }
+      return { exitCode: 0, stdout: '', stderr: '' }
+    },
+    readTextFile: async () => null,
+    writeTextFile: async ({ path, content }: { path: string; content: string }) => {
+      if (path.endsWith('.fx/settings.json')) writtenSettings = content
+    },
+    spawn: async ({ env }: { command: string; env?: Record<string, string> }) => {
+      spawnedEnv = env
+      if (env?.FX_GATEWAY_BASE_URL) {
+        // Probe the in-process relay while doStart is active; upstream may fail with 502, proving the relay is listening.
+        const r = await fetch(`${env.FX_GATEWAY_BASE_URL}/v1/models`).catch(() => undefined)
+        relayReachableDuringStart = r !== undefined
+      }
+      throw new Error('stop-after-inspect')
+    },
+    getPortEndpoint: async ({ port }: { port: number }) => ({ url: `http://127.0.0.1:${port}` }),
+    restricted() {
+      return this
+    },
+  })
+
+  // Auto-detected via host- sandbox id.
+  const hostHarness = createFx({ auth: { OPENAI_API_KEY: 'k' }, model: 'gpt-4.1-mini' })
+  await assert.rejects(
+    hostHarness.doStart({
+      sessionId: 's-host',
+      sandboxSession: makeSandbox('host-trial-1'),
+      sessionWorkDir: workDir,
+      permissionMode: 'allow-all',
+    } as never),
+    /stop-after-inspect/,
+  )
+  assert.equal(relayReachableDuringStart, true, 'in-process relay must listen during doStart')
+  assert.equal(spawnedEnv?.FX_RELAY_SKIP, '1')
+  const ephemeralBase = spawnedEnv?.FX_GATEWAY_BASE_URL ?? ''
+  assert.match(ephemeralBase, /^http:\/\/127\.0\.0\.1:\d+$/)
+  assert.notEqual(ephemeralBase, `http://127.0.0.1:${FX_RELAY_PORT}`)
+  assert.equal(spawnedEnv?.FX_GATEWAY_CHAT_URL, `${ephemeralBase}/v4/ai/language-model`)
+  assert.notEqual(spawnedEnv?.FX_RELAY_USAGE, FX_RELAY_USAGE_FILE)
+  assert.ok(spawnedEnv?.FX_RELAY_USAGE?.includes('reeval-fx-usage-'))
+  assert.equal(JSON.parse(writtenSettings ?? '{}').providers.openai.base_url, `${ephemeralBase}/v1`)
+  // Cleanup ran on doStart failure: the relay closed and the temp usage file is absent.
+  await assert.rejects(fetch(`${ephemeralBase}/v1/models`))
+  assert.equal(existsSync(spawnedEnv?.FX_RELAY_USAGE ?? ''), false)
+
+  // Non-host sandbox keeps the container relay path on port 24823 with FX_RELAY_SKIP cleared.
+  writtenSettings = undefined
+  spawnedEnv = undefined
+  const containerHarness = createFx({ auth: { OPENAI_API_KEY: 'k' }, model: 'gpt-4.1-mini' })
+  await assert.rejects(
+    containerHarness.doStart({
+      sessionId: 's-container',
+      sandboxSession: makeSandbox('container-abc'),
+      sessionWorkDir: workDir,
+      permissionMode: 'allow-all',
+    } as never),
+    /stop-after-inspect/,
+  )
+  assert.equal(spawnedEnv?.FX_RELAY_SKIP, '')
+  assert.equal(spawnedEnv?.FX_GATEWAY_BASE_URL, `http://127.0.0.1:${FX_RELAY_PORT}`)
+  assert.equal(spawnedEnv?.FX_RELAY_USAGE, FX_RELAY_USAGE_FILE)
+  assert.equal(
+    JSON.parse(writtenSettings ?? '{}').providers.openai.base_url,
+    `http://127.0.0.1:${FX_RELAY_PORT}/v1`,
+  )
+
+  // Brokered sandbox (addRequestTransformations) never auto-enables in-process relay even if id starts with host-.
+  writtenSettings = undefined
+  spawnedEnv = undefined
+  const brokeredHarness = createFx({ auth: { OPENAI_API_KEY: 'k' }, model: 'gpt-4.1-mini' })
+  await assert.rejects(
+    brokeredHarness.doStart({
+      sessionId: 's-brokered-host-id',
+      sandboxSession: {
+        ...makeSandbox('host-brokered-1'),
+        addRequestTransformations: async () => {},
+      },
+      sessionWorkDir: workDir,
+      permissionMode: 'allow-all',
+    } as never),
+    /stop-after-inspect/,
+  )
+  assert.equal(spawnedEnv?.FX_RELAY_SKIP, '')
+  assert.equal(spawnedEnv?.FX_GATEWAY_BASE_URL, `http://127.0.0.1:${FX_RELAY_PORT}`)
+
+  // Explicit inProcessRelay: true overrides non-host sandbox id (e.g. local() runner).
+  writtenSettings = undefined
+  spawnedEnv = undefined
+  const explicitInProcess = createFx({
+    auth: { OPENAI_API_KEY: 'k' },
+    model: 'gpt-4.1-mini',
+    inProcessRelay: true,
+  })
+  await assert.rejects(
+    explicitInProcess.doStart({
+      sessionId: 's-local',
+      sandboxSession: makeSandbox('custom-local-id'),
+      sessionWorkDir: workDir,
+      permissionMode: 'allow-all',
+    } as never),
+    /stop-after-inspect/,
+  )
+  assert.equal(spawnedEnv?.FX_RELAY_SKIP, '1')
+  assert.notEqual(spawnedEnv?.FX_GATEWAY_BASE_URL, `http://127.0.0.1:${FX_RELAY_PORT}`)
+
+  // Explicit inProcessRelay: false keeps container relay and explicitly clears FX_RELAY_SKIP even on host- id.
+  writtenSettings = undefined
+  spawnedEnv = undefined
+  const explicitSandbox = createFx({
+    auth: { OPENAI_API_KEY: 'k' },
+    model: 'gpt-4.1-mini',
+    inProcessRelay: false,
+  })
+  await assert.rejects(
+    explicitSandbox.doStart({
+      sessionId: 's-host-off',
+      sandboxSession: makeSandbox('host-trial-2'),
+      sessionWorkDir: workDir,
+      permissionMode: 'allow-all',
+    } as never),
+    /stop-after-inspect/,
+  )
+  assert.equal(spawnedEnv?.FX_RELAY_SKIP, '')
+  assert.equal(spawnedEnv?.FX_GATEWAY_BASE_URL, `http://127.0.0.1:${FX_RELAY_PORT}`)
+})
+
+test('in-process relay survives mid-stream upstream TCP resets on SSE and non-SSE responses without crashing the host', async () => {
+  const uncaught: unknown[] = []
+  const onUncaught = (error: unknown) => uncaught.push(error)
+  const onRejection = (error: unknown) => uncaught.push(error)
+  process.on('uncaughtException', onUncaught)
+  process.on('unhandledRejection', onRejection)
+
+  const upstream = createServer((req, res) => {
+    if (req.url === '/v1/chat/completions') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')
+      setTimeout(() => res.socket?.destroy(), 20)
+      return
+    }
+    if (req.url === '/v1/reset-json') {
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' })
+      res.write('{"partial":')
+      setTimeout(() => res.socket?.destroy(), 20)
+      return
+    }
+    res.writeHead(200, { 'content-type': 'text/plain' })
+    res.end('still-alive')
+  })
+  await new Promise<void>((done) => upstream.listen(0, '127.0.0.1', done))
+  const relay = await startFxRelay({
+    upstream: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
+    effort: 'low',
+  })
+  try {
+    await assert.rejects(
+      fetch(`${relay.url}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ messages: [] }),
+      }).then((r) => r.text()),
+    )
+    await assert.rejects(fetch(`${relay.url}/v1/reset-json`).then((r) => r.text()))
+    assert.equal(await fetch(`${relay.url}/v1/health`).then((r) => r.text()), 'still-alive')
+    await new Promise((done) => setTimeout(done, 50))
+    assert.deepEqual(uncaught, [], 'mid-stream upstream resets must not leak uncaught errors')
+  } finally {
+    process.off('uncaughtException', onUncaught)
+    process.off('unhandledRejection', onRejection)
+    await relay.close()
+    upstream.closeAllConnections()
+    await new Promise<void>((done) => upstream.close(() => done()))
+  }
+})
+
+test('in-process relay aborts upstream fetches promptly on client abort and on relay.close()', async () => {
+  const uncaught: unknown[] = []
+  const onUncaught = (error: unknown) => uncaught.push(error)
+  const onRejection = (error: unknown) => uncaught.push(error)
+  process.on('uncaughtException', onUncaught)
+  process.on('unhandledRejection', onRejection)
+
+  const makeSlot = () => {
+    let markStarted: (() => void) | undefined
+    let markClosed: (() => void) | undefined
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    const closed = new Promise<void>((resolve) => {
+      markClosed = resolve
+    })
+    return {
+      started,
+      closed,
+      markStarted: () => markStarted?.(),
+      markClosed: () => markClosed?.(),
+    }
+  }
+  const hangHeaders = makeSlot()
+  const hangStream = makeSlot()
+  const hangClose = makeSlot()
+
+  const upstream = createServer((req, res) => {
+    if (req.url === '/hang-headers') {
+      hangHeaders.markStarted()
+      res.on('close', () => hangHeaders.markClosed())
+      return
+    }
+    if (req.url === '/v1/chat/completions?case=client-abort') {
+      hangStream.markStarted()
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n')
+      res.on('close', () => hangStream.markClosed())
+      return
+    }
+    if (req.url === '/v1/chat/completions?case=relay-close') {
+      hangClose.markStarted()
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write('data: {"choices":[{"delta":{"content":"wait"}}]}\n\n')
+      res.on('close', () => hangClose.markClosed())
+      return
+    }
+    res.writeHead(404).end()
+  })
+  await new Promise<void>((done) => upstream.listen(0, '127.0.0.1', done))
+  const relay = await startFxRelay({
+    upstream: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
+  })
+  const within = (promise: Promise<void>, label: string, ms = 2000) =>
+    Promise.race([
+      promise,
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`timed out waiting for ${label}`)), ms),
+      ),
+    ])
+
+  try {
+    // 1. Client aborts while upstream has not sent headers yet.
+    const ac1 = new AbortController()
+    const p1 = fetch(`${relay.url}/hang-headers`, { signal: ac1.signal }).catch(() => {})
+    await within(hangHeaders.started, 'hang-headers start')
+    ac1.abort()
+    await Promise.all([p1, within(hangHeaders.closed, 'hang-headers upstream close')])
+
+    // 2. Client aborts mid-SSE stream.
+    const ac2 = new AbortController()
+    const r2 = await fetch(`${relay.url}/v1/chat/completions?case=client-abort`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [] }),
+      signal: ac2.signal,
+    })
+    await within(hangStream.started, 'client-abort start')
+    assert.ok(r2.body)
+    const reader2 = r2.body.getReader()
+    await reader2.read()
+    ac2.abort()
+    await reader2.cancel().catch(() => {})
+    await within(hangStream.closed, 'client-abort upstream close')
+
+    // 3. relay.close() aborts active in-flight upstream stream immediately.
+    const r3 = await fetch(`${relay.url}/v1/chat/completions?case=relay-close`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [] }),
+    })
+    await within(hangClose.started, 'relay-close start')
+    assert.ok(r3.body)
+    const reader3 = r3.body.getReader()
+    await reader3.read()
+    await within(relay.close(), 'relay.close()')
+    await within(hangClose.closed, 'relay-close upstream close')
+    await reader3.cancel().catch(() => {})
+    await new Promise((done) => setTimeout(done, 50))
+    assert.deepEqual(uncaught, [], 'aborts and close() must not leak uncaught errors')
+  } finally {
+    process.off('uncaughtException', onUncaught)
+    process.off('unhandledRejection', onRejection)
+    await relay.close()
+    upstream.closeAllConnections()
+    await new Promise<void>((done) => upstream.close(() => done()))
   }
 })

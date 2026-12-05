@@ -656,6 +656,7 @@ describe('host() runtime behavior', () => {
       )
 
       const { runner, session } = runnerOf(box)
+      assert.equal(runner.local, true)
       assert.deepEqual(session.ports, [port])
       assert.equal(runner.network, undefined)
 
