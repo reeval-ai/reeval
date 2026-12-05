@@ -23,7 +23,14 @@ import { planEval } from '../src/plan-eval.ts'
 import { boat } from '../src/provider-boat.ts'
 import { daytona } from '../src/provider-daytona.ts'
 import { vercel } from '../src/provider-vercel.ts'
-import { createHostSandbox, HOST_OPT_IN_ENV, hostOptInProblem } from '../src/sandbox/host.ts'
+import {
+  CREDENTIAL_BROKERING_FALLBACK_WARNING,
+  createHostSandbox,
+  HOST_NO_WARNING_ENV,
+  HOST_OPT_IN_ENV,
+  hostOptInProblem,
+  hostWarningSilenced,
+} from '../src/sandbox/host.ts'
 import { capabilitiesOf, SANDBOX_KINDS } from '../src/sandbox/kinds.ts'
 import { CloudUnsupported, place } from '../src/sandbox/place.ts'
 import { InfraError } from '../src/sandbox/types.ts'
@@ -345,6 +352,96 @@ describe('safety guardrails, egress, and placement', () => {
     )
     assert.equal(hostOptInProblem([host()], true, {}), undefined)
     assert.equal(hostOptInProblem([host()], false, { [HOST_OPT_IN_ENV]: '1' }), undefined)
+  })
+
+  test('hostWarningSilenced and SANDBOX_KINDS.host.planWarnings honor REEVAL_NO_HOST_WARNING', () => {
+    assert.equal(hostWarningSilenced({}), false)
+    assert.equal(hostWarningSilenced({ [HOST_NO_WARNING_ENV]: '' }), false)
+    assert.equal(hostWarningSilenced({ [HOST_NO_WARNING_ENV]: '0' }), false)
+    assert.equal(hostWarningSilenced({ [HOST_NO_WARNING_ENV]: 'false' }), false)
+    assert.equal(hostWarningSilenced({ [HOST_NO_WARNING_ENV]: '1' }), true)
+    assert.equal(hostWarningSilenced({ [HOST_NO_WARNING_ENV]: 'true' }), true)
+
+    const prev = process.env[HOST_NO_WARNING_ENV]
+    try {
+      delete process.env[HOST_NO_WARNING_ENV]
+      assert.equal((SANDBOX_KINDS.host.planWarnings?.(host()) ?? []).length, 1)
+
+      process.env[HOST_NO_WARNING_ENV] = '0'
+      assert.equal((SANDBOX_KINDS.host.planWarnings?.(host()) ?? []).length, 1)
+
+      process.env[HOST_NO_WARNING_ENV] = '1'
+      assert.deepEqual(SANDBOX_KINDS.host.planWarnings?.(host()) ?? [], [])
+    } finally {
+      if (prev === undefined) delete process.env[HOST_NO_WARNING_ENV]
+      else process.env[HOST_NO_WARNING_ENV] = prev
+    }
+  })
+
+  test('REEVAL_NO_HOST_WARNING=1 silences both host warnings without bypassing host opt-in', async () => {
+    const p = await project('host-no-warning', {
+      'reeval.config.ts': `import { defineConfig } from 'reeval'
+import { fakeAgent } from 'reeval/agent'
+import { host } from 'reeval/sandbox'
+export default defineConfig({
+  agents: fakeAgent({ text: 'ok' }),
+  sandbox: host(),
+  egress: 'allow-all',
+})
+`,
+      'evals/basic.eval.ts': `import { defineEval } from 'reeval'
+export default defineEval({
+  task: async (c) => {
+    console.warn(${JSON.stringify(CREDENTIAL_BROKERING_FALLBACK_WARNING)})
+    console.warn('keep-this-warning')
+    await c.send('hi')
+  },
+})
+`,
+    })
+    try {
+      const baseEnv = { ...process.env }
+      delete baseEnv[HOST_OPT_IN_ENV]
+      delete baseEnv[HOST_NO_WARNING_ENV]
+
+      // Default: both the plan warning and the credential-forwarding fallback warning are shown.
+      const shown = await runCli(p.dir, ['run', '--output-logs', 'full'], {
+        env: { ...baseEnv, [HOST_OPT_IN_ENV]: '1' },
+      })
+      assert.equal(shown.code, 0, shown.stderr)
+      const shownOut = shown.stdout + shown.stderr
+      assert.match(shownOut, /host\(\) runs agents directly on this machine/)
+      assert.match(shownOut, /Falling back to less secure credential forwarding/)
+      assert.match(shownOut, /keep-this-warning/)
+
+      // Silenced (forked worker and in-process worker): both host warnings are hidden, other warnings remain.
+      for (const extra of [{}, { REEVAL_IN_PROCESS_WORKER: '1' }]) {
+        const quiet = await runCli(p.dir, ['run', '--output-logs', 'full'], {
+          env: { ...baseEnv, [HOST_OPT_IN_ENV]: '1', [HOST_NO_WARNING_ENV]: '1', ...extra },
+        })
+        assert.equal(quiet.code, 0, quiet.stderr)
+        const quietOut = quiet.stdout + quiet.stderr
+        assert.doesNotMatch(quietOut, /host\(\) runs agents directly on this machine/)
+        assert.doesNotMatch(quietOut, /Falling back to less secure credential forwarding/)
+        assert.match(quietOut, /keep-this-warning/)
+      }
+
+      // --dry-run hides the host plan warning when REEVAL_NO_HOST_WARNING=1.
+      const dryQuiet = await runCli(p.dir, ['run', '--dry-run'], {
+        env: { ...baseEnv, [HOST_NO_WARNING_ENV]: '1' },
+      })
+      assert.equal(dryQuiet.code, 0, dryQuiet.stderr)
+      assert.doesNotMatch(dryQuiet.stdout + dryQuiet.stderr, /--allow-host/)
+
+      // REEVAL_NO_HOST_WARNING=1 never bypasses --allow-host / REEVAL_ALLOW_HOST_SANDBOX=1.
+      const stillRefused = await runCli(p.dir, ['run'], {
+        env: { ...baseEnv, [HOST_NO_WARNING_ENV]: '1' },
+      })
+      assert.equal(stillRefused.code, 2)
+      assert.match(stillRefused.stderr, /--allow-host/)
+    } finally {
+      await rm(p.dir, { recursive: true, force: true })
+    }
   })
 
   test('CLI blocks host() without opt-in, warns on --dry-run, and runs with --allow-host or env var', async () => {
