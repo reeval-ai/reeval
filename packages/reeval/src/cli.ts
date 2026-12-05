@@ -289,6 +289,15 @@ async function run(argv: string[]): Promise<number> {
       cwd: process.cwd(),
     })
   }
+  if (command === 'sessions') {
+    const { sessionsCommand } = await import('./sessions/command.ts')
+    return sessionsCommand(values, filters, {
+      out: (s) => console.log(s),
+      cwd: process.cwd(),
+      stdin: process.stdin,
+      stdout: process.stdout,
+    })
+  }
   if (command === 'doctor') {
     const { doctorCommand } = await import('./doctor.ts')
     return doctorCommand(values, {

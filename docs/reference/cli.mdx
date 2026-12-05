@@ -470,6 +470,92 @@ Options:
 
 [//]: # (/generated:cli-help:studio)
 
+## `reeval sessions`
+
+[//]: # (generated:cli-help:sessions)
+
+```text
+Usage: reeval sessions [options]
+
+Inspect recorded Claude Code and Cursor sessions (opens interactive TUI on TTY, or static report non-TTY)
+
+Options:
+  --since <duration>        Only sessions in the last duration, e.g. 7d
+  --harness <name>          Only claude-code or cursor
+  --spec <name|path>        Evaluate sessions against a telemetry spec
+  --plain                   Print the static text report instead of the live TUI
+  --no-interactive          Print the static text report instead of the live TUI
+  --markdown                Output as Markdown
+  --json                    Output as JSON
+  -v, --verbose             Include per-session details and event timelines
+
+Commands:
+  init                      Install fail-open project hooks for Claude Code and Cursor
+  uninstall                 Remove reeval sessions hooks from Claude Code and Cursor
+  to-eval <session-id>      Scaffold a deterministic eval skeleton from a session
+```
+
+[//]: # (/generated:cli-help:sessions)
+
+## `reeval sessions init`
+
+The `reeval sessions init` command writes the hooks into `.claude/settings.local.json` and `.cursor/hooks.json` in the current checkout. Each hook runs `./node_modules/.bin/reeval`, then the main checkout's copy (a new git worktree usually has no `node_modules`), then `reeval` on your `PATH`, and exits 0 if none is found. Sessions recorded in a linked worktree are stored under the main checkout, so they stay after the worktree is removed.
+
+For Claude Code, `init` also adds `.claude/settings.local.json` to `.worktreeinclude`, so worktrees that Claude Code creates get a copy of the hooks. That copy happens only when the file is gitignored, and `init` prints a note when it isn't. Cursor's hooks reach a new worktree once `.cursor/hooks.json` is committed.
+
+[//]: # (generated:cli-help:sessions-init)
+
+```text
+Usage: reeval sessions init [options]
+
+Install fail-open project hooks for Claude Code and Cursor
+
+Options:
+  -a, --agent <name>        Agent(s) to configure: claude-code, cursor (repeatable or comma-separated)
+  --all                     Configure hooks for all supported agents without prompting
+  -y, --yes                 Accept defaults without prompting
+  --dry-run                 Show what would be written without modifying files
+  --json                    Output as JSON
+```
+
+[//]: # (/generated:cli-help:sessions-init)
+
+## `reeval sessions uninstall`
+
+[//]: # (generated:cli-help:sessions-uninstall)
+
+```text
+Usage: reeval sessions uninstall [options]
+
+Remove reeval sessions hooks from Claude Code and Cursor
+
+Options:
+  -a, --agent <name>        Agent(s) to remove hooks from: claude-code, cursor (repeatable or comma-separated)
+  --all                     Remove hooks from all supported agents without prompting
+  -y, --yes                 Accept defaults without prompting
+  --dry-run                 Show what would be removed without modifying files
+  --json                    Output as JSON
+```
+
+[//]: # (/generated:cli-help:sessions-uninstall)
+
+## `reeval sessions to-eval`
+
+[//]: # (generated:cli-help:sessions-to-eval)
+
+```text
+Usage: reeval sessions to-eval <session-id> [options]
+
+Scaffold a deterministic eval skeleton from a session
+
+Options:
+  --out <file>              Output eval path (default: evals/session-<id>.eval.ts)
+  --force                   Overwrite an existing eval file
+  --dry-run                 Print the generated eval without writing a file
+```
+
+[//]: # (/generated:cli-help:sessions-to-eval)
+
 ## `reeval report`
 
 The `reeval report` command collects a redacted bug report. An omitted run is `latest`, and the default output directory is `.reeval/reports/<UTC timestamp>/`. The `report-logs.tar.gz` file is written only with log attachments. Nothing is uploaded without `--issue`, which files the issue with `gh` after you confirm, or prints the issue URL and opens it in an interactive terminal.
