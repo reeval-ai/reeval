@@ -57,7 +57,7 @@ npx reeval run
 
 1. Install: `npm init -y` if there's no `package.json`, then `npm i -D reeval`
    (or a tarball: `npm i -D /path/to/reeval.tgz`). Pre-release: pin the version.
-   Node 22.16 or later; npm, pnpm or Yarn.
+   Node 24 or later; npm, pnpm or Yarn.
 2. `npx reeval init --agent <cursor|claude-code|antigravity|opencode|goose|pi|codex|fx|grok-build>`
    (it only asks in a terminal) writes `reeval.config.ts` (the agent, `explain.model:
    'google/gemini-3.8-flash'` for `reeval explain`, and `pr` and `nightly` suites), `evals/environments.ts` (one `defineEnvironment`), `evals/greet.eval.ts` (an eval

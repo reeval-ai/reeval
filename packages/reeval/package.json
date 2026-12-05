@@ -27,7 +27,7 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=22.16"
+    "node": ">=24"
   },
   "bin": {
     "reeval": "./dist/cli.js",

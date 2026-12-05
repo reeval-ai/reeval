@@ -245,7 +245,7 @@ jobs:
         env:
           BINARY: out/reeval-${{ needs.compile.outputs.version }}-${{ matrix.target }}
         run: |
-          docker run --rm -v "$PWD:/repo" -w /repo -e BINARY node:22-alpine \
+          docker run --rm -v "$PWD:/repo" -w /repo -e BINARY node:24-alpine \
             sh -c 'apk add -q git && node scripts/binary-smoke.mjs "$BINARY"'
       # reeval-python from this commit: the sdist and pure wheel PyPI gets, and this target's
       # platform wheel, driven by this run's scripts. The baseline targets have no platform wheel.
@@ -279,7 +279,7 @@ jobs:
           BINARY: out/reeval-${{ needs.compile.outputs.version }}-${{ matrix.target }}
           WHEEL: ${{ matrix.wheel }}
         run: |
-          docker run --rm -v "$PWD:/repo" -w /repo -e BINARY -e WHEEL node:22-alpine sh -c \
+          docker run --rm -v "$PWD:/repo" -w /repo -e BINARY -e WHEEL node:24-alpine sh -c \
             'apk add -q git uv && node current/scripts/binary-python-smoke.mjs "$BINARY" --wheel wheels/*-any.whl \
               --sdist wheels/*.tar.gz --platform-wheel platform-wheels/*"$WHEEL"*.whl'
       - name: install-test.sh
@@ -288,7 +288,7 @@ jobs:
           ALPINE: ${{ matrix.alpine }}
         run: |
           if [ "$ALPINE" = true ]; then
-            docker run --rm -v "$PWD/current:/repo" -w /repo node:22-alpine sh -c 'apk add -q curl && sh scripts/install-test.sh'
+            docker run --rm -v "$PWD/current:/repo" -w /repo node:24-alpine sh -c 'apk add -q curl && sh scripts/install-test.sh'
           else
             sh current/scripts/install-test.sh
           fi
@@ -300,7 +300,7 @@ jobs:
           ALPINE: ${{ matrix.alpine }}
         run: |
           if [ "$ALPINE" = true ]; then
-            docker run --rm -v "$PWD:/repo" -w /repo -e REEVAL_VERSION node:22-alpine sh -c \
+            docker run --rm -v "$PWD:/repo" -w /repo -e REEVAL_VERSION node:24-alpine sh -c \
               'apk add -q curl && REEVAL_DOWNLOAD=file:///repo/out REEVAL_INSTALL_DIR=/tmp/bin sh current/scripts/install.sh &&
                 test "$(/tmp/bin/reeval --version)" = "$REEVAL_VERSION"'
           else

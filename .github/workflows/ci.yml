@@ -6,7 +6,7 @@
 #   light  lint, the build, typecheck and docs, and the unit and plan files in four shards, on every
 #          code change; each heavier job only when the files it tests change (the `changes` job).
 #   full   every Linux tier on every code change, as before the light tier.
-# `main` runs the Linux tiers plus macOS and npm 10.9 (Windows is off for now). The Node 22.16 floor and the
+# `main` runs the Linux tiers plus macOS (Windows is off for now). The Node 24 floor and the
 # coverage report run on nightly, workflow_dispatch, release.yml's call and a PR labeled
 # `ci:full` (ci-full.yml): newest Node already ran on the PR, and coverage is report-only.
 #
@@ -305,7 +305,7 @@ jobs:
           done
 
   # The unit and plan files on the newest Node that engines.node allows, in four shards (a 2-vCPU
-  # runner runs one test file at a time). The engines floor, Node 22.16, runs in extended.yml.
+  # runner runs one test file at a time). The engines floor, Node 24, runs in extended.yml.
   unit:
     name: unit and plan (${{ matrix.shard }})
     needs: changes
@@ -614,27 +614,20 @@ jobs:
       - working-directory: packages/reeval
         run: node --experimental-strip-types --no-warnings test/conformance/launcher/run.ts ${{ matrix.sdk }}
 
-  # Installs the tarball with npm 11 (the release job's) and, off PRs, with Node 22's npm 10.9. npm
-  # before 11.6 crashed ("reading 'edgesOut'", npm/cli#8261) on vitest's peer set, which reeval no
-  # longer depends on; that leg keeps it that way.
+  # Installs the tarball with npm 11 (the release job's).
   pack:
-    name: packed install (npm ${{ matrix.npm }})
+    name: packed install (npm 11)
     needs: changes
     if: needs.changes.outputs.pack == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        npm: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["11", "10.9"]' || '["11"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: ./.github/actions/setup
-        with: { node-version: "${{ matrix.npm == '10.9' && '22' || '' }}" }
-      - run: npm install --global npm@${{ matrix.npm }} && npm --version
+      - run: npm install --global npm@11 && npm --version
       - run: pnpm build
       # Pins the published harness images by digest in what ships, so reeval pulls exactly those;
       # a release fails while one isn't published. A tag from before --digests ships no pins.
@@ -646,10 +639,9 @@ jobs:
               --digests packages/reeval/dist/image-digests.json
           fi
       # pnpm pack rewrites workspace: ranges, and .pnpmfile.cjs drops devDependencies and
-      # scripts. On a release commit, release.yml publishes the npm 11 leg's tarball.
+      # scripts. On a release commit, release.yml publishes the tarball.
       - run: pnpm --filter reeval pack --pack-destination "$RUNNER_TEMP/package"
-      - if: matrix.npm == '11'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package
           path: ${{ runner.temp }}/package/*.tgz
@@ -665,14 +657,13 @@ jobs:
       # npm's dry run still refuses a version that's already published, so this dry-runs a
       # throwaway prerelease of it.
       - name: npm publish --dry-run
-        if: matrix.npm == '11'
         working-directory: packages/reeval
         run: |
           npm version --no-git-tag-version "$(node -p "require('./package.json').version")-ci.$GITHUB_RUN_ID"
           pnpm pack --pack-destination "$RUNNER_TEMP/dry-run"
           npm publish --dry-run --access public --tag ci "$RUNNER_TEMP"/dry-run/*.tgz
 
-  # macOS on every full run (Windows is off for now). The Node 22.16 floor is nightly / dispatch /
+  # macOS on every full run (Windows is off for now). The Node 24 floor is nightly / dispatch /
   # release / ci:full: every PR already ran the newest Node that engines allow.
   extended:
     name: extended
