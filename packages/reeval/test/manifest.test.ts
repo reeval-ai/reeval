@@ -89,6 +89,8 @@ test('consumer skills/ and maintainer .agents/skills/ stay strictly separate', (
       .map((e) => e.name)
   const consumerNames = listDirs(consumerDir)
   const maintainerNames = listDirs(maintainerDir)
+  assert.ok(consumerNames.length > 0, 'consumer skills/ must not be empty')
+  assert.ok(maintainerNames.length > 0, 'maintainer .agents/skills/ must not be empty')
   const overlap = consumerNames.filter((n) => maintainerNames.includes(n))
   assert.deepEqual(overlap, [], 'consumer and maintainer skill names must not overlap')
 
@@ -100,7 +102,9 @@ test('consumer skills/ and maintainer .agents/skills/ stay strictly separate', (
     })
   const consumerFiles = walk(consumerDir)
   walk(maintainerDir)
-  const maintainerRef = new RegExp(`\\.agents/skills/(${maintainerNames.join('|')})\\b`)
+  // Consumer docs legitimately name OpenCode's bare `.agents/skills` and Codex's `~/.agents/skills`,
+  // so forbid any path into `.agents/skills/<name>` rather than the bare directory name.
+  const maintainerRef = /(?<!~\/)\.agents\/skills\//
   for (const file of consumerFiles) {
     assert.doesNotMatch(
       readFileSync(file, 'utf8'),

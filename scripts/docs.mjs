@@ -1487,10 +1487,8 @@ for (const file of [
   if (/\bnpx\s+re\b/.test(text)) {
     problems.push(`${rel} uses \`npx re\`: always write \`npx reeval\``)
   }
-  if (!rel.startsWith('examples/')) {
-    if (/reeval\/internal\/vm\b/.test(text) || /\bcloud\s*\(/.test(text)) {
-      problems.push(`${rel} names internal \`reeval/internal/vm\` or \`cloud()\``)
-    }
+  if (/reeval\/internal\/vm\b/.test(text) || /\bcloud\(/.test(text)) {
+    problems.push(`${rel} names internal \`reeval/internal/vm\` or \`cloud()\``)
   }
 }
 

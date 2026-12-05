@@ -63,7 +63,14 @@
             "noRestrictedImports": {
               "level": "error",
               "options": {
+                "paths": {
+                  "reeval": "Internal workspace packages sit under reeval and import nothing from it"
+                },
                 "patterns": [
+                  {
+                    "group": ["reeval/**", "**/reeval/src/**"],
+                    "message": "Internal workspace packages sit under reeval and import nothing from it"
+                  },
                   {
                     "group": ["node:*"],
                     "message": "This package must stay runtime-agnostic and import no node: builtins"
@@ -85,7 +92,7 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["@reeval/agents/src/**", "**/packages/agents/src/**"],
+                    "group": ["@reeval/agents/src/**", "**/agents/src/**"],
                     "message": "Import @reeval/agents by package name so src and dist share one class identity"
                   }
                 ]
