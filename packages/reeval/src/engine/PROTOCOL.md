@@ -32,20 +32,21 @@ main process                                  worker: reeval __worker, cwd = pro
 
 ```jsonc
 // worker → main, before anything else
-{"t":"hello","protocol":6}
+{"t":"hello","protocol":7}
 // main → worker, once the protocol matches
 {"t":"init","run":{…RunContext},"file":"/abs/evals/greet.eval.ts","select":null}
 ```
 
 The worker says `hello` first, whatever it was sent. If `protocol` isn't the main process's
 `PROTOCOL`, the main process kills the worker and stops with a usage error naming the other reeval.
-Only then does it send `init`: `select: null` to collect the file, or the indexes of the tests to
-run.
+Only then does it send `init`: `select: null` to collect the file and wait for `run` or `close`,
+or the indexes of the tests to run immediately.
 
 ## Collecting and running
 
 ```jsonc
 {"t":"collected","tests":[{"index":0,"name":"greets [cursor/-/docker#1]","groups":[],"mode":"run","trial":{…}}],"harnesses":["cursor:composer-2.5"],"traits":[]}
+{"t":"run","select":[0]}
 {"t":"request","id":"l1","limits":{"trials":4},"rank":{"eval":"…","file":"…","order":0,"n":1,"cell":0}}
 {"t":"grant","id":"l1"}
 {"t":"start","index":0,"at":1790000000000}
@@ -55,15 +56,17 @@ run.
 {"t":"done"}
 ```
 
-- Collecting, the worker loads the file and sends `collected` (or `load-error`) and `done`.
+- Collecting with `select: null`, the worker loads the file and sends `collected` (or `load-error`
+  and `done`), then waits for `run` (to run the selected tests without reloading the file) or
+  `close` (to send `done` and exit, e.g. for `--dry-run` or filtered-out files).
   `collected.harnesses` lists the ids of the harnesses the file's evals run on before a
   profile's limit narrows them, those the run's tags leave out included, so the main process can
   refuse a `limit.harness` id no eval runs on. `collected.traits` lists the trait keys the
   baseline environments of the evals the run's tags select define, so it can refuse a `--trait`
   or `limit.traits` key none defines.
-  Running, it collects again, asks for each selected trial's lease with `request`, sends
-  `ready` once every one has asked (or finished without one), and runs each when it gets its
-  `grant`.
+  Running (either via `run` on a warm collect worker, or `init` with a selection on a fresh
+  worker), it asks for each selected trial's lease with `request`, sends `ready` once every one
+  has asked (or finished without one), and runs each when it gets its `grant`.
 - `cancel` (main → worker) aborts every trial. A worker whose channel closes cancels too, lets
   its trials clean up, and exits.
 - `call` (worker → main) asks one of the run's services in the main process for something, by

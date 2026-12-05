@@ -29,7 +29,7 @@ const INLINE_MAP =
 /** Imports `file` and whatever it imports. */
 export async function loadEvalFile(file: string, root: string): Promise<unknown> {
   asOwnReads(() => checkTsconfig(dirname(file), root))
-  const options = { moduleCache: true, fsCache: false, sourceMaps: true }
+  const options = { moduleCache: false, fsCache: false, sourceMaps: true }
   const base = await reevalJiti(file, options)
   const jiti = await reevalJiti(file, {
     ...options,

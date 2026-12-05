@@ -2,12 +2,13 @@
 // group (a terminal's Ctrl-C reaches the CLI, which cancels over IPC), with its output piped
 // rather than mixed into reeval's own.
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { UsageError } from '../errors.ts'
 import { DIST_DIR, reevalCommand } from '../root.ts'
 import { type FromWorker, PROTOCOL, type ToWorker } from './protocol.ts'
+import type { Channel } from './worker.ts'
 
 export type Exit = { code: number | null; signal: NodeJS.Signals | null }
 
@@ -90,6 +91,101 @@ export function workerEntry(root: string, names: readonly string[]): string {
     if (existsSync(entry)) return entry
   }
   return join(DIST_DIR, 'cli.js')
+}
+
+/** Whether `entry` resolves to this reeval package's own `dist/cli.js`. */
+export function isOwnWorkerEntry(entry: string): boolean {
+  return isSamePath(entry, join(DIST_DIR, 'cli.js'))
+}
+
+/** Whether two filesystem paths refer to the same existing file or directory. */
+export function isSamePath(a: string, b: string): boolean {
+  if (a === b) return true
+  try {
+    return realpathSync(a) === realpathSync(b)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Runs a single eval file's worker inside this process over an async JSON-cloned channel,
+ * avoiding a child process spawn when the caller opts in and the entry is this package's own.
+ */
+export const inProcessWorker: Spawn = () => {
+  const toMain: ((m: FromWorker) => void)[] = []
+  const toWorker: ((m: ToWorker) => void)[] = []
+  const onDisconnect: (() => void)[] = []
+  let connected = true
+  let settled = false
+  let restoreUnhandled: (() => void) | undefined
+  let resolveExit!: (exit: Exit) => void
+  const exited = new Promise<Exit>((resolve) => {
+    resolveExit = resolve
+  })
+  const finish = (exit: Exit) => {
+    if (settled) return
+    settled = true
+    connected = false
+    restoreUnhandled?.()
+    restoreUnhandled = undefined
+    resolveExit(exit)
+  }
+  const disconnect = () => {
+    if (!connected) return
+    connected = false
+    queueMicrotask(() => {
+      for (const listener of onDisconnect) listener()
+    })
+  }
+  const channel: Channel = {
+    send: (message) => {
+      if (!connected) return
+      const copy = JSON.parse(JSON.stringify(message)) as FromWorker
+      queueMicrotask(() => {
+        for (const listener of toMain) listener(copy)
+        if (copy.t === 'done') disconnect()
+      })
+    },
+    onMessage: (listener) => void toWorker.push(listener),
+    onDisconnect: (listener) => void onDisconnect.push(listener),
+    exit: (code) => finish({ code, signal: null }),
+  }
+  void import('./worker.ts').then(({ startWorker }) => {
+    if (!connected) return
+    const worker = startWorker(channel, { inProcess: true })
+    const onUnhandled = (error: unknown) => worker.unhandled(error)
+    const emitter = process as NodeJS.EventEmitter
+    const saved = (['unhandledRejection', 'uncaughtException'] as const).map((event) => {
+      const prev = emitter.listeners(event)
+      emitter.removeAllListeners(event)
+      emitter.on(event, onUnhandled)
+      return [event, prev] as const
+    })
+    restoreUnhandled = () => {
+      for (const [event, prev] of saved) {
+        emitter.off(event, onUnhandled)
+        for (const listener of prev) emitter.on(event, listener as (...args: unknown[]) => void)
+      }
+    }
+  })
+  return {
+    send: (message) => {
+      if (!connected) return
+      const copy = JSON.parse(JSON.stringify(message)) as ToWorker
+      queueMicrotask(() => {
+        if (!connected) return
+        for (const listener of toWorker) listener(copy)
+      })
+    },
+    onMessage: (listener) => void toMain.push(listener),
+    onOutput: () => {},
+    exited,
+    kill: () => {
+      disconnect()
+      finish({ code: null, signal: 'SIGKILL' })
+    },
+  }
 }
 
 /** Resolves once the worker has said hello in this engine's protocol. */

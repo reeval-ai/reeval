@@ -357,9 +357,10 @@ describe('runTests', () => {
 
 describe('console routing and error serialization', () => {
   test("console output goes to the trial that wrote it, or to the file's log", async () => {
-    const saved = { ...console }
+    const originalLog = console.log
+    const originalError = console.error
     const { events, reporter } = recorder()
-    routeConsole(reporter)
+    const restore = routeConsole(reporter)
     try {
       console.log('outside', 1)
       const collected = await tests(['logs', {}, async () => console.error('inside')])
@@ -371,8 +372,10 @@ describe('console routing and error serialization', () => {
         onReady: () => {},
       })
     } finally {
-      Object.assign(console, saved)
+      restore()
     }
+    assert.equal(console.log, originalLog)
+    assert.equal(console.error, originalError)
     assert.deepEqual(
       events.filter((e) => e[0] === 'log'),
       [
@@ -380,6 +383,63 @@ describe('console routing and error serialization', () => {
         ['log', 0, 'stderr:inside\n'],
       ],
     )
+  })
+
+  test('routeConsole with trialOnly forwards non-trial output to original console and restores on cleanup', async () => {
+    const outside: unknown[][] = []
+    const savedLog = console.log
+    const savedError = console.error
+    const stubLog = (...args: unknown[]) => void outside.push(args)
+    console.log = stubLog
+    const { events, reporter } = recorder()
+    const restore = routeConsole(reporter, { trialOnly: true })
+    try {
+      console.log('from-cli', 42)
+      const collected = await tests(['logs', {}, async () => console.log('from-trial')])
+      await runTests(collected, new Set([0]), {
+        file: '/f',
+        stagingDir: stagingDir(),
+        signal: new AbortController().signal,
+        reporter,
+        onReady: () => {},
+      })
+    } finally {
+      restore()
+      const restoredLog = console.log
+      const restoredError = console.error
+      console.log = savedLog
+      console.error = savedError
+      assert.equal(restoredLog, stubLog)
+      assert.equal(restoredError, savedError)
+    }
+    assert.deepEqual(outside, [['from-cli', 42]])
+    assert.deepEqual(
+      events.filter((e) => e[0] === 'log'),
+      [['log', 0, 'stdout:from-trial\n']],
+    )
+  })
+
+  test('routeConsole does not clobber an outer patch on restore, and a stale wrapper delegates safely', () => {
+    const outside: unknown[][] = []
+    const savedLog = console.log
+    const baseLog = (...args: unknown[]) => void outside.push(args)
+    const outerLog = (...args: unknown[]) => void outside.push(['outer', ...args])
+    console.log = baseLog
+    const { events, reporter } = recorder()
+    const restore = routeConsole(reporter, { trialOnly: true })
+    const wrapped = console.log
+    try {
+      // Simulate another patcher (such as Ink) replacing console.log on top of routeConsole.
+      console.log = outerLog
+      restore()
+      assert.equal(console.log, outerLog, 'restore leaves the outer patch untouched')
+      // If the outer patcher later restores `wrapped`, it forwards to `baseLog` instead of the dead reporter.
+      wrapped('after-restore')
+    } finally {
+      console.log = savedLog
+    }
+    assert.deepEqual(outside, [['after-restore']])
+    assert.deepEqual(events, [])
   })
 
   test('serializeError maps stacks, and serializes anything thrown', async () => {

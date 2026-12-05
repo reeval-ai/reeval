@@ -79,6 +79,7 @@ export function resetDeclarationCollector(): void {
   declared.clear()
   givenPaths.clear()
   families.clear()
+  registered = 0
   const g = globalThis as Record<symbol, object[] | undefined>
   g[Symbol.for('reeval.defined')] = []
 }

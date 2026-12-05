@@ -2,20 +2,24 @@
 // project's own worker entry, and running files a few at a time.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { loadConfig } from '../src/config.ts'
 import {
   describeExit,
   eachLimited,
   forkWorker,
   handshake,
+  inProcessWorker,
+  isOwnWorkerEntry,
+  isSamePath,
   workerEntry,
 } from '../src/engine/pool.ts'
 import { PROTOCOL } from '../src/engine/protocol.ts'
 import { UsageError } from '../src/errors.ts'
 import { DIST_DIR } from '../src/root.ts'
-import { tempDir } from './helpers.ts'
+import { fakeConfig, pkgRoot, tempDir } from './helpers.ts'
 
 function script(body: string): string {
   const file = join(tempDir('pool'), 'worker.mjs')
@@ -143,6 +147,161 @@ describe('workerEntry', () => {
     writeFileSync(join(pkg, 'dist/cli.js'), '')
     assert.equal(workerEntry(root, ['reeval', 'reeval']), join(pkg, 'dist/cli.js'))
     assert.equal(workerEntry(tempDir('none'), ['reeval']), join(DIST_DIR, 'cli.js'))
+  })
+
+  test('isOwnWorkerEntry identifies this package through symlinks and rejects other copies or missing files', () => {
+    const own = join(DIST_DIR, 'cli.js')
+    assert.equal(isOwnWorkerEntry(own), true)
+
+    const root = tempDir('own-entry')
+    const linked = join(root, 'linked')
+    try {
+      symlinkSync(pkgRoot, linked)
+    } catch {
+      symlinkSync(pkgRoot, linked, 'junction')
+    }
+    assert.equal(isOwnWorkerEntry(join(linked, 'dist/cli.js')), true)
+
+    const other = join(root, 'other-cli.js')
+    writeFileSync(other, '')
+    assert.equal(isOwnWorkerEntry(other), false)
+    assert.equal(isOwnWorkerEntry(join(root, 'missing-cli.js')), false)
+    assert.equal(isSamePath(root, root), true)
+    const dirLink = join(tempDir('same-link'), 'link')
+    try {
+      symlinkSync(root, dirLink)
+    } catch {
+      symlinkSync(root, dirLink, 'junction')
+    }
+    assert.equal(isSamePath(dirLink, root), true)
+    assert.equal(isSamePath(root, join(root, 'missing')), false)
+  })
+})
+
+describe('inProcessWorker', () => {
+  test('speaks the protocol in-process, resolves exited without exiting the host, and ignores late sends', async () => {
+    const root = tempDir('in-proc')
+    const entry = join(DIST_DIR, 'cli.js')
+    const worker = inProcessWorker(entry, root)
+    worker.onOutput(() => {})
+    const messages: string[] = []
+    worker.onMessage((m) => messages.push(m.t))
+    await handshake(worker, entry)
+    assert.deepEqual(messages, ['hello'])
+
+    // Invalid file triggers load-error -> done -> disconnect -> exited({ code: 0, signal: null }).
+    worker.send({
+      t: 'init',
+      file: join(root, 'missing.eval.ts'),
+      select: null,
+      run: {
+        runId: 'ip-1',
+        config: { root, include: ['evals/**/*.eval.ts'], history: { dir: join(root, '.h') } },
+        stagingDir: join(root, '.reeval/staging/ip-1'),
+        concurrency: 1,
+        tags: [],
+        suite: null,
+      } as never,
+    })
+    assert.deepEqual(await worker.exited, { code: 0, signal: null })
+    assert.deepEqual(messages, ['hello', 'load-error', 'done'])
+    // Safe no-ops after exit.
+    worker.send({ t: 'close' })
+    worker.kill()
+  })
+
+  test('kill stops an in-process worker both before and after handshake', async () => {
+    const root = tempDir('in-proc-kill')
+    const entry = join(DIST_DIR, 'cli.js')
+    // Kill immediately before dynamic import settles, with a queued send in the same turn.
+    const early = inProcessWorker(entry, root)
+    early.send({ t: 'cancel' })
+    early.kill()
+    assert.deepEqual(await early.exited, { code: null, signal: 'SIGKILL' })
+
+    // Kill after handshake while init is in flight: late worker messages are dropped.
+    const slowFile = join(root, 'slow.eval.ts')
+    writeFileSync(
+      slowFile,
+      'await new Promise((r) => setTimeout(r, 20)); throw new Error("late")\n',
+    )
+    const late = inProcessWorker(entry, root)
+    const afterKill: string[] = []
+    await handshake(late, entry)
+    late.onMessage((m) => void afterKill.push(m.t))
+    late.send({
+      t: 'init',
+      file: slowFile,
+      select: null,
+      run: {
+        runId: 'ip-kill',
+        config: { root, include: ['evals/**/*.eval.ts'], history: { dir: join(root, '.h') } },
+        stagingDir: join(root, '.reeval/staging/ip-kill'),
+        concurrency: 1,
+        tags: [],
+        suite: null,
+      } as never,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    late.kill()
+    assert.deepEqual(await late.exited, { code: null, signal: 'SIGKILL' })
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    assert.deepEqual(afterKill, [])
+  })
+
+  test('captures unhandledRejection in-process as an unhandled message and restores host listeners on exit', async () => {
+    const root = tempDir('in-proc-unhandled')
+    mkdirSync(join(root, 'evals'), { recursive: true })
+    mkdirSync(join(root, 'node_modules'), { recursive: true })
+    mkdirSync(join(root, 'sandboxes'), { recursive: true })
+    try {
+      symlinkSync(pkgRoot, join(root, 'node_modules/reeval'))
+    } catch {
+      symlinkSync(pkgRoot, join(root, 'node_modules/reeval'), 'junction')
+    }
+    const configPath = join(root, 'reeval.config.ts')
+    writeFileSync(configPath, fakeConfig())
+    const file = join(root, 'evals/rej.eval.ts')
+    writeFileSync(
+      file,
+      `import { defineEval } from 'reeval'
+export default defineEval({
+  async task() {
+    void Promise.reject(new Error('stray in-process rejection'))
+    await new Promise((r) => setTimeout(r, 20))
+  },
+})
+`,
+    )
+    const config = await loadConfig(configPath)
+    const beforeRej = process.listeners('unhandledRejection')
+    const beforeExc = process.listeners('uncaughtException')
+    const entry = join(DIST_DIR, 'cli.js')
+    const worker = inProcessWorker(entry, root)
+    const unhandled: string[] = []
+    worker.onMessage((m) => {
+      if (m.t === 'request') worker.send({ t: 'grant', id: m.id })
+      if (m.t === 'call') worker.send({ t: 'reply', id: m.id, body: {} })
+      if (m.t === 'unhandled') unhandled.push(String(m.error.message))
+    })
+    await handshake(worker, entry)
+    worker.send({
+      t: 'init',
+      file,
+      select: [0],
+      run: {
+        runId: 'ip-rej',
+        config,
+        stagingDir: join(root, '.reeval/staging/ip-rej'),
+        concurrency: 1,
+        tags: [],
+        suite: null,
+      } as never,
+    })
+    assert.deepEqual(await worker.exited, { code: 0, signal: null })
+    assert.deepEqual(unhandled, ['stray in-process rejection'])
+    assert.deepEqual(process.listeners('unhandledRejection'), beforeRej)
+    assert.deepEqual(process.listeners('uncaughtException'), beforeExc)
   })
 })
 

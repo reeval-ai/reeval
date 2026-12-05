@@ -1,11 +1,12 @@
 // The engine's main process (engine/node.ts) with scripted workers: collecting for the plan, load
 // and usage errors, filters, leases across workers, events, cancel and workers that die.
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { basename, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { loadConfig } from '../src/config.ts'
 import { runEngine } from '../src/engine/node.ts'
 import type { Exit, Spawn, WorkerProcess } from '../src/engine/pool.ts'
 import { type FromWorker, PROTOCOL, type ToWorker, type WireTest } from '../src/engine/protocol.ts'
@@ -13,7 +14,7 @@ import type { CollectedPlan, EngineOptions } from '../src/engine/types.ts'
 import { FAILURE_CAP } from '../src/text.ts'
 import type { RunContext, TrialMeta } from '../src/types.ts'
 import type { ReevalEvent } from '../src/ui/events.ts'
-import { tempDir } from './helpers.ts'
+import { fakeConfig, pkgRoot, tempDir } from './helpers.ts'
 
 type Init = Extract<ToWorker, { t: 'init' }>
 type Ctl = {
@@ -22,6 +23,7 @@ type Ctl = {
   exit(exit?: Partial<Exit>): void
   received: ToWorker[]
   output(stream: 'stdout' | 'stderr', text: string): void
+  waitRun(): Promise<number[] | null>
 }
 type Script = (ctl: Ctl) => void | Promise<void>
 
@@ -32,6 +34,7 @@ function fakeSpawn(
 ) {
   let spawns = 0
   const spawned: string[] = []
+  const reused: string[] = []
   const spawn: Spawn = () => {
     const listeners: ((m: FromWorker) => void)[] = []
     const outputs: ((s: 'stdout' | 'stderr', t: string) => void)[] = []
@@ -41,6 +44,8 @@ function fakeSpawn(
     })
     const received: ToWorker[] = []
     let ctl: Ctl | undefined
+    let resolveRun: ((select: number[] | null) => void) | undefined
+    let queuedRun: { select: number[] | null } | undefined
     const emit = (m: FromWorker) =>
       queueMicrotask(() => {
         for (const l of listeners) l(m)
@@ -58,8 +63,28 @@ function fakeSpawn(
             output: (s, t) => {
               for (const o of outputs) o(s, t)
             },
+            waitRun: () => {
+              if (queuedRun) {
+                const next = queuedRun.select
+                queuedRun = undefined
+                return Promise.resolve(next)
+              }
+              return new Promise((resolve) => {
+                resolveRun = resolve
+              })
+            },
           }
           void script(ctl)
+        } else if (m.t === 'run' || m.t === 'close') {
+          const select = m.t === 'run' ? m.select : null
+          if (m.t === 'run' && ctl) reused.push(`${basename(ctl.init.file)}:${m.select.join(',')}`)
+          if (resolveRun) {
+            const r = resolveRun
+            resolveRun = undefined
+            r(select)
+          } else {
+            queuedRun = { select }
+          }
         }
       },
       onMessage: (l) => void listeners.push(l),
@@ -73,7 +98,7 @@ function fakeSpawn(
     else setTimeout(() => resolveExit({ code: 1, signal: null }), 1)
     return worker
   }
-  return { spawn, spawned }
+  return { spawn, spawned, reused }
 }
 
 const trial = (name: string, extra: Partial<TrialMeta> = {}) =>
@@ -112,13 +137,14 @@ const engine = (options: Options, spawn: Spawn) => runEngine({ filters: [], ...o
 /** Collects `tests` per file, then in the run pass passes every selected run-mode test. */
 const passing =
   (tests: Record<string, WireTest[]>, extra?: (ctl: Ctl) => void): Script =>
-  (ctl) => {
+  async (ctl) => {
     const list = tests[basename(ctl.init.file)] ?? []
     ctl.emit({ t: 'collected', tests: list, harnesses: [], traits: [] })
-    if (ctl.init.select) {
+    const select = ctl.init.select ?? (await ctl.waitRun())
+    if (select) {
       extra?.(ctl)
       for (const t of list) {
-        const run = ctl.init.select.includes(t.index) && t.mode === 'run'
+        const run = select.includes(t.index) && t.mode === 'run'
         if (run) ctl.emit({ t: 'start', index: t.index, at: 1 })
         ctl.emit({
           t: 'result',
@@ -243,7 +269,7 @@ describe('runEngine: collecting and the plan', () => {
     const traits: Record<string, string[]> = { 'a.eval.ts': ['lang'], 'b.eval.ts': ['lang', 'os'] }
     const collectWith = (filters: string[]) => {
       let plan: CollectedPlan | undefined
-      const { spawn } = fakeSpawn((ctl) => {
+      const { spawn } = fakeSpawn(async (ctl) => {
         const file = basename(ctl.init.file)
         ctl.emit({
           t: 'collected',
@@ -251,6 +277,7 @@ describe('runEngine: collecting and the plan', () => {
           harnesses: harnesses[file] ?? [],
           traits: traits[file] ?? [],
         })
+        await ctl.waitRun()
         ctl.emit({ t: 'done' })
         ctl.exit()
       })
@@ -352,7 +379,7 @@ describe('runEngine: running', () => {
     const { run } = project(['evals/a.eval.ts', 'evals/b.eval.ts'])
     const events: ReevalEvent[] = []
     let files = 0
-    const { spawn, spawned } = fakeSpawn(
+    const { spawn, spawned, reused } = fakeSpawn(
       passing(two, (ctl) => {
         if (!ctl.init.file.endsWith('a.eval.ts')) return
         ctl.output('stdout', 'raw write\n')
@@ -383,12 +410,8 @@ describe('runEngine: running', () => {
     }
     assert.deepEqual(written, ['raw write\n'], 'raw output shows only with REEVAL_DEBUG')
     assert.equal(files, 2)
-    assert.deepEqual(spawned.sort(), [
-      'a.eval.ts:0,1,2',
-      'a.eval.ts:collect',
-      'b.eval.ts:0',
-      'b.eval.ts:collect',
-    ])
+    assert.deepEqual(spawned.sort(), ['a.eval.ts:collect', 'b.eval.ts:collect'])
+    assert.deepEqual(reused.sort(), ['a.eval.ts:0,1,2', 'b.eval.ts:0'])
     assert.deepEqual(
       r.evals.map((e) => [e.id, e.state, e.durationMs, e.todo ?? false, e.skip ?? false]),
       [
@@ -445,13 +468,21 @@ describe('runEngine: running', () => {
         test0(1, 'lost [fake/-/fake#1]', { trial: trial('lost') }),
       ],
     }
-    // b's worker dies before it collects, so its tests are the plan's, with the completed one skipped.
+    // b's fresh worker dies before it collects, so its tests are the plan's, with the completed one skipped.
     const { spawn } = fakeSpawn((ctl) => {
       if (ctl.init.select && ctl.init.file.endsWith('b.eval.ts')) return ctl.exit({ code: 1 })
       return passing(tests)(ctl)
     })
-    run.completed = ['kept # fake/-/fake#1']
-    const r = await engine({ run }, spawn)
+    const r = await engine(
+      {
+        run,
+        onPlan: async () => {
+          run.completed = ['kept # fake/-/fake#1']
+          return true
+        },
+      },
+      spawn,
+    )
     assert.deepEqual(
       r.evals.map((e) => [e.name, e.state, e.skip ?? false]),
       [
@@ -466,7 +497,7 @@ describe('runEngine: running', () => {
   test('a name filter runs only the files it picks in, only its evals, and results only for them', async () => {
     const { run } = project(['evals/a.eval.ts', 'evals/b.eval.ts'])
     let plan: CollectedPlan | undefined
-    const { spawn, spawned } = fakeSpawn(passing(two))
+    const { spawn, spawned, reused } = fakeSpawn(passing(two))
     const r = await engine(
       {
         run,
@@ -479,7 +510,8 @@ describe('runEngine: running', () => {
       spawn,
     )
     assert.deepEqual(plan?.unmatched, ['nothing matches this'])
-    assert.deepEqual(spawned.sort(), ['a.eval.ts:0', 'a.eval.ts:collect', 'b.eval.ts:collect'])
+    assert.deepEqual(spawned.sort(), ['a.eval.ts:collect', 'b.eval.ts:collect'])
+    assert.deepEqual(reused, ['a.eval.ts:0'])
     assert.deepEqual(
       r.evals.map((e) => e.id),
       ['one'],
@@ -608,10 +640,11 @@ describe('runEngine: running', () => {
       'b.eval.ts': [test0(0, 'beta [fake#1]', { trial: trial('beta', cell('fake')) })],
     }
     for (const filter of [join(root, 'evals/b.eval.ts'), join(root, 'evals/fake')]) {
-      const { spawn, spawned } = fakeSpawn(passing(tests))
+      const { spawn, spawned, reused } = fakeSpawn(passing(tests))
       const r = await engine({ run, filters: [filter] }, spawn)
       const file = filter.endsWith('fake') ? 'a.eval.ts' : 'b.eval.ts'
-      assert.deepEqual(spawned.sort(), [`${file}:0`, `${file}:collect`], filter)
+      assert.deepEqual(spawned, [`${file}:collect`], filter)
+      assert.deepEqual(reused, [`${file}:0`], filter)
       assert.deepEqual(r.evals.length, 1, filter)
     }
   })
@@ -643,10 +676,11 @@ describe('runEngine: running', () => {
     const { run } = project(['evals/a.eval.ts', 'evals/b.eval.ts'])
     const order: string[] = []
     const tests = { 'a.eval.ts': [test0(0, 'a')], 'b.eval.ts': [test0(0, 'b')] }
-    const { spawn } = fakeSpawn((ctl) => {
+    const { spawn } = fakeSpawn(async (ctl) => {
       const name = basename(ctl.init.file) as 'a.eval.ts'
       ctl.emit({ t: 'collected', tests: tests[name], harnesses: [], traits: [] })
-      if (!ctl.init.select) {
+      const select = ctl.init.select ?? (await ctl.waitRun())
+      if (!select) {
         ctl.emit({ t: 'done' })
         ctl.exit()
         return
@@ -687,9 +721,10 @@ describe('runEngine: running', () => {
     const calls: string[] = []
     const released: string[] = []
     const replies: ToWorker[] = []
-    const script: Script = (ctl) => {
+    const script: Script = async (ctl) => {
       ctl.emit({ t: 'collected', tests: [test0(0, 'a')], harnesses: [], traits: [] })
-      if (!ctl.init.select) {
+      const select = ctl.init.select ?? (await ctl.waitRun())
+      if (!select) {
         ctl.emit({ t: 'done' })
         ctl.exit()
         return
@@ -742,9 +777,10 @@ describe('runEngine: running', () => {
   test('services: a run without them answers every call with an error', async () => {
     const { run } = project(['evals/a.eval.ts'])
     let reply: ToWorker | undefined
-    const script: Script = (ctl) => {
+    const script: Script = async (ctl) => {
       ctl.emit({ t: 'collected', tests: [test0(0, 'a')], harnesses: [], traits: [] })
-      if (ctl.init.select) {
+      const select = ctl.init.select ?? (await ctl.waitRun())
+      if (select) {
         ctl.emit({ t: 'call', id: '1', service: 'machines', body: {} })
         const wait = setInterval(() => {
           reply = ctl.received.find((m) => m.t === 'reply')
@@ -774,33 +810,37 @@ describe('runEngine: running', () => {
     const { run } = project(names.map((f) => `evals/${f}`))
     const tests = Object.fromEntries(names.map((f) => [f, [test0(0, f)]]))
     for (const concurrency of [n, n - 1, n + 5]) {
-      const live = { collect: 0, run: 0 }
-      const peak = { collect: 0, run: 0 }
-      const { spawn } = fakeSpawn((ctl) => {
-        const pass = ctl.init.select ? 'run' : 'collect'
-        peak[pass] = Math.max(peak[pass], ++live[pass])
+      let live = 0
+      let peak = 0
+      const { spawn, spawned, reused } = fakeSpawn((ctl) => {
+        peak = Math.max(peak, ++live)
         const exit = ctl.exit
         ctl.exit = (e) =>
           setTimeout(() => {
-            live[pass]--
+            live--
             exit(e)
           }, 20)
-        passing(tests)(ctl)
+        return passing(tests)(ctl)
       })
       const r = await engine({ run: { ...run, concurrency } }, spawn)
       assert.equal(r.evals.length, n)
-      assert.deepEqual(peak, {
-        collect: Math.min(concurrency, n),
-        run: Math.min(concurrency, n),
-      })
+      assert.equal(peak, Math.min(concurrency, n))
+      if (concurrency >= n) {
+        assert.equal(spawned.length, n, 'all warm workers reused')
+        assert.equal(reused.length, n)
+      } else {
+        assert.equal(spawned.length, n * 2, 'fresh workers when files exceed concurrency')
+        assert.equal(reused.length, 0)
+      }
     }
   })
 
   test('a failed result keeps the error name so assemble can classify without sniffing', async () => {
     const { run } = project(['evals/a.eval.ts'])
-    const { spawn } = fakeSpawn((ctl) => {
+    const { spawn } = fakeSpawn(async (ctl) => {
       ctl.emit({ t: 'collected', tests: [test0(0, 'a')], harnesses: [], traits: [] })
-      if (ctl.init.select) {
+      const select = ctl.init.select ?? (await ctl.waitRun())
+      if (select) {
         ctl.emit({
           t: 'result',
           index: 0,
@@ -826,9 +866,10 @@ describe('runEngine: running', () => {
     process.env.REEVAL_TEST_CUT_PASSWORD = secret
     const head = Math.floor(FAILURE_CAP * 0.75)
     const message = `${'x'.repeat(head - 14)} password=${secret} ${'y'.repeat(FAILURE_CAP)}`
-    const { spawn } = fakeSpawn((ctl) => {
+    const { spawn } = fakeSpawn(async (ctl) => {
       ctl.emit({ t: 'collected', tests: [test0(0, 'a')] })
-      if (ctl.init.select) {
+      const select = ctl.init.select ?? (await ctl.waitRun())
+      if (select) {
         const errors = [{ name: 'Error', message }]
         ctl.emit({ t: 'result', index: 0, result: { state: 'failed', errors, durationMs: 1 } })
         ctl.emit({ t: 'ready' })
@@ -852,10 +893,11 @@ describe('runEngine: running', () => {
     const one = { ...run, concurrency: 1 }
     let cancel = () => {}
     const tests = { 'a.eval.ts': [test0(0, 'a')], 'b.eval.ts': [test0(0, 'b')] }
-    const { spawn, spawned } = fakeSpawn((ctl) => {
+    const { spawn, spawned } = fakeSpawn(async (ctl) => {
       const name = basename(ctl.init.file) as 'a.eval.ts'
       ctl.emit({ t: 'collected', tests: tests[name], harnesses: [], traits: [] })
-      if (!ctl.init.select) {
+      const select = ctl.init.select ?? (await ctl.waitRun())
+      if (!select) {
         ctl.emit({ t: 'done' })
         ctl.exit()
         return
@@ -895,19 +937,21 @@ describe('runEngine: running', () => {
 
   test('a cancel before any worker starts starts none', async () => {
     const { run } = project(['evals/a.eval.ts'])
-    const { spawn, spawned } = fakeSpawn(passing({ 'a.eval.ts': [test0(0, 'a')] }))
+    const { spawn, spawned, reused } = fakeSpawn(passing({ 'a.eval.ts': [test0(0, 'a')] }))
     const r = await engine({ run, onCancelable: (cancel) => cancel() }, spawn)
     assert.equal(r.canceled, true)
     assert.deepEqual(spawned, ['a.eval.ts:collect'])
+    assert.deepEqual(reused, [])
     assert.deepEqual(r.evals, [])
   })
 
   test('a cancel while a worker starts reaches it right after init', async () => {
     const { run } = project(['evals/a.eval.ts'])
     const { spawn } = fakeSpawn(
-      (ctl) => {
+      async (ctl) => {
         ctl.emit({ t: 'collected', tests: [test0(0, 'a')], harnesses: [], traits: [] })
-        if (!ctl.init.select) {
+        const select = ctl.init.select ?? (await ctl.waitRun())
+        if (!select) {
           ctl.emit({ t: 'done' })
           ctl.exit()
           return
@@ -928,7 +972,17 @@ describe('runEngine: running', () => {
       },
       { helloAfter: (n) => (n === 1 ? 0 : 30) },
     )
-    const r = await engine({ run, onCancelable: (cancel) => setTimeout(cancel, 10) }, spawn)
+    const r = await engine(
+      {
+        run,
+        onPlan: async () => {
+          run.completed = []
+          return true
+        },
+        onCancelable: (cancel) => setTimeout(cancel, 10),
+      },
+      spawn,
+    )
     assert.equal(r.canceled, true)
     assert.deepEqual(
       r.evals.map((e) => e.state),
@@ -946,9 +1000,10 @@ describe('runEngine: running', () => {
       test0(3, 'filtered out'),
     ]
     const events: ReevalEvent[] = []
-    const { spawn } = fakeSpawn((ctl) => {
+    const { spawn } = fakeSpawn(async (ctl) => {
       ctl.emit({ t: 'collected', tests, harnesses: [], traits: [] })
-      if (!ctl.init.select) {
+      const select = ctl.init.select ?? (await ctl.waitRun())
+      if (!select) {
         ctl.emit({ t: 'done' })
         ctl.exit()
         return
@@ -995,7 +1050,8 @@ describe('runEngine: running', () => {
     const { spawn } = fakeSpawn(async (ctl) => {
       const file = basename(ctl.init.file) as keyof typeof tests
       ctl.emit({ t: 'collected', tests: tests[file], harnesses: [], traits: [] })
-      if (!ctl.init.select) {
+      const select = ctl.init.select ?? (await ctl.waitRun())
+      if (!select) {
         ctl.emit({ t: 'done' })
         return ctl.exit()
       }
@@ -1049,7 +1105,11 @@ describe('runEngine: running', () => {
       ctl.exit()
     })
     const r = await engine(
-      { run, filters: ['one', 'skipped'], onEvent: (e) => events.push(e) },
+      {
+        run: { ...run, concurrency: 1 },
+        filters: ['one', 'skipped'],
+        onEvent: (e) => events.push(e),
+      },
       spawn,
     )
     assert.deepEqual(r.unhandledErrors, ['evals/a.eval.ts: changed on disk'])
@@ -1068,13 +1128,23 @@ describe('runEngine: running', () => {
 
   test('a worker that dies before its second pass collects fails the selected trials', async () => {
     const { run } = project(['evals/a.eval.ts'])
-    const { spawn } = fakeSpawn((ctl) => {
+    const { spawn } = fakeSpawn(async (ctl) => {
       if (ctl.init.select) return ctl.exit({ code: null, signal: 'SIGKILL' })
       ctl.emit({ t: 'collected', tests: [test0(0, 'a')], harnesses: [], traits: [] })
+      await ctl.waitRun()
       ctl.emit({ t: 'done' })
       ctl.exit()
     })
-    const r = await engine({ run }, spawn)
+    const r = await engine(
+      {
+        run,
+        onPlan: async () => {
+          run.completed = []
+          return true
+        },
+      },
+      spawn,
+    )
     const why = 'The worker running evals/a.eval.ts exited unexpectedly (signal SIGKILL)'
     assert.deepEqual(r.unhandledErrors, [why])
     assert.deepEqual(
@@ -1085,15 +1155,28 @@ describe('runEngine: running', () => {
 
   test("a resume's completed trials stay skipped when the file fails to load on its second pass", async () => {
     const { run } = project(['evals/a.eval.ts'])
-    run.completed = ['done']
     const events: ReevalEvent[] = []
-    const { spawn } = fakeSpawn((ctl) => {
-      if (ctl.init.select) ctl.emit({ t: 'load-error', error: { message: 'changed on disk' } })
-      else ctl.emit({ t: 'collected', tests: [test0(0, 'done'), test0(1, 'leftover')] })
+    const { spawn } = fakeSpawn(async (ctl) => {
+      if (ctl.init.select) {
+        ctl.emit({ t: 'load-error', error: { message: 'changed on disk' } })
+      } else {
+        ctl.emit({ t: 'collected', tests: [test0(0, 'done'), test0(1, 'leftover')] })
+        await ctl.waitRun()
+      }
       ctl.emit({ t: 'done' })
       ctl.exit()
     })
-    const r = await engine({ run, onEvent: (e) => events.push(e) }, spawn)
+    const r = await engine(
+      {
+        run,
+        onPlan: async () => {
+          run.completed = ['done']
+          return true
+        },
+        onEvent: (e) => events.push(e),
+      },
+      spawn,
+    )
     assert.deepEqual(
       r.evals.map((e) => [e.id, e.state, e.errors]),
       [
@@ -1121,6 +1204,365 @@ describe('runEngine: running', () => {
         pass === 1 ? {} : { hello: false },
       ).spawn(entry, cwd)
     }
-    await assert.rejects(engine({ run }, flaky), /exited before it started/)
+    await assert.rejects(
+      engine(
+        {
+          run,
+          onPlan: async () => {
+            run.completed = []
+            return true
+          },
+        },
+        flaky,
+      ),
+      /exited before it started/,
+    )
+  })
+
+  test('warm collect workers buffer load-time output, logs, and unhandled errors until handoff, and close on error or idle exit', async () => {
+    // 1. Buffered load-time output, log, and unhandled error are replayed when the warm worker is reused.
+    {
+      const { run } = project(['evals/a.eval.ts'])
+      const events: ReevalEvent[] = []
+      const { spawn, spawned, reused } = fakeSpawn(async (ctl) => {
+        ctl.output('stdout', 'during-collect\n')
+        ctl.emit({ t: 'log', at: 1, stream: 'stdout', text: 'collect-log\n' })
+        ctl.emit({ t: 'unhandled', error: { message: 'collect-unhandled' } })
+        ctl.emit({ t: 'collected', tests: [test0(0, 'a')], harnesses: [], traits: [] })
+        const select = ctl.init.select ?? (await ctl.waitRun())
+        if (select) {
+          ctl.output('stdout', 'during-run\n')
+          ctl.emit({
+            t: 'result',
+            index: 0,
+            result: { state: 'passed', errors: [], durationMs: 0 },
+          })
+          ctl.emit({ t: 'ready' })
+        }
+        ctl.emit({ t: 'done' })
+        ctl.exit()
+      })
+      const debug = process.env.REEVAL_DEBUG
+      const written: string[] = []
+      const write = process.stderr.write
+      process.env.REEVAL_DEBUG = '1'
+      process.stderr.write = ((text: string) => written.push(text) > 0) as typeof write
+      let r: Awaited<ReturnType<typeof engine>>
+      try {
+        r = await engine({ run, onEvent: (e) => events.push(e) }, spawn)
+      } finally {
+        process.stderr.write = write
+        if (debug === undefined) delete process.env.REEVAL_DEBUG
+        else process.env.REEVAL_DEBUG = debug
+      }
+      assert.deepEqual(spawned, ['a.eval.ts:collect'])
+      assert.deepEqual(reused, ['a.eval.ts:0'])
+      assert.deepEqual(written, ['during-collect\n', 'during-run\n'])
+      assert.deepEqual(r.unhandledErrors, ['collect-unhandled'])
+      assert.ok(events.some((e) => e.type === 'log' && e.text === 'collect-log\n'))
+    }
+
+    // 2. If onPlan throws, warm workers receive close and exit cleanly.
+    {
+      const { run } = project(['evals/a.eval.ts'])
+      const closed: boolean[] = []
+      const { spawn } = fakeSpawn(async (ctl) => {
+        ctl.emit({ t: 'collected', tests: [test0(0, 'a')], harnesses: [], traits: [] })
+        const select = await ctl.waitRun()
+        closed.push(select === null)
+        ctl.emit({ t: 'done' })
+        ctl.exit()
+      })
+      await assert.rejects(
+        engine(
+          {
+            run,
+            onPlan: async () => {
+              throw new Error('plan failed')
+            },
+          },
+          spawn,
+        ),
+        /plan failed/,
+      )
+      assert.deepEqual(closed, [true])
+    }
+
+    // 3. If a warm worker exits while idle during onPlan, runFiles falls back to spawning a fresh worker.
+    {
+      const { run } = project(['evals/a.eval.ts'])
+      let dieWarm = () => {}
+      const { spawn, spawned, reused } = fakeSpawn(async (ctl) => {
+        ctl.emit({ t: 'collected', tests: [test0(0, 'a')], harnesses: [], traits: [] })
+        if (!ctl.init.select) {
+          dieWarm = () => ctl.exit({ code: 1 })
+          return
+        }
+        ctl.emit({ t: 'result', index: 0, result: { state: 'passed', errors: [], durationMs: 0 } })
+        ctl.emit({ t: 'ready' })
+        ctl.emit({ t: 'done' })
+        ctl.exit()
+      })
+      const r = await engine(
+        {
+          run,
+          onPlan: async () => {
+            dieWarm()
+            await sleep(20)
+            return true
+          },
+        },
+        spawn,
+      )
+      assert.deepEqual(spawned, ['a.eval.ts:collect', 'a.eval.ts:0'])
+      assert.deepEqual(reused, [])
+      assert.deepEqual(
+        r.evals.map((e) => e.state),
+        ['passed'],
+      )
+    }
+
+    // 4. If a sibling collect worker fails handshake while another is still collecting, in-flight
+    //    workers are killed and cleaned up (no leaked warm worker) and queued files are never started.
+    {
+      const { run } = project(['evals/a.eval.ts', 'evals/b.eval.ts', 'evals/c.eval.ts'])
+      const killed: string[] = []
+      const spawnedFiles: string[] = []
+      let n = 0
+      const raceSpawn: Spawn = () => {
+        const index = ++n
+        const listeners: ((m: FromWorker) => void)[] = []
+        let resolveExit!: (exit: Exit) => void
+        const exited = new Promise<Exit>((resolve) => {
+          resolveExit = resolve
+        })
+        const emit = (m: FromWorker) =>
+          queueMicrotask(() => {
+            for (const l of listeners) l(m)
+          })
+        let file = `worker-${index}`
+        const worker: WorkerProcess = {
+          send: (m) => {
+            if (m.t === 'init') {
+              file = basename(m.file)
+              spawnedFiles.push(file)
+              // Worker 1 takes 50ms to collect; worker 2 dies before hello at 10ms.
+              setTimeout(() => {
+                emit({ t: 'collected', tests: [test0(0, file)], harnesses: [], traits: [] })
+              }, 50)
+            }
+          },
+          onMessage: (l) => void listeners.push(l),
+          onOutput: () => {},
+          exited,
+          kill: () => {
+            killed.push(file)
+            resolveExit({ code: null, signal: 'SIGKILL' })
+          },
+        }
+        if (index === 1) setTimeout(() => emit({ t: 'hello', protocol: PROTOCOL }), 1)
+        else setTimeout(() => resolveExit({ code: 1, signal: null }), 10)
+        return worker
+      }
+      await assert.rejects(
+        engine({ run: { ...run, concurrency: 2 } }, raceSpawn),
+        /exited before it started/,
+      )
+      assert.deepEqual(killed, ['a.eval.ts'], 'in-flight sibling worker was killed before reject')
+      assert.deepEqual(spawnedFiles, ['a.eval.ts'], 'third file never started once closing')
+    }
+  })
+
+  test('REEVAL_IN_PROCESS_WORKER=1 runs a single own-package file in-process and falls back otherwise', async () => {
+    const setupProject = async (names: string[]) => {
+      const root = tempDir('in-proc-select')
+      mkdirSync(join(root, 'evals'), { recursive: true })
+      mkdirSync(join(root, 'sandboxes'), { recursive: true })
+      mkdirSync(join(root, 'node_modules'), { recursive: true })
+      try {
+        symlinkSync(pkgRoot, join(root, 'node_modules/reeval'))
+      } catch {
+        symlinkSync(pkgRoot, join(root, 'node_modules/reeval'), 'junction')
+      }
+      const configPath = join(root, 'reeval.config.ts')
+      writeFileSync(configPath, fakeConfig())
+      for (const name of names) {
+        writeFileSync(
+          join(root, `evals/${name}.eval.ts`),
+          `import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { defineEval } from 'reeval'
+export default defineEval({
+  async task() {
+    writeFileSync(join(${JSON.stringify(root)}, ${JSON.stringify(`${name}.pid`)}), String(process.pid))
+  },
+})
+`,
+        )
+      }
+      const config = await loadConfig(configPath)
+      const run = {
+        runId: 'in-proc-test',
+        config,
+        stagingDir: join(root, '.reeval/staging/in-proc-test'),
+        concurrency: 4,
+        tags: [],
+        suite: null,
+      } as RunContext
+      return { root, run }
+    }
+
+    const { chmodSync, readFileSync } = await import('node:fs')
+    const prev = process.env.REEVAL_IN_PROCESS_WORKER
+    const prevCwd = process.cwd()
+    try {
+      // 1. REEVAL_IN_PROCESS_WORKER=1 + 1 TS file + own entry + cwd === root => runs in-process (same PID),
+      //    and reloads cleanly without stale module cache when onPlan mutates `run` (e.g. resume).
+      process.env.REEVAL_IN_PROCESS_WORKER = '1'
+      {
+        const { root, run } = await setupProject(['one'])
+        process.chdir(root)
+        try {
+          const r = await runEngine({ run, filters: [] })
+          assert.equal(r.evals.length, 1)
+          assert.equal(r.evals[0]?.state, 'passed')
+          assert.equal(readFileSync(join(root, 'one.pid'), 'utf8'), String(process.pid))
+
+          // Second in-process run with onPlan mutating run.completed forces a reload of the same file.
+          const key = r.evals[0]?.key as string
+          const resumeRun: RunContext = { ...run, runId: 'in-proc-resume' }
+          const resumed = await runEngine({
+            run: resumeRun,
+            filters: [],
+            onPlan: async () => {
+              resumeRun.completed = [key]
+              return true
+            },
+          })
+          assert.equal(resumed.evals.length, 1)
+          assert.equal(resumed.evals[0]?.state, 'skipped')
+        } finally {
+          process.chdir(prevCwd)
+        }
+      }
+
+      // 2. REEVAL_IN_PROCESS_WORKER=1 + cwd !== root => falls back to forkWorker (different PID).
+      {
+        const { root, run } = await setupProject(['sub'])
+        const sub = join(root, 'evals')
+        process.chdir(sub)
+        try {
+          const r = await runEngine({ run, filters: [] })
+          assert.equal(r.evals.length, 1)
+          assert.equal(r.evals[0]?.state, 'passed')
+          assert.notEqual(readFileSync(join(root, 'sub.pid'), 'utf8'), String(process.pid))
+        } finally {
+          process.chdir(prevCwd)
+        }
+      }
+
+      // 3. REEVAL_IN_PROCESS_WORKER=1 + remote language adapter (.eval.py) => falls back to forkWorker.
+      {
+        const root = tempDir('in-proc-py')
+        mkdirSync(join(root, 'evals'), { recursive: true })
+        mkdirSync(join(root, 'sandboxes'), { recursive: true })
+        mkdirSync(join(root, 'node_modules'), { recursive: true })
+        try {
+          symlinkSync(pkgRoot, join(root, 'node_modules/reeval'))
+        } catch {
+          symlinkSync(pkgRoot, join(root, 'node_modules/reeval'), 'junction')
+        }
+        const fakePy = join(root, 'fake-python.mjs')
+        writeFileSync(
+          fakePy,
+          `#!${process.execPath}\nimport { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(join(root, 'py.ppid'))}, String(process.ppid))\nprocess.exit(1)\n`,
+        )
+        chmodSync(fakePy, 0o755)
+        writeFileSync(join(root, 'evals/one.eval.py'), '')
+        const run = {
+          config: {
+            root,
+            include: ['evals/**/*.eval.py'],
+            history: { dir: join(root, 'evals/.history') },
+          },
+          stagingDir: join(root, '.reeval/staging/py'),
+          concurrency: 4,
+        } as unknown as RunContext
+        const prevPy = process.env.REEVAL_PYTHON
+        process.env.REEVAL_PYTHON = fakePy
+        process.chdir(root)
+        try {
+          await assert.rejects(runEngine({ run, filters: [] }), /stopped before it said hello/)
+          assert.notEqual(
+            readFileSync(join(root, 'py.ppid'), 'utf8'),
+            String(process.pid),
+            'remote runner launched from forked worker, not main process',
+          )
+        } finally {
+          process.chdir(prevCwd)
+          if (prevPy === undefined) delete process.env.REEVAL_PYTHON
+          else process.env.REEVAL_PYTHON = prevPy
+        }
+      }
+
+      // 4. REEVAL_IN_PROCESS_WORKER=1 + 2 files => falls back to forked workers (different PID).
+      {
+        const { root, run } = await setupProject(['a', 'b'])
+        process.chdir(root)
+        try {
+          const r = await runEngine({ run, filters: [] })
+          assert.equal(r.evals.length, 2)
+          assert.notEqual(readFileSync(join(root, 'a.pid'), 'utf8'), String(process.pid))
+          assert.notEqual(readFileSync(join(root, 'b.pid'), 'utf8'), String(process.pid))
+        } finally {
+          process.chdir(prevCwd)
+        }
+      }
+
+      // 5. REEVAL_IN_PROCESS_WORKER=1 + 1 file + separate project reeval => falls back to forkWorker.
+      {
+        const root = tempDir('in-proc-other')
+        mkdirSync(join(root, 'evals'), { recursive: true })
+        mkdirSync(join(root, 'sandboxes'), { recursive: true })
+        mkdirSync(join(root, 'node_modules/reeval/dist'), { recursive: true })
+        writeFileSync(join(root, 'node_modules/reeval/package.json'), '{"name":"reeval"}\n')
+        writeFileSync(join(root, 'node_modules/reeval/dist/cli.js'), 'process.exit(1)\n')
+        writeFileSync(join(root, 'evals/one.eval.ts'), '')
+        const run = {
+          config: {
+            root,
+            include: ['evals/**/*.eval.ts'],
+            history: { dir: join(root, 'evals/.history') },
+          },
+          stagingDir: join(root, '.reeval/staging/other'),
+          concurrency: 4,
+        } as unknown as RunContext
+        process.chdir(root)
+        try {
+          await assert.rejects(runEngine({ run, filters: [] }), /exited before it started/)
+        } finally {
+          process.chdir(prevCwd)
+        }
+      }
+
+      // 6. REEVAL_IN_PROCESS_WORKER unset => uses forked worker (different PID).
+      delete process.env.REEVAL_IN_PROCESS_WORKER
+      {
+        const { root, run } = await setupProject(['one'])
+        process.chdir(root)
+        try {
+          const r = await runEngine({ run, filters: [] })
+          assert.equal(r.evals.length, 1)
+          assert.equal(r.evals[0]?.state, 'passed')
+          assert.notEqual(readFileSync(join(root, 'one.pid'), 'utf8'), String(process.pid))
+        } finally {
+          process.chdir(prevCwd)
+        }
+      }
+    } finally {
+      process.chdir(prevCwd)
+      if (prev === undefined) delete process.env.REEVAL_IN_PROCESS_WORKER
+      else process.env.REEVAL_IN_PROCESS_WORKER = prev
+    }
   })
 })
