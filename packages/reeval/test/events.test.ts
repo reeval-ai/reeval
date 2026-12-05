@@ -2021,15 +2021,27 @@ export default defineEval({
           `timed out waiting until ${what}; the terminal showed:\n${stripAnsi(shown)}`,
         )
       }
+      const lastFrameSince = (from: number, footer: string) => {
+        const chunk = stripAnsi(shown.slice(from))
+        const frames = chunk.split('evals/add.eval.ts').slice(1)
+        for (let i = frames.length - 1; i >= 0; i--) {
+          if (frames[i]?.includes(footer)) return frames[i]
+        }
+        return undefined
+      }
       try {
         // First running eval opens by default while running.
         await waits('the first running eval auto-opens', () => {
           const text = stripAnsi(shown)
           return text.includes('fake #1') && readsKeys(viewer.pid)
         })
-        // Close it back to the list view while running, then let the run finish.
+        // Close it back to the list view while running and wait for the collapsed frame before letting the run finish.
+        const beforeCloseRunning = shown.length
         viewer.stdin.write('\u001B[D')
-        await sleep(100)
+        await waits('the running eval closes back to the list', () => {
+          const frame = lastFrameSince(beforeCloseRunning, 'q cancel')
+          return frame !== undefined && !frame.includes('fake #1')
+        })
         writeFileSync(join(p.dir, 'go'), '')
         await waits('the run finishes', () => {
           const text = stripAnsi(shown)
@@ -2041,12 +2053,16 @@ export default defineEval({
         const beforeOpen = shown.length
         viewer.stdin.write('\u001B[C')
         await waits('the finished eval opens its detail', () => {
-          const chunk = stripAnsi(shown.slice(beforeOpen))
-          return chunk.includes('trial') && chunk.includes('Pass')
+          const frame = lastFrameSince(beforeOpen, 'q quit')
+          return frame !== undefined && frame.includes('trial') && frame.includes('Pass')
         })
-        // Close with ← and quit with q.
+        // Close with ← and wait for the collapsed finished frame before quitting with q.
+        const beforeCloseFinished = shown.length
         viewer.stdin.write('\u001B[D')
-        await sleep(100)
+        await waits('the finished eval closes back to the list', () => {
+          const frame = lastFrameSince(beforeCloseFinished, 'q quit')
+          return frame !== undefined && !frame.includes('Pass')
+        })
         viewer.stdin.write('q')
         await waits('the viewer exits', () => code !== undefined)
         assert.equal(code, 0, stripAnsi(shown))

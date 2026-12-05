@@ -177,6 +177,35 @@ const rowsOf = (state: ListState): StatusRow[] => state.files.flatMap((f) => f.r
 
 const isRunning = (row: StatusRow) => row.icon === 'running' || row.icon === 'failing'
 
+type Selection = { id: string | null; index: number }
+
+function resolveSelected(rows: StatusRow[], sel: Selection): number {
+  if (!rows.length) return 0
+  if (sel.id !== null) {
+    const idx = rows.findIndex((r) => r.id === sel.id)
+    if (idx >= 0) return idx
+  }
+  return Math.max(0, Math.min(rows.length - 1, sel.index))
+}
+
+function initialView(state: ListState): {
+  selection: Selection
+  expanded: string | null
+  autoOpened: boolean
+} {
+  const all = rowsOf(state)
+  const running = state.finished ? -1 : all.findIndex(isRunning)
+  const runningId = running >= 0 ? (all[running]?.id ?? null) : null
+  return {
+    selection: {
+      id: runningId ?? all[0]?.id ?? null,
+      index: Math.max(running, 0),
+    },
+    expanded: runningId,
+    autoOpened: running >= 0,
+  }
+}
+
 /** The lines that fit `height`, scrolled so the selected row is on screen. */
 function windowOf(lines: Line[], selected: number, height: number): Line[] {
   if (lines.length <= height) return lines
@@ -220,15 +249,11 @@ export function ListApp({
   const state = useSyncExternalStore(store.subscribe, store.get)
   const { exit } = useApp()
   const { stdout } = useStdout()
-  const initial = store.get()
-  const initialRows = rowsOf(initial)
-  const initialRunning = initial.finished ? -1 : initialRows.findIndex(isRunning)
-  const [selected, setSelected] = useState(() => Math.max(initialRunning, 0))
-  const [expanded, setExpanded] = useState<string | null>(() =>
-    initialRunning >= 0 ? (initialRows[initialRunning]?.id ?? null) : null,
-  )
+  const [init] = useState(() => initialView(store.get()))
+  const [selection, setSelection] = useState<Selection>(init.selection)
+  const [expanded, setExpanded] = useState<string | null>(init.expanded)
   const [full, setFull] = useState(false)
-  const autoOpened = useRef(initialRunning >= 0)
+  const autoOpened = useRef(init.autoOpened)
   const userActed = useRef(false)
   const [frame, setFrame] = useState(0)
   const [confirming, setConfirming] = useState(false)
@@ -237,7 +262,7 @@ export function ListApp({
   const [refused, setRefused] = useState(false)
   const [size, setSize] = useState(() => sizeOf(stdout))
   const rows = rowsOf(state)
-  const active = rows.length ? Math.min(selected, rows.length - 1) : 0
+  const active = resolveSelected(rows, selection)
   const finished = state.finished
   const isFinished = finished !== null
 
@@ -277,8 +302,9 @@ export function ListApp({
     const running = all.findIndex(isRunning)
     if (running < 0) return
     autoOpened.current = true
-    setSelected(running)
-    setExpanded(all[running]?.id ?? null)
+    const id = all[running]?.id ?? null
+    setSelection({ id, index: running })
+    setExpanded(id)
     setFull(false)
   }, [isFinished, state.files])
 
@@ -289,8 +315,9 @@ export function ListApp({
     const failed = all.findIndex((r) => r.icon === 'fail')
     const first = failed >= 0 ? failed : all.findIndex((r) => r.remarks > 0)
     if (first < 0) return
-    setSelected(first)
-    setExpanded(all[first]?.id ?? null)
+    const id = all[first]?.id ?? null
+    setSelection({ id, index: first })
+    setExpanded(id)
     setFull(false)
   }, [isFinished, store])
 
@@ -332,14 +359,19 @@ export function ListApp({
     }
     const row = rows[active]
     const id = row?.id ?? null
+    const move = (delta: -1 | 1) => {
+      userActed.current = true
+      setSelection((sel) => {
+        if (!rows.length) return { id: null, index: 0 }
+        const cur = resolveSelected(rows, sel)
+        const next = Math.max(0, Math.min(rows.length - 1, cur + delta))
+        return { id: rows[next]?.id ?? null, index: next }
+      })
+    }
     // → opens an eval, and on an open one shows its full detail; ← steps back the same way.
-    if (key.upArrow) {
-      userActed.current = true
-      setSelected((s) => Math.max(0, Math.min(rows.length - 1, s) - 1))
-    } else if (key.downArrow) {
-      userActed.current = true
-      setSelected((s) => Math.max(0, Math.min(rows.length - 1, s + 1)))
-    } else if (key.rightArrow) {
+    if (key.upArrow) move(-1)
+    else if (key.downArrow) move(1)
+    else if (key.rightArrow) {
       userActed.current = true
       if (expanded === id) {
         if (row && hasMore(row.detail)) setFull(true)

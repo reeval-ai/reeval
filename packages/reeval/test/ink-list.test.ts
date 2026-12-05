@@ -388,6 +388,143 @@ test('when finished with passing/report-only evals, → and Enter open, ← and 
   }
 })
 
+test('keeps cursor aligned with the auto-opened eval when a skipped eval is inserted ahead on finish', async () => {
+  const store = new ListStore()
+  store.set({
+    files: [
+      {
+        path: 'evals/a.eval.ts',
+        rows: [
+          row('run-me', {
+            icon: 'running',
+            summary: '0 of 1 trial done',
+            detail: [{ depth: 0, mark: 'spin', text: 'fake #1 running' }],
+          }),
+        ],
+      },
+    ],
+    counts: { done: 0, total: 1 },
+  })
+  const app = mount(store)
+  try {
+    await settle()
+    assert.match(app.frame(), /^❯ [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] run-me/m)
+    assert.match(app.frame(), /fake #1 running/)
+
+    // On finish, a skipped eval precedes run-me (all passing, no remarks), shifting run-me to index 1.
+    store.set({
+      phase: 'Finished.',
+      files: [
+        {
+          path: 'evals/a.eval.ts',
+          rows: [
+            row('skip-me', {
+              icon: 'skipped',
+              summary: 'skipped',
+              detail: [{ depth: 0, text: 'Skipped — no trials ran.', tone: 'dim' }],
+            }),
+            row('run-me', {
+              icon: 'pass',
+              summary: '100% (1/1)',
+              detail: [
+                { depth: 0, text: '#1  Pass  1.0s' },
+                { depth: 0, text: 'full detail line', only: 'full' },
+              ],
+            }),
+          ],
+        },
+      ],
+      finished: FINISHED,
+    })
+    await settle()
+    assert.match(app.frame(), /^ {2}– skip-me/m, 'skipped row is unselected')
+    assert.match(app.frame(), /^❯ ✓ run-me/m, 'cursor follows run-me to index 1')
+    assert.match(app.frame(), /#1 {2}Pass/, 'run-me remains expanded')
+    assert.match(app.frame(), /→ more/, 'footer reflects the aligned open row')
+
+    // → expands run-me to full detail, ← steps back then folds, and ↑ moves to skip-me.
+    app.stdin.write(KEY.right)
+    await settle()
+    assert.match(app.frame(), /full detail line/)
+    app.stdin.write(KEY.left)
+    await settle()
+    assert.doesNotMatch(app.frame(), /full detail line/)
+    assert.match(app.frame(), /#1 {2}Pass/)
+    app.stdin.write(KEY.left)
+    await settle()
+    assert.doesNotMatch(app.frame(), /#1 {2}Pass/)
+    app.stdin.write(KEY.up)
+    await settle()
+    assert.match(app.frame(), /^❯ – skip-me/m)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('keeps cursor aligned with an auto-opened row when another file collects and sorts ahead of it', async () => {
+  const store = new ListStore()
+  store.set({
+    files: [
+      {
+        path: 'evals/b.eval.ts',
+        rows: [
+          row('b1', {
+            icon: 'running',
+            summary: '0 of 1 trial done',
+            detail: [{ depth: 0, mark: 'spin', text: 'fake #1 running b1' }],
+          }),
+        ],
+      },
+    ],
+    counts: { done: 0, total: 2 },
+  })
+  const app = mount(store)
+  try {
+    await settle()
+    assert.match(app.frame(), /^❯ [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] b1/m)
+    assert.match(app.frame(), /fake #1 running b1/)
+
+    // evals/a.eval.ts collects later and sorts ahead of evals/b.eval.ts.
+    store.set({
+      files: [
+        {
+          path: 'evals/a.eval.ts',
+          rows: [
+            row('a1', {
+              icon: 'queued',
+              summary: '0 of 1 trial done',
+              detail: [{ depth: 0, mark: 'queued', text: 'fake #1 queued a1', tone: 'dim' }],
+            }),
+          ],
+        },
+        {
+          path: 'evals/b.eval.ts',
+          rows: [
+            row('b1', {
+              icon: 'running',
+              summary: '0 of 1 trial done',
+              detail: [{ depth: 0, mark: 'spin', text: 'fake #1 running b1' }],
+            }),
+          ],
+        },
+      ],
+    })
+    await settle()
+    assert.match(app.frame(), /^ {2}· a1/m, 'newly inserted earlier row is not selected')
+    assert.match(app.frame(), /^❯ [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] b1/m, 'cursor stays anchored on b1')
+    assert.match(app.frame(), /fake #1 running b1/)
+
+    app.stdin.write(KEY.left)
+    await settle()
+    assert.doesNotMatch(app.frame(), /fake #1 running b1/, '← closes b1 cleanly')
+    app.stdin.write(KEY.up)
+    await settle()
+    assert.match(app.frame(), /^❯ · a1/m, '↑ moves cleanly to a1')
+  } finally {
+    app.unmount()
+  }
+})
+
 test('during the run, a first q asks and a second cancels; Ctrl-C cancels at once', async () => {
   const store = new ListStore()
   store.set({ files: files(), counts: { done: 2, total: 3 } })
