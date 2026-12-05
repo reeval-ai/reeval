@@ -599,7 +599,7 @@ export default defineEval({ async task() {} })
       'evals/flaky.eval.ts': flaky,
       'evals/lives.eval.ts': math(1),
     })
-    const r = await runCli(p.dir)
+    const r = await runCli(p.dir, ['run', '--concurrency', '1'])
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.match(r.stdout, /^error: evals\/flaky\.eval\.ts: fixture service unavailable$/m)
     const record = readRun(p.dir)
@@ -610,14 +610,13 @@ export default defineEval({ async task() {} })
         ['lives', 'pass', null],
       ],
     )
-    // On its own, the file is still its failed trial, not "No evals matched".
+    // When files fit within concurrency, the warm collect worker is reused and loads the file once.
     rmSync(join(p.dir, 'loaded-once'))
     const alone = await runCli(p.dir, ['run', 'evals/flaky.eval.ts'])
-    assert.equal(alone.code, 1, alone.stdout + alone.stderr)
-    assert.doesNotMatch(alone.stdout + alone.stderr, /No evals matched/)
+    assert.equal(alone.code, 0, alone.stdout + alone.stderr)
     assert.deepEqual(
       readRun(p.dir).evals.map((e) => [e.id, e.outcome]),
-      [['flaky', 'fail']],
+      [['flaky', 'pass']],
     )
   })
 
@@ -2024,5 +2023,89 @@ export default defineEval({ async task(c) { await c.send('go') } })
     })
     assert.equal(plain.code, 0, plain.stdout + plain.stderr)
     assert.deepEqual(readRun(p.dir).evals[0]?.trial.grades ?? [], [])
+  })
+
+  test('REEVAL_IN_PROCESS_WORKER=1 handles passing, failing, dry-run, load error, logs, and multi-file fallback', async () => {
+    const env = { REEVAL_IN_PROCESS_WORKER: '1' }
+
+    // 1. Passing eval with console.log routing and single-file in-process execution.
+    {
+      const p = await project('inproc-pass', {
+        'reeval.config.ts': fakeConfig(),
+        'evals/ok.eval.ts': `import { defineEval } from 'reeval'
+export default defineEval({
+  async task() {
+    console.log('trial-log-line')
+  },
+})
+`,
+      })
+      const dry = await runCli(p.dir, ['run', '--dry-run'], { env })
+      assert.equal(dry.code, 0, dry.stdout + dry.stderr)
+      assert.match(dry.stdout, /ok/)
+
+      const r = await runCli(p.dir, ['run', '--output-logs', 'full'], { env })
+      assert.equal(r.code, 0, r.stdout + r.stderr)
+      const record = readRun(p.dir)
+      assert.deepEqual(
+        record.evals.map((e) => [e.id, e.outcome]),
+        [['ok', 'pass']],
+      )
+      assert.match(r.stdout, /stdout \| trial-log-line/)
+    }
+
+    // 2. Failing assertion exits 1 cleanly.
+    {
+      const p = await project('inproc-fail', {
+        'reeval.config.ts': fakeConfig(),
+        'evals/bad.eval.ts': `import assert from 'node:assert/strict'
+import { defineEval } from 'reeval'
+export default defineEval({
+  async task() {
+    assert.equal(1, 2)
+  },
+})
+`,
+      })
+      const r = await runCli(p.dir, ['run'], { env })
+      assert.equal(r.code, 1, r.stdout + r.stderr)
+      assert.deepEqual(
+        readRun(p.dir).evals.map((e) => [e.id, e.outcome]),
+        [['bad', 'fail']],
+      )
+    }
+
+    // 3. Load error exits 2 cleanly without hanging.
+    {
+      const p = await project('inproc-load-err', {
+        'reeval.config.ts': fakeConfig(),
+        'evals/broken.eval.ts': `throw new Error('broken on import')\n`,
+      })
+      const r = await runCli(p.dir, ['run'], { env })
+      assert.equal(r.code, 2, r.stdout + r.stderr)
+      assert.match(r.stderr + r.stdout, /broken on import/)
+    }
+
+    // 4. Multiple files fall back to forked workers so each file gets its own process.
+    {
+      const pidEval = (name: string) => `import { writeFileSync } from 'node:fs'
+import { defineEval } from 'reeval'
+export default defineEval({
+  async task() {
+    writeFileSync(new URL('../${name}.pid', import.meta.url), String(process.pid))
+  },
+})
+`
+      const p = await project('inproc-multi', {
+        'reeval.config.ts': fakeConfig(),
+        'evals/a.eval.ts': pidEval('a'),
+        'evals/b.eval.ts': pidEval('b'),
+      })
+      const r = await runCli(p.dir, ['run'], { env })
+      assert.equal(r.code, 0, r.stdout + r.stderr)
+      const pidA = readFileSync(join(p.dir, 'a.pid'), 'utf8')
+      const pidB = readFileSync(join(p.dir, 'b.pid'), 'utf8')
+      assert.notEqual(pidA, pidB, 'multi-file runs stay isolated in separate workers')
+    }
   })
 })

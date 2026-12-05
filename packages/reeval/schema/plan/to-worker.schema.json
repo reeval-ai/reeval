@@ -4228,7 +4228,7 @@
               "$ref": "#/$defs/RunContext"
             },
             "select": {
-              "description": "Collect and exit, or run these tests (by index) and exit.",
+              "description": "Collect and wait for `run` or `close`, or run these tests (by index) and exit.",
               "anyOf": [
                 {
                   "type": "array",
@@ -4262,8 +4262,32 @@
         {
           "type": "object",
           "properties": {
+            "select": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "t": {
+              "const": "run"
+            }
+          },
+          "required": ["select", "t"]
+        },
+        {
+          "type": "object",
+          "properties": {
             "t": {
               "const": "cancel"
+            }
+          },
+          "required": ["t"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "close"
             }
           },
           "required": ["t"]

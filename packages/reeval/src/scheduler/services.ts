@@ -29,6 +29,12 @@ export function useServiceChannel(
   }
 }
 
+/** Clears the worker service channel after an in-process worker exits. */
+export function resetServiceChannel(): void {
+  send = undefined
+  pending.clear()
+}
+
 /** Whether calls go to the main process: this is an eval file's worker. */
 export const hasServiceChannel = () => send !== undefined
 

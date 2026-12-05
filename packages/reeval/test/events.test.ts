@@ -27,6 +27,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type WebSocket from 'ws'
 import { WebSocketServer } from 'ws'
 import { attach, viewerEvent, viewerPath } from '../src/attach.ts'
+import { FOREGROUND_TUI_ENV, useBackgroundEngine } from '../src/background.ts'
 import { beatWith, EventStreamError, openEventStream } from '../src/events.ts'
 import { stripAnsi } from '../src/ui/colors.ts'
 import type { ReevalEvent, RunHeader } from '../src/ui/events.ts'
@@ -1807,6 +1808,85 @@ export default defineEval({
       assert.equal(attached.code, 0, attached.stderr)
       assert.match(attached.stdout, /✓ waits/)
       assert.ok(existsSync(join(p.dir, '.reeval', 'events', `${id}.log`)), "a detached run's log")
+    } finally {
+      viewer.kill()
+      writeFileSync(join(p.dir, 'go'), '')
+    }
+  })
+
+  test('useBackgroundEngine honors REEVAL_FOREGROUND_TUI=1 unless --detach is passed', () => {
+    const base = {
+      engine: false,
+      bundled: false,
+      detach: false,
+      interactive: true,
+      dryRun: false,
+      hasEventsUrl: false,
+      hasEventsFile: false,
+      cloud: false,
+      platform: 'linux' as NodeJS.Platform,
+      env: {} as NodeJS.ProcessEnv,
+    }
+    assert.equal(useBackgroundEngine(base), true)
+    assert.equal(useBackgroundEngine({ ...base, env: { [FOREGROUND_TUI_ENV]: '1' } }), false)
+    assert.equal(
+      useBackgroundEngine({ ...base, detach: true, env: { [FOREGROUND_TUI_ENV]: '1' } }),
+      true,
+    )
+    assert.equal(useBackgroundEngine({ ...base, interactive: false }), false)
+    assert.equal(useBackgroundEngine({ ...base, interactive: false, detach: true }), true)
+    assert.equal(useBackgroundEngine({ ...base, engine: true, detach: true }), false)
+    assert.equal(useBackgroundEngine({ ...base, bundled: true, detach: true }), false)
+    assert.equal(useBackgroundEngine({ ...base, dryRun: true }), false)
+    assert.equal(useBackgroundEngine({ ...base, platform: 'win32' }), false)
+    assert.equal(useBackgroundEngine({ ...base, cloud: true }), false)
+    assert.equal(useBackgroundEngine({ ...base, hasEventsFile: true }), false)
+    assert.equal(useBackgroundEngine({ ...base, hasEventsUrl: true }), false)
+  })
+
+  test('with REEVAL_FOREGROUND_TUI=1 on a terminal, reeval run renders the interactive list in-process', {
+    skip: pty || noSignals,
+  }, async () => {
+    const p = await project('events-foreground-tui', {
+      'reeval.config.ts': config,
+      'evals/waits.eval.ts': gated,
+    })
+    const { REEVAL_UI: _, ...env } = baseEnv
+    const viewer = spawn(
+      'script',
+      ['-qec', `'${process.execPath}' '${join(pkgRoot, 'dist/cli.js')}' run`, '/dev/null'],
+      {
+        cwd: p.dir,
+        env: { ...env, TERM: 'xterm-256color', REEVAL_FOREGROUND_TUI: '1' },
+      },
+    )
+    let shown = ''
+    viewer.stdout.on('data', (d) => (shown += d))
+    let code: number | null | undefined
+    viewer.on('close', (c) => (code = c))
+    const waits = async (what: string, ready: () => boolean) => {
+      for (let i = 0; i < 400 && !ready(); i++) await sleep(25)
+      assert.ok(
+        ready(),
+        `timed out waiting until ${what}; the terminal showed:\n${stripAnsi(shown)}`,
+      )
+    }
+    try {
+      await waits('the foreground interactive list renders', () => {
+        const text = stripAnsi(shown)
+        return text.includes('q cancel') && !text.includes('ctrl-d detach') && readsKeys(viewer.pid)
+      })
+      writeFileSync(join(p.dir, 'go'), '')
+      await waits('the run finishes', () => stripAnsi(shown).includes('q quit'))
+      viewer.stdin.write('q')
+      await waits('the viewer exits', () => code !== undefined)
+      assert.equal(code, 0, stripAnsi(shown))
+      assert.match(stripAnsi(shown), /✓ waits/)
+      const eventsDir = join(p.dir, '.reeval', 'events')
+      const logs = existsSync(eventsDir)
+        ? readdirSync(eventsDir).filter((f) => f.endsWith('.log'))
+        : []
+      assert.deepEqual(logs, [], 'no background engine log is written')
     } finally {
       viewer.kill()
       writeFileSync(join(p.dir, 'go'), '')

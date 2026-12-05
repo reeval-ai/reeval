@@ -63,20 +63,39 @@ const CONSOLE = {
 
 const currentTrial = new AsyncLocalStorage<number>()
 
-/** Sends console output, masked, to the trial that wrote it, or to the file when no trial did. */
-export function routeConsole(reporter: Reporter): void {
+/**
+ * Sends console output, masked, to the trial that wrote it, or to the file when no trial did.
+ * With `trialOnly`, output outside any trial goes to the original console method untouched.
+ * Returns a function that restores the original console methods.
+ */
+export function routeConsole(
+  reporter: Reporter,
+  options: { trialOnly?: boolean } = {},
+): () => void {
   const target = globalThis.console
+  const saved = {
+    log: target.log,
+    info: target.info,
+    debug: target.debug,
+    warn: target.warn,
+    error: target.error,
+  }
   for (const [method, stream] of Object.entries(CONSOLE) as [
     keyof typeof CONSOLE,
     'stdout' | 'stderr',
   ][]) {
-    target[method] = (...args: unknown[]) =>
-      reporter.log(
-        currentTrial.getStore(),
-        Date.now(),
-        stream,
-        redactSecrets(`${format(...args)}\n`),
-      )
+    const original = saved[method]
+    target[method] = (...args: unknown[]) => {
+      const trial = currentTrial.getStore()
+      if (options.trialOnly && trial === undefined) {
+        original.apply(target, args)
+        return
+      }
+      reporter.log(trial, Date.now(), stream, redactSecrets(`${format(...args)}\n`))
+    }
+  }
+  return () => {
+    Object.assign(target, saved)
   }
 }
 

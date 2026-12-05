@@ -3,7 +3,7 @@ import { appendFile, readFile, rm, rmdir } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { inspect } from 'node:util'
 import { detectAgent } from 'std-env'
-import { ENGINE_ENV, type EngineReady } from './background.ts'
+import { ENGINE_ENV, type EngineReady, useBackgroundEngine } from './background.ts'
 import { parseCli } from './cli-parse.ts'
 import { commandHelpText, type Flags, helpText } from './cli-spec.ts'
 import type { DownloadWatch } from './cloud-files.ts'
@@ -1560,15 +1560,16 @@ async function runCommand(
   }
   // A run that draws the interactive list runs in the background, and this terminal follows it.
   if (
-    !ENGINE &&
-    !bundled &&
-    (flags.detach ||
-      (setup.output.interactive &&
-        !setup.dryRun &&
-        url === undefined &&
-        eventsFileFlag === undefined &&
-        process.platform !== 'win32' &&
-        !wantsCloud(runFlags, setup.config)))
+    useBackgroundEngine({
+      engine: ENGINE,
+      bundled: Boolean(bundled),
+      detach: !!flags.detach,
+      interactive: setup.output.interactive,
+      dryRun: setup.dryRun,
+      hasEventsUrl: url !== undefined,
+      hasEventsFile: eventsFileFlag !== undefined,
+      cloud: wantsCloud(runFlags, setup.config),
+    })
   ) {
     return inBackground(flags, setup.config.root)
   }

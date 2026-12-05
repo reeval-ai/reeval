@@ -61,8 +61,8 @@ export type Engine = {
 let engine: Engine | undefined
 let configGraders: readonly Grader[] = []
 
-/** Installs the engine this worker runs eval files with. */
-export function useEngine(next: Engine): void {
+/** Installs or clears the engine this worker runs eval files with. */
+export function useEngine(next: Engine | undefined): void {
   engine = next
 }
 

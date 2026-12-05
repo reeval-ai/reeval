@@ -187,6 +187,8 @@ declarePlanned(['a', 'b'], ['lang'])
 declarePlanned(['b', 'c'], ['lang', 'os'])
 `)
     c.send({ t: 'init', run, file, select: null })
+    await until(() => c.sent.some((m) => m.t === 'collected'))
+    c.send({ t: 'close' })
     await c.exit
     assert.deepEqual(c.types(), ['hello', 'collected', 'done'])
     const collected = collectedMsg(c.sent)
@@ -214,6 +216,8 @@ registerTest('todo', { mode: 'todo' }, async () => {})
     writeFileSync(join(root, 'evals/helper.ts'), "export const NAME: string = 'a'\n")
     writeFileSync(join(root, 'evals/data.json'), '{}\n')
     c.send({ t: 'init', run: { ...run, inputs: true }, file, select: null })
+    await until(() => c.sent.some((m) => m.t === 'collected'))
+    c.send({ t: 'close' })
     await c.exit
     const loaded = [
       { path: file, kind: 'eval' },
@@ -248,6 +252,8 @@ registerTest(NAME, { mode: 'run', trial: { name: 'a' } }, async () => {})
     writeFileSync(join(root, 'evals/tsconfig.json'), '{ "extends": "../tsconfig.base.json" }\n')
     writeFileSync(join(root, 'tsconfig.base.json'), '{ "compilerOptions": { "strict": true } }\n')
     c.send({ t: 'init', run: { ...run, inputs: true }, file, select: null })
+    await until(() => c.sent.some((m) => m.t === 'collected'))
+    c.send({ t: 'close' })
     await c.exit
     assert.deepEqual((c.sent[1] as { tests: Array<{ trial?: unknown }> }).tests[0]?.trial, {
       name: 'a',
@@ -287,6 +293,8 @@ registerTest(dep + H + S, { mode: 'run', trial: { name: 'a' } }, async () => {})
     mkdirSync(join(root, 'fixture'))
     writeFileSync(join(root, 'fixture/package.json'), '{}\n')
     c.send({ t: 'init', run: { ...run, inputs: true }, file, select: null })
+    await until(() => c.sent.some((m) => m.t === 'collected'))
+    c.send({ t: 'close' })
     await c.exit
     assert.deepEqual((c.sent[1] as { tests: Array<{ trial?: unknown }> }).tests[0]?.trial, {
       name: 'a',
@@ -381,12 +389,104 @@ registerTest('slow', { mode: 'run', timeout: 20 }, async (h) => {
     startWorker(c.channel)
     const { file, run } = await evalFile(`registerTest('a', { mode: 'run' }, async () => {})`)
     c.send({ t: 'init', run, file, select: null })
+    await until(() => c.sent.some((m) => m.t === 'collected'))
+    c.send({ t: 'close' })
     await until(() => c.sent.some((m) => m.t === 'done'))
     await new Promise((resolve) => setTimeout(resolve, 20))
     assert.deepEqual(c.exits, [])
     c.disconnect()
     await c.exit
     assert.deepEqual(c.exits, [0])
+  })
+
+  test('reuses a collected worker when sent run instead of close, without reloading the file', async () => {
+    const c = fakeChannel()
+    startWorker(c.channel)
+    const { file, run } = await evalFile(`
+;(globalThis as any).__loadCount = ((globalThis as any).__loadCount ?? 0) + 1
+registerTest('a', { mode: 'run' }, async () => {})
+registerTest('b', { mode: 'run' }, async () => { throw new Error('unselected') })
+`)
+    ;(globalThis as { __loadCount?: number }).__loadCount = 0
+    try {
+      c.send({ t: 'init', run, file, select: null })
+      await until(() => c.sent.some((m) => m.t === 'collected'))
+      assert.equal((globalThis as { __loadCount?: number }).__loadCount, 1)
+      assert.equal(
+        c.sent.some((m) => m.t === 'done'),
+        false,
+        'waits for run or close after collected',
+      )
+      c.send({ t: 'run', select: [0] })
+      await c.exit
+      assert.equal((globalThis as { __loadCount?: number }).__loadCount, 1, 'loaded once')
+      assert.deepEqual(c.types(), [
+        'hello',
+        'collected',
+        'start',
+        'result',
+        'result',
+        'ready',
+        'result',
+        'done',
+      ])
+      assert.deepEqual(
+        c.sent.filter((m) => m.t === 'result').map((m) => [m.index, m.result.state]),
+        [
+          [1, 'skipped'],
+          [2, 'skipped'],
+          [0, 'passed'],
+        ],
+      )
+    } finally {
+      delete (globalThis as { __loadCount?: number }).__loadCount
+    }
+  })
+
+  test('disconnecting while waiting between collect and run cleans up and exits', async () => {
+    const c = fakeChannel({ closeAfterDone: false })
+    startWorker(c.channel, { inProcess: true })
+    const { file, run } = await evalFile(`registerTest('a', { mode: 'run' }, async () => {})`)
+    c.send({ t: 'init', run, file, select: null })
+    await until(() => c.sent.some((m) => m.t === 'collected'))
+    c.disconnect()
+    await c.exit
+    assert.deepEqual(c.exits, [0])
+    assert.equal(hasServiceChannel(), false)
+    assert.throws(() => getRunContext(), /Evals only load/)
+  })
+
+  test('inProcess mode restores console, scopes console capture to trials, and resets singletons', async () => {
+    const savedLog = console.log
+    const outside: unknown[][] = []
+    const spyLog = (...args: unknown[]) => void outside.push(args)
+    console.log = spyLog
+    const c = fakeChannel()
+    startWorker(c.channel, { inProcess: true })
+    const { file, run } = await evalFile(`
+console.log('top-level outside trial')
+registerTest('logs', { mode: 'run' }, async () => {
+  console.log('inside trial')
+})
+`)
+    try {
+      c.send({ t: 'init', run, file, select: null })
+      await until(() => c.sent.some((m) => m.t === 'collected'))
+      console.log('cli during onPlan')
+      c.send({ t: 'run', select: [0] })
+      await c.exit
+      assert.equal(console.log, spyLog, 'console.log restored')
+      assert.deepEqual(outside, [['top-level outside trial'], ['cli during onPlan']])
+      const logs = c.sent.filter((m) => m.t === 'log')
+      assert.equal(logs.length, 1)
+      assert.equal(logs[0]?.index, 0)
+      assert.equal(logs[0]?.text, 'inside trial\n')
+      assert.equal(hasServiceChannel(), false)
+      assert.deepEqual(getConfigGraders(), [])
+      assert.throws(() => getRunContext(), /Evals only load/)
+    } finally {
+      console.log = savedLog
+    }
   })
 
   test("a file that doesn't load reports why, then exits", async () => {
@@ -506,6 +606,8 @@ export default defineEval({ skip: true, async task() {} })
           suite: null,
         } as RunContext,
       })
+      await until(() => c.sent.some((m) => m.t === 'collected'))
+      c.send({ t: 'close' })
       await c.exit
       assert.deepEqual(
         getConfigGraders().map((g) => g.name),
@@ -537,6 +639,8 @@ export default defineEval({ skip: true, async task() {} })
             suite: extraSuite,
           } as RunContext,
         })
+        await until(() => c.sent.some((m) => m.t === 'collected'))
+        c.send({ t: 'close' })
         await c.exit
         assert.deepEqual(
           getConfigGraders().map((g) => g.name),
@@ -562,6 +666,8 @@ export default defineEval({ skip: true, async task() {} })
             suite: plainSuite,
           } as RunContext,
         })
+        await until(() => c.sent.some((m) => m.t === 'collected'))
+        c.send({ t: 'close' })
         await c.exit
         assert.deepEqual(getConfigGraders(), [])
       }
