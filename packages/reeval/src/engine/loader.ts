@@ -3,7 +3,7 @@
 // every eval file under it, loudly. jiti itself never reads it, so the check's reads are reeval's
 // own, not the load's inputs.
 import { readFileSync } from 'node:fs'
-import { stripTypeScriptTypes } from 'node:module'
+import module from 'node:module'
 import { dirname, extname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
@@ -201,7 +201,7 @@ function stripTypeScriptQuiet(source: string): string {
   }) as typeof process.emitWarning
   /* c8 ignore stop */
   try {
-    return stripTypeScriptTypes(source)
+    return module.stripTypeScriptTypes(source)
   } finally {
     process.emitWarning = emit
   }

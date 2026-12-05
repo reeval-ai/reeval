@@ -386,11 +386,32 @@ process.stdout.write(JSON.stringify({
     assert.equal(readFileSync(dynLog, 'utf8'), 'ran\n')
   })
 
-  test('loadConfig loads ESM TypeScript configs natively with zero warnings, falls back for enums/typeless, and reloads symlinked CJS', () => {
+  test('non-type interface imports, .cts export default, and .cjs syntax errors fall back to jiti cleanly', async () => {
+    const root = tree({
+      'package.json': '{"type":"module"}\n',
+      'evals/types.ts': 'export interface Foo { n: number }\nexport const real = 42\n',
+      'evals/iface.eval.ts':
+        "import { Foo, real } from './types.ts'\nconst v: Foo = { n: real }\nexport const out = v.n\n",
+      'evals/cts.eval.cts': 'const n: number = 7\nexport default n\n',
+      'evals/bad.eval.cjs': 'const x = (\n',
+    })
+    const iface = (await loadEvalFile(join(root, 'evals/iface.eval.ts'), root)) as { out: number }
+    assert.equal(iface.out, 42)
+    const cts = (await loadEvalFile(join(root, 'evals/cts.eval.cts'), root)) as { default: number }
+    assert.equal(cts.default, 7)
+    await assert.rejects(loadEvalFile(join(root, 'evals/bad.eval.cjs'), root), (error: Error) => {
+      assert.equal(error.name, 'SyntaxError')
+      assert.match(error.message, /\(evals\/bad\.eval\.cjs:/)
+      return true
+    })
+  })
+
+  test('loadConfig loads ESM TypeScript configs natively with zero warnings, falls back for enums/typeless/.cts, and reloads symlinked CJS', () => {
     const root = tree({
       'package.json': '{"type":"module"}\n',
       'reeval.config.ts': 'const n: number = 2\nexport default { trials: n }\n',
       'enum.config.ts': 'enum T { N = 3 }\nexport default { trials: T.N }\n',
+      'cts.config.cts': 'const n: number = 7\nexport default { trials: n }\n',
       'real/reeval.config.cjs': 'module.exports = { trials: 5 }\n',
     })
     symlinkSync(join(root, 'real'), join(root, 'link'))
@@ -410,10 +431,11 @@ const afterPlain = transformedFiles.size
 const b = await loadConfig(${JSON.stringify(join(root, 'enum.config.ts'))}, ${JSON.stringify(root)})
 const afterEnum = transformedFiles.size
 const c = await loadConfig(${JSON.stringify(typelessRoot + '/reeval.config.ts')}, ${JSON.stringify(typelessRoot)})
+const cts = await loadConfig(${JSON.stringify(join(root, 'cts.config.cts'))}, ${JSON.stringify(root)})
 const d1 = await loadConfig(${JSON.stringify(linkCfg)}, ${JSON.stringify(join(root, 'link'))})
 writeFileSync(${JSON.stringify(realCfg)}, 'module.exports = { trials: 6 }\\n')
 const d2 = await loadConfig(${JSON.stringify(linkCfg)}, ${JSON.stringify(join(root, 'link'))})
-process.stdout.write(JSON.stringify({ a: a.trials, afterPlain, b: b.trials, afterEnum, c: c.trials, d1: d1.trials, d2: d2.trials }))`
+process.stdout.write(JSON.stringify({ a: a.trials, afterPlain, b: b.trials, afterEnum, c: c.trials, cts: cts.trials, d1: d1.trials, d2: d2.trials }))`
     const r = spawnSync(
       process.execPath,
       ['--experimental-strip-types', '--input-type=module', '-e', script],
@@ -427,6 +449,7 @@ process.stdout.write(JSON.stringify({ a: a.trials, afterPlain, b: b.trials, afte
       b: number
       afterEnum: number
       c: number
+      cts: number
       d1: number
       d2: number
     }
@@ -435,6 +458,7 @@ process.stdout.write(JSON.stringify({ a: a.trials, afterPlain, b: b.trials, afte
     assert.equal(out.b, 3)
     assert.ok(out.afterEnum > 0)
     assert.equal(out.c, 4)
+    assert.equal(out.cts, 7)
     assert.equal(out.d1, 5)
     assert.equal(out.d2, 6)
   })

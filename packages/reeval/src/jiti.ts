@@ -2,7 +2,7 @@
 
 import { readFileSync } from 'node:fs'
 import { createRequire, isBuiltin } from 'node:module'
-import { basename, dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Jiti, JitiOptions } from 'jiti'
 import { asOwnReads } from './own-reads.ts'
@@ -29,7 +29,7 @@ export function canNativeTypeScriptImport(): boolean {
   )
 }
 
-const EXPLICIT_NATIVE_EXTS = new Set(['.mts', '.mjs', '.cts', '.cjs'])
+const EXPLICIT_NATIVE_EXTS = new Set(['.mts', '.mjs', '.cjs'])
 const PACKAGE_TYPED_EXTS = new Set(['.ts', '.js'])
 
 /**
@@ -39,7 +39,7 @@ const PACKAGE_TYPED_EXTS = new Set(['.ts', '.js'])
  */
 function hasModulePackageType(file: string): boolean {
   return asOwnReads(() => {
-    for (let dir = dirname(file); basename(dir) !== 'node_modules'; dir = dirname(dir)) {
+    for (let dir = dirname(resolve(file)); basename(dir) !== 'node_modules'; dir = dirname(dir)) {
       try {
         const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
           type?: unknown
@@ -55,9 +55,9 @@ function hasModulePackageType(file: string): boolean {
 }
 
 /**
- * Whether `file` can be imported directly by Node without warnings: explicit `.mts`/`.mjs`/
- * `.cts`/`.cjs`, or `.ts`/`.js` under a `"type": "module"` `package.json`. Typeless and
- * `"type": "commonjs"` `.ts` files go through jiti so Node never prints stderr warnings.
+ * Whether `file` can be imported directly by Node without warnings: explicit `.mts`/`.mjs`/`.cjs`,
+ * or `.ts`/`.js` under a `"type": "module"` `package.json`. Typeless, `"type": "commonjs"`, and
+ * `.cts` files go through jiti so Node never prints stderr warnings.
  */
 export function canNativeImportFile(file: string): boolean {
   if (!canNativeTypeScriptImport()) return false
@@ -78,7 +78,7 @@ const PRE_EXEC_CODES = new Set([
 ])
 
 const LINK_OR_COMPILE_FRAME =
-  /\b(?:ModuleJob\.(?:syncLink|link)|compileSourceTextModule|moduleStrategy|#asyncInstantiate)\b/
+  /(?:\b(?:ModuleJob\.(?:syncLink|link)|compileSourceTextModule|moduleStrategy)|#asyncInstantiate\b|wrapSafe \(node:internal\/modules\/cjs\/loader:)/
 
 /**
  * True when a native `import()` failure happened while loading, parsing, or statically linking a
