@@ -419,6 +419,29 @@ describe('console routing and error serialization', () => {
     )
   })
 
+  test('routeConsole does not clobber an outer patch on restore, and a stale wrapper delegates safely', () => {
+    const outside: unknown[][] = []
+    const savedLog = console.log
+    const baseLog = (...args: unknown[]) => void outside.push(args)
+    const outerLog = (...args: unknown[]) => void outside.push(['outer', ...args])
+    console.log = baseLog
+    const { events, reporter } = recorder()
+    const restore = routeConsole(reporter, { trialOnly: true })
+    const wrapped = console.log
+    try {
+      // Simulate another patcher (such as Ink) replacing console.log on top of routeConsole.
+      console.log = outerLog
+      restore()
+      assert.equal(console.log, outerLog, 'restore leaves the outer patch untouched')
+      // If the outer patcher later restores `wrapped`, it forwards to `baseLog` instead of the dead reporter.
+      wrapped('after-restore')
+    } finally {
+      console.log = savedLog
+    }
+    assert.deepEqual(outside, [['after-restore']])
+    assert.deepEqual(events, [])
+  })
+
   test('serializeError maps stacks, and serializes anything thrown', async () => {
     const root = tempDir('serialize')
     const file = join(root, 'x.ts')

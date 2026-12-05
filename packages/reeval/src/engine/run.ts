@@ -80,22 +80,29 @@ export function routeConsole(
     warn: target.warn,
     error: target.error,
   }
+  const wrappers = {} as typeof saved
+  let active = true
   for (const [method, stream] of Object.entries(CONSOLE) as [
     keyof typeof CONSOLE,
     'stdout' | 'stderr',
   ][]) {
     const original = saved[method]
-    target[method] = (...args: unknown[]) => {
-      const trial = currentTrial.getStore()
-      if (options.trialOnly && trial === undefined) {
+    const wrapper = (...args: unknown[]) => {
+      const trial = active ? currentTrial.getStore() : undefined
+      if (!active || (options.trialOnly && trial === undefined)) {
         original.apply(target, args)
         return
       }
       reporter.log(trial, Date.now(), stream, redactSecrets(`${format(...args)}\n`))
     }
+    wrappers[method] = wrapper
+    target[method] = wrapper
   }
   return () => {
-    Object.assign(target, saved)
+    active = false
+    for (const method of Object.keys(CONSOLE) as (keyof typeof CONSOLE)[]) {
+      if (target[method] === wrappers[method]) target[method] = saved[method]
+    }
   }
 }
 

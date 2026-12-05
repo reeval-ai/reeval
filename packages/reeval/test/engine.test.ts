@@ -2107,5 +2107,48 @@ export default defineEval({
       const pidB = readFileSync(join(p.dir, 'b.pid'), 'utf8')
       assert.notEqual(pidA, pidB, 'multi-file runs stay isolated in separate workers')
     }
+
+    // 5. Unhandled rejection inside an in-process eval is recorded as a run failure (exit 1),
+    //    not a CLI crash (exit 3).
+    {
+      const p = await project('inproc-unhandled', {
+        'reeval.config.ts': fakeConfig(),
+        'evals/rej.eval.ts': `import { defineEval } from 'reeval'
+export default defineEval({
+  async task() {
+    void Promise.reject(new Error('stray eval rejection'))
+    await new Promise((r) => setTimeout(r, 30))
+  },
+})
+`,
+      })
+      const r = await runCli(p.dir, ['run'], { env })
+      assert.equal(r.code, 1, r.stdout + r.stderr)
+      assert.match(r.stdout + r.stderr, /stray eval rejection/)
+      assert.equal(readRun(p.dir).evals.length, 1)
+    }
+
+    // 6. Running from a subdirectory falls back to a forked worker with cwd = project root.
+    {
+      const p = await project('inproc-subdir', {
+        'reeval.config.ts': fakeConfig(),
+        'marker.txt': 'at-root',
+        'evals/cwd.eval.ts': `import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { defineEval } from 'reeval'
+export default defineEval({
+  async task() {
+    assert.equal(readFileSync('marker.txt', 'utf8'), 'at-root')
+  },
+})
+`,
+      })
+      const r = await runCli(join(p.dir, 'evals'), ['run'], { env })
+      assert.equal(r.code, 0, r.stdout + r.stderr)
+      assert.deepEqual(
+        readRun(p.dir).evals.map((e) => [e.id, e.outcome]),
+        [['cwd', 'pass']],
+      )
+    }
   })
 })

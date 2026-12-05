@@ -1377,7 +1377,10 @@ import assert from 'node:assert/strict'
 import { defineEval } from 'reeval'
 export default defineEval({
   async task(c) {
-    while (!existsSync(new URL('../go', import.meta.url))) await new Promise((r) => setTimeout(r, 50))
+    while (!existsSync(new URL('../go', import.meta.url))) {
+      c.signal.throwIfAborted()
+      await new Promise((r) => setTimeout(r, 50))
+    }
     assert.equal(c.trial.n, 1)
   },
 })
@@ -1887,6 +1890,88 @@ export default defineEval({
         ? readdirSync(eventsDir).filter((f) => f.endsWith('.log'))
         : []
       assert.deepEqual(logs, [], 'no background engine log is written')
+    } finally {
+      viewer.kill()
+      writeFileSync(join(p.dir, 'go'), '')
+    }
+  })
+
+  test('with REEVAL_FOREGROUND_TUI=1 and REEVAL_IN_PROCESS_WORKER=1, trial console.log goes to events ndjson and not raw TUI stdout', {
+    skip: pty || noSignals,
+  }, async () => {
+    const marker = 'inproc-tui-trial-log-marker'
+    const p = await project('events-foreground-inproc', {
+      'reeval.config.ts': config,
+      'evals/waits.eval.ts': `import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { defineEval } from 'reeval'
+export default defineEval({
+  async task() {
+    while (!existsSync(join(process.cwd(), 'go'))) await new Promise((r) => setTimeout(r, 25))
+    console.log(${JSON.stringify(marker)})
+  },
+})
+`,
+    })
+    const { REEVAL_UI: _, ...env } = baseEnv
+    const viewer = spawn(
+      'script',
+      ['-qec', `'${process.execPath}' '${join(pkgRoot, 'dist/cli.js')}' run`, '/dev/null'],
+      {
+        cwd: p.dir,
+        env: {
+          ...env,
+          TERM: 'xterm-256color',
+          REEVAL_FOREGROUND_TUI: '1',
+          REEVAL_IN_PROCESS_WORKER: '1',
+        },
+      },
+    )
+    let shown = ''
+    viewer.stdout.on('data', (d) => (shown += d))
+    let code: number | null | undefined
+    viewer.on('close', (c) => (code = c))
+    const waits = async (what: string, ready: () => boolean) => {
+      for (let i = 0; i < 400 && !ready(); i++) await sleep(25)
+      assert.ok(
+        ready(),
+        `timed out waiting until ${what}; the terminal showed:\n${stripAnsi(shown)}`,
+      )
+    }
+    try {
+      await waits('the foreground interactive list renders', () => {
+        const text = stripAnsi(shown)
+        return text.includes('q cancel') && !text.includes('ctrl-d detach') && readsKeys(viewer.pid)
+      })
+      writeFileSync(join(p.dir, 'go'), '')
+      await waits('the run finishes', () => stripAnsi(shown).includes('q quit'))
+      viewer.stdin.write('q')
+      await waits('the viewer exits', () => code !== undefined)
+      const plain = stripAnsi(shown)
+      assert.equal(code, 0, plain)
+      assert.match(plain, /✓ waits/)
+      assert.doesNotMatch(
+        plain,
+        new RegExp(`^${marker}$`, 'm'),
+        `trial console.log leaked raw into TUI stdout:\n${plain}`,
+      )
+      const eventsDir = join(p.dir, '.reeval', 'events')
+      const files = existsSync(eventsDir) ? readdirSync(eventsDir) : []
+      assert.deepEqual(
+        files.filter((f) => f.endsWith('.log')),
+        [],
+        'no background engine log is written',
+      )
+      const ndjson = files.filter((f) => f.endsWith('.ndjson'))
+      assert.equal(ndjson.length, 1, `expected one events ndjson, got ${ndjson.join(', ')}`)
+      const lines = readFileSync(join(eventsDir, ndjson[0] as string), 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { type?: string; text?: string })
+      assert.ok(
+        lines.some((e) => e.type === 'log' && e.text?.includes(marker)),
+        'trial console.log landed in .reeval/events/*.ndjson',
+      )
     } finally {
       viewer.kill()
       writeFileSync(join(p.dir, 'go'), '')

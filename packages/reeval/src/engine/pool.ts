@@ -95,10 +95,14 @@ export function workerEntry(root: string, names: readonly string[]): string {
 
 /** Whether `entry` resolves to this reeval package's own `dist/cli.js`. */
 export function isOwnWorkerEntry(entry: string): boolean {
-  const own = join(DIST_DIR, 'cli.js')
-  if (entry === own) return true
+  return isSamePath(entry, join(DIST_DIR, 'cli.js'))
+}
+
+/** Whether two filesystem paths refer to the same existing file or directory. */
+export function isSamePath(a: string, b: string): boolean {
+  if (a === b) return true
   try {
-    return realpathSync(entry) === realpathSync(own)
+    return realpathSync(a) === realpathSync(b)
   } catch {
     return false
   }
@@ -114,6 +118,7 @@ export const inProcessWorker: Spawn = () => {
   const onDisconnect: (() => void)[] = []
   let connected = true
   let settled = false
+  let restoreUnhandled: (() => void) | undefined
   let resolveExit!: (exit: Exit) => void
   const exited = new Promise<Exit>((resolve) => {
     resolveExit = resolve
@@ -122,6 +127,8 @@ export const inProcessWorker: Spawn = () => {
     if (settled) return
     settled = true
     connected = false
+    restoreUnhandled?.()
+    restoreUnhandled = undefined
     resolveExit(exit)
   }
   const disconnect = () => {
@@ -145,7 +152,22 @@ export const inProcessWorker: Spawn = () => {
     exit: (code) => finish({ code, signal: null }),
   }
   void import('./worker.ts').then(({ startWorker }) => {
-    if (connected) startWorker(channel, { inProcess: true })
+    if (!connected) return
+    const worker = startWorker(channel, { inProcess: true })
+    const onUnhandled = (error: unknown) => worker.unhandled(error)
+    const emitter = process as NodeJS.EventEmitter
+    const saved = (['unhandledRejection', 'uncaughtException'] as const).map((event) => {
+      const prev = emitter.listeners(event)
+      emitter.removeAllListeners(event)
+      emitter.on(event, onUnhandled)
+      return [event, prev] as const
+    })
+    restoreUnhandled = () => {
+      for (const [event, prev] of saved) {
+        emitter.off(event, onUnhandled)
+        for (const listener of prev) emitter.on(event, listener as (...args: unknown[]) => void)
+      }
+    }
   })
   return {
     send: (message) => {

@@ -446,7 +446,9 @@ export function mountList(o: MountOptions): {
     stdout: masking(o.stdout),
     stdin: o.stdin,
     exitOnCtrlC: false,
-    patchConsole: true,
+    // In foreground TUI + in-process worker mode, `routeConsole` owns trial console routing;
+    // Ink patching console on top would intercept trial logs and restore a stale wrapper on unmount.
+    patchConsole: Boolean(o.detach) || process.env.REEVAL_IN_PROCESS_WORKER !== '1',
   })
   return { waitUntilExit: () => app.waitUntilExit(), unmount: () => app.unmount() }
 }

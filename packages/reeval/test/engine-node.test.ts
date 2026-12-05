@@ -1321,6 +1321,56 @@ describe('runEngine: running', () => {
         ['passed'],
       )
     }
+
+    // 4. If a sibling collect worker fails handshake while another is still collecting, in-flight
+    //    workers are killed and cleaned up (no leaked warm worker) and queued files are never started.
+    {
+      const { run } = project(['evals/a.eval.ts', 'evals/b.eval.ts', 'evals/c.eval.ts'])
+      const killed: string[] = []
+      const spawnedFiles: string[] = []
+      let n = 0
+      const raceSpawn: Spawn = () => {
+        const index = ++n
+        const listeners: ((m: FromWorker) => void)[] = []
+        let resolveExit!: (exit: Exit) => void
+        const exited = new Promise<Exit>((resolve) => {
+          resolveExit = resolve
+        })
+        const emit = (m: FromWorker) =>
+          queueMicrotask(() => {
+            for (const l of listeners) l(m)
+          })
+        let file = `worker-${index}`
+        const worker: WorkerProcess = {
+          send: (m) => {
+            if (m.t === 'init') {
+              file = basename(m.file)
+              spawnedFiles.push(file)
+              // Worker 1 takes 50ms to collect; worker 2 dies before hello at 10ms.
+              setTimeout(() => {
+                emit({ t: 'collected', tests: [test0(0, file)], harnesses: [], traits: [] })
+              }, 50)
+            }
+          },
+          onMessage: (l) => void listeners.push(l),
+          onOutput: () => {},
+          exited,
+          kill: () => {
+            killed.push(file)
+            resolveExit({ code: null, signal: 'SIGKILL' })
+          },
+        }
+        if (index === 1) setTimeout(() => emit({ t: 'hello', protocol: PROTOCOL }), 1)
+        else setTimeout(() => resolveExit({ code: 1, signal: null }), 10)
+        return worker
+      }
+      await assert.rejects(
+        engine({ run: { ...run, concurrency: 2 } }, raceSpawn),
+        /exited before it started/,
+      )
+      assert.deepEqual(killed, ['a.eval.ts'], 'in-flight sibling worker was killed before reject')
+      assert.deepEqual(spawnedFiles, ['a.eval.ts'], 'third file never started once closing')
+    }
   })
 
   test('REEVAL_IN_PROCESS_WORKER=1 runs a single own-package file in-process and falls back otherwise', async () => {
@@ -1362,29 +1412,114 @@ export default defineEval({
       return { root, run }
     }
 
-    const { readFileSync } = await import('node:fs')
+    const { chmodSync, readFileSync } = await import('node:fs')
     const prev = process.env.REEVAL_IN_PROCESS_WORKER
+    const prevCwd = process.cwd()
     try {
-      // 1. REEVAL_IN_PROCESS_WORKER=1 + 1 file + own worker entry => runs in-process (same PID).
+      // 1. REEVAL_IN_PROCESS_WORKER=1 + 1 TS file + own entry + cwd === root => runs in-process (same PID),
+      //    and reloads cleanly without stale module cache when onPlan mutates `run` (e.g. resume).
       process.env.REEVAL_IN_PROCESS_WORKER = '1'
       {
         const { root, run } = await setupProject(['one'])
-        const r = await runEngine({ run, filters: [] })
-        assert.equal(r.evals.length, 1)
-        assert.equal(r.evals[0]?.state, 'passed')
-        assert.equal(readFileSync(join(root, 'one.pid'), 'utf8'), String(process.pid))
+        process.chdir(root)
+        try {
+          const r = await runEngine({ run, filters: [] })
+          assert.equal(r.evals.length, 1)
+          assert.equal(r.evals[0]?.state, 'passed')
+          assert.equal(readFileSync(join(root, 'one.pid'), 'utf8'), String(process.pid))
+
+          // Second in-process run with onPlan mutating run.completed forces a reload of the same file.
+          const key = r.evals[0]?.key as string
+          const resumeRun: RunContext = { ...run, runId: 'in-proc-resume' }
+          const resumed = await runEngine({
+            run: resumeRun,
+            filters: [],
+            onPlan: async () => {
+              resumeRun.completed = [key]
+              return true
+            },
+          })
+          assert.equal(resumed.evals.length, 1)
+          assert.equal(resumed.evals[0]?.state, 'skipped')
+        } finally {
+          process.chdir(prevCwd)
+        }
       }
 
-      // 2. REEVAL_IN_PROCESS_WORKER=1 + 2 files => falls back to forked workers (different PID).
+      // 2. REEVAL_IN_PROCESS_WORKER=1 + cwd !== root => falls back to forkWorker (different PID).
+      {
+        const { root, run } = await setupProject(['sub'])
+        const sub = join(root, 'evals')
+        process.chdir(sub)
+        try {
+          const r = await runEngine({ run, filters: [] })
+          assert.equal(r.evals.length, 1)
+          assert.equal(r.evals[0]?.state, 'passed')
+          assert.notEqual(readFileSync(join(root, 'sub.pid'), 'utf8'), String(process.pid))
+        } finally {
+          process.chdir(prevCwd)
+        }
+      }
+
+      // 3. REEVAL_IN_PROCESS_WORKER=1 + remote language adapter (.eval.py) => falls back to forkWorker.
+      {
+        const root = tempDir('in-proc-py')
+        mkdirSync(join(root, 'evals'), { recursive: true })
+        mkdirSync(join(root, 'sandboxes'), { recursive: true })
+        mkdirSync(join(root, 'node_modules'), { recursive: true })
+        try {
+          symlinkSync(pkgRoot, join(root, 'node_modules/reeval'))
+        } catch {
+          symlinkSync(pkgRoot, join(root, 'node_modules/reeval'), 'junction')
+        }
+        const fakePy = join(root, 'fake-python.mjs')
+        writeFileSync(
+          fakePy,
+          `#!${process.execPath}\nimport { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(join(root, 'py.ppid'))}, String(process.ppid))\nprocess.exit(1)\n`,
+        )
+        chmodSync(fakePy, 0o755)
+        writeFileSync(join(root, 'evals/one.eval.py'), '')
+        const run = {
+          config: {
+            root,
+            include: ['evals/**/*.eval.py'],
+            history: { dir: join(root, 'evals/.history') },
+          },
+          stagingDir: join(root, '.reeval/staging/py'),
+          concurrency: 4,
+        } as unknown as RunContext
+        const prevPy = process.env.REEVAL_PYTHON
+        process.env.REEVAL_PYTHON = fakePy
+        process.chdir(root)
+        try {
+          await assert.rejects(runEngine({ run, filters: [] }), /stopped before it said hello/)
+          assert.notEqual(
+            readFileSync(join(root, 'py.ppid'), 'utf8'),
+            String(process.pid),
+            'remote runner launched from forked worker, not main process',
+          )
+        } finally {
+          process.chdir(prevCwd)
+          if (prevPy === undefined) delete process.env.REEVAL_PYTHON
+          else process.env.REEVAL_PYTHON = prevPy
+        }
+      }
+
+      // 4. REEVAL_IN_PROCESS_WORKER=1 + 2 files => falls back to forked workers (different PID).
       {
         const { root, run } = await setupProject(['a', 'b'])
-        const r = await runEngine({ run, filters: [] })
-        assert.equal(r.evals.length, 2)
-        assert.notEqual(readFileSync(join(root, 'a.pid'), 'utf8'), String(process.pid))
-        assert.notEqual(readFileSync(join(root, 'b.pid'), 'utf8'), String(process.pid))
+        process.chdir(root)
+        try {
+          const r = await runEngine({ run, filters: [] })
+          assert.equal(r.evals.length, 2)
+          assert.notEqual(readFileSync(join(root, 'a.pid'), 'utf8'), String(process.pid))
+          assert.notEqual(readFileSync(join(root, 'b.pid'), 'utf8'), String(process.pid))
+        } finally {
+          process.chdir(prevCwd)
+        }
       }
 
-      // 3. REEVAL_IN_PROCESS_WORKER=1 + 1 file + separate project reeval => falls back to forkWorker.
+      // 5. REEVAL_IN_PROCESS_WORKER=1 + 1 file + separate project reeval => falls back to forkWorker.
       {
         const root = tempDir('in-proc-other')
         mkdirSync(join(root, 'evals'), { recursive: true })
@@ -1402,19 +1537,30 @@ export default defineEval({
           stagingDir: join(root, '.reeval/staging/other'),
           concurrency: 4,
         } as unknown as RunContext
-        await assert.rejects(runEngine({ run, filters: [] }), /exited before it started/)
+        process.chdir(root)
+        try {
+          await assert.rejects(runEngine({ run, filters: [] }), /exited before it started/)
+        } finally {
+          process.chdir(prevCwd)
+        }
       }
 
-      // 4. REEVAL_IN_PROCESS_WORKER unset => uses forked worker (different PID).
+      // 6. REEVAL_IN_PROCESS_WORKER unset => uses forked worker (different PID).
       delete process.env.REEVAL_IN_PROCESS_WORKER
       {
         const { root, run } = await setupProject(['one'])
-        const r = await runEngine({ run, filters: [] })
-        assert.equal(r.evals.length, 1)
-        assert.equal(r.evals[0]?.state, 'passed')
-        assert.notEqual(readFileSync(join(root, 'one.pid'), 'utf8'), String(process.pid))
+        process.chdir(root)
+        try {
+          const r = await runEngine({ run, filters: [] })
+          assert.equal(r.evals.length, 1)
+          assert.equal(r.evals[0]?.state, 'passed')
+          assert.notEqual(readFileSync(join(root, 'one.pid'), 'utf8'), String(process.pid))
+        } finally {
+          process.chdir(prevCwd)
+        }
       }
     } finally {
+      process.chdir(prevCwd)
       if (prev === undefined) delete process.env.REEVAL_IN_PROCESS_WORKER
       else process.env.REEVAL_IN_PROCESS_WORKER = prev
     }

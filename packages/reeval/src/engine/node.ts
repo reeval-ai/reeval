@@ -7,6 +7,7 @@ import { stripVTControlCharacters } from 'node:util'
 import { UsageError } from '../errors.ts'
 import { fileEvalId, isOneEvalFile } from '../eval-id.ts'
 import { evalId, relativeFile, trialKey } from '../ids.ts'
+import { adapterForFile } from '../language-runner/adapter.ts'
 import { redactSecrets } from '../redact.ts'
 import { ownVersion, PACKAGE_DIR, WORKER_PACKAGE_NAMES } from '../root.ts'
 import { Scheduler } from '../scheduler/core.ts'
@@ -28,6 +29,7 @@ import {
   handshake,
   inProcessWorker,
   isOwnWorkerEntry,
+  isSamePath,
   type Spawn,
   type WorkerProcess,
   workerEntry,
@@ -121,7 +123,11 @@ export async function runEngine(options: EngineOptions, spawn?: Spawn): Promise<
   const entry = workerEntry(root, WORKER_PACKAGE_NAMES)
   const start: Spawn =
     spawn ??
-    (process.env.REEVAL_IN_PROCESS_WORKER === '1' && specs.length === 1 && isOwnWorkerEntry(entry)
+    (process.env.REEVAL_IN_PROCESS_WORKER === '1' &&
+    specs.length === 1 &&
+    !adapterForFile(specs[0] as string).remote &&
+    isOwnWorkerEntry(entry) &&
+    isSamePath(process.cwd(), root)
       ? inProcessWorker
       : forkWorker)
   const hide = [...reevalFrames(PACKAGE_DIR), ...reevalFrames(join(entry, '..', '..'))]
@@ -140,6 +146,8 @@ export async function runEngine(options: EngineOptions, spawn?: Spawn): Promise<
   const failed = new Map<string, string[]>()
   const keepWarm = specs.length <= workers
   const warm = new Map<string, WarmWorker>()
+  const inFlight = new Set<WorkerProcess>()
+  let closing = false
   const closeWarm = async (w: WarmWorker) => {
     w.handOff()
     w.worker.send({ t: 'close' })
@@ -152,76 +160,84 @@ export async function runEngine(options: EngineOptions, spawn?: Spawn): Promise<
   }
   let usage: string | undefined
   try {
-    await eachLimited(specs, workers, async (file) => {
-      const rel = relativeFile(root, file)
-      const worker = start(entry, root)
-      let tests: WireTest[] | undefined
-      let harnesses: string[] = []
-      let traits: string[] = []
-      let error: SerializedError | undefined
-      let handedOff = false
-      let exited: Exit | undefined
-      const buffered: FromWorker[] = []
-      const output: Array<['stdout' | 'stderr', string]> = []
-      let settleCollect!: () => void
-      const collectDone = new Promise<void>((resolve) => {
-        settleCollect = resolve
-      })
-      worker.onOutput((stream, text) => {
-        if (!handedOff) output.push([stream, text])
-      })
-      worker.onMessage((m) => {
-        if (handedOff) return
-        if (m.t === 'collected') {
-          ;({ tests, harnesses, traits } = m)
+    await eachLimited(
+      specs,
+      workers,
+      async (file) => {
+        const rel = relativeFile(root, file)
+        const worker = start(entry, root)
+        inFlight.add(worker)
+        let tests: WireTest[] | undefined
+        let harnesses: string[] = []
+        let traits: string[] = []
+        let error: SerializedError | undefined
+        let handedOff = false
+        let exited: Exit | undefined
+        const buffered: FromWorker[] = []
+        const output: Array<['stdout' | 'stderr', string]> = []
+        let settleCollect!: () => void
+        const collectDone = new Promise<void>((resolve) => {
+          settleCollect = resolve
+        })
+        worker.onOutput((stream, text) => {
+          if (!handedOff) output.push([stream, text])
+        })
+        worker.onMessage((m) => {
+          if (handedOff) return
+          if (m.t === 'collected') {
+            ;({ tests, harnesses, traits } = m)
+            settleCollect()
+          } else if (m.t === 'load-error') {
+            error = m.error
+            settleCollect()
+          } else if (m.t === 'log' || m.t === 'unhandled') {
+            buffered.push(m)
+          }
+        })
+        void worker.exited.then((e) => {
+          inFlight.delete(worker)
+          exited = e
           settleCollect()
-        } else if (m.t === 'load-error') {
-          error = m.error
-          settleCollect()
-        } else if (m.t === 'log' || m.t === 'unhandled') {
-          buffered.push(m)
-        }
-      })
-      void worker.exited.then((e) => {
-        exited = e
-        settleCollect()
-      })
-      await handshake(worker, entry)
-      worker.send({ t: 'init', run, file, select: null })
-      await collectDone
-      if (tests) {
-        collected.push({ file, rel, tests, harnesses, traits })
-        if (keepWarm) {
-          warm.set(file, {
-            worker,
-            get exited() {
-              return exited
-            },
-            buffered,
-            output,
-            handOff: () => {
-              handedOff = true
-            },
-          })
+        })
+        await handshake(worker, entry)
+        worker.send({ t: 'init', run, file, select: null })
+        await collectDone
+        if (closing) return
+        if (tests) {
+          collected.push({ file, rel, tests, harnesses, traits })
+          if (keepWarm) {
+            warm.set(file, {
+              worker,
+              get exited() {
+                return exited
+              },
+              buffered,
+              output,
+              handOff: () => {
+                handedOff = true
+              },
+            })
+          } else {
+            handedOff = true
+            worker.send({ t: 'close' })
+            await worker.exited
+          }
         } else {
           handedOff = true
-          worker.send({ t: 'close' })
-          await worker.exited
+          const exit = await worker.exited
+          if (error?.name === 'OnlyInCiError') usage = onlyInCi(rel)
+          else if (error?.name === 'UsageError' || error?.name === 'DefinitionError')
+            usage = `${rel}: ${error.message}`
+          else {
+            const message = error
+              ? stripVTControlCharacters(String(error.message)).trim()
+              : `the worker exited while loading it (${describeExit(exit)})`
+            failed.set(message, [...(failed.get(message) ?? []), rel])
+          }
         }
-      } else {
-        handedOff = true
-        const exit = await worker.exited
-        if (error?.name === 'OnlyInCiError') usage = onlyInCi(rel)
-        else if (error?.name === 'UsageError' || error?.name === 'DefinitionError')
-          usage = `${rel}: ${error.message}`
-        else {
-          const message = error
-            ? stripVTControlCharacters(String(error.message)).trim()
-            : `the worker exited while loading it (${describeExit(exit)})`
-          failed.set(message, [...(failed.get(message) ?? []), rel])
-        }
-      }
-    })
+      },
+      () => !closing,
+    )
     if (usage) throw new UsageError(usage)
     // A file that fails to load registers none of its evals: running the rest would drop them.
     if (failed.size) {
@@ -279,7 +295,12 @@ export async function runEngine(options: EngineOptions, spawn?: Spawn): Promise<
       warm,
     })
   } finally {
+    closing = true
     await closeAllWarm()
+    const stray = [...inFlight]
+    inFlight.clear()
+    for (const worker of stray) worker.kill()
+    await Promise.all(stray.map((w) => w.exited))
   }
 }
 

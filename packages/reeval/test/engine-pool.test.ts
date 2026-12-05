@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { loadConfig } from '../src/config.ts'
 import {
   describeExit,
   eachLimited,
@@ -12,12 +13,13 @@ import {
   handshake,
   inProcessWorker,
   isOwnWorkerEntry,
+  isSamePath,
   workerEntry,
 } from '../src/engine/pool.ts'
 import { PROTOCOL } from '../src/engine/protocol.ts'
 import { UsageError } from '../src/errors.ts'
 import { DIST_DIR } from '../src/root.ts'
-import { pkgRoot, tempDir } from './helpers.ts'
+import { fakeConfig, pkgRoot, tempDir } from './helpers.ts'
 
 function script(body: string): string {
   const file = join(tempDir('pool'), 'worker.mjs')
@@ -164,6 +166,15 @@ describe('workerEntry', () => {
     writeFileSync(other, '')
     assert.equal(isOwnWorkerEntry(other), false)
     assert.equal(isOwnWorkerEntry(join(root, 'missing-cli.js')), false)
+    assert.equal(isSamePath(root, root), true)
+    const dirLink = join(tempDir('same-link'), 'link')
+    try {
+      symlinkSync(root, dirLink)
+    } catch {
+      symlinkSync(root, dirLink, 'junction')
+    }
+    assert.equal(isSamePath(dirLink, root), true)
+    assert.equal(isSamePath(root, join(root, 'missing')), false)
   })
 })
 
@@ -236,6 +247,61 @@ describe('inProcessWorker', () => {
     assert.deepEqual(await late.exited, { code: null, signal: 'SIGKILL' })
     await new Promise((resolve) => setTimeout(resolve, 40))
     assert.deepEqual(afterKill, [])
+  })
+
+  test('captures unhandledRejection in-process as an unhandled message and restores host listeners on exit', async () => {
+    const root = tempDir('in-proc-unhandled')
+    mkdirSync(join(root, 'evals'), { recursive: true })
+    mkdirSync(join(root, 'node_modules'), { recursive: true })
+    mkdirSync(join(root, 'sandboxes'), { recursive: true })
+    try {
+      symlinkSync(pkgRoot, join(root, 'node_modules/reeval'))
+    } catch {
+      symlinkSync(pkgRoot, join(root, 'node_modules/reeval'), 'junction')
+    }
+    const configPath = join(root, 'reeval.config.ts')
+    writeFileSync(configPath, fakeConfig())
+    const file = join(root, 'evals/rej.eval.ts')
+    writeFileSync(
+      file,
+      `import { defineEval } from 'reeval'
+export default defineEval({
+  async task() {
+    void Promise.reject(new Error('stray in-process rejection'))
+    await new Promise((r) => setTimeout(r, 20))
+  },
+})
+`,
+    )
+    const config = await loadConfig(configPath)
+    const beforeRej = process.listeners('unhandledRejection')
+    const beforeExc = process.listeners('uncaughtException')
+    const entry = join(DIST_DIR, 'cli.js')
+    const worker = inProcessWorker(entry, root)
+    const unhandled: string[] = []
+    worker.onMessage((m) => {
+      if (m.t === 'request') worker.send({ t: 'grant', id: m.id })
+      if (m.t === 'call') worker.send({ t: 'reply', id: m.id, body: {} })
+      if (m.t === 'unhandled') unhandled.push(String(m.error.message))
+    })
+    await handshake(worker, entry)
+    worker.send({
+      t: 'init',
+      file,
+      select: [0],
+      run: {
+        runId: 'ip-rej',
+        config,
+        stagingDir: join(root, '.reeval/staging/ip-rej'),
+        concurrency: 1,
+        tags: [],
+        suite: null,
+      } as never,
+    })
+    assert.deepEqual(await worker.exited, { code: 0, signal: null })
+    assert.deepEqual(unhandled, ['stray in-process rejection'])
+    assert.deepEqual(process.listeners('unhandledRejection'), beforeRej)
+    assert.deepEqual(process.listeners('uncaughtException'), beforeExc)
   })
 })
 
