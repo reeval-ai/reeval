@@ -56,8 +56,7 @@ then names one cause.
    - Otherwise rebase it: `pnpm patch @ai-sdk/harness-claude-code@<new>`, reapply, then
      `pnpm patch-commit <dir>`. Set `HARNESS_PACKAGES['claude-code'].patch` to the first 8 hex of
      the patch file's sha256 (`sha256sum patches/@ai-sdk__harness-claude-code@<new>.patch | cut -c1-8`);
-     `packages/sandbox-docker/test/unit.test.ts` holds it to the file. Update the tag in AGENTS.md
-     and the plan snapshots.
+     `packages/sandbox-docker/test/unit.test.ts` holds it to the file. Refresh the plan snapshots.
    - Bump `ai`, `@ai-sdk/harness`, `@ai-sdk/provider-utils` and `@ai-sdk/provider` together
      (Dependabot skips them on purpose).
 4. **Build and replay**, key-free:

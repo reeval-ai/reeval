@@ -32,7 +32,7 @@ main process                                  worker: reeval __worker, cwd = pro
 
 ```jsonc
 // worker → main, before anything else
-{"t":"hello","protocol":4}
+{"t":"hello","protocol":6}
 // main → worker, once the protocol matches
 {"t":"init","run":{…RunContext},"file":"/abs/evals/greet.eval.ts","select":null}
 ```
@@ -129,12 +129,3 @@ fails, each of them gets an error reply and the trial fails as an infra error. A
 or the framing changes; there's no negotiation. A worker from another reeval must speak the same
 number. `pnpm schema:check` fails when `schema/plan/` isn't what the types generate, so a change
 to a message shows up in review with its snapshot.
-
-| Version | Change |
-|---|---|
-| 1 | Node's structured-clone (`advanced`) serialization |
-| 2 | JSON serialization; every message JSON-clean |
-| 3 | The main process closes the channel after `done`, and the worker exits when it closes |
-| 4 | `collected` carries `harnesses` |
-| 5 | `collected` carries `traits` |
-| 6 | `call` and `reply`, the worker's calls on the main process's services |

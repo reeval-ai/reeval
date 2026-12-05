@@ -2,8 +2,9 @@
 name: add-a-language
 description: >
   How to add a new eval language runtime to reeval (Dart, Go, and so on): LanguageAdapter,
-  stdio transport, trial protocol v2, conformance goldens and a feature smoke fixture.
-  Use when extending reeval beyond TypeScript *.eval.ts or wiring another *.eval.<lang> suffix.
+  stdio transport, runner protocol (RUNNER_PROTOCOL = 3), conformance goldens and a feature smoke
+  fixture. Use when extending reeval beyond TypeScript *.eval.ts or wiring another *.eval.<lang>
+  suffix.
 ---
 
 # Add a language runtime to reeval
@@ -46,7 +47,7 @@ flowchart TD
   Pick -.->|".eval.dart (next)"| Dart["Dart adapter<br/>remote: true"]
   Py --> Remote["remote.ts<br/>spawn runnerCommand()"]
   Dart -.-> Remote
-  Remote <-->|"stdin/stdout<br/>protocol v2 NDJSON"| SDK["Language SDK runner<br/>reeval_python / sdks/dart"]
+  Remote <-->|"stdin/stdout<br/>RUNNER_PROTOCOL=3 NDJSON"| SDK["Language SDK runner<br/>reeval_python / sdks/dart"]
   SDK -->|"collect → declared tree"| Declare["declareTree()"]
   SDK <-->|"start · {id, call, key} · replies · done"| Host["trial-host.ts"]
 
@@ -83,8 +84,7 @@ Register new adapters in `LANGUAGE_ADAPTERS`. Merge their `includeGlobs` via
 
 ## Out-of-process transport (remote adapters only)
 
-Generic code lives under `packages/reeval/src/language-runner/` (ported from the Dart spike;
-see [Prior art](#prior-art-dart-spike) below):
+Generic transport lives under `packages/reeval/src/language-runner/`:
 
 | Module | Role |
 |---|---|
@@ -209,16 +209,3 @@ Documented for users in `docs/reference/environment-variables.mdx`. Remote runne
 | `REEVAL_PYTHON` / `REEVAL_PYTHON_SDK` | Override Python binary or monorepo SDK path (Python today) |
 
 Add language-specific overrides in the adapter or `runnerEnv()` when the next SDK needs them.
-
-## Prior art: Dart spike
-
-An earlier Dart eval spike proved Dart evals with engine-local hooks and a legacy RPC shape before
-the generic `language-runner` layer existed. A Dart adapter on `main` should:
-
-- Reuse `remote.ts` / `protocol.ts` (trial protocol **v2**, not legacy `t.*` trial RPC).
-- Move SDK code to `sdks/dart` (or `packages/reeval-dart`) and delete Dart-only engine forks.
-- Re-run declare + context goldens.
-- Copy the `python-sdk/hello` fixture pattern for smoke + plan.
-
-Rough size versus greenfield: **medium** epic — much smaller than the original spike if transport
-stays generic (register adapter + SDK port + conformance + one fixture).
