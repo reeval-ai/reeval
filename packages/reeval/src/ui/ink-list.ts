@@ -11,6 +11,7 @@ import {
   createElement as h,
   type ReactElement,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react'
@@ -174,6 +175,8 @@ const tall = (lines: string[], columns: number) =>
 /** The rows in list order. */
 const rowsOf = (state: ListState): StatusRow[] => state.files.flatMap((f) => f.rows)
 
+const isRunning = (row: StatusRow) => row.icon === 'running' || row.icon === 'failing'
+
 /** The lines that fit `height`, scrolled so the selected row is on screen. */
 function windowOf(lines: Line[], selected: number, height: number): Line[] {
   if (lines.length <= height) return lines
@@ -217,9 +220,16 @@ export function ListApp({
   const state = useSyncExternalStore(store.subscribe, store.get)
   const { exit } = useApp()
   const { stdout } = useStdout()
-  const [selected, setSelected] = useState(0)
-  const [expanded, setExpanded] = useState<string | null>(null)
+  const initial = store.get()
+  const initialRows = rowsOf(initial)
+  const initialRunning = initial.finished ? -1 : initialRows.findIndex(isRunning)
+  const [selected, setSelected] = useState(() => Math.max(initialRunning, 0))
+  const [expanded, setExpanded] = useState<string | null>(() =>
+    initialRunning >= 0 ? (initialRows[initialRunning]?.id ?? null) : null,
+  )
   const [full, setFull] = useState(false)
+  const autoOpened = useRef(initialRunning >= 0)
+  const userActed = useRef(false)
   const [frame, setFrame] = useState(0)
   const [confirming, setConfirming] = useState(false)
   const [quitting, setQuitting] = useState(false)
@@ -227,7 +237,9 @@ export function ListApp({
   const [refused, setRefused] = useState(false)
   const [size, setSize] = useState(() => sizeOf(stdout))
   const rows = rowsOf(state)
+  const active = rows.length ? Math.min(selected, rows.length - 1) : 0
   const finished = state.finished
+  const isFinished = finished !== null
 
   useEffect(() => {
     const resize = () => setSize(sizeOf(stdout))
@@ -258,9 +270,21 @@ export function ListApp({
     if (state.quit) setQuitting(true)
   }, [state.quit])
 
+  // Open the first running eval once at the start of a run, unless the user already interacted.
+  useEffect(() => {
+    if (isFinished || autoOpened.current || userActed.current) return
+    const all = state.files.flatMap((f) => f.rows)
+    const running = all.findIndex(isRunning)
+    if (running < 0) return
+    autoOpened.current = true
+    setSelected(running)
+    setExpanded(all[running]?.id ?? null)
+    setFull(false)
+  }, [isFinished, state.files])
+
   // Once the run ends, the first failure (else the first eval with remarks) is selected and open.
   useEffect(() => {
-    if (!finished) return
+    if (!isFinished) return
     const all = rowsOf(store.get())
     const failed = all.findIndex((r) => r.icon === 'fail')
     const first = failed >= 0 ? failed : all.findIndex((r) => r.remarks > 0)
@@ -268,7 +292,7 @@ export function ListApp({
     setSelected(first)
     setExpanded(all[first]?.id ?? null)
     setFull(false)
-  }, [finished, store])
+  }, [isFinished, store])
 
   const attached = !!detach && !owned
   const cancelable = attached && !!cancel && state.cancelable === true && !canceled
@@ -306,20 +330,29 @@ export function ListApp({
         return
       }
     }
-    const id = rows[selected]?.id ?? null
+    const row = rows[active]
+    const id = row?.id ?? null
     // → opens an eval, and on an open one shows its full detail; ← steps back the same way.
-    if (key.upArrow) setSelected((s) => Math.max(0, s - 1))
-    else if (key.downArrow) setSelected((s) => Math.min(rows.length - 1, s + 1))
-    else if (key.rightArrow) {
-      if (expanded === id) setFull(true)
-      else {
+    if (key.upArrow) {
+      userActed.current = true
+      setSelected((s) => Math.max(0, Math.min(rows.length - 1, s) - 1))
+    } else if (key.downArrow) {
+      userActed.current = true
+      setSelected((s) => Math.max(0, Math.min(rows.length - 1, s + 1)))
+    } else if (key.rightArrow) {
+      userActed.current = true
+      if (expanded === id) {
+        if (row && hasMore(row.detail)) setFull(true)
+      } else {
         setExpanded(id)
         setFull(false)
       }
     } else if (key.return) {
+      userActed.current = true
       setExpanded(expanded === id ? null : id)
       setFull(false)
     } else if (key.leftArrow || key.escape) {
+      userActed.current = true
       if (full && !key.escape) setFull(false)
       else {
         setExpanded(null)
@@ -337,7 +370,7 @@ export function ListApp({
   if (quitting) return h(Box, { flexDirection: 'column' }, logs)
 
   const { rows: rowsTall, columns } = size
-  const here = rows[selected]
+  const here = rows[active]
   const open = here && here.id === expanded ? here : undefined
   const more = open && !full && hasMore(open.detail)
   const step = more ? '→ more' : '→ open'
@@ -370,8 +403,8 @@ export function ListApp({
   // One line spare, so Ink never draws a frame as tall as the terminal (it clears the screen then).
   const height = Math.max(3, rowsTall - tall(head, columns) - tall(footer, columns) - 1)
   const lines = windowOf(
-    frameLines(state, c, selected, expanded, frame, columns, full),
-    selected,
+    frameLines(state, c, active, expanded, frame, columns, full),
+    active,
     height,
   )
   return h(

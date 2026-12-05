@@ -1978,6 +1978,85 @@ export default defineEval({
     }
   })
 
+  test('interactive TUI auto-opens the first running eval and lets you open a finished report-only eval', {
+    skip: pty || noSignals,
+  }, async () => {
+    const reportOnly = `import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { defineEval } from 'reeval'
+export default defineEval({
+  gate: false,
+  async task(c) {
+    while (!existsSync(join(process.cwd(), 'go'))) await new Promise((r) => setTimeout(r, 25))
+    await c.send('add 1 + 1')
+  },
+})
+`
+    for (const foreground of [false, true]) {
+      const p = await project(`events-tui-open-finished-${foreground ? 'fg' : 'bg'}`, {
+        'reeval.config.ts': config,
+        'evals/add.eval.ts': reportOnly,
+      })
+      const { REEVAL_UI: _, ...env } = baseEnv
+      const viewer = spawn(
+        'script',
+        ['-qec', `'${process.execPath}' '${join(pkgRoot, 'dist/cli.js')}' run`, '/dev/null'],
+        {
+          cwd: p.dir,
+          env: {
+            ...env,
+            TERM: 'xterm-256color',
+            ...(foreground ? { REEVAL_FOREGROUND_TUI: '1' } : {}),
+          },
+        },
+      )
+      let shown = ''
+      viewer.stdout.on('data', (d) => (shown += d))
+      let code: number | null | undefined
+      viewer.on('close', (c) => (code = c))
+      const waits = async (what: string, ready: () => boolean) => {
+        for (let i = 0; i < 400 && !ready(); i++) await sleep(25)
+        assert.ok(
+          ready(),
+          `timed out waiting until ${what}; the terminal showed:\n${stripAnsi(shown)}`,
+        )
+      }
+      try {
+        // First running eval opens by default while running.
+        await waits('the first running eval auto-opens', () => {
+          const text = stripAnsi(shown)
+          return text.includes('fake #1') && readsKeys(viewer.pid)
+        })
+        // Close it back to the list view while running, then let the run finish.
+        viewer.stdin.write('\u001B[D')
+        await sleep(100)
+        writeFileSync(join(p.dir, 'go'), '')
+        await waits('the run finishes', () => {
+          const text = stripAnsi(shown)
+          return (
+            text.includes('Finished.') && text.includes('report-only') && text.includes('q quit')
+          )
+        })
+        // Open the finished report-only eval with → and verify its trial detail renders.
+        const beforeOpen = shown.length
+        viewer.stdin.write('\u001B[C')
+        await waits('the finished eval opens its detail', () => {
+          const chunk = stripAnsi(shown.slice(beforeOpen))
+          return chunk.includes('trial') && chunk.includes('Pass')
+        })
+        // Close with ← and quit with q.
+        viewer.stdin.write('\u001B[D')
+        await sleep(100)
+        viewer.stdin.write('q')
+        await waits('the viewer exits', () => code !== undefined)
+        assert.equal(code, 0, stripAnsi(shown))
+      } finally {
+        viewer.kill()
+        writeFileSync(join(p.dir, 'go'), '')
+      }
+    }
+  })
+
   test('reeval run -d starts the run in the background, and attach exits with its code', async () => {
     const p = await project('events-detach', {
       'reeval.config.ts': config,

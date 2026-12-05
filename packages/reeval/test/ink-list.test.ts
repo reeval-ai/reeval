@@ -11,7 +11,14 @@ import type { StatusFile, StatusRow } from '../src/ui/status.ts'
 import { ListStore, rowsOf, StepSpinner } from '../src/ui/tty.ts'
 
 const c = colors(false)
-const KEY = { up: '\u001B[A', down: '\u001B[B', right: '\u001B[C', left: '\u001B[D' }
+const KEY = {
+  up: '\u001B[A',
+  down: '\u001B[B',
+  right: '\u001B[C',
+  left: '\u001B[D',
+  enter: '\r',
+  esc: '\u001B',
+}
 
 const row = (id: string, over: Partial<StatusRow> = {}): StatusRow => ({
   id,
@@ -92,15 +99,30 @@ test('frameLines tags each line with its row and opens only the expanded one', (
 
 test('while the run goes: a spinner, the count, and the arrows move and open a row', async () => {
   const store = new ListStore()
-  store.set({ files: files(), counts: { done: 2, total: 3 } })
+  const runningFiles = files()
+  runningFiles[1] = {
+    path: 'evals/b.eval.ts',
+    rows: [
+      row('runs the tests', {
+        icon: 'running',
+        summary: '0 of 1 trial done',
+        detail: [{ depth: 0, mark: 'spin', text: 'fake #1 running tests' }],
+      }),
+    ],
+  }
+  store.set({ files: runningFiles, counts: { done: 2, total: 3 } })
   const app = mount(store)
   try {
     await settle()
-    assert.match(app.frame(), /^❯ ✓ writes greet\.js/m, 'the first row is selected')
+    assert.match(app.frame(), /^❯ [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] runs the tests/m, 'first running eval is selected')
+    assert.match(app.frame(), /fake #1 running tests/, 'first running eval opens by default')
     assert.match(app.frame(), /^2 of 3 evals done$/m)
     assert.match(app.frame(), /↑↓ move · → open · q cancel/)
-    assert.doesNotMatch(app.frame(), /says bonjour/, 'nothing is open yet')
-    app.stdin.write(KEY.down)
+    assert.doesNotMatch(app.frame(), /says bonjour/, 'other rows stay closed')
+    app.stdin.write(KEY.left)
+    await settle()
+    assert.doesNotMatch(app.frame(), /fake #1 running tests/, '← closes the auto-opened eval')
+    app.stdin.write(KEY.up)
     await settle()
     app.stdin.write(KEY.right)
     await settle()
@@ -134,6 +156,233 @@ test('while the run goes: a spinner, the count, and the arrows move and open a r
     app.stdin.write(KEY.up)
     await settle()
     assert.match(app.frame(), /^❯ ✓ writes greet\.js/m, '↑ stops at the first row')
+  } finally {
+    app.unmount()
+  }
+})
+
+test('auto-opens the first running eval once it starts, closes cleanly on ← or Esc, and stays closed on updates', async () => {
+  const store = new ListStore()
+  const firstQueued = row('first', {
+    icon: 'queued',
+    summary: '0 of 1 trial done',
+    detail: [{ depth: 0, mark: 'queued', text: 'fake #1 queued', tone: 'dim' }],
+  })
+  const queued: StatusFile[] = [
+    {
+      path: 'evals/a.eval.ts',
+      rows: [
+        firstQueued,
+        row('second', {
+          icon: 'queued',
+          summary: '0 of 1 trial done',
+          detail: [{ depth: 0, mark: 'queued', text: 'fake #1 queued', tone: 'dim' }],
+        }),
+      ],
+    },
+  ]
+  store.set({ files: queued, counts: { done: 0, total: 2 } })
+  const app = mount(store)
+  try {
+    await settle()
+    assert.match(app.frame(), /^❯ · first/m)
+    assert.doesNotMatch(
+      app.frame(),
+      /fake #1 queued/,
+      'queued rows stay collapsed until one starts',
+    )
+
+    // Second eval starts running first -> auto-selected and auto-opened.
+    store.set({
+      files: [
+        {
+          path: 'evals/a.eval.ts',
+          rows: [
+            firstQueued,
+            row('second', {
+              icon: 'running',
+              summary: '0 of 1 trial done',
+              detail: [{ depth: 0, mark: 'spin', text: 'fake #1 turn 1' }],
+            }),
+          ],
+        },
+      ],
+    })
+    await settle()
+    assert.match(app.frame(), /^❯ [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] second/m)
+    assert.match(app.frame(), /fake #1 turn 1/, 'first running eval auto-opens when it starts')
+
+    // Pressing Esc closes cleanly back to the list view.
+    app.stdin.write(KEY.esc)
+    await settle()
+    assert.doesNotMatch(app.frame(), /fake #1 turn 1/, 'Esc closes back to the list view')
+
+    // Further progress or another eval starting does not re-open it.
+    store.set({
+      files: [
+        {
+          path: 'evals/a.eval.ts',
+          rows: [
+            row('first', {
+              icon: 'running',
+              summary: '0 of 1 trial done',
+              detail: [{ depth: 0, mark: 'spin', text: 'fake #1 first running' }],
+            }),
+            row('second', {
+              icon: 'running',
+              summary: '0 of 1 trial done',
+              detail: [{ depth: 0, mark: 'spin', text: 'fake #1 turn 2' }],
+            }),
+          ],
+        },
+      ],
+    })
+    await settle()
+    assert.doesNotMatch(app.frame(), /fake #1 turn 2/, 'does not re-open after user closed it')
+    assert.doesNotMatch(
+      app.frame(),
+      /fake #1 first running/,
+      'does not jump to another running eval',
+    )
+
+    // Enter still toggles open/closed normally.
+    app.stdin.write(KEY.enter)
+    await settle()
+    assert.match(app.frame(), /fake #1 turn 2/, 'Enter opens the selected row')
+    app.stdin.write(KEY.enter)
+    await settle()
+    assert.doesNotMatch(app.frame(), /fake #1 turn 2/, 'Enter again closes it')
+  } finally {
+    app.unmount()
+  }
+})
+
+test('does not hijack selection if the user already navigated before any eval started running', async () => {
+  const store = new ListStore()
+  store.set({
+    files: [
+      {
+        path: 'evals/a.eval.ts',
+        rows: [
+          row('first', {
+            icon: 'queued',
+            detail: [{ depth: 0, mark: 'queued', text: 'first queued' }],
+          }),
+          row('second', {
+            icon: 'queued',
+            detail: [{ depth: 0, mark: 'queued', text: 'second queued' }],
+          }),
+        ],
+      },
+    ],
+    counts: { done: 0, total: 2 },
+  })
+  const app = mount(store)
+  try {
+    await settle()
+    app.stdin.write(KEY.down)
+    await settle()
+    assert.match(app.frame(), /^❯ · second/m)
+    store.set({
+      files: [
+        {
+          path: 'evals/a.eval.ts',
+          rows: [
+            row('first', {
+              icon: 'running',
+              detail: [{ depth: 0, mark: 'spin', text: 'first running' }],
+            }),
+            row('second', {
+              icon: 'queued',
+              detail: [{ depth: 0, mark: 'queued', text: 'second queued' }],
+            }),
+          ],
+        },
+      ],
+    })
+    await settle()
+    assert.match(app.frame(), /^❯ · second/m, 'keeps user selection')
+    assert.doesNotMatch(app.frame(), /first running/, 'does not auto-open after user navigated')
+  } finally {
+    app.unmount()
+  }
+})
+
+test('when finished with passing/report-only evals, → and Enter open, ← and Esc close, and q quits', async () => {
+  const store = new ListStore()
+  store.set({
+    phase: 'Finished.',
+    files: [
+      {
+        path: 'evals/add.eval.ts',
+        rows: [
+          row('add', {
+            icon: 'observe',
+            summary: '100% (1/1)',
+            target: 'report-only',
+            detail: [
+              { depth: 0, text: 'agent  pass rate   steps  tools  time  cost / pass' },
+              { depth: 0, text: 'fake   100% (1/1)  –      0      1.0s  –' },
+              { depth: 0, text: 'trial  result  what happened  steps  tools  time  cost' },
+              { depth: 0, text: '#1     Pass                   –      0      1.0s  –' },
+            ],
+          }),
+          row('mul', {
+            icon: 'pass',
+            summary: '100% (1/1)',
+            target: 'gate: allPass() passed',
+            detail: [
+              { depth: 0, text: 'trial  result  what happened  steps  tools  time  cost' },
+              { depth: 0, text: '#1     Pass                   –      0      2.0s  –' },
+            ],
+          }),
+        ],
+      },
+    ],
+    counts: { done: 2, total: 2 },
+    finished: FINISHED,
+  })
+  const app = mount(store)
+  try {
+    await settle()
+    assert.match(app.frame(), /^ {2}◆ {2}Finished\.$/m)
+    assert.match(app.frame(), /^❯ · add {2}100% \(1\/1\) {2}report-only$/m)
+    assert.doesNotMatch(app.frame(), /#1 +Pass/, 'collapsed before opening')
+
+    // Open with →; pressing → again when there is no extra full detail still closes on one ←.
+    app.stdin.write(KEY.right)
+    await settle()
+    assert.match(app.frame(), /agent +pass rate/, '→ opens the finished report-only eval')
+    assert.match(app.frame(), /#1 +Pass/)
+    app.stdin.write(KEY.right)
+    await settle()
+    app.stdin.write(KEY.left)
+    await settle()
+    assert.doesNotMatch(app.frame(), /#1 +Pass/, 'one ← closes when there is no hidden full detail')
+
+    // Move to second eval and toggle with Enter.
+    app.stdin.write(KEY.down)
+    await settle()
+    app.stdin.write(KEY.enter)
+    await settle()
+    assert.match(app.frame(), /^❯ ✓ mul/m)
+    assert.match(app.frame(), /2\.0s/, 'Enter opens the finished passing eval')
+
+    // Updating finished status (e.g. local download) preserves user selection and open state.
+    store.set({
+      finished: { ...FINISHED },
+      status: '✓ Saved to .reeval/runs/r1',
+    })
+    await settle()
+    assert.match(app.frame(), /2\.0s/, 'keeps inspected eval open across finished status updates')
+
+    app.stdin.write(KEY.esc)
+    await settle()
+    assert.doesNotMatch(app.frame(), /2\.0s/, 'Esc closes back to list view')
+
+    app.stdin.write('q')
+    await settle()
+    assert.doesNotMatch(app.frame(), /evals\/|q quit/, 'q quits the finished TUI')
   } finally {
     app.unmount()
   }
