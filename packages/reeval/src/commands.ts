@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { debugRoot } from './debug/files.ts'
+import { inPlayground } from './env.ts'
 import { git, gitText } from './git.ts'
 import {
   listRuns,
@@ -464,6 +465,8 @@ export async function showCommand(ctx: Ctx, refs: string[]): Promise<number> {
     throw new CommandError('reeval show takes --trace, --json or --md, one at a time')
   const entries = await allRuns(config)
   const ref = refs[0]
+  const playground = inPlayground()
+  const studioLive = playground ? '' : ' reeval studio shows it live.'
   if (ref && !entries.some((e) => e.runId.startsWith(ref))) {
     const { listLive } = await import('./studio/live.ts')
     const live = (
@@ -473,7 +476,7 @@ export async function showCommand(ctx: Ctx, refs: string[]): Promise<number> {
       throw new CommandError(
         live.state === 'stopped'
           ? `${live.runId} stopped without writing a record: reeval run --resume ${live.runId} finishes it, then reeval show reads it.`
-          : `${live.runId} is still running: reeval show reads the record it writes when it ends. reeval studio shows it live.`,
+          : `${live.runId} is still running: reeval show reads the record it writes when it ends.${studioLive}`,
       )
   }
   if (!ref || ref === 'latest') {
@@ -483,11 +486,11 @@ export async function showCommand(ctx: Ctx, refs: string[]): Promise<number> {
     ).find((r) => r.state !== 'stopped')
     if (live && !entries.length)
       throw new CommandError(
-        `${live.runId} is still running: reeval show reads the record it writes when it ends. reeval studio shows it live.`,
+        `${live.runId} is still running: reeval show reads the record it writes when it ends.${studioLive}`,
       )
     if (live) {
       ctx.err?.(
-        `note: ${live.runId} is still running (${live.counts.done} of ${live.planned} trials finished); reeval show reads the newest finished run until it writes its record, and reeval studio shows it live.`,
+        `note: ${live.runId} is still running (${live.counts.done} of ${live.planned} trials finished); reeval show reads the newest finished run until it writes its record${playground ? '.' : ', and reeval studio shows it live.'}`,
       )
     }
   }

@@ -69,6 +69,22 @@ describe('engine', () => {
     assert.ok(!existsSync(join(p.dir, '.reeval/staging', run.runId)), 'staging cleaned up')
   })
 
+  test('REEVAL_PLAYGROUND=1 omits reeval studio from post-run output', async () => {
+    const p = await project('pass-playground', {
+      'reeval.config.ts': fakeConfig(),
+      'evals/math.eval.ts': math(1),
+    })
+    for (const ui of ['plain', 'agent']) {
+      const r = await runCli(p.dir, ['run', '--ui', ui], { env: { REEVAL_PLAYGROUND: '1' } })
+      assert.equal(r.code, 0, r.stderr)
+      assert.match(
+        r.stdout,
+        /^Summary: \.reeval\/runs\/\d{8}T\d{6}Z_[0-9a-z]+_[a-z0-9-]+_[0-9a-z]{4}\/summary\.md$/m,
+      )
+      assert.doesNotMatch(r.stdout, /reeval studio|Browse it:/)
+    }
+  })
+
   test('a failing assertion exits 1', async () => {
     const p = await project('fail', {
       'reeval.config.ts': fakeConfig(),

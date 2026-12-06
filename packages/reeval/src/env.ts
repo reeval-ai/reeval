@@ -35,3 +35,15 @@ export function loadEnvFiles(configPath: string | undefined): string[] {
 /** `CI` is set to anything but `false`: records by default, forbids `.only`, names CI authors. */
 export const inCI = (env: NodeJS.ProcessEnv = process.env): boolean =>
   !!env.CI && env.CI !== 'false'
+
+/** Internal control knob: running in a browser playground where loopback servers aren't reachable. */
+export const PLAYGROUND_ENV = 'REEVAL_PLAYGROUND'
+
+/**
+ * Whether reeval is running in a browser playground: `REEVAL_PLAYGROUND` set to a non-empty value
+ * other than `0` or `false`.
+ */
+export function inPlayground(env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = env[PLAYGROUND_ENV]
+  return Boolean(value) && value !== '0' && value !== 'false'
+}

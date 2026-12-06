@@ -3,6 +3,7 @@
 // per-cell rollup table, per-trial breakdown, questions (report-only), observations, and remarks.
 
 import stringWidth from 'string-width'
+import { inPlayground } from '../env.ts'
 import type { RunRecord } from '../history/types.ts'
 import { clip, formatDuration, plural } from '../text.ts'
 import type { ErrorKind } from '../types.ts'
@@ -654,9 +655,15 @@ export function statusList(input: ListInput): StatusList {
   return { files, errors: suite.errors, done, notes, hiddenRemarks: hidden }
 }
 
-/** The pointers under the closing line: the studio and the run's summary.md. */
-export const pointerLine = (summaryPath: string, host?: string) =>
-  `Browse it: reeval studio · summary ${onHost(summaryPath, host)}`
+/** The pointers under the closing line: the studio (outside a playground) and the run's summary.md. */
+export const pointerLine = (
+  summaryPath: string,
+  host?: string,
+  env: NodeJS.ProcessEnv = process.env,
+) =>
+  inPlayground(env)
+    ? `Summary: ${onHost(summaryPath, host)}`
+    : `Browse it: reeval studio · summary ${onHost(summaryPath, host)}`
 
 /** A path the run printed, marked with the run's host when it's another one's. */
 export const onHost = (path: string, host?: string) => (host ? `${path} (on ${host})` : path)

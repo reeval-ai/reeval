@@ -246,5 +246,10 @@ export default defineEval({
       new RegExp(`${liveId} is still running: .*reeval studio shows it live`),
     )
     assert.doesNotMatch(shown.stderr, /No runs yet|note:/)
+
+    const playgroundShown = await runCli(p.dir, ['show'], { env: { REEVAL_PLAYGROUND: '1' } })
+    assert.notEqual(playgroundShown.code, 0)
+    assert.match(playgroundShown.stderr, new RegExp(`${liveId} is still running:`))
+    assert.doesNotMatch(playgroundShown.stderr, /reeval studio/)
   })
 })
