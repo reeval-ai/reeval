@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.34.0](https://github.com/reeval-ai/reeval/compare/v0.33.0...v0.34.0) (2026-12-06)
+
+
+### Features
+
+* **cli:** add internal REEVAL_PLAYGROUND env control knob ([#1226](https://github.com/reeval-ai/reeval/issues/1226)) ([d478522](https://github.com/reeval-ai/reeval/commit/d478522c08909b1575f24660bff48e7c1d804b78))
+* **fx:** run fx-relay in-process on host() sandboxes ([#1218](https://github.com/reeval-ai/reeval/issues/1218)) ([f0fc055](https://github.com/reeval-ai/reeval/commit/f0fc055f0e95181f1649a15b5efaed185db294af))
+* **sandbox:** add REEVAL_NO_HOST_WARNING to silence host() warnings ([#1224](https://github.com/reeval-ai/reeval/issues/1224)) ([75772b9](https://github.com/reeval-ai/reeval/commit/75772b98f0fddb94bde278760a631a3476d1e845))
+* **ui:** auto-open first running eval and allow opening finished evals ([#1225](https://github.com/reeval-ai/reeval/issues/1225)) ([78648c9](https://github.com/reeval-ai/reeval/commit/78648c9b0dbbb070580dea3f78abf27e2a5ebea5))
+
+
+### Bug Fixes
+
+* **sandbox:** expose allocated bridge port on host() sandboxes ([#1216](https://github.com/reeval-ai/reeval/issues/1216)) ([f737b25](https://github.com/reeval-ai/reeval/commit/f737b259be231c339097e81ea44f22116da853f3))
+
+
+### Performance Improvements
+
+* **cli:** cut startup imports, use native Node TypeScript, and require Node &gt;=24 ([#1219](https://github.com/reeval-ai/reeval/issues/1219)) ([bc60ed3](https://github.com/reeval-ai/reeval/commit/bc60ed325fba05b5b0d019dd3584e1027949e26c))
+* **engine:** reuse collect workers and support in-process worker and foreground TUI ([#1220](https://github.com/reeval-ai/reeval/issues/1220)) ([6020204](https://github.com/reeval-ai/reeval/commit/6020204bf67edfc02b3bd2cfebfe8c0bea0d6ff1))
+
 ## [0.33.0](https://github.com/reeval-ai/reeval/compare/v0.32.0...v0.33.0) (2026-12-04)
 
 
