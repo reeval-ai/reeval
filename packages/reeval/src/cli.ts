@@ -37,7 +37,7 @@ import { ORACLE_NAME } from './contract/shared.ts'
 import { ciRunner, directOnCloud, isDirect, rootlessPodmanSwitch, setupEgress } from './egress.ts'
 import { budgetMarker } from './engine/budget.ts'
 import type { CollectedPlan, EngineRun, PlannedItem } from './engine/node.ts'
-import { inCI, loadEnvFiles } from './env.ts'
+import { inCI, inPlayground, loadEnvFiles } from './env.ts'
 import { environmentSandbox, placedSandbox, workspaceLabel } from './environment.ts'
 import {
   abandonedSockets,
@@ -408,6 +408,11 @@ async function run(argv: string[]): Promise<number> {
     })
   }
   if (command === 'studio') {
+    if (inPlayground()) {
+      const { playgroundStudioLines } = await import('./studio/command.ts')
+      for (const line of playgroundStudioLines()) console.log(line)
+      return EXIT.ok
+    }
     const config = await historyConfig(configPath, 'studio', values.suite, values)
     localStudio(config)
     const { studioCommand } = await import('./studio/command.ts')

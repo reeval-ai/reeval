@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { attach } from '../src/attach.ts'
+import { inPlayground, PLAYGROUND_ENV } from '../src/env.ts'
 import { EventStreamError, openEventStream, TRIALS_HEARTBEAT_RANGE } from '../src/events.ts'
 import type { RunRecord } from '../src/history/types.ts'
 import { writeLiveProgress } from '../src/live.ts'
@@ -17,6 +18,7 @@ import { failureReason, phaseOf, progressLine } from '../src/ui/format.ts'
 import { createRenderer } from '../src/ui/index.ts'
 import { type OutputOptions, parseHeartbeat, resolveOutput } from '../src/ui/mode.ts'
 import { PlainRenderer } from '../src/ui/plain.ts'
+import { pointerLine } from '../src/ui/status.ts'
 import { Tagger } from '../src/ui/tags.ts'
 import { InteractiveRenderer, type ListStore } from '../src/ui/tty.ts'
 import { readableRecord } from '../src/view/record.ts'
@@ -2139,5 +2141,80 @@ describe('preparing VM images', () => {
     assert.ok(at('boat · fake ready, from saved image reeval-img-aaaaaaaaaaaa') >= 0, out)
     assert.ok(at('daytona · fake ready, built image reeval-img-bbbbbbbbbbbb') >= 0, out)
     assert.ok(at('images: 2 ready (1 built in 1m 48s)') > at('daytona · fake ready'), out)
+  })
+})
+
+describe('REEVAL_PLAYGROUND', () => {
+  test('inPlayground and pointerLine honor REEVAL_PLAYGROUND', () => {
+    assert.equal(inPlayground({}), false)
+    assert.equal(inPlayground({ [PLAYGROUND_ENV]: '' }), false)
+    assert.equal(inPlayground({ [PLAYGROUND_ENV]: '0' }), false)
+    assert.equal(inPlayground({ [PLAYGROUND_ENV]: 'false' }), false)
+    assert.equal(inPlayground({ [PLAYGROUND_ENV]: '1' }), true)
+    assert.equal(inPlayground({ [PLAYGROUND_ENV]: 'true' }), true)
+
+    assert.equal(
+      pointerLine('.reeval/runs/run-1/summary.md', undefined, {}),
+      'Browse it: reeval studio · summary .reeval/runs/run-1/summary.md',
+    )
+    assert.equal(
+      pointerLine('.reeval/runs/run-1/summary.md', undefined, { [PLAYGROUND_ENV]: '0' }),
+      'Browse it: reeval studio · summary .reeval/runs/run-1/summary.md',
+    )
+    assert.equal(
+      pointerLine('.reeval/runs/run-1/summary.md', undefined, { [PLAYGROUND_ENV]: '1' }),
+      'Summary: .reeval/runs/run-1/summary.md',
+    )
+    assert.equal(
+      pointerLine('.reeval/runs/run-1/summary.md', 'build-7', { [PLAYGROUND_ENV]: 'true' }),
+      'Summary: .reeval/runs/run-1/summary.md (on build-7)',
+    )
+  })
+
+  test('omits reeval studio from post-run footer in plain, agent, and interactive renderers', async () => {
+    const prev = process.env[PLAYGROUND_ENV]
+    try {
+      process.env[PLAYGROUND_ENV] = '1'
+
+      const plainOut = render(interleaved, options())
+      assert.match(plainOut, /^Summary: \.reeval\/runs\/run-1\/summary\.md$/m)
+      assert.doesNotMatch(plainOut, /reeval studio|Browse it:/)
+
+      let agentOut = ''
+      const agent = new AgentRenderer({
+        out: { write: (chunk: string) => (agentOut += chunk) },
+        output: options({ mode: 'agent', color: false, statusLine: false }),
+      })
+      for (const e of interleaved) agent.onEvent(e)
+      agent.close()
+      assert.match(agentOut, /^Summary: \.reeval\/runs\/run-1\/summary\.md$/m)
+      assert.doesNotMatch(agentOut, /reeval studio|Browse it:/)
+
+      let store: ListStore | undefined
+      let ttyOut = ''
+      const interactive = new InteractiveRenderer({
+        out: { write: (chunk: string) => (ttyOut += chunk) },
+        stdout: {} as never,
+        stdin: {} as never,
+        colors: colors(false),
+        output: options({ interactive: true, color: false, statusLine: false }),
+        harness: 'cursor',
+        load: async () => ({
+          mountList: (o) => {
+            store = o.store
+            return { waitUntilExit: async () => {}, unmount: () => {} }
+          },
+        }),
+      })
+      for (const e of interleaved) interactive.onEvent(e)
+      interactive.close()
+      await interactive.wait()
+      assert.equal(store?.get().finished?.pointer, 'Summary: .reeval/runs/run-1/summary.md')
+      assert.match(ttyOut, /^Summary: \.reeval\/runs\/run-1\/summary\.md$/m)
+      assert.doesNotMatch(ttyOut, /reeval studio|Browse it:/)
+    } finally {
+      if (prev === undefined) delete process.env[PLAYGROUND_ENV]
+      else process.env[PLAYGROUND_ENV] = prev
+    }
   })
 })

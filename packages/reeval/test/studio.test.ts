@@ -17,9 +17,15 @@ import { join } from 'node:path'
 import { before, describe, mock, test } from 'node:test'
 import type { ShapeSchema } from '../scripts/schema/generate.ts'
 import { validate } from '../scripts/schema/validate.ts'
+import { PLAYGROUND_ENV } from '../src/env.ts'
 import { readReportInputs } from '../src/history/report-inputs.ts'
 import type { HistoryEntry, RunRecord } from '../src/history/types.ts'
-import { handshakeTimeoutLines, timeoutRun } from '../src/studio/command.ts'
+import {
+  handshakeTimeoutLines,
+  playgroundStudioLines,
+  studioCommand,
+  timeoutRun,
+} from '../src/studio/command.ts'
 import { startStudio } from '../src/studio/index.ts'
 import { createStudioApi } from '../src/studio/server.ts'
 import { listHeaders, type StudioSource } from '../src/studio/source.ts'
@@ -1750,6 +1756,77 @@ describe('reeval studio', () => {
       assert.equal(((await runs.json()) as RunList).items.length, headers.length)
     } finally {
       child.kill('SIGINT')
+    }
+  })
+
+  test('exits 0 with a playground message instead of starting a loopback server when REEVAL_PLAYGROUND=1', async () => {
+    const bin = await mkdtemp(join(tmpdir(), 'reeval-playground-opener-'))
+    const opened = join(bin, 'opened.txt')
+    for (const name of ['xdg-open', 'open']) {
+      writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s' "$1" > '${opened}'\n`)
+      chmodSync(join(bin, name), 0o755)
+    }
+    const empty = await mkdtemp(join(tmpdir(), 'reeval-playground-empty-'))
+    try {
+      for (const value of ['1', 'true']) {
+        const r = await runCli(dir, ['studio'], {
+          env: {
+            ...baseEnv,
+            PATH: `${bin}:${process.env.PATH}`,
+            [PLAYGROUND_ENV]: value,
+          },
+        })
+        assert.equal(r.code, 0, r.stderr)
+        assert.equal(r.stderr, '')
+        assert.equal(r.stdout, `${playgroundStudioLines().join('\n')}\n`)
+        assert.match(r.stdout, /reeval studio/i)
+        assert.match(r.stdout, /Report tab/)
+        assert.match(r.stdout, /\.reeval\/runs\//)
+        assert.match(r.stdout, /summary\.md/)
+        assert.doesNotMatch(r.stdout, /127\.0\.0\.1|cloud\.reeval\.ai|Ctrl-C/)
+        assert.equal(existsSync(opened), false, 'never opens a browser in playground mode')
+      }
+
+      // Works without a reeval.config.ts as well.
+      const bare = await runCli(empty, ['studio'], {
+        env: { ...baseEnv, [PLAYGROUND_ENV]: '1' },
+      })
+      assert.equal(bare.code, 0, bare.stderr)
+      assert.equal(bare.stdout, `${playgroundStudioLines().join('\n')}\n`)
+
+      // --help and flag validation still behave normally.
+      const help = await runCli(dir, ['studio', '--help'], {
+        env: { ...baseEnv, [PLAYGROUND_ENV]: '1' },
+      })
+      assert.equal(help.code, 0, help.stderr)
+      assert.match(help.stdout, /^Usage: reeval studio \[run\] \[options\]$/m)
+      assert.doesNotMatch(help.stdout, /REEVAL_PLAYGROUND/)
+
+      const bad = await runCli(dir, ['studio', '--out', 'x'], {
+        env: { ...baseEnv, [PLAYGROUND_ENV]: '1' },
+      })
+      assert.equal(bad.code, 2)
+
+      // Direct studioCommand call also honors env without binding a port.
+      const logged: string[] = []
+      const origLog = console.log
+      console.log = (...args: unknown[]) => logged.push(args.join(' '))
+      try {
+        const code = await studioCommand({
+          config: { root: dir, history: { dir: source.historyDir }, explain: {} } as never,
+          flags: {},
+          version: 'test',
+          run: undefined,
+          env: { [PLAYGROUND_ENV]: '1' },
+        })
+        assert.equal(code, 0)
+        assert.deepEqual(logged, playgroundStudioLines())
+      } finally {
+        console.log = origLog
+      }
+    } finally {
+      rmSync(bin, { recursive: true, force: true })
+      rmSync(empty, { recursive: true, force: true })
     }
   })
 })

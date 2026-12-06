@@ -271,6 +271,14 @@ Run reeval --help to see every command
       assert.equal(r.code, 0, argv.join(' '))
       assert.equal(r.stdout, `${version}\n`, argv.join(' '))
     }
+
+    const playground = await runCli(p.dir, [], {
+      env: { XDG_CONFIG_HOME: p.dir, REEVAL_PLAYGROUND: '1' },
+    })
+    assert.equal(playground.code, 0, playground.stderr)
+    assert.doesNotMatch(playground.stdout, /reeval studio/)
+    assert.match(playground.stdout, /reeval run/)
+    assert.match(playground.stdout, /reeval show/)
   })
 
   test('--version entry point stays free of static third-party imports', () => {
