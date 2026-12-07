@@ -16,6 +16,7 @@ import { summaryFiles } from '../history/summary.ts'
 import type { HistoryEntry } from '../history/types.ts'
 import { pickBaseline, RefError, resolveRun } from '../history/views.ts'
 import { fromCwd, sha256 } from '../ids.ts'
+import { checkDirectLanguageModel } from '../model-capabilities.ts'
 import { clip, fenced } from '../text.ts'
 import type { ResolvedConfig } from '../types.ts'
 import { EXPLAIN_PROMPT_VERSION, type ExplainScope, type Explanation } from '../view/explain.ts'
@@ -347,6 +348,14 @@ export async function explainCommand(ctx: Ctx, args: string[]): Promise<number> 
   const cloud = flags.push && !flags.context && !flags['dry-run'] ? await signedIn() : null
   // Fail on a missing model or key before any work, unless no call is coming.
   const model = flags.context || flags['dry-run'] ? null : resolveAnalysisModel(config)
+  if (model?.route === 'direct') {
+    const problem = await checkDirectLanguageModel(
+      model.name,
+      { objectGeneration: true },
+      `explain.model in ${config.file}`,
+    )
+    if (problem) throw new UsageError(problem)
+  }
 
   const prepared = await prepareAnalysis(config, head, base, evalFilter)
   const { digest, key, modelName } = prepared

@@ -1701,7 +1701,9 @@ test('a judge model its route answers only with a decision model fails in a sent
       { error: { message, type: 'invalid_request_error', param: null, code } },
       { status },
     )
+  let fetches = 0
   globalThis.fetch = async (input) => {
+    fetches += 1
     const url = String(input)
     if (url.startsWith('https://api.openai.com/')) {
       return refused(
@@ -1740,19 +1742,32 @@ test('a judge model its route answers only with a decision model fails in a sent
       gateway,
     )
   try {
+    // Known non-decision direct() models fail fast from static capabilities before any request.
     await assert.rejects(score('openai/gpt-5.5', 'direct'), {
       message:
-        "the judge model \"openai/gpt-5.5\" isn't a decision model: reeval's openai/* judges call OpenAI's Decisions API, which answers with 'gpt-6-luna' (OpenAI said: The model `gpt-5.5` does not exist or you do not have access to it.). Use 'openai/gpt-6-luna'.",
-    })
-    // gpt-6-luna is the decision model, so a refusal of it is the key's, in OpenAI's own words.
-    await assert.rejects(score('openai/gpt-6-luna', 'direct'), {
-      message: 'The model `gpt-5.5` does not exist or you do not have access to it.',
+        "the judge model \"openai/gpt-5.5\" isn't a decision model: reeval's openai/* judges call OpenAI's Decisions API. Use a decision model such as 'openai/gpt-6-luna'.",
     })
     await assert.rejects(score('google/gemini-3.8-flash', 'direct'), {
       message:
-        "the judge model \"google/gemini-3.8-flash\" isn't a decision model: reeval's google/* judges call Google's Decisions API, which answers with 'gemini-decision-1' (Google said: models/gemini-3.8-flash is not found for decisions.). Use 'google/gemini-decision-1'.",
+        "the judge model \"google/gemini-3.8-flash\" isn't a decision model: reeval's google/* judges call Google's Decisions API. Use a decision model such as 'google/gemini-decision-1'.",
     })
-    // gemini-decision-1 is the decision model, so a refusal of it stays in Google's own words.
+    assert.equal(fetches, 0, 'known non-decision direct() models fail before calling fetch')
+
+    // Unlisted direct() models fail open to the provider and still get a clear refusal sentence.
+    await assert.rejects(score('openai/gpt-unlisted-99', 'direct'), {
+      message:
+        "the judge model \"openai/gpt-unlisted-99\" isn't a decision model: reeval's openai/* judges call OpenAI's Decisions API, which answers with 'gpt-6-luna' (OpenAI said: The model `gpt-5.5` does not exist or you do not have access to it.). Use 'openai/gpt-6-luna'.",
+    })
+    await assert.rejects(score('google/gemini-unlisted-99', 'direct'), {
+      message:
+        "the judge model \"google/gemini-unlisted-99\" isn't a decision model: reeval's google/* judges call Google's Decisions API, which answers with 'gemini-decision-1' (Google said: models/gemini-3.8-flash is not found for decisions.). Use 'google/gemini-decision-1'.",
+    })
+
+    // gpt-6-luna is a decision model, so a refusal of it is the key's, in OpenAI's own words.
+    await assert.rejects(score('openai/gpt-6-luna', 'direct'), {
+      message: 'The model `gpt-5.5` does not exist or you do not have access to it.',
+    })
+    // gemini-decision-1 is a decision model, so a refusal of it stays in Google's own words.
     await assert.rejects(score('google/gemini-decision-1', 'direct'), {
       message: 'models/gemini-3.8-flash is not found for decisions.',
     })

@@ -4,9 +4,11 @@
 import { generateText, type LanguageModel, Output, stepCountIs } from 'ai'
 import { z } from 'zod'
 import { type Pricer, pricerOf, tieredUsd } from '../cost.ts'
+import { UsageError } from '../errors.ts'
 import { type HostModelSettings, hostModel, isFake } from '../explain/model.ts'
 import type { VertexSettings } from '../gateway/vertex.ts'
 import type { EvalEntry, TrialRecord } from '../history/types.ts'
+import { checkDirectLanguageModel } from '../model-capabilities.ts'
 import { loadPrices } from '../prices.ts'
 import { redactSecrets } from '../redact.ts'
 import { clip } from '../text.ts'
@@ -240,6 +242,14 @@ async function resolveLanguageModel(
   settings: HostModelSettings,
 ): Promise<LanguageModel> {
   if (typeof spec !== 'string') return spec.model
+  if ((gateway ?? 'direct') === 'direct') {
+    const problem = await checkDirectLanguageModel(
+      spec,
+      { objectGeneration: true, tools: true },
+      'The question model',
+    )
+    if (problem) throw new UsageError(problem)
+  }
   return hostModel(spec, gateway, 'question model', settings)
 }
 

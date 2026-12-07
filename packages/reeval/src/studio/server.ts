@@ -9,6 +9,7 @@ import { resolveModelGateway } from '../gateway/models.ts'
 import { openRouterFallbacks } from '../gateway/openrouter-models.ts'
 import { vertexSettingsIn } from '../gateway/vertex.ts'
 import { readReportInputs } from '../history/report-inputs.ts'
+import { checkDirectLanguageModel } from '../model-capabilities.ts'
 import { LocalEvalQuerySource } from '../questions/local-source.ts'
 import { type QuestionModelSpec, runQuestion } from '../questions/runner.ts'
 import type { ResolvedConfig } from '../types.ts'
@@ -227,6 +228,14 @@ export function createStudioApi(options: StudioApiOptions) {
         gateway = resolveModelGateway(model, undefined, scope, 'the question model')
       } catch (err) {
         return c.text(err instanceof Error ? err.message : String(err), 400)
+      }
+      if ((gateway ?? 'direct') === 'direct') {
+        const problem = await checkDirectLanguageModel(
+          model,
+          { objectGeneration: true, tools: true },
+          'The question model',
+        )
+        if (problem) return c.text(problem, 400)
       }
     }
     const querySource = LocalEvalQuerySource.fromRunDir(evalEntry, join(run.dir, target.runId))
