@@ -1,0 +1,96 @@
+---
+title: "The eval loop"
+description: "Discover, diagnose, prove, and protect one real agent workflow."
+---
+
+Eval-driven product development walks one real user workflow through four moments. The same [task](/reference/glossary#task), prompt, and [graders](/reference/glossary#grader) stay in place. What changes is how you run and read it: measure reliability, inspect failures, compare a fix, then gate CI.
+
+Traditional tests verify what you already know to check. Agents expose blind spots in SDKs, docs, skills, and MCP servers that green unit tests miss. This page is the map. The [Quickstart](/getting-started/quickstart) is the first Discover run.
+
+## Discover
+
+Run a real user workflow across coding agents to see whether your product is legible to them, not only functionally correct.
+
+LLM outputs vary from run to run, so a single passing trial proves nothing. Set `trials` on the task, run `npx reeval run`, and read the cell's pass rate together with [pass@k and pass^k](/reference/statistics#rollups-per-cell). pass@k asks whether the agent can succeed in k tries. pass^k asks whether it succeeds every time. The result also reports median steps and cost per pass, including tokens spent on failed trials.
+
+Leave `gate` unset so the task stays `report-only` while you learn the baseline.
+
+```ts
+export default defineEval({
+  environment: starter,
+  trials: 10,
+  graders: [succeeded('npm test'), judge('Uses the SDK retry helper')],
+  task: async (c) => {
+    await c.send('Implement POST /api/checkout using the SDK with idempotent retries.')
+    await c.exec('npm test')
+  },
+})
+```
+
+| How-to | Recipe |
+| --- | --- |
+| [Quickstart](/getting-started/quickstart) · [Running](/evaluations/runs/running) · [Measure](/results/measure) · [Run output](/results/output) · [Agents](/configuration/agents) | [Test an SDK](/recipes/test-an-sdk) · [Test a CLI](/recipes/test-a-cli) · [Test recommendations](/recipes/test-recommendations) · [Judge an app](/recipes/judge-an-app) · [Compare harnesses](/recipes/compare-harnesses) |
+
+## Diagnose
+
+A pass rate tells you something is broken, not why. Inspect failing [trajectories](/reference/glossary#trajectory) and workspace diffs, then tighten graders so they check behavior rather than the agent's summary.
+
+Open the failing trial in [Studio](/results/inspection/studio). Prefer deterministic graders (`succeeded`, `hasFile`, `usedSkill`, `calledMcp`) for runtime checks, and [`judge()`](/evaluations/grading/graders) for idiomatic usage with inputs from the diff or file contents—not from the agent's self-report. After you change graders, [`reeval regrade`](/reference/cli#reeval-regrade) scores saved trials again at $0 agent cost.
+
+There is no Diagnose recipe group. Diagnosis is a how-to path over artifacts you already recorded.
+
+| How-to | Recipe |
+| --- | --- |
+| [Studio](/results/inspection/studio) · [Debugging](/results/inspection/debugging) · [Graders](/evaluations/grading/graders) · [Explain](/results/explain) · [CLI `regrade`](/reference/cli#reeval-regrade) | Use a Discover recipe's failing trials as the input |
+
+## Prove
+
+Fix a surface you control (SDK, errors, docs, skills, MCP), then compare the change against a frozen [baseline](/reference/glossary#baseline) so the lift is statistical, not run-to-run noise.
+
+Use [`defineEnvironment`](/configuration/environments) and [`.extend()`](/reference/environment-helpers) for the variant. Replace `environment` with `compare: { baseline, variants }`. Read [lift](/results/compare/lift): `helped`, `made it worse`, or `same`, and the 95% confidence interval. On small samples, a raw jump in pass rate can still be noise; the interval clearing zero is what marks a real gain.
+
+```ts
+const withSkill = starter.extend('with-acme-skill', ({ skill }) => ({
+  skills: [skill.local('./skills/acme-sdk')],
+}))
+
+export default defineEval({
+  compare: { baseline: starter, variants: [withSkill] },
+  trials: 10,
+  // same graders and task as Discover
+})
+```
+
+| How-to | Recipe |
+| --- | --- |
+| [Lift](/results/compare/lift) · [Environments](/configuration/environments) · [Skills](/configuration/environments/skills) · [Statistics](/reference/statistics) · [Gates `minLift`](/evaluations/runs/gates) | [Measure a skill](/recipes/measure-a-skill) · [Measure your docs](/recipes/measure-your-docs) · [Measure MCP servers](/recipes/measure-mcp-servers) |
+
+## Protect
+
+Once a workflow is reliable, graduate it from `report-only` to a blocking [gate](/reference/glossary#gate) so future refactors and model updates cannot silently break it.
+
+Early on, leave `gate` unset or use `anyPass()` to check whether agents can pass at all. Later, use `passRate(0.9)` or `allPass()`. Record baselines with [`--record`](/evaluations/runs/recording) into `evals/.history/`, run on nightly or path-filtered PRs, and fail regressions with [`reeval diff`](/results/compare/past-runs).
+
+```ts
+export default defineEval({
+  environment: withSkill,
+  trials: 10,
+  gate: passRate(0.9),
+  // same graders and task
+})
+```
+
+| How-to | Recipe |
+| --- | --- |
+| [Gates](/evaluations/runs/gates) · [CI](/evaluations/runs/ci) · [Recording](/evaluations/runs/recording) · [Suites](/evaluations/runs/suites) · [Past runs](/results/compare/past-runs) | [Gate pull requests](/recipes/gate-pull-requests) · [Track past runs](/recipes/track-past-runs) |
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" href="/getting-started/quickstart">
+    Run your first Discover trials, then optionally prove a skill change.
+  </Card>
+  <Card title="Test an SDK" href="/recipes/test-an-sdk">
+    A Discover recipe shaped like a product workflow on an SDK.
+  </Card>
+</CardGroup>

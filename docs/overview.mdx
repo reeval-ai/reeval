@@ -1,70 +1,74 @@
 ---
 title: "Overview"
-description: "Reeval helps you test whether coding agents use your software correctly."
+description: "reeval tests whether coding agents can use your product reliably."
 ---
 
-AI agents are now first-class users of your software. They read your docs, call your APIs, and use your SDKs, CLIs, MCP servers, and skills. When an agent fails with your product, users churn. Deterministic tests check that your software behaves as expected, not that an agent reliably completes a task.
+AI agents are now first-class users of your software. They read your docs, call your APIs, and use your SDKs, CLIs, MCP servers, and skills. Deterministic tests check that your software behaves as expected. They do not check that an agent reliably completes a real workflow.
 
-**reeval** is an open-source TypeScript evaluation harness, and your evals and results live alongside your code in git.
+**reeval** is an open-source TypeScript evaluation harness for that gap: multi-trial runs, isolated sandboxes, independent graders, variant comparisons, and CI gates. Your suite lives next to your code in git.
 
-reeval tests agents the way they use your product. You write a [task](/reference/glossary#task): the prompt an agent gets, and the graders that check what it leaves behind. reeval runs real coding agents on the task, with each [trial](/reference/glossary#trial) in its own [sandbox](/reference/glossary#sandbox), and each [trajectory](/reference/glossary#trajectory) records every step the agent took.
+```text
+evals/
+├── environments.ts          # Starter app, skills, MCP servers, secrets
+├── checkout-route.eval.ts   # Task prompt, trials, gates, and graders
+└── .history/                # Recorded baseline runs and grades in git
+```
 
 Install it and follow the [Quickstart](/getting-started/quickstart):
 
 ```bash
-npm install -D reeval
+npm install -D {{ pkg }}
 ```
 
-Each run shows which trials fail and which checks they missed, and reports each setup's tokens, tool calls, steps, time, and cost, so you can compare changes. Run the same evals after each change to catch regressions as your product and your agents change.
+## The eval loop
 
-## What you can find out
+Traditional tests verify what you already know to check. With coding agents, you often find the failure only after they run. Eval-driven product development walks one real workflow through four moments:
 
 <CardGroup cols={2}>
-  <Card title="Whether a skill helps" href="/recipes/measure-a-skill">
-    Run one task with and without the skill, and read the lift.
+  <Card title="Discover" href="/getting-started/the-eval-loop#discover">
+    Run a user workflow across agents. Read pass rate, pass@k, pass^k, steps, and cost.
   </Card>
-  <Card title="Whether docs help" href="/recipes/measure-your-docs">
-    Run one task with and without the docs, and read the effect.
+  <Card title="Diagnose" href="/getting-started/the-eval-loop#diagnose">
+    Inspect failing trajectories and workspace diffs. Tighten graders. Regrade at $0 agent cost.
   </Card>
-  <Card title="Whether an MCP server helps" href="/recipes/measure-mcp-servers">
-    Check that agents call the server's tools, and whether answers improve.
+  <Card title="Prove" href="/getting-started/the-eval-loop#prove">
+    Fix a surface you control, compare against a frozen baseline, and read statistical lift.
   </Card>
-  <Card title="Whether agents can use an SDK or CLI" href="/recipes/test-an-sdk">
-    Ask the agent to build with it, then run a hidden check. A CLI works the same way.
-  </Card>
-  <Card title="Whether agents pick your product" href="/recipes/test-recommendations">
-    Prompt for a final state without naming a tool, and judge what the agent picks.
-  </Card>
-  <Card title="Regressions before release" href="/recipes/gate-pull-requests">
-    Fail a pull request when this run regresses against a past run.
+  <Card title="Protect" href="/getting-started/the-eval-loop#protect">
+    Graduate report-only evals to CI gates so refactors and model updates cannot silently regress.
   </Card>
 </CardGroup>
 
+Start with Discover in the [Quickstart](/getting-started/quickstart). The full loop, with links into how-tos and recipes, is in [The eval loop](/getting-started/the-eval-loop).
+
 Ranking models on public benchmarks is a different job. See [reeval and Harbor](/reference/harbor).
 
-## How reeval works
+## Recipes by step
 
-You set up [agents](/reference/glossary#agent), [variants](/reference/glossary#variant) and [trials](/reference/glossary#trial), and reeval multiplies them into [sandboxes](/reference/glossary#sandbox): each trial of each agent on each variant runs in its own sandbox. [Graders](/reference/glossary#grader) read the workspace that each sandbox leaves behind. reeval then measures the results, compares them with the [baseline](/reference/glossary#baseline) and with [past runs](/reference/glossary#past-runs), and [analyzes](/reference/glossary#analysis) them.
+<CardGroup cols={2}>
+  <Card title="Test an SDK" href="/recipes/test-an-sdk">
+    Discover: ask the agent to build with your SDK, then run a hidden check.
+  </Card>
+  <Card title="Measure a skill" href="/recipes/measure-a-skill">
+    Prove: run one task with and without the skill, and read the lift.
+  </Card>
+  <Card title="Measure your docs" href="/recipes/measure-your-docs">
+    Prove: run one task with and without the docs.
+  </Card>
+  <Card title="Gate pull requests" href="/recipes/gate-pull-requests">
+    Protect: fail a pull request when this run regresses against a past run.
+  </Card>
+</CardGroup>
 
-[Graders](/reference/glossary#grader) check files and commands first, and a [model grader](/reference/glossary#model-grader) judges only what code can't. Each trajectory stays in the [results viewer](/results/inspection/studio).
+More recipes sit under Discover, Prove, and Protect in the Recipes tab.
 
-The brand example in the [Quickstart](/getting-started/quickstart) prints a result like this:
+## How a run works
 
-```text
-· brand  report-only
-  variant           pass  vs baseline
-  page              0 of 4
-    error  score 0.33 below 1: brand-orange scored 0.00; brand-fonts scored 0.00 (4 trials)
-     brand-guidelines  4 of 4  helped
-```
+You configure [agents](/reference/glossary#agent), an [environment](/reference/glossary#environment), and [trials](/reference/glossary#trial). reeval runs each trial in its own [sandbox](/reference/glossary#sandbox). [Graders](/reference/glossary#grader) run after the agent exits over the saved [trajectory](/reference/glossary#trajectory) and workspace. Live API keys stay on the host for scoped egress. Scratch runs stay in gitignored `.reeval/`; `--record` snapshots go to `evals/.history/`.
 
-The [baseline](/reference/glossary#baseline) passed 0 of 4 trials and the [variant](/reference/glossary#variant) passed 4 of 4, so the [statistical lift](/reference/glossary#statistical-lift) reads `helped`. The skill ships with evidence behind it. Run the same comparison on each later change, and a drop in lift shows up before users see it.
+For terms, see the [Glossary](/reference/glossary). For setup, see the [Quickstart](/getting-started/quickstart).
 
 ## Explore the docs
-
-### Terms
-
-<Card title="Glossary" href="/reference/glossary">Define each term in a run, its config, and its result.</Card>
 
 ### Configuration
 
@@ -88,8 +92,7 @@ The [baseline](/reference/glossary#baseline) passed 0 of 4 trials and the [varia
 
 <CardGroup cols={2}>
   <Card title="Run output" href="/results/output">Read the result block that a run prints.</Card>
-  <Card title="Measure" href="/results/measure">Read pass rate, tokens, tool calls, turns, cost, and time.</Card>
+  <Card title="Measure" href="/results/measure">Read pass rate, pass@k, pass^k, tokens, cost, and time.</Card>
   <Card title="Compare" href="/results/compare/lift">See the statistical lift against a baseline, and past runs.</Card>
-  <Card title="Explain" href="/results/explain">Explain a run's results with an analysis model.</Card>
   <Card title="Inspection" href="/results/inspection/studio">Open trajectories and artifacts in the results viewer.</Card>
 </CardGroup>
