@@ -24,7 +24,6 @@ import {
   configuredUses,
   type DoctorDeps,
   defaultDeps,
-  dockerReadiness,
   filledSecrets,
   judgeCallers,
   probeKey,
@@ -231,31 +230,6 @@ export default defineConfig({
     assert.match(
       dockerProblem('missing', 'darwin') ?? '',
       /^Docker isn't installed: there's no docker command on the PATH\. Install Docker Desktop \(https:\/\/docs\.docker\.com\/desktop\/setup\/install\/mac-install\/\).*, and try again\.$/,
-    )
-  })
-
-  test("reeval init's Docker line: ready, or what's wrong, the fix, then the next command", async () => {
-    const line = (
-      state: 'running' | 'down' | 'missing' | 'windows-containers',
-      platform = 'linux',
-    ) =>
-      dockerReadiness(
-        { dockerState: async () => state, platform: platform as NodeJS.Platform },
-        'npx reeval image build',
-      )
-    assert.equal(await line('running'), 'Docker is running: ready for npx reeval image build')
-    assert.equal(
-      await line('down'),
-      "Docker isn't running: start Docker Desktop, or the Docker service (sudo systemctl start docker), then run npx reeval image build",
-    )
-    assert.match(await line('down', 'darwin'), /^Docker isn't running: start Docker Desktop \(/)
-    assert.equal(
-      await line('missing'),
-      "Docker isn't installed: install Docker Engine (https://docs.docker.com/engine/install/) or Docker Desktop, then run npx reeval image build",
-    )
-    assert.match(
-      await line('windows-containers', 'win32'),
-      /^Docker is running Windows containers, .*Switch to Linux containers\), then run npx reeval image build$/,
     )
   })
 

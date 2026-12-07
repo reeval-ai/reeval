@@ -516,30 +516,6 @@ async function checkDockerEngine(
 }
 
 /**
- * One line on whether Docker can run sandboxes, for the end of `reeval init`: ready, or what's
- * wrong with its fix and then `next`. Reads only Docker's own state, never a config.
- */
-export async function dockerReadiness(
-  deps: Pick<DoctorDeps, 'dockerState' | 'platform'>,
-  next: string,
-  signal?: AbortSignal,
-): Promise<string> {
-  const state = await deps.dockerState(undefined, signal)
-  if (state === 'running') return `Docker is running: ready for ${next}`
-  const { DOCKER_INSTALL } = await import('./sandbox/providers.ts')
-  const [what, fix] =
-    state === 'missing'
-      ? ["Docker isn't installed", DOCKER_INSTALL[deps.platform] ?? DOCKER_INSTALL.linux]
-      : state === 'windows-containers'
-        ? [
-            "Docker is running Windows containers, but reeval's sandboxes are Linux containers",
-            'switch Docker Desktop to Linux containers (its tray menu: Switch to Linux containers)',
-          ]
-        : ["Docker isn't running", DOCKER_FIX[deps.platform] ?? DOCKER_FIX.linux]
-  return `${what}: ${fix}, then run ${next}`
-}
-
-/**
  * reeval's sandbox image for each Docker harness the evals plan, as `reeval image build` resolves
  * them: present, missing, unanswered by Docker, or left from an older reeval.
  */

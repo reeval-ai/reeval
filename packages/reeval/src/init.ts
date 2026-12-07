@@ -1,11 +1,12 @@
 // `reeval init`: scaffolds a project with one real agent configured, an environment and an eval that
-// uses it (or, with --bare, only the config and its essentials), then says whether Docker is ready.
+// uses it (or, with --bare, only the config and its essentials), then installs dependencies.
 // It plans every file first. In a project that has a config already it stops before asking anything;
 // otherwise it only adds: existing files are merged into or skipped, never overwritten.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
+import { run as runProcess } from '@reeval/sandbox-docker/process'
 import { parseTsconfig } from 'get-tsconfig'
 import type { Flags } from './cli-spec.ts'
 import { CONFIG_FILES } from './config.ts'
@@ -61,8 +62,6 @@ const HELLO_WORLD_EVAL_FILE = 'evals/hello-world.eval.ts'
 const ENVIRONMENTS_FILE = 'evals/environments.ts'
 const SAME = 'already as reeval init writes it'
 const YOURS = 'exists: left as it is'
-/** How long init waits on `docker info`: a Docker Desktop still starting can hold it for minutes. */
-const DOCKER_CHECK_MS = 10_000
 
 export type InitAction = {
   /** Relative to the project, with `/` on every platform. */
@@ -556,15 +555,148 @@ export async function askHarness(input: Readable, output: Writable): Promise<Ini
   }
 }
 
-function packageManager(dir: string): { install: string; exec: string } {
+export type PackageManagerName = 'pnpm' | 'yarn' | 'bun' | 'npm'
+
+export type PackageManager = {
+  name: PackageManagerName
+  command: string
+  args: string[]
+  install: string
+  exec: string
+}
+
+const PACKAGE_MANAGERS: Record<PackageManagerName, PackageManager> = {
+  pnpm: {
+    name: 'pnpm',
+    command: 'pnpm',
+    args: ['install'],
+    install: 'pnpm install',
+    exec: 'pnpm reeval',
+  },
+  yarn: {
+    name: 'yarn',
+    command: 'yarn',
+    args: ['install'],
+    install: 'yarn install',
+    exec: 'yarn reeval',
+  },
+  bun: {
+    name: 'bun',
+    command: 'bun',
+    args: ['install'],
+    install: 'bun install',
+    exec: 'bunx reeval',
+  },
+  npm: {
+    name: 'npm',
+    command: 'npm',
+    args: ['install'],
+    install: 'npm install',
+    exec: 'npx reeval',
+  },
+}
+
+function parsePackageManagerField(value: unknown): PackageManagerName | undefined {
+  if (typeof value !== 'string') return undefined
+  const match = /^(pnpm|yarn|bun|npm)(?:@|$)/.exec(value.trim().toLowerCase())
+  return match?.[1] as PackageManagerName | undefined
+}
+
+function parseUserAgent(ua: string | undefined): PackageManagerName | undefined {
+  if (!ua) return undefined
+  const match = /^(pnpm|yarn|bun|npm)\//.exec(ua.trim().toLowerCase())
+  return match?.[1] as PackageManagerName | undefined
+}
+
+/**
+ * Detects the package manager for `dir`: nearest lockfile or `package.json` `packageManager` field
+ * walking up to the filesystem root, then `npm_config_user_agent`, falling back to `npm`.
+ */
+export function detectPackageManager(
+  dir: string,
+  env: NodeJS.ProcessEnv = process.env,
+): PackageManager {
   for (let d = resolve(dir); ; d = dirname(d)) {
-    if (existsSync(join(d, 'pnpm-lock.yaml')))
-      return { install: 'pnpm install', exec: 'pnpm reeval' }
-    if (existsSync(join(d, 'yarn.lock'))) return { install: 'yarn', exec: 'yarn reeval' }
-    if (existsSync(join(d, 'bun.lock'))) return { install: 'bun install', exec: 'bunx reeval' }
-    if (existsSync(join(d, 'package-lock.json')) || dirname(d) === d) break
+    if (existsSync(join(d, 'pnpm-lock.yaml'))) return PACKAGE_MANAGERS.pnpm
+    if (existsSync(join(d, 'yarn.lock'))) return PACKAGE_MANAGERS.yarn
+    if (existsSync(join(d, 'bun.lock')) || existsSync(join(d, 'bun.lockb')))
+      return PACKAGE_MANAGERS.bun
+    if (existsSync(join(d, 'package-lock.json'))) return PACKAGE_MANAGERS.npm
+    const pkgJson = read(join(d, 'package.json'))
+    if (pkgJson !== undefined) {
+      try {
+        const parsed = JSON.parse(withoutBom(pkgJson)) as { packageManager?: unknown }
+        const fromField = parsePackageManagerField(parsed?.packageManager)
+        if (fromField) return PACKAGE_MANAGERS[fromField]
+      } catch {}
+    }
+    if (dirname(d) === d) break
   }
-  return { install: 'npm install', exec: 'npx reeval' }
+  const fromAgent = parseUserAgent(env.npm_config_user_agent)
+  if (fromAgent) return PACKAGE_MANAGERS[fromAgent]
+  return PACKAGE_MANAGERS.npm
+}
+
+type TreeNode = {
+  name: string
+  action?: InitAction['action']
+  children: Map<string, TreeNode>
+}
+
+const ACTION_LABEL: Record<
+  Exclude<InitAction['action'], 'create'>,
+  { applied: string; dry: string }
+> = {
+  update: { applied: 'updated', dry: 'update' },
+  overwrite: { applied: 'overwritten', dry: 'overwrite' },
+  skip: { applied: 'skipped', dry: 'skip' },
+}
+
+const compareTreeNodes = (a: TreeNode, b: TreeNode): number => {
+  const aDir = a.children.size > 0
+  const bDir = b.children.size > 0
+  if (aDir !== bDir) return aDir ? -1 : 1
+  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+}
+
+/** Renders planned file paths as a tree without per-file descriptions. */
+export function renderInitTree(
+  actions: readonly InitAction[],
+  options: { dry?: boolean } = {},
+): string[] {
+  const root: TreeNode = { name: '', children: new Map() }
+  for (const item of actions) {
+    const parts = item.path.split('/').filter(Boolean)
+    let cursor = root
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i] as string
+      let child = cursor.children.get(part)
+      if (!child) {
+        child = { name: part, children: new Map() }
+        cursor.children.set(part, child)
+      }
+      if (i === parts.length - 1) child.action = item.action
+      cursor = child
+    }
+  }
+  const lines: string[] = []
+  const visit = (node: TreeNode, prefix: string) => {
+    const children = [...node.children.values()].sort(compareTreeNodes)
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i] as TreeNode
+      const last = i === children.length - 1
+      const branch = last ? '└── ' : '├── '
+      const isDir = child.children.size > 0
+      const label =
+        !isDir && child.action && child.action !== 'create'
+          ? ` (${options.dry ? ACTION_LABEL[child.action].dry : ACTION_LABEL[child.action].applied})`
+          : ''
+      lines.push(`${prefix}${branch}${child.name}${isDir ? '/' : ''}${label}`)
+      if (isDir) visit(child, `${prefix}${last ? '    ' : '│   '}`)
+    }
+  }
+  visit(root, '')
+  return lines
 }
 
 /**
@@ -586,22 +718,43 @@ function installedAlready(dir: string, pkg: string): boolean {
   }
 }
 
+export type InstallResult = { ok: true } | { ok: false; detail: string }
+
+export type DependencyInstaller = (pm: PackageManager, dir: string) => Promise<InstallResult>
+
+function installErrorDetail(result: { exitCode: number; stdout: string; stderr: string }): string {
+  const lines = `${result.stderr}\n${result.stdout}`
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+  const line = lines.find((l) => /\berr(or)?\b/i.test(l)) ?? lines[0]
+  const reason = line ? `: ${line.length > 140 ? `${line.slice(0, 139)}…` : line}` : ''
+  return `exit ${result.exitCode}${reason}`
+}
+
+async function defaultInstall(
+  pm: PackageManager,
+  dir: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<InstallResult> {
+  try {
+    const result = await runProcess(pm.command, pm.args, { cwd: dir, env })
+    if (result.exitCode === 0) return { ok: true }
+    return { ok: false, detail: installErrorDetail(result) }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    const detail = code === 'ENOENT' ? `${pm.command} not found on PATH` : (error as Error).message
+    return { ok: false, detail }
+  }
+}
+
 export type InitIO = {
   out: (line: string) => void
   input: Readable & { isTTY?: boolean }
   output: Writable
   cwd: string
-}
-
-const dockerLine = async (next: string) => {
-  try {
-    const { defaultDeps, dockerReadiness } = await import('./doctor.ts')
-    return await dockerReadiness(defaultDeps(), next, AbortSignal.timeout(DOCKER_CHECK_MS))
-  } catch (error) {
-    return (error as Error).name === 'TimeoutError'
-      ? `Docker didn't answer within ${DOCKER_CHECK_MS / 1000}s: wait for it to start, or check it with reeval doctor, then run ${next}`
-      : `Docker couldn't be checked (${(error as Error).message}): reeval doctor checks it again, then run ${next}`
-  }
+  env?: NodeJS.ProcessEnv
+  install?: DependencyInstaller
 }
 
 function namedAgent(agent: string | undefined): InitChoice | undefined {
@@ -622,19 +775,19 @@ async function applyInitPlan(options: {
   pkg: string
   plan: InitPlan
   dry: boolean
+  noInstall: boolean
   io: InitIO
 }): Promise<number> {
-  const { heading, dir, where, choice, evalFile, pkg, plan, dry, io } = options
+  const { heading, dir, where, choice, evalFile, pkg, plan, dry, noInstall, io } = options
   if (plan.conflicts.length) {
     throw new UsageError(
       `reeval is already set up in ${where}: ${plan.conflicts.join('; ')}. Nothing was written.`,
     )
   }
-  const installed = installedAlready(dir, pkg)
+  let installed = installedAlready(dir, pkg)
   io.out(`${heading} · ${where}${dry ? ' (nothing written: --dry-run)' : ''}`)
-  const width = Math.max(...plan.actions.map((a) => a.path.length))
-  for (const a of plan.actions) {
-    io.out(`  ${a.action.padEnd(9)} ${a.path.padEnd(width)}  ${a.note}`)
+  for (const line of renderInitTree(plan.actions, { dry })) {
+    io.out(line)
   }
   if (!dry) {
     for (const a of plan.actions) {
@@ -644,9 +797,23 @@ async function applyInitPlan(options: {
       writeFileSync(path, a.content)
     }
   }
-  const pm = packageManager(dir)
+  const pm = detectPackageManager(dir, io.env)
+  if (!dry && !installed) {
+    io.out('')
+    if (noInstall) {
+      io.out('Skipped dependency install (--no-install).')
+    } else {
+      io.out(`Installing dependencies with ${pm.name}...`)
+      const install = io.install ?? ((p, d) => defaultInstall(p, d, io.env))
+      const result = await install(pm, dir)
+      if (result.ok) {
+        installed = true
+      } else {
+        io.out(`Could not install dependencies (${result.detail}).`)
+      }
+    }
+  }
   const h = harnessOf(choice)
-  const build = `${pm.exec} image build`
   const example = plan.actions.find((a) => a.path === evalFile)
   const evals = !example
     ? 'the evals you write in evals/'
@@ -656,13 +823,12 @@ async function applyInitPlan(options: {
   const next: Array<[string, string]> = [
     ...(where === '.' ? [] : [[`cd ${where}`, ''] as [string, string]]),
     ...(installed ? [] : [[pm.install, ''] as [string, string]]),
-    [build, `bakes ${h.label} into its sandbox image (needs Docker)`],
+    [`${pm.exec} doctor`, 'checks Docker, sandbox image, and keys'],
     [`${pm.exec} run`, `${evals} on ${h.label}, with ${keyOf(h)} in .env.local`],
   ]
   const pad = Math.max(...next.map(([c]) => c.length))
+  io.out('')
   io.out(`Next:\n${next.map(([c, n]) => `  ${n ? `${c.padEnd(pad)}  ${n}` : c}`).join('\n')}`)
-  // A problem here is advice for the next step, never a failed init.
-  io.out(await dockerLine(build))
   return 0
 }
 
@@ -704,6 +870,7 @@ export async function initCommand(flags: Flags, args: string[], io: InitIO): Pro
     pkg: manifest.name,
     plan,
     dry: !!flags['dry-run'],
+    noInstall: !!flags['no-install'],
     io,
   })
 }
@@ -745,6 +912,7 @@ export async function initHelloWorldCommand(
     pkg: manifest.name,
     plan,
     dry: !!flags['dry-run'],
+    noInstall: !!flags['no-install'],
     io,
   })
 }
