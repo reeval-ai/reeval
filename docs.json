@@ -280,12 +280,12 @@
           "href": "/overview"
         },
         {
-          "title": "Quickstart",
-          "href": "/getting-started/quickstart"
-        },
-        {
           "title": "The eval loop",
           "href": "/getting-started/the-eval-loop"
+        },
+        {
+          "title": "Quickstart",
+          "href": "/getting-started/quickstart"
         }
       ]
     },
