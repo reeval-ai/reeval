@@ -24,7 +24,7 @@ describe('directModelCapabilities', () => {
   test('resolves known-good language models across OpenAI, Anthropic, and Google', async () => {
     for (const model of [
       'openai/gpt-5.4',
-      'anthropic/claude-sonnet-4-5',
+      'anthropic/claude-sonnet-5-5',
       'google/gemini-3.8-flash',
     ]) {
       const caps = await directModelCapabilities(model)
@@ -42,15 +42,34 @@ describe('directModelCapabilities', () => {
     }
   })
 
+  test('treats Google preview models with only endpoints.interactions as language-capable', async () => {
+    for (const model of [
+      'google/gemini-2.5-flash-preview-09-2025',
+      'google/gemini-2.5-flash-lite-preview-09-2025',
+    ]) {
+      const caps = await directModelCapabilities(model)
+      assert.ok(caps, `expected capabilities for ${model}`)
+      assert.ok(caps.language, `expected language endpoint for ${model}`)
+      assert.equal(
+        await checkDirectLanguageModel(
+          model,
+          { objectGeneration: true, tools: true, image: true },
+          'The explain model',
+        ),
+        undefined,
+      )
+    }
+  })
+
   test('strips trailing YYYY-MM-DD and YYYYMMDD date suffixes when exact ID is unlisted', async () => {
     const openai = await directModelCapabilities('openai/gpt-5.4-2026-03-05')
     assert.equal(openai?.provider, 'openai')
     assert.equal(openai?.modelId, 'gpt-5.4')
     assert.ok(openai?.language)
 
-    const anthropic = await directModelCapabilities('anthropic/claude-sonnet-4-5-20250929')
+    const anthropic = await directModelCapabilities('anthropic/claude-sonnet-5-5-20260101')
     assert.equal(anthropic?.provider, 'anthropic')
-    assert.equal(anthropic?.modelId, 'claude-sonnet-4-5')
+    assert.equal(anthropic?.modelId, 'claude-sonnet-5-5')
     assert.ok(anthropic?.language)
     assert.ok(anthropic?.decision)
   })
@@ -148,10 +167,10 @@ describe('directModelCapabilities', () => {
     )
 
     // Anthropic wraps Messages for decisionModel(); listed Messages models stay allowed.
-    const claude = await directModelCapabilities('anthropic/claude-sonnet-4-5')
+    const claude = await directModelCapabilities('anthropic/claude-sonnet-5-5')
     assert.ok(claude?.decision)
     assert.equal(
-      decisionModelCapabilityProblem('anthropic/claude-sonnet-4-5', claude, {
+      decisionModelCapabilityProblem('anthropic/claude-sonnet-5-5', claude, {
         hasImage: true,
         questionTypes: ['boolean', 'choice'],
       }),
@@ -258,6 +277,14 @@ describe('fail-open and explicit-false capability rules', () => {
     )
     assert.equal(
       stateHasImage([{ type: 'file', mediaType: 'image/png', data: new Uint8Array() }]),
+      true,
+    )
+    assert.equal(
+      stateHasImage([{ type: 'file', mediaType: 'image', data: new Uint8Array() }]),
+      true,
+    )
+    assert.equal(
+      stateHasImage([{ type: 'file', mediaType: ' IMAGE/PNG ', data: new Uint8Array() }]),
       true,
     )
     assert.equal(

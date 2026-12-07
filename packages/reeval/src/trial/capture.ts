@@ -68,11 +68,15 @@ function captureModelGateway(model: string): GatewayName | undefined {
 
 async function languageModelCandidate(model: unknown): Promise<string | undefined> {
   if (typeof model !== 'string' || isEvaluationModel(model)) return undefined
-  if ((captureModelGateway(model) ?? 'direct') === 'direct') {
-    const caps = await directModelCapabilities(model)
-    if (caps && !caps.language) return undefined
+  try {
+    if ((captureModelGateway(model) ?? 'direct') === 'direct') {
+      const caps = await directModelCapabilities(model)
+      if (caps && !caps.language) return undefined
+    }
+    return model
+  } catch {
+    return undefined
   }
-  return model
 }
 
 /**
@@ -80,14 +84,16 @@ async function languageModelCandidate(model: unknown): Promise<string | undefine
  * whichever is first a language model.
  */
 async function defaultCaptureModel(a: Trial): Promise<string | undefined> {
+  let explainModel: unknown
   try {
-    return (
-      (await languageModelCandidate(getRunContext().config.explain.model)) ??
-      (await languageModelCandidate(a.spec.judge.model))
-    )
+    explainModel = getRunContext().config.explain.model
   } catch {
     return undefined
   }
+  return (
+    (await languageModelCandidate(explainModel)) ??
+    (await languageModelCandidate(a.spec.judge.model))
+  )
 }
 
 async function resolveUse(

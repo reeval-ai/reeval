@@ -7,6 +7,7 @@ import { commandSummary } from '../cli-spec.ts'
 import { studioUrl } from '../cloud-push.ts'
 import { type CloudAuth, cloudAuth, cloudUrl } from '../cloud-run.ts'
 import { allRuns, CommandError, lines, reachability } from '../commands.ts'
+import { explainModelOf } from '../config.ts'
 import { UsageError } from '../errors.ts'
 import { openHistoryDb } from '../history/db.ts'
 import { readRecord, runDir, scratchDir } from '../history/files.ts'
@@ -349,11 +350,11 @@ export async function explainCommand(ctx: Ctx, args: string[]): Promise<number> 
   // Fail on a missing model or key before any work, unless no call is coming.
   const model = flags.context || flags['dry-run'] ? null : resolveAnalysisModel(config)
   if (model?.route === 'direct') {
-    const problem = await checkDirectLanguageModel(
-      model.name,
-      { objectGeneration: true },
-      `explain.model in ${config.file}`,
-    )
+    const source =
+      explainModelOf(config) !== undefined
+        ? `explain.model in ${config.file}`
+        : `judge.model in ${config.file}`
+    const problem = await checkDirectLanguageModel(model.name, { objectGeneration: true }, source)
     if (problem) throw new UsageError(problem)
   }
 

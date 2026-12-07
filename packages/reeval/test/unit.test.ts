@@ -1745,11 +1745,11 @@ test('a judge model its route answers only with a decision model fails in a sent
     // Known non-decision direct() models fail fast from static capabilities before any request.
     await assert.rejects(score('openai/gpt-5.5', 'direct'), {
       message:
-        "the judge model \"openai/gpt-5.5\" isn't a decision model: reeval's openai/* judges call OpenAI's Decisions API. Use a decision model such as 'openai/gpt-6-luna'.",
+        "the judge model \"openai/gpt-5.5\" isn't a decision model: openai/* decision calls use OpenAI's Decisions API. Use a decision model such as 'openai/gpt-6-luna'.",
     })
     await assert.rejects(score('google/gemini-3.8-flash', 'direct'), {
       message:
-        "the judge model \"google/gemini-3.8-flash\" isn't a decision model: reeval's google/* judges call Google's Decisions API. Use a decision model such as 'google/gemini-decision-1'.",
+        "the judge model \"google/gemini-3.8-flash\" isn't a decision model: google/* decision calls use Google's Decisions API. Use a decision model such as 'google/gemini-decision-1'.",
     })
     assert.equal(fetches, 0, 'known non-decision direct() models fail before calling fetch')
 

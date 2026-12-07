@@ -84,20 +84,23 @@ export async function directModelCapabilities(
       const { anthropicModelCapabilities } = await import('@ai-sdk/anthropic')
       const entry = lookupWithDateFallback(id, anthropicModelCapabilities)
       if (!entry) return undefined
-      const language = entry.endpoints.messages.capabilities
+      const language = entry.endpoints.messages?.capabilities
+      if (!language) return undefined
       // Anthropic's decisionModel() wraps Messages, so every listed Messages model supports decisions.
       return {
         provider: 'anthropic',
         modelId: entry.modelId,
         language,
-        decision: { inputs: { image: language.inputs.image } },
+        decision: { inputs: { image: language.inputs?.image } },
       }
     }
     case 'google': {
       const { googleModelCapabilities } = await import('@ai-sdk/google')
       const entry = lookupWithDateFallback(id, googleModelCapabilities)
       if (!entry) return undefined
-      const language = entry.endpoints.generateContent?.capabilities
+      const language =
+        entry.endpoints.generateContent?.capabilities ??
+        (entry.endpoints.interactions?.operation === 'language' ? {} : undefined)
       const decision = entry.endpoints.decision?.capabilities
       return {
         provider: 'google',
@@ -129,14 +132,13 @@ export const isExplicitlyUnsupported = (capability: ModelCapability | undefined)
 /** True when a decision state array carries at least one image file part. */
 export function stateHasImage(state: unknown): boolean {
   if (!Array.isArray(state)) return false
-  return state.some(
-    (part) =>
-      typeof part === 'object' &&
-      part !== null &&
-      (part as { type?: unknown }).type === 'file' &&
-      typeof (part as { mediaType?: unknown }).mediaType === 'string' &&
-      (part as { mediaType: string }).mediaType.toLowerCase().startsWith('image/'),
-  )
+  return state.some((part) => {
+    if (typeof part !== 'object' || part === null) return false
+    const { type, mediaType } = part as { type?: unknown; mediaType?: unknown }
+    if (type !== 'file' || typeof mediaType !== 'string') return false
+    const mt = mediaType.trim().toLowerCase()
+    return mt === 'image' || mt.startsWith('image/')
+  })
 }
 
 /**
@@ -182,7 +184,7 @@ export function decisionModelCapabilityProblem(
   if (!caps.decision) {
     const suggestion = DECISION_SUGGESTIONS[caps.provider]
     if (suggestion) {
-      return `${what} "${model}" isn't a decision model: reeval's ${caps.provider}/* judges call ${suggestion.label}. Use a decision model such as '${suggestion.model}'.`
+      return `${what} "${model}" isn't a decision model: ${caps.provider}/* decision calls use ${suggestion.label}. Use a decision model such as '${suggestion.model}'.`
     }
     return `${what} "${model}" isn't a decision model. Use a decision model such as 'typesafe-ai/jev-1.14.0'.`
   }
