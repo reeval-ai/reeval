@@ -2,6 +2,11 @@
 
 Runs your reeval evals in a GitHub Actions job, compares the run with your default branch's last recorded run, and reports the result in the job summary and a PR comment. The job fails when an eval regresses.
 
+## Requirements
+
+- reeval 0.33.0 or later in the project's lockfile, for `reeval diff`.
+- A committed lockfile: `package-lock.json`, `yarn.lock`, or `pnpm-lock.yaml` with `"packageManager": "pnpm@<version>"` in `package.json`.
+
 ## Set it up
 
 1. Add the workflow:
@@ -41,9 +46,9 @@ In order:
 2. **Sets up the project** (`setup`): checks out with full history, which `reeval diff` needs to find its base, sets up Node, and installs with the package manager your lockfile names (npm, pnpm or Yarn).
 3. **Restores the run history** from the Actions cache (`history`).
 4. **Runs `reeval run`** with the `reeval` your lockfile pins.
-5. **Diffs the run** with `reeval diff` against the newest recorded run on a commit HEAD descends from, and writes the result to the job summary and, on a PR, to one comment that each push edits.
-6. **Uploads the run folder** as an artifact for 14 days. Download it and open it with `reeval studio`.
-7. **Saves the run history** after runs on the default branch. A PR's run never becomes a baseline.
+5. **Diffs the run** with `reeval diff` against the newest recorded run on a commit HEAD descends from, and writes the result to the job summary and, on a PR, to a comment. Each push edits the same comment; another workflow, job or project gets its own.
+6. **Uploads the recorded run** from the history folder as an artifact for 14 days. The recorded copy has passed reeval's secret scan. Download it and open it with `reeval studio`.
+7. **Saves the run history** after runs on the default branch that finished, passed or failed. A PR's run never becomes a baseline, and neither does a run that stopped on an error.
 8. **Fails the job** on a regression, or when a run off a PR fails its gate (`fail-on-gate`).
 
 The PR comment and the job summary are the `reeval diff --md` output. From the action's own smoke eval, trimmed:
@@ -97,7 +102,7 @@ History in your own store: the Actions cache is evicted after 7 days without a r
 | `working-directory` | `.` | The project folder, with its lockfile and reeval config |
 | `config` | nearest `reeval.config.ts` | The config to run |
 | `suite` | none | A suite from the config |
-| `args` | none | More `reeval run` arguments, split on whitespace, such as `--trials 3` |
+| `args` | none | More `reeval run` arguments, split on whitespace and newlines, such as `--trials 3` |
 | `command` | `npx --no-install reeval` | How to start reeval |
 | `fail-on-regression` | `true` | Fail when the diff finds a regression |
 | `fail-on-gate` | `auto` | Fail when the run fails its gate. `auto` is on except on PRs: a run off a PR becomes the next baseline, so without it a gate that stays failing passes |
@@ -111,4 +116,4 @@ History in your own store: the Actions cache is evicted after 7 days without a r
 | --- | --- |
 | 0, all gates passed | diffs, comments, uploads |
 | 1, a gate failed | diffs and comments, so a regression decides; fails at the end when `fail-on-gate` is on |
-| 2 or more, a refusal or an error (such as a missing key) | comments that the run stopped, uploads, fails |
+| 2 or more, a refusal or an error (such as a missing key) | comments that the run stopped, fails; no upload and no history save |

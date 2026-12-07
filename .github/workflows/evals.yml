@@ -46,9 +46,9 @@ jobs:
           config: evals/ci/reeval.config.ts
           history-path: evals/ci/fixtures/.history
 
-  # The action as a user's workflow sees it: fetched by ref, on a project that installs published
-  # reeval from npm, with the action's own setup.
-  published:
+  # The action's own setup on a project that installs published reeval from npm, as a user's job
+  # would run it. The checkout is only there to load the action from this commit.
+  standalone:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: reeval
@@ -56,9 +56,11 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - uses: reeval-ai/reeval/.github/actions/reeval@ci/reeval-action
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/reeval
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:
           working-directory: evals/ci/fixtures/standalone
-          comment-on-pr: false
