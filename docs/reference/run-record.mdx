@@ -30,7 +30,7 @@ For more information about which hosts a sandbox can reach, see [Egress](/config
 
 ## Record types
 
-`kind` is `reeval-run`, and `schemaVersion` is `1`. `git` is null outside a Git repository, or when that repository has no commits. `author` is `ci` on a CI run, and otherwise a slug of the Git user name. `config.concurrency` is how many trials run together, and `config.configHash` omits it.
+`kind` is `reeval-run`, and `schemaVersion` is `5` (`events.ndjson` uses `schemaVersion` `5`, and `report.json` uses `reportVersion` `7`). `git` is null outside a Git repository, or when that repository has no commits. `author` is `ci` on a CI run, and otherwise a slug of the Git user name. `config.concurrency` is how many trials run together, and `config.configHash` omits it.
 
 For more information about the keys on `stack.judge.state`, see [Judgments](/evaluations/grading/judgments).
 
@@ -498,6 +498,62 @@ Also has every field of `Cell`.
   Distinct first-turn prompts this cell's trials sent (`sha256` of the prompt text). Optional on older records; readers compare `turns[0].prompt` when absent.
 </Property>
 
+### `CellMetrics`
+
+Per-cell pass and effort metrics, separating passing trials from all counted trials.
+
+<Property name="passRate" type="number | null">
+  pass / (pass + fail); null when nothing counted.
+</Property>
+
+<Property name="passAtK" type="Record<string, number>">
+  Unbiased pass@k for standard k values (`1`, `3`, `5`, `10`) plus `n` where `k <= counted`.
+</Property>
+
+<Property name="passHatK" type="Record<string, number>">
+  Unbiased pass^k for standard k values (`1`, `3`, `5`, `10`) plus `n` where `k <= counted`.
+</Property>
+
+<Property name="steps" type="number | null">
+  Median model calls across counted trials; null when unreported or nothing counted.
+</Property>
+
+<Property name="passingSteps" type="number | null">
+  Median model calls across passing trials; null when no trial passed or unreported.
+</Property>
+
+<Property name="toolCalls" type="number | null">
+  Median tool calls across counted trials; null when nothing counted.
+</Property>
+
+<Property name="passingToolCalls" type="number | null">
+  Median tool calls across passing trials; null when no trial passed.
+</Property>
+
+<Property name="durationMs" type="number | null">
+  Median duration in ms across counted trials; null when nothing counted.
+</Property>
+
+<Property name="passingDurationMs" type="number | null">
+  Median duration in ms across passing trials; null when no trial passed.
+</Property>
+
+<Property name="costUsd" type="number | null">
+  Mean total USD cost (agent + judge) across counted trials with known cost; null when unknown.
+</Property>
+
+<Property name="costPerSuccess" type="number | null">
+  Total cell USD cost divided by passing trials; null when no trial passed or cost is unknown.
+</Property>
+
+### `ScoreSummary`
+
+How a cell's or an eval's counted trials scored, null when none counted. With `cases`, a cell's is the mean of its cases', and an eval's is the mean of its gated cells' (the variants on a compare, else every cell).
+
+<Property name="meanScore" type="number | null">
+  The trials' mean score.
+</Property>
+
 ### `Lift`
 
 A variant cell's mean score against the baseline's, on the same harness and sandbox.
@@ -735,7 +791,7 @@ Each input of a cell fingerprint, hashed on its own, so a change can be named.
 </Property>
 
 <Property name="threshold" type="string" optional>
-  The score each trial passes at under a `regression()` or `capability()` target; unset at 1 and under an older record's `metric`, whose threshold is its gate's.
+  The score each trial passes at (`minScore`); unset at 1.
 </Property>
 
 ### `TrialRecord`
@@ -925,7 +981,7 @@ Each input of a cell fingerprint, hashed on its own, so a change can be named.
 </Property>
 
 <Property name="score" type="number" optional>
-  In [0, 1]: the scored grades' mean, weighted by `weight`; 0 when the task threw, an older reeval's `expect` failed or a required grader scored under 1; 1 when the task returned and nothing scored. `outcome` is `pass` when it reaches the eval's target's threshold (1 without one). Unset on a timeout, a cancel or an infra error. Records from before it read 1 for a pass, 0 for a fail.
+  In [0, 1]: the scored grades' mean, weighted by `weight`; 0 when the task threw, an older reeval's `expect` failed or a required grader scored under 1; 1 when the task returned and nothing scored. `outcome` is `pass` when it reaches `minScore` (1 without one). Unset on a timeout, a cancel or an infra error. Records from before it read 1 for a pass, 0 for a fail.
 </Property>
 
 <Property name="oracleCheck" type="OracleCheckRecord" optional>

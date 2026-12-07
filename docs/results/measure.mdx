@@ -13,7 +13,7 @@ npx reeval query "SELECT cell_key, outcome, turns, tools, input_tokens, output_t
 
 | Measure | What it counts | Where to read it |
 | :--- | :--- | :--- |
-| Pass rate | Passed trials out of counted trials | The `pass` column of the summary |
+| Pass rate | Passed trials out of counted trials | The `pass rate` column (alongside `pass^3` and `pass@3` when any cell has `n >= 4`) |
 | Tokens | Input, output, cache, and reasoning tokens, as the harness reports them | The `tokens` column of the `effort` table, and `input_tokens` and `output_tokens` on `trials` |
 | Tool calls | The tools the agent called | The `tools` column of the `effort` table, and `tools` on `trials` |
 | Turns | The prompts the evaluation sent, one per `c.send()` | `turns` on `trials` |

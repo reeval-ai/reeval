@@ -55,7 +55,7 @@ const VIEW_ROWS: Record<string, string> = {
   trial_resources:
     'trial whose sandbox gave readings: its machine (provider, size, vCPUs, memory) and what it used there (CPU seconds, average, 95th percentile and peak cores, peak memory, a container’s cgroup memory peak and CPU throttling, a VM’s disk bytes, and the shares of what it was given)',
   eval_trend:
-    'eval per run (an eval with cases is one, with how many): outcome, target, pass@1, mean score, pass@k and pass^k, branch, PR and fingerprint',
+    'eval per run (an eval with cases is one, with how many): outcome, pass_rate, min_score, gated, gates, branch, PR and fingerprint (per-cell pass_at_k and pass_hat_k JSON maps live on the cells table)',
   verdict_flips: 'judge question per cell whose pass rate changed from its previous run',
   check_discrimination:
     "check (an older reeval's expect label) per variant cell per run: its passes, failures and not-run on both sides, and whether it discriminates (both-pass and both-fail checks measure nothing)",
@@ -235,7 +235,7 @@ export async function serverFactory(config: ResolvedConfig, version: string) {
       {
         title: 'Show a run',
         description:
-          'One reeval run: its full record (reeval show --json: stack, plan, evals, cells with lift and effort, trials with verdicts, errors, token usage and file references) or, with format md, its summary.md. Large on big runs: to see why a run failed, failures is smaller.',
+          'One reeval run: its full record (reeval show --json: stack, plan, evals, cells with metrics, lift and effort, trials with verdicts, errors, token usage and file references) or, with format md, its summary.md. Large on big runs: to see why a run failed, failures is smaller.',
         inputSchema: z.object({
           run: z.string().optional().describe(RUN_REF),
           format: z.enum(['json', 'md']).optional().describe('json (default) or md'),
@@ -359,7 +359,7 @@ export async function serverFactory(config: ResolvedConfig, version: string) {
       {
         title: 'Query run history with SQL',
         description:
-          "One read-only SQLite SELECT or WITH statement over .reeval/history.db, the projection of every recorded and scratch run (reeval query). Tables include runs, evals, cells, trials, judgements, tool_calls, assertions; the views are the query_* tools. query_schema lists every table's columns.",
+          "One read-only SQLite SELECT or WITH statement over .reeval/history.db, the projection of every recorded and scratch run (reeval query). Tables include runs, evals, cells (where pass_at_k and pass_hat_k are JSON maps keyed by k), trials, judgements, tool_calls, assertions; the views are the query_* tools. query_schema lists every table's columns.",
         inputSchema: z.object({
           sql: z.string().describe('One SELECT or WITH statement'),
           limit: limitField(MAX_ROWS, DEFAULT_ROWS, 'rows'),

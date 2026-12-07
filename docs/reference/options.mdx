@@ -806,7 +806,7 @@ For more information about environments, see [Define an environment](/configurat
 `trials` is the number of trials in each cell.
 
 <Property name="trials" type="number | { bestOf: number }" optional>
-  A whole number of at least 1, or `{ bestOf: n }` with `n` odd and at least 3, which stops each cell once trials that reach the target's threshold, or those that don't, have a majority of `n` and gates on that majority. `bestOf` is refused on an evaluation with `compare`. `--trials` replaces it after a profile `limit`, pinned or not.
+  A whole number of at least 1, or `{ bestOf: n }` with `n` odd and at least 3, which stops each cell once trials that reach `minScore`, or those that don't, have a majority of `n` and gates on that majority. `bestOf` is refused on an evaluation with `compare`. `--trials` replaces it after a profile `limit`, pinned or not.
 
   Unset at every level, an evaluation with `compare` variants runs 4 a cell, the fewest a side a lift verdict needs, and the plan notes `trials 4 (compare default)`. Anything else runs once. That includes an evaluation with two or more `cases` and a `compare`, whose lift pairs cases rather than trials, so more cases add power; the plan notes `trials 1 a case (compare with cases: the lift pairs cases)`.
 </Property>
@@ -816,7 +816,7 @@ For more information about environments, see [Define an environment](/configurat
 `gate` is what passes an evaluation, and whether a miss fails the run.
 
 <Property name="gate" type="GateOption" optional>
-  `allPass()`, `anyPass()`, `passRate(rate)`, `minLift(min)`, a list of them, or `false`. Unset, an evaluation only reports: a miss fails the evaluation, never the run. Under `compare`, the gate applies to the variant cells only.
+  `allPass()`, `anyPass()`, `passRate(rate)`, `minLift(min)`, a list of them, or `false`. Unset, an evaluation only reports: a miss fails the evaluation, never the run. Under `compare`, the gate applies to the variant cells only; `minLift(min)` fails when the lift interval's lower end is below `min` (or on its pooled lift for an evaluation with `cases`).
 </Property>
 
 ## `minScore`
@@ -1043,15 +1043,11 @@ For more information about analysis, see [Explain a run](/results/explain#set-an
   A non-empty list. reeval refuses two variants with one name, or one named like the baseline.
 </Property>
 
-<Property name="compare.minLift" type="number" optional>
-  Lift from -1 to 1. A variant cell fails when its lift interval's lower end is below it. reeval refuses it beside a target that can't fail the run. An evaluation with `cases` is gated on its pooled lift instead, and fails when the pooled interval's lower end is below it.
-</Property>
-
 <Property name="compare.agents" type="Array<string | HarnessDescriptor>" optional>
   The agents to compare on; the others run the baseline only. reeval refuses an id the evaluation does not run.
 </Property>
 
-An evaluation with `cases` reports one `all cases` row that sums each cell's counts, with a lift paired by case. A paired outcome is `insufficient` below six discordant pairs or cases, so six cases with one trial a side can read `helped` only when all six are discordant. Under `regression()`, a case fails on its own assertions, and a failed case fails the evaluation. The [`case_lift`](/reference/query-views#caselift) view lists each evaluation's pooled lift.
+An evaluation with `cases` reports one `all cases` row that sums each cell's counts, with a lift paired by case. A paired outcome is `insufficient` below six discordant pairs or cases, so six cases with one trial a side can read `helped` only when all six are discordant. Under `gate: allPass()`, a case fails on its own assertions, and a failed case fails the evaluation. The [`case_lift`](/reference/query-views#caselift) view lists each evaluation's pooled lift.
 
 For more information about comparisons, see [Measure lift against a baseline](/results/compare/lift).
 
