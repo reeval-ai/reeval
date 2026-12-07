@@ -47,7 +47,7 @@
     {
       "id": "recipes",
       "title": "Recipes",
-      "href": "/recipes/measure-a-skill"
+      "href": "/recipes/test-an-sdk"
     },
     {
       "id": "reference",
@@ -151,7 +151,7 @@
     "/recipes/toolchains": "/configuration/environments/toolchains",
     "/recipes/vertex": "/configuration/gateways/vertex-ai",
     "/reference": "/reference/glossary",
-    "/recipes": "/recipes/measure-a-skill",
+    "/recipes": "/recipes/test-an-sdk",
     "/reference/agent-skills": "/configuration/environments/skills",
     "/reference/cli/analyze": "/reference/cli",
     "/reference/cli/doctor": "/reference/cli",
@@ -268,7 +268,7 @@
     "/evaluations/recipes/compare-harnesses": "/recipes/compare-harnesses",
     "/evaluations/recipes/gate-pull-requests": "/recipes/gate-pull-requests",
     "/evaluations/recipes/track-past-runs": "/recipes/track-past-runs",
-    "/evaluations/recipes": "/recipes/measure-a-skill"
+    "/evaluations/recipes": "/recipes/test-an-sdk"
   },
   "sidebar": [
     {
@@ -294,44 +294,59 @@
       "tab": "recipes",
       "pages": [
         {
-          "title": "Measure a skill",
-          "href": "/recipes/measure-a-skill"
+          "group": "Discover",
+          "pages": [
+            {
+              "title": "Test an SDK",
+              "href": "/recipes/test-an-sdk"
+            },
+            {
+              "title": "Test a CLI",
+              "href": "/recipes/test-a-cli"
+            },
+            {
+              "title": "Test recommendations",
+              "href": "/recipes/test-recommendations"
+            },
+            {
+              "title": "Judge an app",
+              "href": "/recipes/judge-an-app"
+            },
+            {
+              "title": "Compare harnesses",
+              "href": "/recipes/compare-harnesses"
+            }
+          ]
         },
         {
-          "title": "Measure your docs",
-          "href": "/recipes/measure-your-docs"
+          "group": "Prove",
+          "pages": [
+            {
+              "title": "Measure a skill",
+              "href": "/recipes/measure-a-skill"
+            },
+            {
+              "title": "Measure your docs",
+              "href": "/recipes/measure-your-docs"
+            },
+            {
+              "title": "Measure MCP servers",
+              "href": "/recipes/measure-mcp-servers"
+            }
+          ]
         },
         {
-          "title": "Measure MCP servers",
-          "href": "/recipes/measure-mcp-servers"
-        },
-        {
-          "title": "Test an SDK",
-          "href": "/recipes/test-an-sdk"
-        },
-        {
-          "title": "Test a CLI",
-          "href": "/recipes/test-a-cli"
-        },
-        {
-          "title": "Test recommendations",
-          "href": "/recipes/test-recommendations"
-        },
-        {
-          "title": "Judge an app",
-          "href": "/recipes/judge-an-app"
-        },
-        {
-          "title": "Compare harnesses",
-          "href": "/recipes/compare-harnesses"
-        },
-        {
-          "title": "Gate pull requests",
-          "href": "/recipes/gate-pull-requests"
-        },
-        {
-          "title": "Track past runs",
-          "href": "/recipes/track-past-runs"
+          "group": "Protect",
+          "pages": [
+            {
+              "title": "Gate pull requests",
+              "href": "/recipes/gate-pull-requests"
+            },
+            {
+              "title": "Track past runs",
+              "href": "/recipes/track-past-runs"
+            }
+          ]
         }
       ]
     },
@@ -627,60 +642,85 @@
       "tab": "reference",
       "pages": [
         {
-          "title": "Glossary",
-          "href": "/reference/glossary"
+          "group": "Concepts",
+          "pages": [
+            {
+              "title": "Glossary",
+              "href": "/reference/glossary"
+            },
+            {
+              "title": "Statistics",
+              "href": "/reference/statistics"
+            },
+            {
+              "title": "Harbor",
+              "href": "/reference/harbor"
+            }
+          ]
         },
         {
-          "title": "Authoring API",
-          "href": "/reference/authoring-api"
+          "group": "Authoring",
+          "pages": [
+            {
+              "title": "Authoring API",
+              "href": "/reference/authoring-api"
+            },
+            {
+              "title": "Trial context",
+              "href": "/reference/trial-context"
+            },
+            {
+              "title": "Options",
+              "href": "/reference/options"
+            },
+            {
+              "title": "Environment helpers",
+              "href": "/reference/environment-helpers"
+            }
+          ]
         },
         {
-          "title": "Trial context",
-          "href": "/reference/trial-context"
+          "group": "Project config",
+          "pages": [
+            {
+              "title": "Configuration",
+              "href": "/reference/configuration"
+            },
+            {
+              "title": "Suites",
+              "href": "/reference/suites"
+            },
+            {
+              "title": "Environment variables",
+              "href": "/reference/environment-variables"
+            }
+          ]
         },
         {
-          "title": "Options",
-          "href": "/reference/options"
+          "group": "CLI",
+          "pages": [
+            {
+              "title": "CLI",
+              "href": "/reference/cli"
+            }
+          ]
         },
         {
-          "title": "Environment helpers",
-          "href": "/reference/environment-helpers"
-        },
-        {
-          "title": "Configuration",
-          "href": "/reference/configuration"
-        },
-        {
-          "title": "Suites",
-          "href": "/reference/suites"
-        },
-        {
-          "title": "CLI",
-          "href": "/reference/cli"
-        },
-        {
-          "title": "Environment variables",
-          "href": "/reference/environment-variables"
-        },
-        {
-          "title": "Run record",
-          "href": "/reference/run-record"
-        },
-        {
-          "title": "Query views",
-          "href": "/reference/query-views"
-        },
-        {
-          "title": "History MCP server",
-          "href": "/reference/history-mcp-server"
-        },
-        {
-          "title": "Statistics",
-          "href": "/reference/statistics"
-        },
-        {
-          "title": "Harbor",
-          "href": "/reference/harbor"
+          "group": "Artifacts",
+          "pages": [
+            {
+              "title": "Run record",
+              "href": "/reference/run-record"
+            },
+            {
+              "title": "Query views",
+              "href": "/reference/query-views"
+            },
+            {
+              "title": "History MCP server",
+              "href": "/reference/history-mcp-server"
+            }
+          ]
         }
       ]
     }

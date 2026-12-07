@@ -48,6 +48,32 @@ export const TITLE_EXCEPTIONS = {
   'Run output': '/results/output',
   // Runs lists this as Hosted. The command on the page is reeval run --cloud.
   Hosted: '/getting-started/cloud',
+  // Recipes keep flat /recipes/* paths under Discover / Prove / Protect groups.
+  'Recipes / Discover / Test an SDK': '/recipes/test-an-sdk',
+  'Recipes / Discover / Test a CLI': '/recipes/test-a-cli',
+  'Recipes / Discover / Test recommendations': '/recipes/test-recommendations',
+  'Recipes / Discover / Judge an app': '/recipes/judge-an-app',
+  'Recipes / Discover / Compare harnesses': '/recipes/compare-harnesses',
+  'Recipes / Prove / Measure a skill': '/recipes/measure-a-skill',
+  'Recipes / Prove / Measure your docs': '/recipes/measure-your-docs',
+  'Recipes / Prove / Measure MCP servers': '/recipes/measure-mcp-servers',
+  'Recipes / Protect / Gate pull requests': '/recipes/gate-pull-requests',
+  'Recipes / Protect / Track past runs': '/recipes/track-past-runs',
+  // Reference keeps flat /reference/* paths under lookup-kind groups.
+  'Reference / Concepts / Glossary': '/reference/glossary',
+  'Reference / Concepts / Statistics': '/reference/statistics',
+  'Reference / Concepts / Harbor': '/reference/harbor',
+  'Reference / Authoring / Authoring API': '/reference/authoring-api',
+  'Reference / Authoring / Trial context': '/reference/trial-context',
+  'Reference / Authoring / Options': '/reference/options',
+  'Reference / Authoring / Environment helpers': '/reference/environment-helpers',
+  'Reference / Project config / Configuration': '/reference/configuration',
+  'Reference / Project config / Suites': '/reference/suites',
+  'Reference / Project config / Environment variables': '/reference/environment-variables',
+  'Reference / CLI / CLI': '/reference/cli',
+  'Reference / Artifacts / Run record': '/reference/run-record',
+  'Reference / Artifacts / Query views': '/reference/query-views',
+  'Reference / Artifacts / History MCP server': '/reference/history-mcp-server',
 }
 
 const SKIPPED = /^(?:\.git|node_modules)\//
