@@ -29,6 +29,12 @@ inputs:
     description: On a pull_request event, post the diff as a comment, edited in place on later runs
     required: false
     default: 'true'
+  fail-on-gate:
+    description: >
+      Fail the job when the run fails its gate, after the diff, comment and upload. Leave it off on
+      PRs, where only a regression should fail; turn it on where a run is its own next baseline.
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -51,6 +57,7 @@ runs:
         echo "root=$(dirname "${CONFIG:-./reeval.config.ts}")" >> "$GITHUB_OUTPUT"
         status=0
         GITHUB_STEP_SUMMARY=/dev/null "${cmd[@]}" "${extra[@]}" || status=$?
+        echo "status=$status" >> "$GITHUB_OUTPUT"
         [ "$status" -le 1 ] || exit "$status"
     - id: diff
       if: ${{ !cancelled() && steps.run.outcome == 'success' }}
@@ -73,21 +80,34 @@ runs:
         status=${PIPESTATUS[0]}
         cat "$DIFF" >> "$GITHUB_STEP_SUMMARY"
         exit "$status"
-    - if: ${{ !cancelled() && github.event_name == 'pull_request' && inputs.comment-on-pr == 'true' && steps.run.outcome == 'success' }}
+    # A run that stops before the diff still replaces the comment, so an earlier green one can't linger.
+    - if: ${{ !cancelled() && github.event_name == 'pull_request' && inputs.comment-on-pr == 'true' && steps.run.outputs.status != '' }}
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
         PR: ${{ github.event.pull_request.number }}
+        STATUS: ${{ steps.run.outputs.status }}
         DIFF: ${{ runner.temp }}/reeval-diff.md
+        LOG: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
-        [ -s "$DIFF" ] || exit 0
-        gh pr comment "$PR" --repo "$REPO" --body-file "$DIFF" --edit-last --create-if-none
+        body=$DIFF
+        if [ "$STATUS" -gt 1 ] || [ ! -s "$DIFF" ]; then
+          body=$RUNNER_TEMP/reeval-stopped.md
+          printf '# reeval\n\n`reeval run` stopped with exit %s before the diff. See [the job log](%s).\n' \
+            "$STATUS" "$LOG" > "$body"
+        fi
+        gh pr comment "$PR" --repo "$REPO" --body-file "$body" --edit-last --create-if-none
     - if: ${{ !cancelled() && steps.run.outputs.root != '' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: reeval-runs-${{ github.job }}-${{ github.run_attempt }}
+        name: reeval-runs-${{ steps.run.outputs.run-id || format('{0}-{1}', github.job, github.run_attempt) }}
         path: ${{ steps.run.outputs.root }}/.reeval/runs/
         include-hidden-files: true
         if-no-files-found: ignore
         retention-days: 14
+    - if: ${{ !cancelled() && inputs.fail-on-gate == 'true' && steps.run.outputs.status == '1' }}
+      shell: bash
+      run: |
+        echo '::error::reeval run failed its gate'
+        exit 1
