@@ -72,7 +72,7 @@ The same Markdown goes to the job summary. The run folder is uploaded as an arti
 | `command` | `npx --no-install reeval` | How to start reeval |
 | `fail-on-regression` | `true` | Fail when the diff finds a regression |
 | `fail-on-gate` | `auto` | Fail when the run fails its gate. `auto` is on except on PRs: a run off a PR becomes the next baseline, so without it "still failing" passes |
-| `comment-on-pr` | `true` | On `pull_request`, post or edit the comment |
+| `comment-on-pr` | `true` | On `pull_request`, post or edit the comment. Needs `pull-requests: write`; without it the action warns and carries on |
 | `history` | `cache` | `cache`, or `none` to keep history yourself |
 | `history-path` | `evals/.history` | The history folder to cache, relative to `working-directory` |
 

@@ -184,7 +184,10 @@ runs:
           printf '# reeval\n\n`reeval run` stopped with exit %s before the diff. See [the job log](%s).\n' \
             "$STATUS" "$LOG" > "$body"
         fi
-        gh pr comment "$PR" --repo "$REPO" --body-file "$body" --edit-last --create-if-none
+        # The comment is a convenience: a missing permission warns instead of failing a passing run.
+        if ! gh pr comment "$PR" --repo "$REPO" --body-file "$body" --edit-last --create-if-none; then
+          echo "::warning::reeval could not comment on the PR: give the job pull-requests: write"
+        fi
     - if: ${{ !cancelled() && steps.run.outputs.root != '' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
