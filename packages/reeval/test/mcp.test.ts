@@ -177,6 +177,10 @@ describe('reeval mcp', () => {
         ?.where as { properties: Json }
       assert.deepEqual(Object.keys(where.properties), columns, `${view}: filterable by its columns`)
     }
+    const evalTrendTool = tools.find((t) => t.name === 'query_eval_trend')
+    assert.match(evalTrendTool?.description ?? '', /pass_rate/)
+    assert.match(evalTrendTool?.description ?? '', /gates/)
+    assert.doesNotMatch(evalTrendTool?.description ?? '', /\btarget\b/)
     const failed = await json(modern, 'query_eval_trend', { where: { outcome: 'fail' } })
     assert.deepEqual(
       (failed.rows as Json[]).map((r) => [r.run_id, r.outcome]),
@@ -197,6 +201,13 @@ describe('reeval mcp', () => {
       sql: '-- count\nSELECT COUNT(*) AS n FROM runs',
     })
     assert.deepEqual(r.rows, [{ n: 2 }])
+    const cellRow = (
+      await json(modern, 'query', {
+        sql: 'SELECT pass_at_k, pass_hat_k FROM cells LIMIT 1',
+      })
+    ).rows as Array<{ pass_at_k: string; pass_hat_k: string }>
+    assert.equal(typeof JSON.parse(cellRow[0]?.pass_at_k ?? 'null')['1'], 'number')
+    assert.equal(typeof JSON.parse(cellRow[0]?.pass_hat_k ?? 'null')['1'], 'number')
     assert.deepEqual(
       (await json(modern, 'query_schema')).objects,
       await cliJson(dir, ['query', '--schema']),
@@ -226,7 +237,17 @@ describe('reeval mcp', () => {
   })
 
   test('show, compare and history answer what their --json does', async () => {
-    assert.deepEqual(await json(modern, 'show'), await cliJson(dir, ['show']))
+    const shown = await json(modern, 'show')
+    assert.deepEqual(shown, await cliJson(dir, ['show']))
+    assert.equal(shown.schemaVersion, 5)
+    const firstCell = ((shown.evals as Array<{ cells: Json[] }>)[0]?.cells[0] ?? {}) as {
+      metrics?: { passAtK?: Json; passHatK?: Json }
+      scores?: Json
+    }
+    assert.equal(typeof firstCell.metrics?.passAtK?.['1'], 'number')
+    assert.equal(typeof firstCell.metrics?.passHatK?.['1'], 'number')
+    assert.ok(!('passAtK' in (firstCell.scores ?? {})))
+    assert.ok(!('passHatK' in (firstCell.scores ?? {})))
     assert.deepEqual(
       await json(legacy, 'show', { run: runs[0] }),
       await cliJson(dir, ['show', runs[0] as string]),

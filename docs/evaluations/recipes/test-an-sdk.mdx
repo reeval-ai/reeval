@@ -14,10 +14,10 @@ Create the `evals/sdk.eval.ts` file with the environment, the task, a grader tha
 
 ```ts title="evals/sdk.eval.ts"
 import {
+  allPass,
   defineEnvironment,
   defineEval,
   defineGrader,
-  regression,
 } from '{{ pkg }}'
 import { judge } from '{{ pkg }}/graders'
 import { docker } from '{{ pkg }}/sandbox'
@@ -45,7 +45,7 @@ const checkClient = defineGrader('check-client', ({ file }) => ({
 
 export default defineEval({
   environment: app,
-  target: regression(),
+  gate: allPass(),
   graders: [
     checkClient,
     judge('Does forecast() use client.retry rather than its own loop?', {
@@ -84,7 +84,7 @@ The run needs an API key for the harness and for the judge. For more information
 When both graders pass, the block for `sdk` is one line. A `forecast()` that calls the SDK without retrying fails the check script.
 
 ```text
-└─ ✗ sdk  mean 0% · 0/1 trial at 100%  regression(1)
+└─ ✗ sdk  0% (0/1)  gate: allPass() failed
      #1  0%  check-client 0% (required)
 ```
 

@@ -627,7 +627,7 @@ export type TrialRecord = {
   /**
    * In [0, 1]: the scored grades' mean, weighted by `weight`; 0 when the task threw, an older
    * reeval's `expect` failed or a required grader scored under 1; 1 when the task returned and nothing scored.
-   * `outcome` is `pass` when it reaches the eval's target's threshold (1 without one). Unset on a
+   * `outcome` is `pass` when it reaches `minScore` (1 without one). Unset on a
    * timeout, a cancel or an infra error. Records from before it read 1 for a pass, 0 for a fail.
    */
   score?: number
@@ -636,8 +636,8 @@ export type TrialRecord = {
 }
 
 /**
- * How a cell's or an eval's counted trials scored, each null when none counted. With `cases`,
- * a cell's are the means of its cases', and an eval's are the means of its target's cells' (the
+ * How a cell's or an eval's counted trials scored, null when none counted. With `cases`,
+ * a cell's is the mean of its cases', and an eval's is the mean of its gated cells' (the
  * variants on a compare, else every cell).
  */
 export type ScoreSummary = {
@@ -934,8 +934,7 @@ export type FingerprintParts = {
    */
   gate?: string
   /**
-   * The score each trial passes at under a `regression()` or `capability()` target; unset at 1
-   * and under an older record's `metric`, whose threshold is its gate's.
+   * The score each trial passes at (`minScore`); unset at 1.
    */
   threshold?: string
 }
@@ -1279,7 +1278,7 @@ export type RegradedTrial = {
   grades: GradeRecord[]
   score: number
   outcome: 'pass' | 'fail'
-  /** Why it fails now: its score under the run's target; null when it passes. */
+  /** Why it fails now: its score under the run's `minScore`; null when it passes. */
   error: TrialError | null
   /** What happened to each grader on it. */
   actions: RegradeAction[]

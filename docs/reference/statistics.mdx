@@ -9,7 +9,9 @@ For more information about the run model, see [Run](/reference/glossary#run). Fo
 
 ## Pass rates and the Wilson interval
 
-`pass@1` is passes divided by counted trials, which include only passes and failures. A 95% Wilson score interval stays between 0 and 1, including with all passes, all failures, or no counted trials.
+Pass rate (`pass@1`) is `c / n`, where `c` is passing trials and `n` is counted trials (passes plus failures, excluding infra errors and skips). A 95% Wilson score interval stays between 0 and 1, including with all passes, all failures, or no counted trials.
+
+For a grading window `k` (`1 <= k <= n`, distinct from counted trials `n`), reeval computes both `pass@k` and `pass^k` with unbiased hypergeometric estimators: `pass@k` is `1 - C(n - c, k) / C(n, k)` and `pass^k` is `C(c, k) / C(n, k)`. Both are persisted as maps over `k ∈ {1, 3, 5, 10, n}` (where `k <= n`) on `CellMetrics` and in `cells`. CLI and Markdown tables display matched `pass^3` and `pass@3` columns whenever at least one cell has `n >= 4`, and print `–` (CLI) or `n/a` (Markdown) on individual rows with `n <= 3`.
 
 ## Lift and Newcombe's interval
 

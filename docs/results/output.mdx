@@ -9,18 +9,18 @@ description: "Read the outcomes, the tally, and the remarks that reeval run and 
 
 ```text
 with-reeval-mcp.eval.ts
-└─ ✗ with-reeval-mcp  mean 67% · 0/1 trial at 100%  regression(1)
-     #1  67%  succeeded:node --test 0%
+└─ ✗ with-reeval-mcp  0% (0/1)  gate: allPass() failed
+     #1  0%  succeeded:node --test 0%
 
-Done in 2s · 1 eval · 1 below
+Done in 2s · 1 eval · 1 failed gate (allPass)
 Browse it: reeval studio · summary .reeval/runs/…/summary.md
 ```
 
-Each line is an icon, the evaluation's name, its mean score, the number it's judged on and its [`target`](/reference/options#gate): `✓` on target and `✗` below it for a target that blocks, `·` for one that only reports (the default, `capability()`) or an infra error, `–` skipped or todo, and `○` canceled. A miss, a throw, a comparison, or remarks add lines under it: a row per run or [case](/evaluations/task/cases) that cost points, with the graders and failed [assertions](/reference/glossary#assertion) behind it, and a table of the environments.
+Each line is an icon, the evaluation's name, its pass summary, and its [`gate`](/reference/options#gate): `✓` passed and `✗` failed for a blocking gate, `·` for report-only (the default) or an infra error, `–` skipped or todo, and `○` canceled. A miss, throw, comparison, or remark adds a cell rollup table (`pass^3` and `pass@3` from 4+ trials), failing trials or [cases](/evaluations/task/cases), graders, and failed [assertions](/reference/glossary#assertion).
 
 `-v` prints them under every evaluation, with each full message, file excerpt, snapshot, interval and remark. `--ui agent` always adds the rest of each failure's message and its snapshot.
 
-`Done in` gives the run's time, then the tally, which omits zeros, as in `3 evals · 1 on target · 1 below · 1 report only`. A failure outside any evaluation prints first, as `error:`, and counts as a `run error`. `Browse it:` names the studio and the run's `summary.md` file. For more information about the trace of a failed assertion, see [Debug a failing trial](/results/inspection/debugging).
+`Done in` gives the run's time, then the tally, which omits zeros, as in `3 evals · 1 passed · 1 failed gate (allPass) · 1 report-only`. A failure outside any evaluation prints first, as `error:`, and counts as a `run error`. `Browse it:` names the studio and the run's `summary.md` file. For more information about the trace of a failed assertion, see [Debug a failing trial](/results/inspection/debugging).
 
 On a terminal outside CI, unless `--ui` names a mode, the list draws while the run goes and stays up once it ends: ↑ and ↓ move, → opens an evaluation and, on an open one (`→ more`), shows what `-v` adds, enter opens or closes it, ← steps back, escape folds it, and `q` quits, leaving the list in your scrollback.
 
@@ -35,7 +35,7 @@ Under an evaluation, `Worth knowing:` names concerns about it, such as a flaky a
 A remark looks like this:
 
 ```text
-└─ ✓ with-rules-ab  mean 100% · 1/1 trial at 100%  regression(1)
+└─ ✓ with-rules-ab  100% (1/1)  gate: allPass() passed
      environment      pass
      short-rules      0 of 1
      detailed-rules   1 of 1  helped

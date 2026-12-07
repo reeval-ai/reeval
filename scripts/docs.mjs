@@ -306,6 +306,8 @@ const RECORD_TYPES = [
   'Cost',
   'EvalEntry',
   'CellRecord',
+  'CellMetrics',
+  'ScoreSummary',
   'Lift',
   'FamilyRecord',
   'FamilyRate',

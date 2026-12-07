@@ -738,7 +738,7 @@
           }
         },
         "error": {
-          "description": "Why it fails now: its score under the run's target; null when it passes.",
+          "description": "Why it fails now: its score under the run's `minScore`; null when it passes.",
           "anyOf": [
             {
               "$ref": "#/$defs/TrialError"

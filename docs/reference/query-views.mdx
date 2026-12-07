@@ -210,7 +210,7 @@ With no placed skill, `skill` is null.
 `eval_trend` lists one row per evaluation per run. An evaluation with `cases` is one row, with its case count in `cases`; each case's own outcome is in the `cases` table.
 
 ```bash title="Query"
-reeval query "SELECT eval_key, outcome, pass_at_1 FROM eval_trend"
+reeval query "SELECT eval_key, outcome, pass_rate FROM eval_trend"
 ```
 
 ## `verdict_flips`
@@ -258,6 +258,8 @@ These tables store the projected rows. `reeval query --schema` lists these colum
 In `tool_calls`, `ok` is 1 or 0, or null for a call whose result the harness never reported. Count failures with `ok = 0`.
 
 In `evals`, `declared` is `skip` for an evaluation declared with `skip`, `todo` for a recorded placeholder, and null otherwise. In a run whose `status` isn't `complete`, a `skipped` eval with a null `declared` hasn't run yet.
+
+In `cells`, `pass_at_k` and `pass_hat_k` are JSON maps keyed by `k` (`1`, `3`, `5`, `10`, and `n` where `k <= n`).
 
 [//]: # (generated:query-tables)
 
