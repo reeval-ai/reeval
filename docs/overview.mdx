@@ -56,16 +56,16 @@ You rarely know the agent failure mode in advance. Treat one task as a loop:
 
 <CardGroup cols={2}>
   <Card title="Getting started" href="/getting-started/quickstart">
-    Quickstart and the eval loop — first run and the four steps above.
+    First Discover run, then the eval loop map.
   </Card>
   <Card title="Evaluations" href="/evaluations/evaluate">
-    Author tasks and graders; run, gate, record, and wire CI.
+    Tasks, graders, gates, recording, and CI.
   </Card>
   <Card title="Configuration" href="/configuration/agents">
     Agents, environments, sandboxes, and gateways.
   </Card>
   <Card title="Results" href="/results/output">
-    Printed output, metrics, lift, past runs, and Studio.
+    Metrics, lift, past runs, and Studio.
   </Card>
 </CardGroup>
 
@@ -73,15 +73,26 @@ You rarely know the agent failure mode in advance. Treat one task as a loop:
 
 <CardGroup cols={2}>
   <Card title="Test an SDK" href="/recipes/test-an-sdk">
-    Discover whether agents can use an SDK correctly.
+    Discover: can agents build with your SDK?
   </Card>
   <Card title="Measure a skill" href="/recipes/measure-a-skill">
-    Prove whether a skill changes outcomes.
+    Prove: with vs without the skill, read lift.
   </Card>
   <Card title="Measure your docs" href="/recipes/measure-your-docs">
-    Prove whether docs change outcomes.
+    Prove: with vs without docs, read lift.
   </Card>
   <Card title="Gate pull requests" href="/recipes/gate-pull-requests">
-    Protect the branch when a run regresses.
+    Protect: fail a PR when a task regresses.
+  </Card>
+</CardGroup>
+
+### Reference
+
+<CardGroup cols={2}>
+  <Card title="Glossary" href="/reference/glossary">
+    Names for the parts of a run and what results report.
+  </Card>
+  <Card title="CLI" href="/reference/cli">
+    Commands, flags, and exit codes.
   </Card>
 </CardGroup>
