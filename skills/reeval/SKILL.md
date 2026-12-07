@@ -62,7 +62,7 @@ npx reeval run
    (it only asks in a terminal) writes `reeval.config.ts` (the agent, `explain.model:
    'google/gemini-3.8-flash'` for `reeval explain`, and `pr` and `nightly` suites), `evals/environments.ts` (one `defineEnvironment`), `evals/greet.eval.ts` (an eval
    in that environment), the `.gitignore` entries (`.reeval/`, `.env*`), an `eval` script and a
-   `tsconfig.json` that allows the evals' `.ts` imports, then says whether Docker is running.
+   `tsconfig.json` that allows the evals' `.ts` imports, then installs dependencies (skip with `--no-install`).
    `--bare` writes only the config, `.gitignore` and `package.json`. Where a config exists it
    exits 2 before asking; `--force` replaces only `reeval.config.ts`. Otherwise it only adds:
    it merges into `package.json` and `.gitignore` and skips any other file that exists. Or write

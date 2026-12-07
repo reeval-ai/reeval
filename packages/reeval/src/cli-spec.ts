@@ -65,6 +65,7 @@ export const FLAGS = {
   save: { type: 'boolean' },
   context: { type: 'boolean' },
   'no-cache': { type: 'boolean' },
+  'no-install': { type: 'boolean' },
   yes: { type: 'boolean', short: 'y' },
   agent: { type: 'string' },
   bare: { type: 'boolean' },
@@ -205,7 +206,7 @@ const KEY_TARGET: OptionHelp[] = [
 
 export const COMMANDS: Record<string, CommandSpec> = {
   init: {
-    flags: ['agent', 'yes', 'bare', 'force', 'dry-run'],
+    flags: ['agent', 'yes', 'bare', 'force', 'dry-run', 'no-install'],
     positionals: 1,
     group: 'Get started',
     usage: 'init [dir]',
@@ -220,10 +221,11 @@ export const COMMANDS: Record<string, CommandSpec> = {
       { flags: '--bare', help: 'Write only reeval.config.ts, .gitignore and package.json' },
       { flags: '--force', help: 'Overwrite an existing reeval.config.ts' },
       { flags: '--dry-run', help: 'Show what would be written' },
+      { flags: '--no-install', help: 'Skip installing dependencies' },
     ],
     sub: {
       'hello-world': {
-        flags: ['agent', 'force', 'dry-run'],
+        flags: ['agent', 'force', 'dry-run', 'no-install'],
         positionals: 1,
         usage: 'init hello-world [dir]',
         summary: 'Create a minimal hello-world starter',
@@ -235,6 +237,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
           },
           { flags: '--force', help: 'Overwrite an existing reeval.config.ts' },
           { flags: '--dry-run', help: 'Show what would be written' },
+          { flags: '--no-install', help: 'Skip installing dependencies' },
         ],
       },
     },
