@@ -1,73 +1,84 @@
 ---
 title: "Quickstart"
-description: "Run your first Discover trials, then optionally prove a change helped."
+description: "Install reeval, run a Discover baseline, and optionally prove a change helped."
 ---
 
-[Overview](/overview) covers the problem and building blocks; [Eval-driven workflow](/getting-started/eval-driven-workflow) covers the four stages. This page is **Discover** in your repo: reeval starts a coding agent in a clean [sandbox](/reference/glossary#sandbox), the agent tries a small job, and [graders](/reference/glossary#grader) check what it left behind. You can add a **Prove** comparison afterward.
+Install reeval, run a coding agent in an isolated [sandbox](/reference/glossary#sandbox), score its output with independent [graders](/reference/glossary#grader), and inspect the results in [Studio](/results/inspection/studio).
 
-## Get started
+## Fastest path
 
-Scaffold a suite, run it, and open [Studio](/results/inspection/studio):
+Run the full loop from your terminal:
 
 ```bash
+npm i -D {{ pkg }}
 npx reeval init
+npx reeval image build
+export ANTHROPIC_API_KEY=...
 npx reeval run
 npx reeval studio
 ```
 
-To have a coding agent write the first task, paste this:
+## Or let your coding agent set it up
+
+Install the official [setup skill](https://github.com/reeval-ai/reeval/tree/main/skills/setup):
+
+```bash
+npx skills add reeval-ai/reeval --skill setup
+```
+
+Or paste this prompt directly into your agent session:
 
 ```text
 Add a reeval evaluation suite to this repository:
 1. Run `npx reeval init` to scaffold the config and eval directory.
-2. Create an environment in `evals/environments.ts` pointing to our starter app or fixture.
-3. Write one task in `evals/` for a core user workflow, with `succeeded(...)` and a binary `judge(...)`.
-4. Run `npx reeval run` and summarize the baseline pass rate and failure patterns.
+2. Create an environment in `evals/environments.ts` pointing to our starter app or minimal fixture.
+3. Write one task in `evals/` that tests a core user workflow end to end using our SDK/CLI/API, with a deterministic grader (`succeeded(...)`) and a binary `judge(...)` check.
+4. Run `npx reeval run` and summarize the baseline pass rate and any failure patterns.
 ```
 
-Or follow the [setup skill](https://github.com/reeval-ai/reeval/tree/main/skills/setup).
+## Prerequisites
 
-## Or set up by hand
+The walkthrough below uses Docker and Claude Code.
 
-This example uses Docker. You need:
+| Requirement | Purpose |
+| --- | --- |
+| Node {{ node }} or later | Runs the reeval CLI |
+| Docker or Podman | Runs isolated trial [sandboxes](/configuration/sandboxes) |
+| An agent API key | Authenticates the [harness](/configuration/agents) (e.g., `ANTHROPIC_API_KEY`) |
+| A Google API key (optional) | Powers `reeval explain` run summaries |
 
-| You need | For |
-|---|---|
-| Node {{ node }} or later | reeval's CLI |
-| Docker or Podman | the sandbox |
-| An API key for the agent harness | the harness |
-| A Google API key (optional) | `reeval explain` |
+## 1. Initialize and verify
 
-Harness keys: [Harnesses](/configuration/agents). Podman or Docker on macOS or Windows: [Sandboxes](/configuration/sandboxes).
-
-## 1. Set up reeval
+Install reeval and scaffold a suite for your harness:
 
 ```bash
 npm install -D {{ pkg }}
 npx reeval init --agent claude-code
 ```
 
-`init` writes `reeval.config.ts`, `evals/greet.eval.ts`, `evals/environments.ts`, an `eval` script and `{{ pkg }}` in `package.json`, ignore entries for `.env*` and `.reeval/`, and a `tsconfig.json`. Put keys in `.env.local` next to the config. `reeval doctor` names any missing key. The Google key is only for `reeval explain`:
+`reeval init` creates `reeval.config.ts`, an example environment in `evals/environments.ts`, and a starter task in `evals/greet.eval.ts`. It also updates `package.json`, `.gitignore` (ignoring `.env*` and `.reeval/`), and `tsconfig.json`.
+
+Add your API keys to `.env.local` next to `reeval.config.ts` (Claude Code also accepts `CLAUDE_CODE_OAUTH_TOKEN` instead of `ANTHROPIC_API_KEY`):
 
 ```bash title=".env.local"
 ANTHROPIC_API_KEY=replace-with-anthropic-key
 GOOGLE_GENERATIVE_AI_API_KEY=replace-with-google-key
 ```
 
-Claude Code also accepts `CLAUDE_CODE_OAUTH_TOKEN` instead of the Anthropic key.
+Build the sandbox image (see [Toolchains](/configuration/environments/toolchains)) and verify your setup:
 
 ```bash
 npx reeval image build
 npx reeval doctor
 ```
 
-Image builds: [Toolchains](/configuration/environments/toolchains). Doctor ends with `No problems.` when everything is ready, or `No problems, 1 warning.` without the Google key (you can continue).
+If everything is ready, `reeval doctor` ends with `No problems.` (or `No problems, 1 warning.` if you omitted the optional Google key: you can still continue).
 
-## 2. Discover: write a single-environment task
+## 2. Write a Discover eval
 
-`init` already wrote a Discover-shaped task: one [environment](/configuration/environments), graders on the final state, and no `compare` block. Raise `trials` so one lucky pass is not enough. With no `gate`, the task stays **report-only**.
+`reeval init` scaffolds a single-environment task in `evals/greet.eval.ts`. Running multiple [trials](/reference/glossary#trial) separates reliability from luck, and leaving `gate` unset keeps the eval **report-only** so scores inform you without failing CI.
 
-Edit `evals/greet.eval.ts` to this shape:
+Update `evals/greet.eval.ts` to match:
 
 ```ts title="evals/greet.eval.ts"
 import { defineEval } from '{{ pkg }}'
@@ -91,13 +102,19 @@ export default defineEval({
 })
 ```
 
-`greeter` comes from `evals/environments.ts`. Graders run after the agent exits. See [Graders](/evaluations/grading/graders), [Statistics](/reference/statistics#rollups-per-cell), and [Discover](/getting-started/eval-driven-workflow#1-discover).
+Graders run after the agent exits over the final workspace state.
 
-## 3. Run and read the baseline
+**Related:** [Environments](/configuration/environments) · [Graders](/evaluations/grading/graders) · [Statistics](/reference/statistics#rollups-per-cell)
+
+## 3. Run and inspect in Studio
+
+Execute the eval:
 
 ```bash
 npx reeval run greet
 ```
+
+reeval runs 4 independent trials and prints a summary (your numbers will vary):
 
 ```text
 · greet  report-only
@@ -105,15 +122,21 @@ npx reeval run greet
   claude-code:claude-sonnet-5  75% (3/4)   32%     98%     4      12s
 ```
 
-Read pass rate first, then pass@k and pass^k. High pass@k with low pass^k means the agent can succeed eventually but not every trial. See [Run output](/results/output) and [Measure](/results/measure).
+Read pass rate first, then `pass@k` (probability of succeeding at least once) versus `pass^k` (probability of succeeding every trial in a row). High `pass@k` with low `pass^k` means the agent can solve the task eventually, but not reliably.
 
-Open failures in Studio (`npx reeval studio`): **trajectory**, workspace diff, and grader traces. That is **Diagnose**. See [Studio](/results/inspection/studio) and [Diagnose](/getting-started/eval-driven-workflow#2-diagnose).
+Open any failing trial in Studio to inspect its trajectory, workspace diff, and grader traces:
 
-## 4. Optional Prove: compare a change
+```bash
+npx reeval studio
+```
 
-To measure a product change (skill, docs, or MCP), keep the same prompt and graders. Put the change on a **variant** with [`.extend()`](/reference/environment-helpers), keep the old setup as the **baseline**, and switch to `compare`.
+**Related:** [Run output](/results/output) · [Measure](/results/measure) · [Studio](/results/inspection/studio)
 
-Create `evals/project/index.html`:
+## 4. Optional: Prove a change with compare
+
+To measure whether a skill, doc update, or MCP server actually helps, keep the prompt and graders identical, layer the change onto a **variant** with [`.extend()`](/reference/environment-helpers), and pass both to `compare`.
+
+Create a starter file at `evals/project/index.html`:
 
 ```html title="evals/project/index.html"
 <!doctype html>
@@ -129,7 +152,7 @@ Create `evals/project/index.html`:
 </html>
 ```
 
-Add a baseline and skill variant in `evals/environments.ts`:
+Add the baseline and skill variant to `evals/environments.ts`:
 
 ```ts title="evals/environments.ts"
 export const page = defineEnvironment('page', ({ directory }) => ({
@@ -149,6 +172,8 @@ export const withSkill = page.extend(
   }),
 )
 ```
+
+Create `evals/brand.eval.ts`:
 
 ```ts title="evals/brand.eval.ts"
 import { defineEval } from '{{ pkg }}'
@@ -176,7 +201,11 @@ export default defineEval({
 })
 ```
 
-The prompt does not name colors or fonts, so graders pass only when the harness knows them. Run `npx reeval run brand`:
+Because the prompt does not specify the exact hex color or fonts, the graders pass only when the agent has the skill. Run the comparison:
+
+```bash
+npx reeval run brand
+```
 
 ```text
   arm               pass  vs baseline
@@ -187,13 +216,13 @@ The prompt does not name colors or fonts, so graders pass only when the harness 
   brand-fonts       0 of 4  4 of 4
 ```
 
-Variant 4/4 vs baseline 0/4 reads `helped` ([lift](/results/compare/lift)). That is **Prove**. See [Prove](/getting-started/eval-driven-workflow#3-prove).
+The variant passed 4/4 against the baseline's 0/4, so reeval marks the [lift](/results/compare/lift) as `helped`.
 
 ## Next steps
 
-| Step | Go next |
+| Goal | Go next |
 | --- | --- |
-| Diagnose failures | [Studio](/results/inspection/studio) · [Diagnose](/getting-started/eval-driven-workflow#2-diagnose) |
-| Prove another surface | [Measure a skill](/recipes/measure-a-skill) · [Prove](/getting-started/eval-driven-workflow#3-prove) |
-| Protect in CI | [Gates](/evaluations/runs/gates) · [Gate pull requests](/recipes/gate-pull-requests) · [Protect](/getting-started/eval-driven-workflow#4-protect) |
-| Product workflow recipe | [Test an SDK](/recipes/test-an-sdk) |
+| Diagnose failures | [Studio](/results/inspection/studio) · [Debugging](/results/inspection/debugging) |
+| Test a real SDK | [Test an SDK](/recipes/test-an-sdk) |
+| Measure a skill or docs | [Measure a skill](/recipes/measure-a-skill) · [Measure your docs](/recipes/measure-your-docs) |
+| Gate CI on regressions | [Gates](/evaluations/runs/gates) · [Gate pull requests](/recipes/gate-pull-requests) |
