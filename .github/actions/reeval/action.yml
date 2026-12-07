@@ -68,17 +68,21 @@ runs:
   steps:
     # A fork's PR gets no secrets, so it can't run real agents.
     # A fork's PR gets no secrets, so it can't run real agents. A deleted fork has no head repo.
+    # The history cache key hashes what it belongs to: a readable `<suite>-` prefix would also match
+    # a longer suite's keys (`a-` matches `a-b-…`).
     - id: gate
       shell: bash
       env:
         EVENT: ${{ github.event_name }}
         HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         REPO: ${{ github.repository }}
+        OWNER: ${{ github.workflow }}|${{ github.job }}|${{ inputs.working-directory }}|${{ inputs.history-path }}|${{ inputs.suite }}
       run: |
         if [ "$EVENT" = pull_request ] && [ "$HEAD_REPO" != "$REPO" ]; then
           echo "::notice::reeval skipped: a pull request from a fork gets no secrets"
           echo "skip=true" >> "$GITHUB_OUTPUT"
         fi
+        echo "history-key=reeval-history-$(printf '%s' "$OWNER" | shasum -a 256 | cut -c1-16)-" >> "$GITHUB_OUTPUT"
     # reeval diff looks for its base among HEAD's ancestors, so it needs the full history; eval code
     # runs on the host beside the keys, so the job keeps no git token.
     - if: ${{ inputs.setup == 'true' && steps.gate.outputs.skip != 'true' }}
@@ -135,8 +139,8 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ inputs.working-directory }}/${{ inputs.history-path }}
-        key: reeval-history-${{ github.job }}-${{ inputs.working-directory }}/${{ inputs.history-path }}-${{ inputs.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: reeval-history-${{ github.job }}-${{ inputs.working-directory }}/${{ inputs.history-path }}-${{ inputs.suite }}-
+        key: ${{ steps.gate.outputs.history-key }}${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ${{ steps.gate.outputs.history-key }}
     # Exit 1 is a failed eval, which the diff step judges against the base; 2 and up stop the job
     # before the diff. The diff step's summary includes the run's, so the run writes none.
     - id: run
@@ -202,7 +206,7 @@ runs:
       run: |
         set -uo pipefail
         if [ "$STATUS" -le 1 ] && [ ! -s "$DIFF" ]; then exit 0; fi
-        marker="<!-- reeval-comment:$(printf '%s' "$KEY" | sha256sum | cut -c1-16) -->"
+        marker="<!-- reeval-comment:$(printf '%s' "$KEY" | shasum -a 256 | cut -c1-16) -->"
         body=$RUNNER_TEMP/reeval-comment.md
         { echo "$marker"
           if [ "$STATUS" -gt 1 ]; then
@@ -240,7 +244,7 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ inputs.working-directory }}/${{ inputs.history-path }}
-        key: reeval-history-${{ github.job }}-${{ inputs.working-directory }}/${{ inputs.history-path }}-${{ inputs.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: ${{ steps.gate.outputs.history-key }}${{ github.run_id }}-${{ github.run_attempt }}
     - if: >-
         ${{ !cancelled() && steps.run.outputs.status == '1' && (inputs.fail-on-gate == 'true'
         || (inputs.fail-on-gate == 'auto' && github.event_name != 'pull_request')) }}
