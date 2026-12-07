@@ -278,13 +278,17 @@ async function run(argv: string[]): Promise<number> {
     return EXIT.ok
   }
   if (command === 'init') {
-    const { initCommand } = await import('./init.ts')
-    return initCommand(values, filters, {
-      out: (s) => console.log(s),
+    const { initCommand, initHelloWorldCommand } = await import('./init.ts')
+    const io = {
+      out: (s: string) => console.log(s),
       input: process.stdin,
       output: process.stdout,
       cwd: process.cwd(),
-    })
+    }
+    if (filters[0] === 'hello-world') {
+      return initHelloWorldCommand(values, filters.slice(1), io)
+    }
+    return initCommand(values, filters, io)
   }
   if (command === 'doctor') {
     const { doctorCommand } = await import('./doctor.ts')

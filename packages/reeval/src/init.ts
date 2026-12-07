@@ -54,8 +54,10 @@ const analysisKeyOf = (model: string) => judgeCredentials(model)[0] ?? modelKeyO
 
 const CHOICES: InitChoice[] = INIT_HARNESSES.map((h) => h.kind)
 const DEFAULT_CHOICE: InitChoice = 'cursor'
+const HELLO_WORLD_DEFAULT_CHOICE: InitChoice = 'claude-code'
 const GITIGNORE = ['.reeval/', '.env*']
 const EVAL_FILE = 'evals/greet.eval.ts'
+const HELLO_WORLD_EVAL_FILE = 'evals/hello-world.eval.ts'
 const ENVIRONMENTS_FILE = 'evals/environments.ts'
 const SAME = 'already as reeval init writes it'
 const YOURS = 'exists: left as it is'
@@ -141,6 +143,51 @@ export default defineEval({
         '"Hello, <name>!". No dependencies.',
     )
     await c.exec(greetsAda, { label: 'greets Ada' })
+  },
+})
+`
+}
+
+export function helloWorldConfigSource(
+  pkg: string,
+  choice: InitChoice = HELLO_WORLD_DEFAULT_CHOICE,
+): string {
+  const h = harnessOf(choice)
+  return `import { defineConfig } from '${pkg}'
+import { ${h.factory} } from '${pkg}/agent'
+
+export default defineConfig({
+  include: ['evals/**/*.eval.ts'],
+  agents: ${h.factory}({ model: '${h.model}' }), // needs ${keyOf(h)}
+})
+`
+}
+
+export function helloWorldEvalSource(pkg: string): string {
+  return `import { allPass, defineEval, defineGrader } from '${pkg}'
+import { withinLimits } from '${pkg}/graders'
+
+const printsHelloWorld = defineGrader('prints-hello-world', {
+  required: true,
+  grade: (c) => {
+    const run = c.execs.findLast((e) => e.label === 'run-script')
+    return run?.exitCode === 0 && run.stdout.trim() === 'hello world'
+  },
+})
+
+const minimalUsage = withinLimits(
+  { tokens: 200_000, toolCalls: 6 },
+  { name: 'minimal-usage' },
+)
+
+export default defineEval({
+  gate: allPass(),
+  graders: [printsHelloWorld, minimalUsage],
+  async task(c) {
+    await c.send(
+      'Create hello.js, a Node.js script that prints "hello world" to stdout.',
+    )
+    await c.exec('node hello.js', { label: 'run-script' })
   },
 })
 `
@@ -383,7 +430,12 @@ function tsconfig(dir: string): InitAction {
 /** Why init stops in `dir` before asking anything: reeval is set up there already. */
 function setUpAlready(
   dir: string,
-  options: { pkg: string; force: boolean; choice?: InitChoice },
+  options: {
+    pkg: string
+    force: boolean
+    choice?: InitChoice
+    renderConfig?: (pkg: string, choice: InitChoice) => string
+  },
 ): { choice?: InitChoice; refusal?: string } {
   const other = CONFIG_FILES.filter((f) => f !== 'reeval.config.ts' && existsSync(join(dir, f)))
   if (other.length) {
@@ -393,7 +445,8 @@ function setUpAlready(
   }
   const existing = read(join(dir, 'reeval.config.ts'))
   if (existing === undefined) return {}
-  const same = CHOICES.find((c) => configSource(options.pkg, c) === existing)
+  const render = options.renderConfig ?? configSource
+  const same = CHOICES.find((c) => render(options.pkg, c) === existing)
   if (same && (options.choice ?? same) === same) return { choice: same }
   if (options.force) return {}
   return {
@@ -447,6 +500,28 @@ export function planInit(options: {
     gitignore(dir),
     packageJson(dir, pkg, version),
     ...(bare ? [] : [tsconfig(dir)]),
+  ]
+  return { dir, actions, conflicts }
+}
+
+/** Everything `reeval init hello-world` would do in `dir`, without writing. */
+export function planHelloWorld(options: {
+  dir: string
+  choice?: InitChoice
+  force: boolean
+  pkg: string
+  version: string
+}): InitPlan {
+  const { dir, choice = HELLO_WORLD_DEFAULT_CHOICE, force, pkg, version } = options
+  const conflicts: string[] = []
+  const other = CONFIG_FILES.filter((f) => f !== 'reeval.config.ts' && existsSync(join(dir, f)))
+  if (other.length) conflicts.push(`${other.join(', ')} exists already`)
+  const h = harnessOf(choice)
+  const actions = [
+    config(dir, helloWorldConfigSource(pkg, choice), `agent ${cellOf(h)}`, force, conflicts),
+    added(dir, HELLO_WORLD_EVAL_FILE, helloWorldEvalSource(pkg), 'hello-world eval'),
+    gitignore(dir),
+    packageJson(dir, pkg, version),
   ]
   return { dir, actions, conflicts }
 }
@@ -529,19 +604,75 @@ const dockerLine = async (next: string) => {
   }
 }
 
+function namedAgent(agent: string | undefined): InitChoice | undefined {
+  if (agent === undefined) return undefined
+  const named = agent.toLowerCase() as InitChoice
+  if (!CHOICES.includes(named)) {
+    throw new UsageError(`--agent must be one of ${CHOICES.join(', ')} (got ${agent})`)
+  }
+  return named
+}
+
+async function applyInitPlan(options: {
+  heading: string
+  dir: string
+  where: string
+  choice: InitChoice
+  evalFile: string
+  pkg: string
+  plan: InitPlan
+  dry: boolean
+  io: InitIO
+}): Promise<number> {
+  const { heading, dir, where, choice, evalFile, pkg, plan, dry, io } = options
+  if (plan.conflicts.length) {
+    throw new UsageError(
+      `reeval is already set up in ${where}: ${plan.conflicts.join('; ')}. Nothing was written.`,
+    )
+  }
+  const installed = installedAlready(dir, pkg)
+  io.out(`${heading} · ${where}${dry ? ' (nothing written: --dry-run)' : ''}`)
+  const width = Math.max(...plan.actions.map((a) => a.path.length))
+  for (const a of plan.actions) {
+    io.out(`  ${a.action.padEnd(9)} ${a.path.padEnd(width)}  ${a.note}`)
+  }
+  if (!dry) {
+    for (const a of plan.actions) {
+      if (a.content === undefined) continue
+      const path = join(dir, ...a.path.split('/'))
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, a.content)
+    }
+  }
+  const pm = packageManager(dir)
+  const h = harnessOf(choice)
+  const build = `${pm.exec} image build`
+  const example = plan.actions.find((a) => a.path === evalFile)
+  const evals = !example
+    ? 'the evals you write in evals/'
+    : example.action === 'create' || example.note === SAME
+      ? 'the eval'
+      : 'the evals in evals/'
+  const next: Array<[string, string]> = [
+    ...(where === '.' ? [] : [[`cd ${where}`, ''] as [string, string]]),
+    ...(installed ? [] : [[pm.install, ''] as [string, string]]),
+    [build, `bakes ${h.label} into its sandbox image (needs Docker)`],
+    [`${pm.exec} run`, `${evals} on ${h.label}, with ${keyOf(h)} in .env.local`],
+  ]
+  const pad = Math.max(...next.map(([c]) => c.length))
+  io.out(`Next:\n${next.map(([c, n]) => `  ${n ? `${c.padEnd(pad)}  ${n}` : c}`).join('\n')}`)
+  // A problem here is advice for the next step, never a failed init.
+  io.out(await dockerLine(build))
+  return 0
+}
+
 /** `reeval init [dir]`: plans the scaffold, stops where reeval is set up already, then writes it. */
 export async function initCommand(flags: Flags, args: string[], io: InitIO): Promise<number> {
   const manifest = JSON.parse(readFileSync(join(PACKAGE_DIR, 'package.json'), 'utf8'))
   const dir = resolve(io.cwd, args[0] ?? '.')
   const where = posix(relative(io.cwd, dir)) || '.'
   const force = !!flags.force
-  let named: InitChoice | undefined
-  if (flags.agent !== undefined) {
-    named = flags.agent.toLowerCase() as InitChoice
-    if (!CHOICES.includes(named)) {
-      throw new UsageError(`--agent must be one of ${CHOICES.join(', ')} (got ${flags.agent})`)
-    }
-  }
+  const named = namedAgent(flags.agent)
   const setUp = setUpAlready(dir, { pkg: manifest.name, force, choice: named })
   if (setUp.refusal) {
     throw new UsageError(`reeval is already set up in ${where}: ${setUp.refusal}`)
@@ -564,44 +695,56 @@ export async function initCommand(flags: Flags, args: string[], io: InitIO): Pro
     version: manifest.version,
     bare: !!flags.bare,
   })
-  if (plan.conflicts.length) {
-    throw new UsageError(
-      `reeval is already set up in ${where}: ${plan.conflicts.join('; ')}. Nothing was written.`,
-    )
+  return applyInitPlan({
+    heading: 'reeval init',
+    dir,
+    where,
+    choice,
+    evalFile: EVAL_FILE,
+    pkg: manifest.name,
+    plan,
+    dry: !!flags['dry-run'],
+    io,
+  })
+}
+
+/** `reeval init hello-world [dir]`: minimal Claude Code starter with one self-contained eval. */
+export async function initHelloWorldCommand(
+  flags: Flags,
+  args: string[],
+  io: InitIO,
+): Promise<number> {
+  const manifest = JSON.parse(readFileSync(join(PACKAGE_DIR, 'package.json'), 'utf8'))
+  const dir = resolve(io.cwd, args[0] ?? '.')
+  const where = posix(relative(io.cwd, dir)) || '.'
+  const force = !!flags.force
+  const named = namedAgent(flags.agent)
+  const setUp = setUpAlready(dir, {
+    pkg: manifest.name,
+    force,
+    choice: named,
+    renderConfig: helloWorldConfigSource,
+  })
+  if (setUp.refusal) {
+    throw new UsageError(`reeval is already set up in ${where}: ${setUp.refusal}`)
   }
-  const installed = installedAlready(dir, manifest.name)
-  const dry = !!flags['dry-run']
-  io.out(`reeval init · ${where}${dry ? ' (nothing written: --dry-run)' : ''}`)
-  const width = Math.max(...plan.actions.map((a) => a.path.length))
-  for (const a of plan.actions) {
-    io.out(`  ${a.action.padEnd(9)} ${a.path.padEnd(width)}  ${a.note}`)
-  }
-  if (!dry) {
-    for (const a of plan.actions) {
-      if (a.content === undefined) continue
-      const path = join(dir, ...a.path.split('/'))
-      mkdirSync(dirname(path), { recursive: true })
-      writeFileSync(path, a.content)
-    }
-  }
-  const pm = packageManager(dir)
-  const h = harnessOf(choice)
-  const build = `${pm.exec} image build`
-  const example = plan.actions.find((a) => a.path === EVAL_FILE)
-  const evals = !example
-    ? 'the evals you write in evals/'
-    : example.action === 'create' || example.note === SAME
-      ? 'the eval'
-      : 'the evals in evals/'
-  const next: Array<[string, string]> = [
-    ...(where === '.' ? [] : [[`cd ${where}`, ''] as [string, string]]),
-    ...(installed ? [] : [[pm.install, ''] as [string, string]]),
-    [build, `bakes ${h.label} into its sandbox image (needs Docker)`],
-    [`${pm.exec} run`, `${evals} on ${h.label}, with ${keyOf(h)} in .env.local`],
-  ]
-  const pad = Math.max(...next.map(([c]) => c.length))
-  io.out(`Next:\n${next.map(([c, n]) => `  ${n ? `${c.padEnd(pad)}  ${n}` : c}`).join('\n')}`)
-  // A problem here is advice for the next step, never a failed init.
-  io.out(await dockerLine(build))
-  return 0
+  const choice = named ?? setUp.choice ?? HELLO_WORLD_DEFAULT_CHOICE
+  const plan = planHelloWorld({
+    dir,
+    choice,
+    force,
+    pkg: manifest.name,
+    version: manifest.version,
+  })
+  return applyInitPlan({
+    heading: 'reeval init hello-world',
+    dir,
+    where,
+    choice,
+    evalFile: HELLO_WORLD_EVAL_FILE,
+    pkg: manifest.name,
+    plan,
+    dry: !!flags['dry-run'],
+    io,
+  })
 }

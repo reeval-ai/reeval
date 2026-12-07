@@ -11,7 +11,16 @@ import { Readable, Writable } from 'node:stream'
 import { describe, test } from 'node:test'
 import { UsageError } from '../src/errors.ts'
 import { agentFor } from '../src/harness/agents.ts'
-import { askHarness, configSource, INIT_HARNESSES, initCommand, planInit } from '../src/init.ts'
+import {
+  askHarness,
+  configSource,
+  helloWorldConfigSource,
+  helloWorldEvalSource,
+  INIT_HARNESSES,
+  initCommand,
+  planHelloWorld,
+  planInit,
+} from '../src/init.ts'
 import { pkgRoot, runCli, tempDir } from './helpers.ts'
 
 const { name: pkg, version } = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8'))
@@ -34,6 +43,7 @@ const FILES = [
   'tsconfig.json',
 ]
 const BARE = ['reeval.config.ts', '.gitignore', 'package.json']
+const HELLO_WORLD = ['reeval.config.ts', 'evals/hello-world.eval.ts', '.gitignore', 'package.json']
 
 const planOf = async (dir: string, args: string[] = []) => {
   const r = await runCli(dir, ['run', '--dry-run', '--json', ...args])
@@ -505,5 +515,119 @@ describe('reeval init', () => {
       BARE,
     )
     assert.deepEqual(plan(false).conflicts, [])
+  })
+})
+
+describe('reeval init hello-world', () => {
+  const helloFakeConfig = (
+    script: string,
+    inputTokens = 1000,
+  ) => `import { defineConfig } from '${pkg}'
+import { fakeAgent } from '${pkg}/agent'
+import { fakeSandbox } from '${pkg}/sandbox'
+
+export default defineConfig({
+  include: ['evals/**/*.eval.ts'],
+  agents: fakeAgent({
+    files: { 'hello.js': ${JSON.stringify(script)} },
+    usage: { input: ${inputTokens}, output: 200, cacheRead: 0, cacheWrite: 0, reasoning: null },
+  }),
+  sandbox: fakeSandbox(),
+})
+`
+
+  test('scaffolds a minimal Claude Code starter whose eval passes and catches regressions', async () => {
+    const p = await empty('init-hello-world')
+    const init = await runCli(p.dir, ['init', 'hello-world'])
+    assert.equal(init.code, 0, init.stderr)
+    assert.match(init.stdout, /^reeval init hello-world · \.\n/)
+    for (const file of HELLO_WORLD) assert.match(init.stdout, new RegExp(`create +${file}`), file)
+    assert.ok(!existsSync(join(p.dir, 'evals/environments.ts')), 'no environments.ts')
+    assert.ok(!existsSync(join(p.dir, 'tsconfig.json')), 'no tsconfig.json')
+    assert.match(init.stdout, /npx reeval run +the eval on Claude Code, with ANTHROPIC_API_KEY/)
+    assert.equal(p.read('reeval.config.ts'), helloWorldConfigSource(pkg, 'claude-code'))
+    assert.equal(p.read('evals/hello-world.eval.ts'), helloWorldEvalSource(pkg))
+
+    const plan = await planOf(p.dir)
+    assert.equal(plan.evals.length, 1)
+    assert.equal(plan.evals[0]?.cells[0]?.harness, 'claude-code:claude-sonnet-5')
+
+    const real = await runCli(p.dir, ['run'])
+    assert.equal(real.code, 2)
+    assert.match(real.stderr, /Missing credentials: ANTHROPIC_API_KEY/)
+
+    await writeFile(
+      join(p.dir, 'fake-pass.config.ts'),
+      helloFakeConfig("console.log('hello world')\n"),
+    )
+    const pass = await runCli(p.dir, ['run', '--config', 'fake-pass.config.ts'])
+    assert.equal(pass.code, 0, pass.stdout + pass.stderr)
+    assert.match(pass.stdout, /hello-world.*100% \(1\/1\).*allPass\(\)/)
+
+    await writeFile(
+      join(p.dir, 'fake-wrong-output.config.ts'),
+      helloFakeConfig("console.log('goodbye')\n"),
+    )
+    const wrongOutput = await runCli(p.dir, ['run', '--config', 'fake-wrong-output.config.ts'])
+    assert.equal(wrongOutput.code, 1, wrongOutput.stdout + wrongOutput.stderr)
+
+    await writeFile(
+      join(p.dir, 'fake-over-tokens.config.ts'),
+      helloFakeConfig("console.log('hello world')\n", 250_000),
+    )
+    const overTokens = await runCli(p.dir, ['run', '--config', 'fake-over-tokens.config.ts'])
+    assert.equal(overTokens.code, 1, overTokens.stdout + overTokens.stderr)
+  })
+
+  test('is idempotent and supports --agent, dir, --dry-run, and --force', async () => {
+    const p = await empty('init-hello-world-twice')
+    assert.equal((await runCli(p.dir, ['init', 'hello-world', '--agent', 'cursor'])).code, 0)
+    assert.match(p.read('reeval.config.ts'), /cursor\(\{ model: 'composer-2\.5' \}\)/)
+    const before = HELLO_WORLD.map(p.read)
+
+    const again = await runCli(p.dir, ['init', 'hello-world'])
+    assert.equal(again.code, 0, again.stderr)
+    for (const file of HELLO_WORLD) assert.match(again.stdout, new RegExp(`skip +${file}`), file)
+    assert.match(again.stdout, /npx reeval run +the eval on Cursor/)
+    assert.deepEqual(HELLO_WORLD.map(p.read), before)
+
+    const sub = await empty('init-hello-world-dir', 'demo')
+    const dry = await runCli(sub.root, ['init', 'hello-world', 'demo', '--dry-run'])
+    assert.equal(dry.code, 0, dry.stderr)
+    assert.match(dry.stdout, /^reeval init hello-world · demo \(nothing written: --dry-run\)\n/)
+    assert.ok(!existsSync(sub.dir))
+
+    const created = await runCli(sub.root, ['init', 'hello-world', 'demo'])
+    assert.equal(created.code, 0, created.stderr)
+    assert.match(created.stdout, /Next:\n {2}cd demo\n/)
+    assert.equal(sub.read('reeval.config.ts'), helloWorldConfigSource(pkg, 'claude-code'))
+
+    const custom = await empty('init-hello-world-force')
+    await writeFile(join(custom.dir, 'reeval.config.ts'), 'export default {}\n')
+    await mkdir(join(custom.dir, 'evals'))
+    await writeFile(join(custom.dir, 'evals/hello-world.eval.ts'), '// mine\n')
+    const refused = await runCli(custom.dir, ['init', 'hello-world'])
+    assert.equal(refused.code, 2)
+    assert.match(refused.stderr, /already set up/)
+
+    const forced = await runCli(custom.dir, ['init', 'hello-world', '--force'])
+    assert.equal(forced.code, 0, forced.stderr)
+    assert.match(forced.stdout, /overwrite +reeval\.config\.ts/)
+    assert.match(forced.stdout, /skip +evals\/hello-world\.eval\.ts +exists: left as it is/)
+    assert.equal(custom.read('evals/hello-world.eval.ts'), '// mine\n')
+  })
+
+  test('planHelloWorld uses / paths and rejects unknown flags via CLI', async () => {
+    const plan = planHelloWorld({ dir: tempDir('init-hw-plan'), force: false, pkg, version })
+    assert.deepEqual(
+      plan.actions.map((a) => a.path),
+      HELLO_WORLD,
+    )
+    assert.deepEqual(plan.conflicts, [])
+
+    const p = await empty('init-hw-flags')
+    const bare = await runCli(p.dir, ['init', 'hello-world', '--bare'])
+    assert.equal(bare.code, 2)
+    assert.match(bare.stderr, /--bare isn't an option of reeval init hello-world/)
   })
 })

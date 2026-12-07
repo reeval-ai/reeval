@@ -221,6 +221,23 @@ export const COMMANDS: Record<string, CommandSpec> = {
       { flags: '--force', help: 'Overwrite an existing reeval.config.ts' },
       { flags: '--dry-run', help: 'Show what would be written' },
     ],
+    sub: {
+      'hello-world': {
+        flags: ['agent', 'force', 'dry-run'],
+        positionals: 1,
+        usage: 'init hello-world [dir]',
+        summary: 'Create a minimal hello-world starter',
+        description: 'Create a minimal hello-world starter in dir (default: .)',
+        options: [
+          {
+            flags: '--agent <name>',
+            help: 'Agent: cursor, claude-code, antigravity, opencode, goose, pi,\ncodex, fx or grok-build (default: claude-code)',
+          },
+          { flags: '--force', help: 'Overwrite an existing reeval.config.ts' },
+          { flags: '--dry-run', help: 'Show what would be written' },
+        ],
+      },
+    },
   },
   doctor: {
     flags: ['online', 'json'],
