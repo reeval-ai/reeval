@@ -24,11 +24,12 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      # TODO: replace with reeval-ai/reeval-action@v1 when published (the Marketplace needs the action at a repository's root)
       - uses: reeval-ai/reeval/.github/actions/reeval@main
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
+
+<!-- TODO: replace the uses line with reeval-ai/reeval-action@v1 when published (the Marketplace needs the action at a repository's root). -->
 
 The action checks out the repository with the full history `reeval diff` needs, sets up Node, and installs the project with the package manager its lockfile names (npm, pnpm or Yarn). It runs the `reeval` your lockfile pins. If your job needs its own checkout or toolchain (submodules, LFS, another runtime), do those steps yourself and set `setup: false`.
 
