@@ -4,8 +4,7 @@
 // only adds, merging into or skipping what's there, and a second run changes nothing.
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import { describe, test } from 'node:test'
@@ -15,6 +14,7 @@ import {
   askHarness,
   configSource,
   type DependencyInstaller,
+  defaultInstall,
   detectPackageManager,
   helloWorldConfigSource,
   helloWorldEvalSource,
@@ -28,7 +28,7 @@ import {
   planInit,
   renderInitTree,
 } from '../src/init.ts'
-import { pkgRoot, runCli, tempDir } from './helpers.ts'
+import { noSignals, pkgRoot, runCli, tempDir } from './helpers.ts'
 
 const { name: pkg, version } = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8'))
 
@@ -61,17 +61,21 @@ const planOf = async (dir: string, args: string[] = []) => {
 /** A fake package manager binary on PATH so CLI tests verify auto-install without network I/O. */
 async function fakePmOnPath(
   name: 'npm' | 'pnpm' | 'yarn' | 'bun',
-  mode: 'ok' | 'fail',
+  mode: 'ok' | 'fail' | 'pnpm-err' | 'hang',
   logFile?: string,
 ) {
-  const bin = await mkdtemp(join(tmpdir(), `reeval-init-${name}-${mode}-`))
+  const bin = tempDir(`init-${name}-${mode}`)
   const logLine = logFile
-    ? `require('node:fs').appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2) }) + '\\n');\n`
+    ? `require('node:fs').appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2), pid: process.pid }) + '\\n');\n`
     : ''
   const script =
     mode === 'ok'
       ? `${logLine}process.exit(0)\n`
-      : `${logLine}process.stderr.write('${name} error: offline registry\\n'); process.exit(1)\n`
+      : mode === 'pnpm-err'
+        ? `${logLine}process.stdout.write('Scope: all 1 workspace projects\\n'); process.stderr.write('ERR_PNPM_FETCH_404 GET https://registry.npmjs.org/reeval: Not Found\\n'); process.exit(1)\n`
+        : mode === 'hang'
+          ? `${logLine}setInterval(() => {}, 10_000)\n`
+          : `${logLine}process.stderr.write('${name} error: offline registry\\n'); process.exit(1)\n`
   await writeFile(join(bin, `${name}.cjs`), script)
   await writeFile(join(bin, name), `#!/bin/sh\nexec node "$(dirname "$0")/${name}.cjs" "$@"\n`)
   await chmod(join(bin, name), 0o755)
@@ -139,9 +143,9 @@ describe('renderInitTree', () => {
     ])
   })
 
-  test('renders vertical guides across deeply nested directories', () => {
+  test('renders vertical guides across deeply nested directories and handles Windows separators', () => {
     const actions: InitAction[] = [
-      { path: 'a/b/c.ts', action: 'create', note: '' },
+      { path: 'a\\b\\c.ts', action: 'create', note: '' },
       { path: 'a/d.ts', action: 'create', note: '' },
       { path: 'z.ts', action: 'create', note: '' },
     ]
@@ -246,6 +250,79 @@ describe('detectPackageManager', () => {
       'npm',
     )
     assert.equal(detectPackageManager(dir, {}).name, 'npm')
+  })
+
+  test('ignores unreadable or directory package.json entries in ancestor directories', async () => {
+    const root = tempDir('pm-bad-pkg-dir')
+    await mkdir(join(root, 'package.json'))
+    const sub = join(root, 'child')
+    await mkdir(sub, { recursive: true })
+    assert.equal(
+      detectPackageManager(sub, { npm_config_user_agent: 'pnpm/10.33.3 npm/?' }).name,
+      'pnpm',
+    )
+  })
+})
+
+describe('defaultInstall', () => {
+  test('surfaces ERR_PNPM_* lines in failure details and aborts cleanly on timeout', async () => {
+    const pnpmDir = tempDir('default-install-pnpm-err')
+    const pnpmPm = detectPackageManager(pnpmDir, { npm_config_user_agent: 'pnpm/10.33.3 npm/?' })
+    const errResult = await defaultInstall(pnpmPm, pnpmDir, {
+      env: await fakePmOnPath('pnpm', 'pnpm-err'),
+    })
+    assert.equal(errResult.ok, false)
+    if (!errResult.ok) {
+      assert.match(errResult.detail, /exit 1: ERR_PNPM_FETCH_404/)
+    }
+
+    const hangDir = tempDir('default-install-timeout')
+    const logFile = join(hangDir, 'hang.log')
+    const npmPm = detectPackageManager(hangDir, {})
+    const timedOut = await defaultInstall(npmPm, hangDir, {
+      env: await fakePmOnPath('npm', 'hang', logFile),
+      timeoutMs: 150,
+    })
+    assert.equal(timedOut.ok, false)
+    if (!timedOut.ok) {
+      assert.match(timedOut.detail, /timed out after 1s; run npm install manually/)
+    }
+    const logged = JSON.parse(readFileSync(logFile, 'utf8').trim()) as { pid: number }
+    assert.throws(() => process.kill(logged.pid, 0), 'timed-out child process was killed')
+  })
+
+  test('kills the child package manager on SIGINT/SIGTERM without leaving an orphan', {
+    skip: noSignals,
+  }, async () => {
+    const p = await empty('default-install-signal')
+    const logFile = join(p.root, 'sig.log')
+    const env = await fakePmOnPath('npm', 'hang', logFile)
+    let cliPid = 0
+    let poll: ReturnType<typeof setInterval> | undefined
+    try {
+      const result = await runCli(p.dir, ['init', '--yes', '--bare'], {
+        env,
+        onOutput: (stdout, pid) => {
+          if (!stdout.includes('Installing dependencies with npm...')) return false
+          cliPid = pid
+          poll = setInterval(() => {
+            if (!existsSync(logFile)) return
+            clearInterval(poll)
+            try {
+              process.kill(cliPid, 'SIGTERM')
+            } catch {}
+          }, 20)
+          return true
+        },
+        deadlineMs: 5_000,
+      })
+      assert.equal(result.code, null, 'CLI terminated by SIGTERM')
+    } finally {
+      clearInterval(poll)
+    }
+    assert.ok(cliPid > 0)
+    const logged = JSON.parse(readFileSync(logFile, 'utf8').trim()) as { pid: number }
+    assert.throws(() => process.kill(logged.pid, 0), 'child package manager exited on SIGTERM')
   })
 })
 
@@ -925,12 +1002,19 @@ export default defineConfig({
     assert.match(dry.stdout, /^reeval init hello-world · demo \(nothing written: --dry-run\)\n/)
     assert.ok(!existsSync(sub.dir))
 
+    const demoLog = join(sub.root, 'demo-pm.log')
     const created = await runCli(sub.root, ['init', 'hello-world', 'demo'], {
-      env: await fakePmOnPath('npm', 'ok'),
+      env: await fakePmOnPath('npm', 'ok', demoLog),
     })
     assert.equal(created.code, 0, created.stderr)
     assert.match(created.stdout, /\n\nNext:\n {2}cd demo\n {2}npx reeval doctor/)
     assert.equal(sub.read('reeval.config.ts'), helloWorldConfigSource(pkg, 'claude-code'))
+    const demoLogged = JSON.parse(readFileSync(demoLog, 'utf8').trim()) as {
+      cwd: string
+      argv: string[]
+    }
+    assert.equal(demoLogged.cwd, sub.dir)
+    assert.deepEqual(demoLogged.argv, ['install'])
 
     const custom = await empty('init-hello-world-force')
     await writeFile(join(custom.dir, 'reeval.config.ts'), 'export default {}\n')

@@ -81,19 +81,19 @@ EOF
     npm init -y >/dev/null
     npm install --no-audit --no-fund "../$tarball"
     reeval init -y --agent cursor | tee init.log
+    grep -q 'npx reeval doctor' init.log
+    ! grep -Eq "^Docker (is|isn't)" init.log
     os=$(docker info --format '{{.OSType}}' 2>/dev/null || true)
     if reeval doctor >doctor.log 2>&1; then status=0; else status=$?; fi
     cat doctor.log
     case $os in
-      linux) grep -q '^Docker is running: ready for npx reeval image build$' init.log ;;
+      linux) ;;
       windows)
         [ "$status" = 1 ] && grep -q "is running Windows containers, but reeval's sandboxes are Linux containers" doctor.log &&
-          grep -q 'Switch to Linux containers' doctor.log &&
-          grep -q '^Docker is running Windows containers' init.log
+          grep -q 'Switch to Linux containers' doctor.log
         ;;
       *)
-        [ "$status" = 1 ] && grep -Eq "isn't (running|installed).*, and the config's sandboxes need it" doctor.log &&
-          grep -Eq "^Docker isn't (running|installed): .*, then run npx reeval image build$" init.log
+        [ "$status" = 1 ] && grep -Eq "isn't (running|installed).*, and the config's sandboxes need it" doctor.log
         case $(uname -s) in
           MINGW* | MSYS*) grep -q 'WSL 2 backend and Linux containers' doctor.log ;;
         esac

@@ -622,14 +622,14 @@ export function detectPackageManager(
     if (existsSync(join(d, 'bun.lock')) || existsSync(join(d, 'bun.lockb')))
       return PACKAGE_MANAGERS.bun
     if (existsSync(join(d, 'package-lock.json'))) return PACKAGE_MANAGERS.npm
-    const pkgJson = read(join(d, 'package.json'))
-    if (pkgJson !== undefined) {
-      try {
+    try {
+      const pkgJson = read(join(d, 'package.json'))
+      if (pkgJson !== undefined) {
         const parsed = JSON.parse(withoutBom(pkgJson)) as { packageManager?: unknown }
         const fromField = parsePackageManagerField(parsed?.packageManager)
         if (fromField) return PACKAGE_MANAGERS[fromField]
-      } catch {}
-    }
+      }
+    } catch {}
     if (dirname(d) === d) break
   }
   const fromAgent = parseUserAgent(env.npm_config_user_agent)
@@ -666,7 +666,7 @@ export function renderInitTree(
 ): string[] {
   const root: TreeNode = { name: '', children: new Map() }
   for (const item of actions) {
-    const parts = item.path.split('/').filter(Boolean)
+    const parts = item.path.split(/[\\/]/).filter(Boolean)
     let cursor = root
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i] as string
@@ -722,29 +722,73 @@ export type InstallResult = { ok: true } | { ok: false; detail: string }
 
 export type DependencyInstaller = (pm: PackageManager, dir: string) => Promise<InstallResult>
 
+const INSTALL_TIMEOUT_MS = 120_000
+
 function installErrorDetail(result: { exitCode: number; stdout: string; stderr: string }): string {
   const lines = `${result.stderr}\n${result.stdout}`
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean)
-  const line = lines.find((l) => /\berr(or)?\b/i.test(l)) ?? lines[0]
+  const line = lines.find((l) => /\b(?:err(?:or)?|ERR_[A-Z0-9_]+)\b/i.test(l)) ?? lines[0]
   const reason = line ? `: ${line.length > 140 ? `${line.slice(0, 139)}…` : line}` : ''
   return `exit ${result.exitCode}${reason}`
 }
 
-async function defaultInstall(
+/**
+ * Runs `<pm> install` in `dir` with a bounded timeout and forwards `SIGINT`/`SIGTERM` to abort the
+ * child process tree so Ctrl-C never leaves an orphaned package manager running.
+ */
+export async function defaultInstall(
   pm: PackageManager,
   dir: string,
-  env?: NodeJS.ProcessEnv,
+  options: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
 ): Promise<InstallResult> {
+  const timeoutMs = options.timeoutMs ?? INSTALL_TIMEOUT_MS
+  const controller = new AbortController()
+  let receivedSignal: NodeJS.Signals | undefined
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort(
+      new DOMException(
+        `timed out after ${Math.max(1, Math.round(timeoutMs / 1000))}s`,
+        'TimeoutError',
+      ),
+    )
+  }, timeoutMs)
+  const onSignal = (sig: NodeJS.Signals) => {
+    receivedSignal = sig
+    controller.abort(new Error(`interrupted by ${sig}`))
+  }
+  process.once('SIGINT', onSignal)
+  process.once('SIGTERM', onSignal)
   try {
-    const result = await runProcess(pm.command, pm.args, { cwd: dir, env })
+    const result = await runProcess(pm.command, pm.args, {
+      cwd: dir,
+      env: options.env,
+      signal: controller.signal,
+    })
     if (result.exitCode === 0) return { ok: true }
     return { ok: false, detail: installErrorDetail(result) }
   } catch (error) {
+    if (receivedSignal) {
+      process.off('SIGINT', onSignal)
+      process.off('SIGTERM', onSignal)
+      if (process.platform === 'win32') process.exit(receivedSignal === 'SIGINT' ? 130 : 143)
+      process.kill(process.pid, receivedSignal)
+      return { ok: false, detail: `interrupted (${receivedSignal})` }
+    }
+    if (timedOut || (error as Error).name === 'TimeoutError') {
+      const seconds = Math.max(1, Math.round(timeoutMs / 1000))
+      return { ok: false, detail: `timed out after ${seconds}s; run ${pm.install} manually` }
+    }
     const code = (error as NodeJS.ErrnoException).code
     const detail = code === 'ENOENT' ? `${pm.command} not found on PATH` : (error as Error).message
     return { ok: false, detail }
+  } finally {
+    clearTimeout(timer)
+    process.off('SIGINT', onSignal)
+    process.off('SIGTERM', onSignal)
   }
 }
 
@@ -804,7 +848,7 @@ async function applyInitPlan(options: {
       io.out('Skipped dependency install (--no-install).')
     } else {
       io.out(`Installing dependencies with ${pm.name}...`)
-      const install = io.install ?? ((p, d) => defaultInstall(p, d, io.env))
+      const install = io.install ?? ((p, d) => defaultInstall(p, d, { env: io.env }))
       const result = await install(pm, dir)
       if (result.ok) {
         installed = true
