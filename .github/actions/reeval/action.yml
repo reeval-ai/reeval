@@ -2,9 +2,24 @@ name: reeval
 description: >
   Runs `reeval run`, diffs the run against its nearest recorded ancestor with `reeval diff`, writes
   the diff to the job summary and a sticky PR comment, and uploads the run. Keeps the run history in
-  the Actions cache and skips PRs from forks. The caller checks out the repository with
-  `fetch-depth: 0`, installs reeval, and passes the harness keys as `env:` on this step.
+  the Actions cache and skips PRs from forks. By default it also checks out the repository, sets
+  up Node and installs the project with the package manager its lockfile names. The caller passes
+  the harness keys as `env:` on this step.
 inputs:
+  setup:
+    description: >
+      Check out with full history, set up Node and install the project. `false` when the job already
+      did, for submodules, LFS or another toolchain
+    required: false
+    default: 'true'
+  node-version:
+    description: The Node version setup installs
+    required: false
+    default: '24'
+  working-directory:
+    description: The project folder, holding its lockfile and reeval config, relative to the workspace
+    required: false
+    default: .
   config:
     description: The reeval config to run (default, the nearest reeval.config.ts)
     required: false
@@ -18,9 +33,9 @@ inputs:
     required: false
     default: ''
   command:
-    description: How to start reeval
+    description: How to start reeval; the default runs the version the project installed
     required: false
-    default: npx reeval
+    default: npx --no-install reeval
   fail-on-regression:
     description: Fail the step when `reeval diff` finds a regression
     required: false
@@ -45,7 +60,7 @@ inputs:
   history-path:
     description: >
       The history folder: `.history` in the folder the config's `include` patterns share, relative
-      to the workspace
+      to `working-directory`
     required: false
     default: evals/.history
 runs:
@@ -62,17 +77,57 @@ runs:
           echo "::notice::reeval skipped: a pull request from a fork gets no secrets"
           echo "skip=true" >> "$GITHUB_OUTPUT"
         fi
+    # reeval diff looks for its base among HEAD's ancestors, so it needs the full history; eval code
+    # runs on the host beside the keys, so the job keeps no git token.
+    - if: ${{ inputs.setup == 'true' && steps.gate.outputs.skip != 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - id: pm
+      if: ${{ inputs.setup == 'true' && steps.gate.outputs.skip != 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        if [ -f pnpm-lock.yaml ]; then echo "pm=pnpm" >> "$GITHUB_OUTPUT"
+        elif [ -f yarn.lock ]; then echo "pm=yarn" >> "$GITHUB_OUTPUT"
+        elif [ -f package-lock.json ]; then echo "pm=npm" >> "$GITHUB_OUTPUT"
+        else echo "::error::No lockfile in ${PWD}: commit one, or set setup: false"; exit 1
+        fi
+    # pnpm's version comes from package.json's packageManager.
+    - if: ${{ steps.pm.outputs.pm == 'pnpm' }}
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        package_json_file: ${{ inputs.working-directory }}/package.json
+    - if: ${{ steps.pm.outputs.pm != '' }}
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: ${{ steps.pm.outputs.pm != 'yarn' && steps.pm.outputs.pm || '' }}
+        cache-dependency-path: ${{ inputs.working-directory }}/${{ steps.pm.outputs.pm == 'pnpm' && 'pnpm-lock.yaml' || 'package-lock.json' }}
+    - if: ${{ steps.pm.outputs.pm != '' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PM: ${{ steps.pm.outputs.pm }}
+      run: |
+        case "$PM" in
+          pnpm) pnpm install --frozen-lockfile ;;
+          yarn) corepack enable && yarn install --immutable ;;
+          npm) npm ci ;;
+        esac
     - if: ${{ inputs.history == 'cache' && steps.gate.outputs.skip != 'true' }}
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ inputs.history-path }}
-        key: reeval-history-${{ inputs.history-path }}-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: reeval-history-${{ inputs.history-path }}-
+        path: ${{ inputs.working-directory }}/${{ inputs.history-path }}
+        key: reeval-history-${{ inputs.working-directory }}/${{ inputs.history-path }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: reeval-history-${{ inputs.working-directory }}/${{ inputs.history-path }}-
     # Exit 1 is a failed eval, which the diff step judges against the base; 2 and up stop the job
     # before the diff. The diff step's summary includes the run's, so the run writes none.
     - id: run
       if: ${{ steps.gate.outputs.skip != 'true' }}
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
         COMMAND: ${{ inputs.command }}
         CONFIG: ${{ inputs.config }}
@@ -85,7 +140,7 @@ runs:
         cmd+=(run)
         [ -z "$CONFIG" ] || cmd+=(--config "$CONFIG")
         [ -z "$SUITE" ] || cmd+=(--suite "$SUITE")
-        echo "root=$(dirname "${CONFIG:-./reeval.config.ts}")" >> "$GITHUB_OUTPUT"
+        echo "root=$(cd "$(dirname "${CONFIG:-./reeval.config.ts}")" && pwd)" >> "$GITHUB_OUTPUT"
         status=0
         GITHUB_STEP_SUMMARY=/dev/null "${cmd[@]}" "${extra[@]}" || status=$?
         echo "status=$status" >> "$GITHUB_OUTPUT"
@@ -93,6 +148,7 @@ runs:
     - id: diff
       if: ${{ !cancelled() && steps.run.outcome == 'success' }}
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
         COMMAND: ${{ inputs.command }}
         CONFIG: ${{ inputs.config }}
@@ -144,8 +200,8 @@ runs:
         && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ inputs.history-path }}
-        key: reeval-history-${{ inputs.history-path }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ inputs.working-directory }}/${{ inputs.history-path }}
+        key: reeval-history-${{ inputs.working-directory }}/${{ inputs.history-path }}-${{ github.run_id }}-${{ github.run_attempt }}
     - if: >-
         ${{ !cancelled() && steps.run.outputs.status == '1' && (inputs.fail-on-gate == 'true'
         || (inputs.fail-on-gate == 'auto' && github.event_name != 'pull_request')) }}

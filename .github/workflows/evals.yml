@@ -41,6 +41,24 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:
+          setup: false
           command: node packages/reeval/dist/cli.js
           config: evals/ci/reeval.config.ts
           history-path: evals/ci/fixtures/.history
+
+  # The action as a user's workflow sees it: fetched by ref, on a project that installs published
+  # reeval from npm, with the action's own setup.
+  published:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: reeval
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: reeval-ai/reeval/.github/actions/reeval@ci/reeval-action
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        with:
+          working-directory: evals/ci/fixtures/standalone
+          comment-on-pr: false

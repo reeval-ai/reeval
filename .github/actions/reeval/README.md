@@ -24,19 +24,12 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0 # reeval diff looks for its base among HEAD's ancestors
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
       - uses: reeval-ai/reeval/.github/actions/reeval@main
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
+
+The action checks out the repository with the full history `reeval diff` needs, sets up Node, and installs the project with the package manager its lockfile names (npm, pnpm or Yarn). It runs the `reeval` your lockfile pins. If your job needs its own checkout or toolchain (submodules, LFS, another runtime), do those steps yourself and set `setup: false`.
 
 Then create a `reeval` [Environment](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment) in the repository settings and add the keys your agents need, such as `ANTHROPIC_API_KEY`. List each one under `env:` on the action's step.
 
@@ -70,15 +63,18 @@ The same Markdown goes to the job summary. The run folder is uploaded as an arti
 
 | Input | Default | What it does |
 | --- | --- | --- |
+| `setup` | `true` | Check out with full history, set up Node and install the project. `false` if the job already did |
+| `node-version` | `24` | The Node version `setup` installs |
+| `working-directory` | `.` | The project folder, with its lockfile and reeval config |
 | `config` | nearest `reeval.config.ts` | The config to run |
 | `suite` | none | A suite from the config |
 | `args` | none | More `reeval run` arguments, split on whitespace, such as `--trials 3` |
-| `command` | `npx reeval` | How to start reeval |
+| `command` | `npx --no-install reeval` | How to start reeval |
 | `fail-on-regression` | `true` | Fail when the diff finds a regression |
 | `fail-on-gate` | `auto` | Fail when the run fails its gate. `auto` is on except on PRs: a run off a PR becomes the next baseline, so without it "still failing" passes |
 | `comment-on-pr` | `true` | On `pull_request`, post or edit the comment |
 | `history` | `cache` | `cache`, or `none` to keep history yourself |
-| `history-path` | `evals/.history` | The history folder to cache |
+| `history-path` | `evals/.history` | The history folder to cache, relative to `working-directory` |
 
 ## Exit codes
 
