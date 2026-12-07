@@ -1,9 +1,11 @@
 ---
 title: "Quickstart"
-description: "reeval shows you whether a change helped a coding agent."
+description: "Run your first Discover trials, then optionally prove a change helped."
 ---
 
-reeval runs a coding agent in a sandbox and checks the final state. Here you run the same harness as a baseline without the skill and a variant with the skill, then see whether the skill helped.
+reeval runs a coding agent in a sandbox and checks the final state after the agent exits. This quickstart starts with **Discover**: one environment, several trials, report-only results. You can add a **Prove** comparison afterward.
+
+For the full Discover → Diagnose → Prove → Protect map, see [The eval loop](/getting-started/the-eval-loop).
 
 ## Get started
 
@@ -91,9 +93,65 @@ Without the Google key, the output ends with this line instead, and you can cont
 No problems, 1 warning.
 ```
 
-## 2. Write the task
+## 2. Discover: write a single-environment task
 
-Without the skill, the page is unstyled. Create the `evals/project/index.html` file:
+`reeval init` already wrote a Discover-shaped task in `evals/greet.eval.ts`: one [environment](/configuration/environments), graders that check the final state, and no `compare`. Raise `trials` so one lucky pass cannot stand in for reliability. With no `gate`, the task stays `report-only`.
+
+Replace or edit `evals/greet.eval.ts` so it matches this shape:
+
+```ts title="evals/greet.eval.ts"
+import { defineEval } from '{{ pkg }}'
+import { hasFile, succeeded } from '{{ pkg }}/graders'
+import { greeter } from './environments.ts'
+
+const greetsAda = `node -e "import('./greet.js').then((m) =>
+  process.exit(m.greet('Ada') === 'Hello, Ada!' ? 0 : 1))"`
+
+export default defineEval({
+  environment: greeter,
+  trials: 4,
+  graders: [hasFile('greet.js', /greet/), succeeded('greets Ada')],
+  async task(c) {
+    await c.send(
+      'Create greet.js, an ES module exporting greet(name) that returns ' +
+        '"Hello, <name>!". No dependencies.',
+    )
+    await c.exec(greetsAda, { label: 'greets Ada' })
+  },
+})
+```
+
+The `greeter` environment comes from `evals/environments.ts` as written by `reeval init`. Graders run after the agent exits. For more information about assertions, see [Graders](/evaluations/grading/graders). For why several trials matter, see [Statistics](/reference/statistics#rollups-per-cell) and [Discover](/getting-started/the-eval-loop#discover).
+
+## 3. Run and read the baseline
+
+```bash
+npx reeval run greet
+```
+
+The run prints a block like this one (your counts will differ):
+
+```text
+· greet  report-only
+  agent                        pass rate   pass^4  pass@3  steps  time
+  claude-code:claude-sonnet-5  75% (3/4)   32%     98%     4      12s
+```
+
+Read pass rate first, then pass@k and pass^k. High pass@k with low pass^k means the agent can eventually succeed but is not reliable every trial. For more information about the printed block, see [Run output](/results/output) and [Measure](/results/measure).
+
+Open failures in Studio:
+
+```bash
+npx reeval studio
+```
+
+That is **Diagnose**: trajectories, workspace diffs, and grader traces. For more information, see [Studio](/results/inspection/studio) and [Diagnose](/getting-started/the-eval-loop#diagnose).
+
+## 4. Optional — Prove: compare a change
+
+When you have a product change to measure (a skill, docs, or MCP server), keep the same prompt and graders, add a variant with [`.extend()`](/reference/environment-helpers), and switch the task to `compare`.
+
+Create `evals/project/index.html`:
 
 ```html title="evals/project/index.html"
 <!doctype html>
@@ -109,7 +167,7 @@ Without the skill, the page is unstyled. Create the `evals/project/index.html` f
 </html>
 ```
 
-The variant adds Anthropic's `brand-guidelines` skill. Add the baseline and the variant to the end of the `evals/environments.ts` file:
+Add a baseline and a skill variant to `evals/environments.ts`:
 
 ```ts title="evals/environments.ts"
 export const page = defineEnvironment('page', ({ directory }) => ({
@@ -130,7 +188,7 @@ export const withSkill = page.extend(
 )
 ```
 
-Create the task:
+Create the comparison task:
 
 ```ts title="evals/brand.eval.ts"
 import { defineEval } from '{{ pkg }}'
@@ -158,17 +216,11 @@ export default defineEval({
 })
 ```
 
-The prompt doesn't name the brand's color or fonts, so the graders pass only when the harness knows them. The variant passes when one of its 4 trials passes. With no gate, the task only reports that. For more information about why this task uses four trials, see [Statistics](/reference/statistics#too-few-trials).
-
-## 3. Run the comparison
-
-Run the eight trials:
+The prompt does not name the brand's color or fonts, so the graders pass only when the harness knows them. Run the comparison:
 
 ```bash
 npx reeval run brand
 ```
-
-The run prints a block like this one:
 
 ```text
   arm               pass  vs baseline
@@ -179,8 +231,13 @@ The run prints a block like this one:
   brand-fonts       0 of 4  4 of 4
 ```
 
-The variant passed in 4 of 4 trials and the baseline in 0 of 4, so the effect reads `helped`. Your counts can differ, and the table lists each check that told the arms apart.
+The variant passed in 4 of 4 trials and the baseline in 0 of 4, so the effect reads `helped`. For more information about lift and confidence intervals, see [Measure lift against a baseline](/results/compare/lift) and [Prove](/getting-started/the-eval-loop#prove).
 
 ## Next steps
 
-For more information about adding variants or gates, see [Measure lift against a baseline](/results/compare/lift).
+| Step | Go next |
+| --- | --- |
+| Diagnose failures | [Studio](/results/inspection/studio) · [The eval loop § Diagnose](/getting-started/the-eval-loop#diagnose) |
+| Prove another surface | [Measure a skill](/recipes/measure-a-skill) · [The eval loop § Prove](/getting-started/the-eval-loop#prove) |
+| Protect in CI | [Gates](/evaluations/runs/gates) · [Gate pull requests](/recipes/gate-pull-requests) · [The eval loop § Protect](/getting-started/the-eval-loop#protect) |
+| Product workflow recipe | [Test an SDK](/recipes/test-an-sdk) |

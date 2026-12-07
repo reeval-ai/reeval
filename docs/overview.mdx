@@ -1,95 +1,95 @@
 ---
 title: "Overview"
-description: "Reeval helps you test whether coding agents use your software correctly."
+description: "reeval tests whether coding agents can use your product reliably."
 ---
 
-AI agents are now first-class users of your software. They read your docs, call your APIs, and use your SDKs, CLIs, MCP servers, and skills. When an agent fails with your product, users churn. Deterministic tests check that your software behaves as expected, not that an agent reliably completes a task.
+Coding agents use your product the way developers do: they read docs, call APIs, and work through SDKs, CLIs, MCP servers, and skills. A green unit test says your code behaves. It does not say an agent can finish a real workflow with it.
 
-**reeval** is an open-source TypeScript evaluation harness, and your evals and results live alongside your code in git.
-
-reeval tests agents the way they use your product. You write a [task](/reference/glossary#task): the prompt an agent gets, and the graders that check what it leaves behind. reeval runs real coding agents on the task, with each [trial](/reference/glossary#trial) in its own [sandbox](/reference/glossary#sandbox), and each [trajectory](/reference/glossary#trajectory) records every step the agent took.
-
-Install it and follow the [Quickstart](/getting-started/quickstart):
+**reeval** is an open-source TypeScript harness for that second question. You keep an eval suite in the repo, run coding agents in isolated sandboxes, grade the final state yourself, and compare or gate results in CI.
 
 ```bash
 npm install -D reeval
 ```
 
-Each run shows which trials fail and which checks they missed, and reports each setup's tokens, tool calls, steps, time, and cost, so you can compare changes. Run the same evals after each change to catch regressions as your product and your agents change.
+Start with the [Quickstart](/getting-started/quickstart). For public model benchmarks, see [reeval and Harbor](/reference/harbor) instead.
 
-## What you can find out
+## What you configure
 
-<CardGroup cols={2}>
-  <Card title="Whether a skill helps" href="/recipes/measure-a-skill">
-    Run one task with and without the skill, and read the lift.
-  </Card>
-  <Card title="Whether docs help" href="/recipes/measure-your-docs">
-    Run one task with and without the docs, and read the effect.
-  </Card>
-  <Card title="Whether an MCP server helps" href="/recipes/measure-mcp-servers">
-    Check that agents call the server's tools, and whether answers improve.
-  </Card>
-  <Card title="Whether agents can use an SDK or CLI" href="/recipes/test-an-sdk">
-    Ask the agent to build with it, then run a hidden check. A CLI works the same way.
-  </Card>
-  <Card title="Whether agents pick your product" href="/recipes/test-recommendations">
-    Prompt for a final state without naming a tool, and judge what the agent picks.
-  </Card>
-  <Card title="Regressions before release" href="/recipes/gate-pull-requests">
-    Fail a pull request when this run regresses against a past run.
-  </Card>
-</CardGroup>
+A run is assembled from a small set of pieces. Name them in config and in `*.eval.ts` files; reeval expands them into trials and reports.
 
-Ranking models on public benchmarks is a different job. See [reeval and Harbor](/reference/harbor).
+| Piece | Role | Docs |
+| --- | --- | --- |
+| Environment | Files, repos, skills, rules, MCP servers, secrets, and setup the agent starts with | [Environments](/configuration/environments) |
+| Task | Prompt, turns or cases, trial count, graders, and optional gate | [Evaluate](/evaluations/evaluate) |
+| Agent | Harness and model under test | [Agents](/configuration/agents) |
+| Sandbox | Fresh container or cloud workspace per trial | [Sandboxes](/configuration/sandboxes) |
+| Grader | Check of workspace and trajectory after the agent exits | [Graders](/evaluations/grading/graders) |
+| Result | Pass rates, effort and cost, lift, trajectories, recorded history | [Run output](/results/output) |
 
-## How reeval works
+Related: [gateways](/configuration/gateways) for model routing, [suites](/evaluations/runs/suites) for PR vs nightly size, [gates](/evaluations/runs/gates) for when a miss fails the process. Definitions live in the [Glossary](/reference/glossary).
 
-You set up [agents](/reference/glossary#agent), [variants](/reference/glossary#variant) and [trials](/reference/glossary#trial), and reeval multiplies them into [sandboxes](/reference/glossary#sandbox): each trial of each agent on each variant runs in its own sandbox. [Graders](/reference/glossary#grader) read the workspace that each sandbox leaves behind. reeval then measures the results, compares them with the [baseline](/reference/glossary#baseline) and with [past runs](/reference/glossary#past-runs), and [analyzes](/reference/glossary#analysis) them.
-
-[Graders](/reference/glossary#grader) check files and commands first, and a [model grader](/reference/glossary#model-grader) judges only what code can't. Each trajectory stays in the [results viewer](/results/inspection/studio).
-
-The brand example in the [Quickstart](/getting-started/quickstart) prints a result like this:
+A typical suite looks like this on disk:
 
 ```text
-· brand  report-only
-  variant           pass  vs baseline
-  page              0 of 4
-    error  score 0.33 below 1: brand-orange scored 0.00; brand-fonts scored 0.00 (4 trials)
-     brand-guidelines  4 of 4  helped
+evals/
+├── environments.ts
+├── your-task.eval.ts
+└── .history/
 ```
 
-The [baseline](/reference/glossary#baseline) passed 0 of 4 trials and the [variant](/reference/glossary#variant) passed 4 of 4, so the [statistical lift](/reference/glossary#statistical-lift) reads `helped`. The skill ships with evidence behind it. Run the same comparison on each later change, and a drop in lift shows up before users see it.
+Scratch runs stay under gitignored `.reeval/`. Only `--record` writes compact snapshots into `evals/.history/`.
 
-## Explore the docs
+## How you use it
 
-### Terms
+You rarely know the agent failure mode in advance. Treat one task as a loop:
 
-<Card title="Glossary" href="/reference/glossary">Define each term in a run, its config, and its result.</Card>
+1. **Discover** — multi-trial runs; read pass rate, pass@k, pass^k, steps, and cost ([Measure](/results/measure)).
+2. **Diagnose** — open failing trials in [Studio](/results/inspection/studio); tighten [graders](/evaluations/grading/graders); [`reeval regrade`](/reference/cli#reeval-regrade) without re-running agents.
+3. **Prove** — change a surface you own; [compare](/results/compare/lift) against a frozen baseline until lift is real.
+4. **Protect** — set a [gate](/evaluations/runs/gates) and [CI](/evaluations/runs/ci) so later changes cannot silently drop reliability.
 
-### Configuration
+[The eval loop](/getting-started/the-eval-loop) expands each step with links into how-tos and recipes. The [Quickstart](/getting-started/quickstart) is a first Discover run, then an optional Prove comparison.
+
+## Where to look in the docs
+
+Three tabs:
+
+| Tab | Use it for |
+| --- | --- |
+| **Documentation** | Learning and how-to: Getting started, Evaluations, Configuration, Results |
+| **Recipes** | End-to-end examples on a surface (SDK, skill, docs, MCP, CI), grouped by Discover / Prove / Protect |
+| **Reference** | Lookup: glossary, APIs, CLI, options, schemas |
+
+### Documentation
 
 <CardGroup cols={2}>
-  <Card title="Agents" href="/configuration/agents">Pick the agent harness and model that each run uses.</Card>
-  <Card title="Environments" href="/configuration/environments">Set the files, skills, rules, and servers each trial starts with.</Card>
-  <Card title="Sandboxes" href="/configuration/sandboxes">Choose the container each trial runs in.</Card>
-  <Card title="Gateways" href="/configuration/gateways">Route model calls through a gateway.</Card>
+  <Card title="Getting started" href="/getting-started/quickstart">
+    Quickstart and the eval loop — first run and the four steps above.
+  </Card>
+  <Card title="Evaluations" href="/evaluations/evaluate">
+    Author tasks and graders; run, gate, record, and wire CI.
+  </Card>
+  <Card title="Configuration" href="/configuration/agents">
+    Agents, environments, sandboxes, and gateways.
+  </Card>
+  <Card title="Results" href="/results/output">
+    Printed output, metrics, lift, past runs, and Studio.
+  </Card>
 </CardGroup>
 
-### Evaluations
+### Recipes
 
 <CardGroup cols={2}>
-  <Card title="Evaluate" href="/evaluations/evaluate">Write a task: its prompt, its turns, and its graders.</Card>
-  <Card title="Grading" href="/evaluations/grading/graders">Grade with code, a model, or a comparison of two sides.</Card>
-  <Card title="Runs" href="/evaluations/runs/running">Run, gate, and record tasks, and run them in CI.</Card>
-  <Card title="Hosted" href="/getting-started/cloud">Run trials off your machine in reeval cloud.</Card>
-</CardGroup>
-
-### Results
-
-<CardGroup cols={2}>
-  <Card title="Run output" href="/results/output">Read the result block that a run prints.</Card>
-  <Card title="Measure" href="/results/measure">Read pass rate, tokens, tool calls, turns, cost, and time.</Card>
-  <Card title="Compare" href="/results/compare/lift">See the statistical lift against a baseline, and past runs.</Card>
-  <Card title="Explain" href="/results/explain">Explain a run's results with an analysis model.</Card>
-  <Card title="Inspection" href="/results/inspection/studio">Open trajectories and artifacts in the results viewer.</Card>
+  <Card title="Test an SDK" href="/recipes/test-an-sdk">
+    Discover whether agents can use an SDK correctly.
+  </Card>
+  <Card title="Measure a skill" href="/recipes/measure-a-skill">
+    Prove whether a skill changes outcomes.
+  </Card>
+  <Card title="Measure your docs" href="/recipes/measure-your-docs">
+    Prove whether docs change outcomes.
+  </Card>
+  <Card title="Gate pull requests" href="/recipes/gate-pull-requests">
+    Protect the branch when a run regresses.
+  </Card>
 </CardGroup>

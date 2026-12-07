@@ -1,0 +1,84 @@
+---
+title: "The eval loop"
+description: "Discover, diagnose, prove, and protect reliability for one agent workflow."
+---
+
+Keep one [task](/reference/glossary#task) and its [graders](/reference/glossary#grader). Move it through four steps as you learn: measure a baseline, inspect misses, compare a fix, then gate CI. The [Quickstart](/getting-started/quickstart) covers the first Discover run. This page is the map into the rest of the docs.
+
+## Discover
+
+Run the workflow for several [trials](/reference/glossary#trial) across the [agents](/configuration/agents) you care about. One pass is not enough: read pass rate with [pass@k and pass^k](/reference/statistics#rollups-per-cell), plus steps and cost per pass ([Measure](/results/measure), [Run output](/results/output)).
+
+Leave `gate` unset so the task stays `report-only` while you establish a baseline.
+
+```ts
+export default defineEval({
+  environment: app,
+  trials: 10,
+  graders: [succeeded('npm test'), judge('Uses the package retry helper')],
+  task: async (c) => {
+    await c.send('Implement the checkout handler using the package API.')
+    await c.exec('npm test')
+  },
+})
+```
+
+**How-to:** [Quickstart](/getting-started/quickstart) · [Running](/evaluations/runs/running) · [Measure](/results/measure) · [Agents](/configuration/agents)
+
+**Recipes:** [Test an SDK](/recipes/test-an-sdk) · [Test a CLI](/recipes/test-a-cli) · [Test recommendations](/recipes/test-recommendations) · [Judge an app](/recipes/judge-an-app) · [Compare harnesses](/recipes/compare-harnesses)
+
+## Diagnose
+
+Use failing trials to find the cause. Open [Studio](/results/inspection/studio) for the trajectory and workspace diff ([Debugging](/results/inspection/debugging)). Prefer deterministic graders for runtime behavior and [`judge()`](/evaluations/grading/graders) for questions that need the diff or file contents—not the agent's own summary. After graders change, [`reeval regrade`](/reference/cli#reeval-regrade) scores stored trials again without paying for new agent runs.
+
+There is no Diagnose recipe group; start from a Discover recipe's failures.
+
+**How-to:** [Studio](/results/inspection/studio) · [Debugging](/results/inspection/debugging) · [Graders](/evaluations/grading/graders) · [Explain](/results/explain) · [CLI `regrade`](/reference/cli#reeval-regrade)
+
+## Prove
+
+Change something you ship (docs, skill, SDK, MCP server). Keep the same prompt and graders. Put the change on a variant with [`.extend()`](/reference/environment-helpers), set `compare`, and read [lift](/results/compare/lift) (`helped` / `made it worse` / `same`) including the confidence interval ([Statistics](/reference/statistics)).
+
+```ts
+const withDocs = app.extend('with-docs', ({ skill }) => ({
+  skills: [skill.local('./skills/our-api')],
+}))
+
+export default defineEval({
+  compare: { baseline: app, variants: [withDocs] },
+  trials: 10,
+  // same graders and task as Discover
+})
+```
+
+**How-to:** [Lift](/results/compare/lift) · [Environments](/configuration/environments) · [Skills](/configuration/environments/skills) · [Gates `minLift`](/evaluations/runs/gates)
+
+**Recipes:** [Measure a skill](/recipes/measure-a-skill) · [Measure your docs](/recipes/measure-your-docs) · [Measure MCP servers](/recipes/measure-mcp-servers)
+
+## Protect
+
+When reliability is high enough, stop leaving the task report-only. Set `gate` to `passRate(...)` or `allPass()` ([Gates](/evaluations/runs/gates)). [Record](/evaluations/runs/recording) into `evals/.history/`, run on a [suite](/evaluations/runs/suites) that fits PR or nightly cost, and fail regressions with [`reeval diff`](/results/compare/past-runs) in [CI](/evaluations/runs/ci).
+
+```ts
+export default defineEval({
+  environment: withDocs,
+  trials: 10,
+  gate: passRate(0.9),
+  // same graders and task
+})
+```
+
+**How-to:** [Gates](/evaluations/runs/gates) · [CI](/evaluations/runs/ci) · [Recording](/evaluations/runs/recording) · [Suites](/evaluations/runs/suites) · [Past runs](/results/compare/past-runs)
+
+**Recipes:** [Gate pull requests](/recipes/gate-pull-requests) · [Track past runs](/recipes/track-past-runs)
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" href="/getting-started/quickstart">
+    First Discover trials, then an optional Prove comparison.
+  </Card>
+  <Card title="Test an SDK" href="/recipes/test-an-sdk">
+    Discover recipe for an SDK workflow.
+  </Card>
+</CardGroup>
