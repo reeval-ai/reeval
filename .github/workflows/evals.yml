@@ -1,7 +1,5 @@
 # reeval on its own evals through .github/actions/reeval: nightly, on demand and on PRs that change
-# the action, this workflow or evals/ci. It spends model credit, so it never runs a fork's code.
-# The run history lives in the Actions cache: every run restores it, and only the nightly and
-# dispatched runs save it, so a PR diffs against main's latest recorded run.
+# the action, this workflow or evals/ci. It spends model credit.
 name: evals
 
 on:
@@ -24,9 +22,6 @@ concurrency:
 jobs:
   evals:
     name: evals
-    if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: reeval
@@ -42,21 +37,10 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm build
       - uses: ./.github/actions/sandbox-images
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: evals/ci/fixtures/.history
-          key: reeval-history-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: reeval-history-
       - uses: ./.github/actions/reeval
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:
           command: node packages/reeval/dist/cli.js
           config: evals/ci/reeval.config.ts
-          # A failing nightly is the next night's baseline, so only its gate can make it red.
-          fail-on-gate: ${{ github.event_name != 'pull_request' }}
-      - if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: evals/ci/fixtures/.history
-          key: reeval-history-${{ github.run_id }}-${{ github.run_attempt }}
+          history-path: evals/ci/fixtures/.history
