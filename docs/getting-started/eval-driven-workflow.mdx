@@ -5,13 +5,13 @@ description: "Discover, diagnose, prove, and protect one real agent workflow."
 
 [Overview](/overview) introduced the problem and reeval's building blocks. This page is the story of how you use them over time.
 
-Pick **one** real user workflow—the kind of job a customer would ask an agent to finish with your product. Write it once as a [task](/reference/glossary#task) (the prompt) plus [graders](/reference/glossary#grader) (checks that run after the agent stops). Then move that same task through four stages. Do not swap the prompt every time you learn something new; change the product, the docs, or the checks instead.
+Pick **one** real user workflow: the kind of job a customer would ask an agent to finish with your product. Write it once as a [task](/reference/glossary#task) (the prompt) plus [graders](/reference/glossary#grader) (checks that run after the agent stops). Then move that same task through four stages. Do not swap the prompt every time you learn something new; change the product, the docs, or the checks instead.
 
 The [Quickstart](/getting-started/quickstart) is stage one in your own repo.
 
 ## Discover
 
-**Goal:** Learn whether agents can complete the workflow at all—and how reliably.
+**Goal:** Learn whether agents can complete the workflow at all, and how reliably.
 
 Run the task several times. Each attempt is a [trial](/reference/glossary#trial). Agents are noisy, so one lucky pass is not evidence. Across trials, read:
 
@@ -43,7 +43,7 @@ export default defineEval({
 
 Open a failing trial in [Studio](/results/inspection/studio). You will see the **trajectory** (every step the agent took) and the **workspace diff** (files it changed). That is usually enough to spot a confusing API, a silent failure, or docs the agent never found.
 
-Prefer graders that check real outcomes (tests, files, commands). Use [`judge()`](/evaluations/grading/graders) when you need a model to read a diff or file—not to trust the agent's own claim that it succeeded. After you change graders, [`reeval regrade`](/reference/cli#reeval-regrade) scores old trials again without paying for new agent runs.
+Prefer graders that check real outcomes (tests, files, commands). Use [`judge()`](/evaluations/grading/graders) when you need a model to read a diff or file, not to trust the agent's own claim that it succeeded. After you change graders, [`reeval regrade`](/reference/cli#reeval-regrade) scores old trials again without paying for new agent runs.
 
 There is no Diagnose group in Recipes. Start from failures on a Discover recipe.
 
@@ -51,7 +51,7 @@ There is no Diagnose group in Recipes. Start from failures on a Discover recipe.
 
 ## Prove
 
-**Goal:** Show that a change *you* shipped actually helped—not random run-to-run noise.
+**Goal:** Show that a change *you* shipped actually helped, not random run-to-run noise.
 
 Change a surface you control (docs, skill, SDK, error messages, MCP server). Keep the same prompt and graders. Put the change on a **variant** of the environment, keep the old setup as the **baseline**, and set `compare`. reeval reports [lift](/results/compare/lift): `helped`, `made it worse`, or `same`, with a confidence interval.
 
@@ -92,4 +92,4 @@ export default defineEval({
 
 ## Next
 
-[Quickstart](/getting-started/quickstart) — run Discover in your repo, then optionally Prove a change.
+[Quickstart](/getting-started/quickstart): run Discover in your repo, then optionally Prove a change.

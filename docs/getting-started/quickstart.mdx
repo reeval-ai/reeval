@@ -93,7 +93,7 @@ No problems, 1 warning.
 
 ## 2. Discover: write a single-environment task
 
-`reeval init` already wrote a Discover-shaped task in `evals/greet.eval.ts`: one [environment](/configuration/environments) (the starting workspace), graders that check the final state, and no `compare` block. Raise `trials` (repeat attempts) so one lucky pass cannot stand in for reliability. With no `gate`, the task stays **report-only**—you see scores without failing CI.
+`reeval init` already wrote a Discover-shaped task in `evals/greet.eval.ts`: one [environment](/configuration/environments) (the starting workspace), graders that check the final state, and no `compare` block. Raise `trials` (repeat attempts) so one lucky pass cannot stand in for reliability. With no `gate`, the task stays **report-only**: you see scores without failing CI.
 
 Replace or edit `evals/greet.eval.ts` so it matches this shape:
 
@@ -145,7 +145,7 @@ npx reeval studio
 
 That is **Diagnose** from the workflow page: the **trajectory** (steps the agent took), the workspace diff, and grader traces. See [Studio](/results/inspection/studio) and [Diagnose](/getting-started/eval-driven-workflow#diagnose).
 
-## 4. Optional — Prove: compare a change
+## 4. Optional Prove: compare a change
 
 When you have a product change to measure (a skill, docs, or MCP server), keep the same prompt and graders. Put the change on a **variant** of the environment with [`.extend()`](/reference/environment-helpers), keep the old setup as the **baseline**, and switch the task to `compare`.
 
