@@ -37,7 +37,7 @@ export default defineEval({
 })
 ```
 
-**Docs:** [Quickstart](/getting-started/quickstart) · [Running](/evaluations/runs/running)
+[Quickstart](/getting-started/quickstart) · [Running](/evaluations/runs/running)
 
 **Recipes:** [Test an SDK](/recipes/test-an-sdk) · [Test a CLI](/recipes/test-a-cli) · [Test recommendations](/recipes/test-recommendations) · [Judge an app](/recipes/judge-an-app) · [Compare harnesses](/recipes/compare-harnesses)
 
@@ -62,7 +62,7 @@ graders: [
 
 Because trajectories and workspaces are persisted locally, [`reeval regrade`](/reference/cli#reeval-regrade) lets you tighten graders and re-score past runs at $0 agent cost.
 
-**Docs:** [Studio](/results/inspection/studio) · [Debugging](/results/inspection/debugging) · [Graders](/evaluations/grading/graders) · [`regrade`](/reference/cli#reeval-regrade)
+[Studio](/results/inspection/studio) · [Debugging](/results/inspection/debugging) · [Graders](/evaluations/grading/graders) · [`regrade`](/reference/cli#reeval-regrade)
 
 ## 3. Prove
 
@@ -84,7 +84,7 @@ export default defineEval({
 
 On small sample sizes, a raw jump in pass rate can easily be noise. reeval reports [lift](/results/compare/lift) (`helped`, `made it worse`, or `same`) with a 95% confidence interval so you only ship changes whose gain clears zero.
 
-**Docs:** [Lift](/results/compare/lift) · [Environments](/configuration/environments)
+[Lift](/results/compare/lift) · [Environments](/configuration/environments)
 
 **Recipes:** [Measure a skill](/recipes/measure-a-skill) · [Measure your docs](/recipes/measure-your-docs) · [Measure MCP servers](/recipes/measure-mcp-servers)
 
@@ -108,7 +108,7 @@ export default defineEval({
 
 Because multi-trial agent runs cost tokens and minutes, run your regression [suite](/evaluations/runs/suites) on nightly builds, release branches, or path-filtered PRs touching SDKs, docs, or skills. [Record](/evaluations/runs/recording) baselines into `evals/.history/` and use [`reeval diff`](/results/compare/past-runs) in [CI](/evaluations/runs/ci) to post regressions to PR summaries and fail the build before release.
 
-**Docs:** [Gates](/evaluations/runs/gates) · [CI](/evaluations/runs/ci) · [Suites](/evaluations/runs/suites)
+[Gates](/evaluations/runs/gates) · [CI](/evaluations/runs/ci) · [Suites](/evaluations/runs/suites)
 
 **Recipes:** [Gate pull requests](/recipes/gate-pull-requests) · [Track past runs](/recipes/track-past-runs)
 
