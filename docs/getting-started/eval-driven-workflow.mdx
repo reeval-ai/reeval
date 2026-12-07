@@ -1,0 +1,95 @@
+---
+title: "Eval-driven workflow"
+description: "Discover, diagnose, prove, and protect one real agent workflow."
+---
+
+[Overview](/overview) introduced the problem and reeval's building blocks. This page is the story of how you use them over time.
+
+Pick **one** real user workflow—the kind of job a customer would ask an agent to finish with your product. Write it once as a [task](/reference/glossary#task) (the prompt) plus [graders](/reference/glossary#grader) (checks that run after the agent stops). Then move that same task through four stages. Do not swap the prompt every time you learn something new; change the product, the docs, or the checks instead.
+
+The [Quickstart](/getting-started/quickstart) is stage one in your own repo.
+
+## Discover
+
+**Goal:** Learn whether agents can complete the workflow at all—and how reliably.
+
+Run the task several times. Each attempt is a [trial](/reference/glossary#trial). Agents are noisy, so one lucky pass is not evidence. Across trials, read:
+
+- how often the graders pass (**pass rate**)
+- whether the agent can succeed *eventually* vs *every time* ([pass@k and pass^k](/reference/statistics#rollups-per-cell))
+- how much work and money each success costs ([Measure](/results/measure))
+
+Leave the task **report-only** at first: do not set a `gate`, so a low score informs you without failing CI.
+
+```ts
+export default defineEval({
+  environment: app,
+  trials: 10,
+  graders: [succeeded('npm test'), judge('Uses the package retry helper')],
+  task: async (c) => {
+    await c.send('Implement the checkout handler using the package API.')
+    await c.exec('npm test')
+  },
+})
+```
+
+**Do it:** [Quickstart](/getting-started/quickstart) · [Running](/evaluations/runs/running)
+
+**Examples:** [Test an SDK](/recipes/test-an-sdk) · [Test a CLI](/recipes/test-a-cli) · [Test recommendations](/recipes/test-recommendations) · [Judge an app](/recipes/judge-an-app) · [Compare harnesses](/recipes/compare-harnesses)
+
+## Diagnose
+
+**Goal:** Learn *why* trials failed so you know what to fix.
+
+Open a failing trial in [Studio](/results/inspection/studio). You will see the **trajectory** (every step the agent took) and the **workspace diff** (files it changed). That is usually enough to spot a confusing API, a silent failure, or docs the agent never found.
+
+Prefer graders that check real outcomes (tests, files, commands). Use [`judge()`](/evaluations/grading/graders) when you need a model to read a diff or file—not to trust the agent's own claim that it succeeded. After you change graders, [`reeval regrade`](/reference/cli#reeval-regrade) scores old trials again without paying for new agent runs.
+
+There is no Diagnose group in Recipes. Start from failures on a Discover recipe.
+
+**Do it:** [Studio](/results/inspection/studio) · [Debugging](/results/inspection/debugging) · [Graders](/evaluations/grading/graders) · [`regrade`](/reference/cli#reeval-regrade)
+
+## Prove
+
+**Goal:** Show that a change *you* shipped actually helped—not random run-to-run noise.
+
+Change a surface you control (docs, skill, SDK, error messages, MCP server). Keep the same prompt and graders. Put the change on a **variant** of the environment, keep the old setup as the **baseline**, and set `compare`. reeval reports [lift](/results/compare/lift): `helped`, `made it worse`, or `same`, with a confidence interval.
+
+```ts
+const withDocs = app.extend('with-docs', ({ skill }) => ({
+  skills: [skill.local('./skills/our-api')],
+}))
+
+export default defineEval({
+  compare: { baseline: app, variants: [withDocs] },
+  trials: 10,
+  // same graders and task as Discover
+})
+```
+
+**Do it:** [Lift](/results/compare/lift) · [Environments](/configuration/environments)
+
+**Examples:** [Measure a skill](/recipes/measure-a-skill) · [Measure your docs](/recipes/measure-your-docs) · [Measure MCP servers](/recipes/measure-mcp-servers)
+
+## Protect
+
+**Goal:** Stop the workflow from getting worse in silence after it is good enough.
+
+When Discover pass rates are high and Prove shows a fix that holds, turn the task from report-only into a blocking [gate](/evaluations/runs/gates) (`passRate(...)` or `allPass()`). [Record](/evaluations/runs/recording) baselines into `evals/.history/`, run a [suite](/evaluations/runs/suites) sized for pull requests or nightlies, and fail regressions with [`reeval diff`](/results/compare/past-runs) in [CI](/evaluations/runs/ci).
+
+```ts
+export default defineEval({
+  environment: withDocs,
+  trials: 10,
+  gate: passRate(0.9),
+  // same graders and task
+})
+```
+
+**Do it:** [Gates](/evaluations/runs/gates) · [CI](/evaluations/runs/ci) · [Suites](/evaluations/runs/suites)
+
+**Examples:** [Gate pull requests](/recipes/gate-pull-requests) · [Track past runs](/recipes/track-past-runs)
+
+## Next
+
+[Quickstart](/getting-started/quickstart) — run Discover in your repo, then optionally Prove a change.

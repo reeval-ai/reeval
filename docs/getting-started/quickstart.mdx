@@ -3,13 +3,11 @@ title: "Quickstart"
 description: "Run your first Discover trials, then optionally prove a change helped."
 ---
 
-reeval runs a coding agent in a sandbox and checks the final state after the agent exits. This quickstart starts with **Discover**: one environment, several trials, report-only results. You can add a **Prove** comparison afterward.
-
-For the full Discover → Diagnose → Prove → Protect map, see [Raise agent success](/getting-started/raise-agent-success).
+You have the problem and the building blocks on [Overview](/overview), and the four-stage story on [Eval-driven workflow](/getting-started/eval-driven-workflow). This page is **Discover** in your own repo: reeval starts a coding agent in a clean [sandbox](/reference/glossary#sandbox), the agent tries a small job, and [graders](/reference/glossary#grader) check what it left behind. You can add a **Prove** comparison afterward.
 
 ## Get started
 
-Initialize a suite in your repo, run your first trials, and inspect the results in Studio:
+Scaffold a suite, run it, and open the results UI ([Studio](/results/inspection/studio)):
 
 ```bash
 npx reeval init
@@ -95,7 +93,7 @@ No problems, 1 warning.
 
 ## 2. Discover: write a single-environment task
 
-`reeval init` already wrote a Discover-shaped task in `evals/greet.eval.ts`: one [environment](/configuration/environments), graders that check the final state, and no `compare`. Raise `trials` so one lucky pass cannot stand in for reliability. With no `gate`, the task stays `report-only`.
+`reeval init` already wrote a Discover-shaped task in `evals/greet.eval.ts`: one [environment](/configuration/environments) (the starting workspace), graders that check the final state, and no `compare` block. Raise `trials` (repeat attempts) so one lucky pass cannot stand in for reliability. With no `gate`, the task stays **report-only**—you see scores without failing CI.
 
 Replace or edit `evals/greet.eval.ts` so it matches this shape:
 
@@ -121,7 +119,7 @@ export default defineEval({
 })
 ```
 
-The `greeter` environment comes from `evals/environments.ts` as written by `reeval init`. Graders run after the agent exits. For more information about assertions, see [Graders](/evaluations/grading/graders). For why several trials matter, see [Statistics](/reference/statistics#rollups-per-cell) and [Discover](/getting-started/raise-agent-success#discover).
+The `greeter` environment comes from `evals/environments.ts` as written by `reeval init`. Graders run after the agent exits. For assertions, see [Graders](/evaluations/grading/graders). For why several trials matter, see [Statistics](/reference/statistics#rollups-per-cell) and [Discover](/getting-started/eval-driven-workflow#discover).
 
 ## 3. Run and read the baseline
 
@@ -145,11 +143,11 @@ Open failures in Studio:
 npx reeval studio
 ```
 
-That is **Diagnose**: trajectories, workspace diffs, and grader traces. For more information, see [Studio](/results/inspection/studio) and [Diagnose](/getting-started/raise-agent-success#diagnose).
+That is **Diagnose** from the workflow page: the **trajectory** (steps the agent took), the workspace diff, and grader traces. See [Studio](/results/inspection/studio) and [Diagnose](/getting-started/eval-driven-workflow#diagnose).
 
 ## 4. Optional — Prove: compare a change
 
-When you have a product change to measure (a skill, docs, or MCP server), keep the same prompt and graders, add a variant with [`.extend()`](/reference/environment-helpers), and switch the task to `compare`.
+When you have a product change to measure (a skill, docs, or MCP server), keep the same prompt and graders. Put the change on a **variant** of the environment with [`.extend()`](/reference/environment-helpers), keep the old setup as the **baseline**, and switch the task to `compare`.
 
 Create `evals/project/index.html`:
 
@@ -231,13 +229,13 @@ npx reeval run brand
   brand-fonts       0 of 4  4 of 4
 ```
 
-The variant passed in 4 of 4 trials and the baseline in 0 of 4, so the effect reads `helped`. For more information about lift and confidence intervals, see [Measure lift against a baseline](/results/compare/lift) and [Prove](/getting-started/raise-agent-success#prove).
+The variant passed in 4 of 4 trials and the baseline in 0 of 4, so the effect reads `helped` ([lift](/results/compare/lift)). That is **Prove**. See [Prove](/getting-started/eval-driven-workflow#prove).
 
 ## Next steps
 
 | Step | Go next |
 | --- | --- |
-| Diagnose failures | [Studio](/results/inspection/studio) · [Raise agent success § Diagnose](/getting-started/raise-agent-success#diagnose) |
-| Prove another surface | [Measure a skill](/recipes/measure-a-skill) · [Raise agent success § Prove](/getting-started/raise-agent-success#prove) |
-| Protect in CI | [Gates](/evaluations/runs/gates) · [Gate pull requests](/recipes/gate-pull-requests) · [Raise agent success § Protect](/getting-started/raise-agent-success#protect) |
+| Diagnose failures | [Studio](/results/inspection/studio) · [Diagnose](/getting-started/eval-driven-workflow#diagnose) |
+| Prove another surface | [Measure a skill](/recipes/measure-a-skill) · [Prove](/getting-started/eval-driven-workflow#prove) |
+| Protect in CI | [Gates](/evaluations/runs/gates) · [Gate pull requests](/recipes/gate-pull-requests) · [Protect](/getting-started/eval-driven-workflow#protect) |
 | Product workflow recipe | [Test an SDK](/recipes/test-an-sdk) |

@@ -59,8 +59,9 @@
     "/": "/overview",
     "/reference/matchers": "/evaluations/grading/graders",
     "/getting-started/the-space": "/overview",
-    "/getting-started/the-eval-loop": "/getting-started/raise-agent-success",
-    "/getting-started/how-you-use-it": "/getting-started/raise-agent-success",
+    "/getting-started/the-eval-loop": "/getting-started/eval-driven-workflow",
+    "/getting-started/how-you-use-it": "/getting-started/eval-driven-workflow",
+    "/getting-started/raise-agent-success": "/getting-started/eval-driven-workflow",
     "/getting-started/works-with": "/configuration/agents",
     "/evals/evaluate": "/evaluations/evaluate",
     "/evals/turns": "/evaluations/task/turns",
@@ -281,8 +282,8 @@
           "href": "/overview"
         },
         {
-          "title": "Raise agent success",
-          "href": "/getting-started/raise-agent-success"
+          "title": "Eval-driven workflow",
+          "href": "/getting-started/eval-driven-workflow"
         },
         {
           "title": "Quickstart",
