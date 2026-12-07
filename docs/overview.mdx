@@ -13,20 +13,20 @@ npm install -D reeval
 
 Next: [Raise agent success](/getting-started/raise-agent-success), then the [Quickstart](/getting-started/quickstart).
 
-## Measure whether agents succeed
+## reeval primitives
 
-A run is built from these pieces:
+To ask whether agents can use your product, you name six things in config and in `*.eval.ts` files. reeval turns those into trials and a result. The same six names appear in the [Glossary](/reference/glossary), the sidebar, and the rest of these docs:
 
-| Piece | Role | Docs |
+| Primitive | What it is | Docs |
 | --- | --- | --- |
-| Environment | What the agent starts with (files, skills, MCP, secrets) | [Environments](/configuration/environments) |
-| Task | Prompt, trials, graders, optional gate | [Evaluate](/evaluations/evaluate) |
-| Agent | Harness and model | [Agents](/configuration/agents) |
-| Sandbox | Fresh container or cloud workspace per trial | [Sandboxes](/configuration/sandboxes) |
-| Grader | Checks after the agent exits | [Graders](/evaluations/grading/graders) |
-| Result | Pass rates, cost, lift, trajectories, history | [Run output](/results/output) |
+| Environment | Files, skills, MCP servers, secrets, and setup the agent starts with | [Environments](/configuration/environments) |
+| Task | The prompt, how many trials, graders, and an optional gate | [Evaluate](/evaluations/evaluate) |
+| Agent | Which harness and model run the task | [Agents](/configuration/agents) |
+| Sandbox | The fresh container or cloud workspace for each trial | [Sandboxes](/configuration/sandboxes) |
+| Grader | Checks on the workspace and trajectory after the agent exits | [Graders](/evaluations/grading/graders) |
+| Result | Pass rates, cost, lift, trajectories, and recorded history | [Run output](/results/output) |
 
-Also: [gateways](/configuration/gateways), [suites](/evaluations/runs/suites), [gates](/evaluations/runs/gates). Terms: [Glossary](/reference/glossary).
+Most suites also set three controls that are not primitives: a [gateway](/configuration/gateways) to route model calls, a [suite](/evaluations/runs/suites) to choose PR vs nightly size, and a [gate](/evaluations/runs/gates) to fail the process when a score is too low.
 
 ```text
 evals/
