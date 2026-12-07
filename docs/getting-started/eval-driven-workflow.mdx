@@ -7,8 +7,6 @@ Traditional tests verify what you already know to check. With coding agents, you
 
 Eval-driven product development flips that around. Pick **one** real user workflow: a job a customer would ask an agent to finish with your product. Define it once as a [task](/reference/glossary#task) and [graders](/reference/glossary#grader), then move that same eval through four stages. Do not rewrite the prompt every time you learn something new; change your product, docs, skills, or graders instead.
 
-The [Quickstart](/getting-started/quickstart) is Discover in your own repo.
-
 ## 1. Discover
 
 **Goal:** Measure whether agents can complete the workflow at all, and how reliably.
@@ -45,33 +43,46 @@ export default defineEval({
 
 ## 2. Diagnose
 
-**Goal:** Learn *why* trials failed so you know what to fix.
+**Goal:** Find why trials failed so you know what to fix.
 
-Open a failing trial in [Studio](/results/inspection/studio). You will see the **trajectory** (every step the agent took) and the **workspace diff** (files it changed). That is usually enough to spot a confusing API, a silent failure, or docs the agent never found.
+A 40% pass rate tells you something is broken, not why. Open a failing trial in [Studio](/results/inspection/studio) to inspect the **trajectory** (every step the agent took) and the **workspace diff** (the exact files it changed). That is usually enough to spot a confusing API signature, a silent failure, or stale training data.
 
-Prefer graders that check real outcomes (tests, files, commands). Use [`judge()`](/evaluations/grading/graders) when you need a model to read a diff or file, not to trust the agent's own claim that it succeeded. After you change graders, [`reeval regrade`](/reference/cli#reeval-regrade) scores old trials again without paying for new agent runs.
+Combine deterministic checks (`succeeded`, `hasFile`, `usedSkill`, `calledMcp`) with [`judge()`](/evaluations/grading/graders) assertions when you need a model to verify idiomatic usage. Pass `inputs: { diff: true }` so the judge inspects the actual code rather than trusting the agent's self-reported summary:
 
-There is no Diagnose group in Recipes. Start from failures on a Discover recipe.
+```ts
+import { judge, succeeded } from '{{ pkg }}/graders'
+
+graders: [
+  succeeded('npm test'),
+  judge('Uses the SDK's built-in retries instead of a hand-written retry loop', {
+    inputs: { diff: true },
+  }),
+]
+```
+
+Because trajectories and workspaces are persisted locally, [`reeval regrade`](/reference/cli#reeval-regrade) lets you tighten graders and re-score past runs at $0 agent cost.
 
 **Do it:** [Studio](/results/inspection/studio) · [Debugging](/results/inspection/debugging) · [Graders](/evaluations/grading/graders) · [`regrade`](/reference/cli#reeval-regrade)
 
 ## 3. Prove
 
-**Goal:** Show that a change *you* shipped actually helped, not random run-to-run noise.
+**Goal:** Confirm that a product fix actually helped, and is not run-to-run noise.
 
-Change a surface you control (docs, skill, SDK, error messages, MCP server). Keep the same prompt and graders. Put the change on a **variant** of the environment, keep the old setup as the **baseline**, and set `compare`. reeval reports [lift](/results/compare/lift): `helped`, `made it worse`, or `same`, with a confidence interval.
+Change a surface you control (SDK, error messages, docs, skills, or MCP server) while keeping the prompt and graders identical. Layer the fix on top of a frozen baseline as a **variant** using `.extend()`, and pass both to `compare`:
 
 ```ts
-const withDocs = starter.extend('with-docs', ({ skill }) => ({
-  skills: [skill.local('./skills/our-api')],
+const withAcmeSkill = starter.extend('with-acme-skill', ({ skill }) => ({
+  skills: [skill.local('./skills/acme-sdk')],
 }))
 
 export default defineEval({
-  compare: { baseline: starter, variants: [withDocs] },
+  compare: { baseline: starter, variants: [withAcmeSkill] },
   trials: 10,
   // same graders and task as Discover
 })
 ```
+
+On small sample sizes, a raw jump in pass rate can easily be noise. reeval reports [lift](/results/compare/lift) (`helped`, `made it worse`, or `same`) with a 95% confidence interval so you only ship changes whose gain clears zero.
 
 **Do it:** [Lift](/results/compare/lift) · [Environments](/configuration/environments)
 
@@ -79,18 +90,23 @@ export default defineEval({
 
 ## 4. Protect
 
-**Goal:** Stop the workflow from getting worse in silence after it is good enough.
+**Goal:** Prevent future refactors or model updates from silently breaking a reliable workflow.
 
-When Discover pass rates are high and Prove shows a fix that holds, turn the task from report-only into a blocking [gate](/evaluations/runs/gates) (`passRate(...)` or `allPass()`). [Record](/evaluations/runs/recording) baselines into `evals/.history/`, run a [suite](/evaluations/runs/suites) sized for pull requests or nightlies, and fail regressions with [`reeval diff`](/results/compare/past-runs) in [CI](/evaluations/runs/ci).
+Once a workflow hits high reliability, graduate it from report-only to a blocking [gate](/evaluations/runs/gates) like `passRate(0.9)` or `allPass()`:
 
 ```ts
+import { defineEval, passRate } from '{{ pkg }}'
+import { withAcmeSkill } from './environments.ts'
+
 export default defineEval({
-  environment: withDocs,
+  environment: withAcmeSkill,
   trials: 10,
   gate: passRate(0.9),
   // same graders and task
 })
 ```
+
+Because multi-trial agent runs cost tokens and minutes, run your regression [suite](/evaluations/runs/suites) on nightly builds, release branches, or path-filtered PRs touching SDKs, docs, or skills. [Record](/evaluations/runs/recording) baselines into `evals/.history/` and use [`reeval diff`](/results/compare/past-runs) in [CI](/evaluations/runs/ci) to post regressions to PR summaries and fail the build before release.
 
 **Do it:** [Gates](/evaluations/runs/gates) · [CI](/evaluations/runs/ci) · [Suites](/evaluations/runs/suites)
 
@@ -98,4 +114,4 @@ export default defineEval({
 
 ## Next
 
-[Quickstart](/getting-started/quickstart): run Discover in your repo, then optionally Prove a change.
+[Quickstart](/getting-started/quickstart): run your first Discover baseline, then Prove a change against it.
