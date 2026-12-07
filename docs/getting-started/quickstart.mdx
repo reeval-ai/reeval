@@ -1,32 +1,21 @@
 ---
 title: "Quickstart"
-description: "Install reeval, run a Discover baseline, and optionally prove a change helped."
+description: "reeval shows you whether a change helped a coding agent."
 ---
 
-Install reeval, run a coding agent in an isolated [sandbox](/reference/glossary#sandbox), score its output with independent [graders](/reference/glossary#grader), and inspect the results in [Studio](/results/inspection/studio).
+reeval runs a coding agent in a sandbox and checks the final state. Here you run the same harness as a baseline without the skill and a variant with the skill, then see whether the skill helped.
 
-## Fastest path
+## Get started
 
-Run the full loop from your terminal:
+Initialize a suite in your repo, run your first trials, and inspect the results in Studio:
 
 ```bash
-npm i -D {{ pkg }}
 npx reeval init
-npx reeval image build
-export ANTHROPIC_API_KEY=...
 npx reeval run
 npx reeval studio
 ```
 
-## Or let your coding agent set it up
-
-Install the official [setup skill](https://github.com/reeval-ai/reeval/tree/main/skills/setup):
-
-```bash
-npx skills add reeval-ai/reeval --skill setup
-```
-
-Or paste this prompt directly into your agent session:
+If you want your coding agent to write the first task for you, paste this into your session:
 
 ```text
 Add a reeval evaluation suite to this repository:
@@ -36,107 +25,75 @@ Add a reeval evaluation suite to this repository:
 4. Run `npx reeval run` and summarize the baseline pass rate and any failure patterns.
 ```
 
-## Prerequisites
+A coding agent can also follow the [setup skill](https://github.com/reeval-ai/reeval/tree/main/skills/setup).
 
-The walkthrough below uses Docker and Claude Code.
+## Or set up by hand
 
-| Requirement | Purpose |
-| --- | --- |
-| Node {{ node }} or later | Runs the reeval CLI |
-| Docker or Podman | Runs isolated trial [sandboxes](/configuration/sandboxes) |
-| An agent API key | Authenticates the [harness](/configuration/agents) (e.g., `ANTHROPIC_API_KEY`) |
-| A Google API key (optional) | Powers `reeval explain` run summaries |
+This example uses Docker for its sandbox. You need these:
 
-## 1. Initialize and verify
+| You need | For |
+|---|---|
+| Node {{ node }} or later | reeval's CLI |
+| Docker or Podman | the sandbox |
+| An API key for the agent harness | the harness |
+| A Google API key (optional) | `reeval explain`, the model's explanation of a run |
 
-Install reeval and scaffold a suite for your harness:
+For more information about other harnesses and their keys, see [Harnesses](/configuration/agents).
+
+For more information about Podman or Docker on macOS or Windows, see [Sandboxes](/configuration/sandboxes).
+
+## 1. Set up reeval
+
+Install reeval in the project:
 
 ```bash
 npm install -D {{ pkg }}
+```
+
+Create the project files for the harness:
+
+```bash
 npx reeval init --agent claude-code
 ```
 
-`reeval init` creates `reeval.config.ts`, an example environment in `evals/environments.ts`, and a starter task in `evals/greet.eval.ts`. It also updates `package.json`, `.gitignore` (ignoring `.env*` and `.reeval/`), and `tsconfig.json`.
-
-Add your API keys to `.env.local` next to `reeval.config.ts` (Claude Code also accepts `CLAUDE_CODE_OAUTH_TOKEN` instead of `ANTHROPIC_API_KEY`):
+The command writes the `reeval.config.ts` file, an example task in `evals/greet.eval.ts`, and its environment in `evals/environments.ts`. It also adds an `eval` script and the `{{ pkg }}` devDependency to `package.json`, `.env*` and `.reeval/` to `.gitignore`, and a `tsconfig.json`. Add the keys to the `.env.local` file next to the `reeval.config.ts` file. `reeval doctor` names any key that's missing. The Google key is for `reeval explain`. A run without it still runs the task:
 
 ```bash title=".env.local"
 ANTHROPIC_API_KEY=replace-with-anthropic-key
 GOOGLE_GENERATIVE_AI_API_KEY=replace-with-google-key
 ```
 
-Build the sandbox image (see [Toolchains](/configuration/environments/toolchains)) and verify your setup:
+Claude Code also accepts `CLAUDE_CODE_OAUTH_TOKEN` in place of the Anthropic key.
+
+Build the image the harness runs in:
 
 ```bash
 npx reeval image build
+```
+
+For more information about image builds, see [Toolchains](/configuration/environments/toolchains).
+
+Check Node, Docker, the image, and the keys with the `reeval doctor` command:
+
+```bash
 npx reeval doctor
 ```
 
-If everything is ready, `reeval doctor` ends with `No problems.` (or `No problems, 1 warning.` if you omitted the optional Google key: you can still continue).
-
-## 2. Write a Discover eval
-
-`reeval init` scaffolds a single-environment task in `evals/greet.eval.ts`. Running multiple [trials](/reference/glossary#trial) separates reliability from luck, and leaving `gate` unset keeps the eval **report-only** so scores inform you without failing CI.
-
-Update `evals/greet.eval.ts` to match:
-
-```ts title="evals/greet.eval.ts"
-import { defineEval } from '{{ pkg }}'
-import { hasFile, succeeded } from '{{ pkg }}/graders'
-import { greeter } from './environments.ts'
-
-const greetsAda = `node -e "import('./greet.js').then((m) =>
-  process.exit(m.greet('Ada') === 'Hello, Ada!' ? 0 : 1))"`
-
-export default defineEval({
-  environment: greeter,
-  trials: 4,
-  graders: [hasFile('greet.js', /greet/), succeeded('greets Ada')],
-  async task(c) {
-    await c.send(
-      'Create greet.js, an ES module exporting greet(name) that returns ' +
-        '"Hello, <name>!". No dependencies.',
-    )
-    await c.exec(greetsAda, { label: 'greets Ada' })
-  },
-})
-```
-
-Graders run after the agent exits over the final workspace state.
-
-**Related:** [Environments](/configuration/environments) · [Graders](/evaluations/grading/graders) · [Statistics](/reference/statistics#rollups-per-cell)
-
-## 3. Run and inspect in Studio
-
-Execute the eval:
-
-```bash
-npx reeval run greet
-```
-
-reeval runs 4 independent trials and prints a summary (your numbers will vary):
+The command highlights any environment issues. When it finds none, the output ends with this line:
 
 ```text
-· greet  report-only
-  agent                        pass rate   pass^4  pass@3  steps  time
-  claude-code:claude-sonnet-5  75% (3/4)   32%     98%     4      12s
+No problems.
 ```
 
-Read pass rate first, then `pass@k` (probability of succeeding at least once) versus `pass^k` (probability of succeeding every trial in a row). High `pass@k` with low `pass^k` means the agent can solve the task eventually, but not reliably.
+Without the Google key, the output ends with this line instead, and you can continue:
 
-Open any failing trial in Studio to inspect its trajectory, workspace diff, and grader traces:
-
-```bash
-npx reeval studio
+```text
+No problems, 1 warning.
 ```
 
-**Related:** [Run output](/results/output) · [Measure](/results/measure) · [Studio](/results/inspection/studio)
+## 2. Write the task
 
-## 4. Optional: Prove a change with compare
-
-To measure whether a skill, doc update, or MCP server actually helps, keep the prompt and graders identical, layer the change onto a **variant** with [`.extend()`](/reference/environment-helpers), and pass both to `compare`.
-
-Create a starter file at `evals/project/index.html`:
+Without the skill, the page is unstyled. Create the `evals/project/index.html` file:
 
 ```html title="evals/project/index.html"
 <!doctype html>
@@ -152,7 +109,7 @@ Create a starter file at `evals/project/index.html`:
 </html>
 ```
 
-Add the baseline and skill variant to `evals/environments.ts`:
+The variant adds Anthropic's `brand-guidelines` skill. Add the baseline and the variant to the end of the `evals/environments.ts` file:
 
 ```ts title="evals/environments.ts"
 export const page = defineEnvironment('page', ({ directory }) => ({
@@ -173,7 +130,7 @@ export const withSkill = page.extend(
 )
 ```
 
-Create `evals/brand.eval.ts`:
+Create the task:
 
 ```ts title="evals/brand.eval.ts"
 import { defineEval } from '{{ pkg }}'
@@ -201,11 +158,17 @@ export default defineEval({
 })
 ```
 
-Because the prompt does not specify the exact hex color or fonts, the graders pass only when the agent has the skill. Run the comparison:
+The prompt doesn't name the brand's color or fonts, so the graders pass only when the harness knows them. The variant passes when one of its 4 trials passes. With no gate, the task only reports that. For more information about why this task uses four trials, see [Statistics](/reference/statistics#too-few-trials).
+
+## 3. Run the comparison
+
+Run the eight trials:
 
 ```bash
 npx reeval run brand
 ```
+
+The run prints a block like this one:
 
 ```text
   arm               pass  vs baseline
@@ -216,13 +179,8 @@ npx reeval run brand
   brand-fonts       0 of 4  4 of 4
 ```
 
-The variant passed 4/4 against the baseline's 0/4, so reeval marks the [lift](/results/compare/lift) as `helped`.
+The variant passed in 4 of 4 trials and the baseline in 0 of 4, so the effect reads `helped`. Your counts can differ, and the table lists each check that told the arms apart.
 
 ## Next steps
 
-| Goal | Go next |
-| --- | --- |
-| Diagnose failures | [Studio](/results/inspection/studio) · [Debugging](/results/inspection/debugging) |
-| Test a real SDK | [Test an SDK](/recipes/test-an-sdk) |
-| Measure a skill or docs | [Measure a skill](/recipes/measure-a-skill) · [Measure your docs](/recipes/measure-your-docs) |
-| Gate CI on regressions | [Gates](/evaluations/runs/gates) · [Gate pull requests](/recipes/gate-pull-requests) |
+For more information about adding variants or gates, see [Measure lift against a baseline](/results/compare/lift).
