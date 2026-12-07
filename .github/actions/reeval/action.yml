@@ -1,0 +1,93 @@
+name: reeval
+description: >
+  Runs `reeval run`, diffs the run against its nearest recorded ancestor with `reeval diff`, writes
+  the diff to the job summary and a sticky PR comment, and uploads the run. The caller checks out
+  the repository (with the history `reeval diff` needs), sets up Node and installs reeval first,
+  and passes the harness keys as `env:` on this step.
+inputs:
+  config:
+    description: The reeval config to run (default, the nearest reeval.config.ts)
+    required: false
+    default: ''
+  suite:
+    description: The suite to run, from the config
+    required: false
+    default: ''
+  args:
+    description: More arguments for `reeval run`, split on whitespace
+    required: false
+    default: ''
+  command:
+    description: How to start reeval
+    required: false
+    default: npx reeval
+  fail-on-regression:
+    description: Fail the step when `reeval diff` finds a regression
+    required: false
+    default: 'true'
+  comment-on-pr:
+    description: On a pull_request event, post the diff as a comment, edited in place on later runs
+    required: false
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    # Exit 1 is a failed eval, which the diff step judges against the base; 2 and up stop the job
+    # before the diff. The diff step's summary includes the run's, so the run writes none.
+    - id: run
+      shell: bash
+      env:
+        COMMAND: ${{ inputs.command }}
+        CONFIG: ${{ inputs.config }}
+        SUITE: ${{ inputs.suite }}
+        ARGS: ${{ inputs.args }}
+      run: |
+        set -uo pipefail
+        read -ra cmd <<< "$COMMAND"
+        read -ra extra <<< "$ARGS"
+        cmd+=(run)
+        [ -z "$CONFIG" ] || cmd+=(--config "$CONFIG")
+        [ -z "$SUITE" ] || cmd+=(--suite "$SUITE")
+        echo "root=$(dirname "${CONFIG:-./reeval.config.ts}")" >> "$GITHUB_OUTPUT"
+        status=0
+        GITHUB_STEP_SUMMARY=/dev/null "${cmd[@]}" "${extra[@]}" || status=$?
+        [ "$status" -le 1 ] || exit "$status"
+    - id: diff
+      if: ${{ !cancelled() && steps.run.outcome == 'success' }}
+      shell: bash
+      env:
+        COMMAND: ${{ inputs.command }}
+        CONFIG: ${{ inputs.config }}
+        SUITE: ${{ inputs.suite }}
+        RUN_ID: ${{ steps.run.outputs.run-id }}
+        FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
+        DIFF: ${{ runner.temp }}/reeval-diff.md
+      run: |
+        set -uo pipefail
+        read -ra cmd <<< "$COMMAND"
+        cmd+=(diff --md)
+        [ -z "$CONFIG" ] || cmd+=(--config "$CONFIG")
+        [ -z "$SUITE" ] || cmd+=(--suite "$SUITE")
+        [ "$FAIL_ON_REGRESSION" != true ] || cmd+=(--fail-on-regression)
+        "${cmd[@]}" "$RUN_ID" | tee "$DIFF"
+        status=${PIPESTATUS[0]}
+        cat "$DIFF" >> "$GITHUB_STEP_SUMMARY"
+        exit "$status"
+    - if: ${{ !cancelled() && github.event_name == 'pull_request' && inputs.comment-on-pr == 'true' && steps.run.outcome == 'success' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR: ${{ github.event.pull_request.number }}
+        DIFF: ${{ runner.temp }}/reeval-diff.md
+      run: |
+        [ -s "$DIFF" ] || exit 0
+        gh pr comment "$PR" --repo "$REPO" --body-file "$DIFF" --edit-last --create-if-none
+    - if: ${{ !cancelled() && steps.run.outputs.root != '' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: reeval-runs-${{ github.job }}-${{ github.run_attempt }}
+        path: ${{ steps.run.outputs.root }}/.reeval/runs/
+        include-hidden-files: true
+        if-no-files-found: ignore
+        retention-days: 14

@@ -1,0 +1,60 @@
+# reeval on its own evals through .github/actions/reeval: nightly, on demand and on PRs that change
+# the action, this workflow or evals/ci. It spends model credit, so it never runs a fork's code.
+# The run history lives in the Actions cache: every run restores it, and only the nightly and
+# dispatched runs save it, so a PR diffs against main's latest recorded run.
+name: evals
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - evals/ci/**
+      - .github/actions/reeval/**
+      - .github/workflows/evals.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  evals:
+    name: evals
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: reeval
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # reeval diff finds its base among the commits HEAD descends from, so it needs the full history.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm build
+      - uses: ./.github/actions/sandbox-images
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: evals/ci/.history
+          key: reeval-history-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: reeval-history-
+      - uses: ./.github/actions/reeval
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        with:
+          command: node packages/reeval/dist/cli.js
+          config: evals/ci/reeval.config.ts
+      - if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: evals/ci/.history
+          key: reeval-history-${{ github.run_id }}-${{ github.run_attempt }}
