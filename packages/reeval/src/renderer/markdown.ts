@@ -1,6 +1,7 @@
 // `reeval/renderer/markdown`: a `RunReport` as Markdown, the one renderer behind summary.md,
 // `reeval show --md`, `reeval compare --md`, the MCP server's `md` and `reeval explain --save`.
 
+import { DEFAULT_PASS_K } from '../stats.ts'
 import { medianWithDelta } from '../view/report/format.ts'
 import { trialAnchorId } from '../view/report/ids.ts'
 import {
@@ -277,17 +278,18 @@ function cellsMarkdown(section: EvalSection, blockLevel: number): string[] {
   const lines: string[] = [h(blockLevel, 'Cell metrics'), '']
   lines.push(gateListLine(section.gates), '')
   const hasVariant = section.cells.some((c: ReportCell) => c.role === 'variant')
-  const maxK = Math.max(0, ...section.cells.map((c) => c.passed + c.failed))
-  const showK = maxK >= 2
-  const hasAnyPass = section.gates.some((g) => g.kind === 'any-pass')
-  const atK =
-    showK && !hasAnyPass && maxK >= 3 && section.cells.some((c) => c.metrics.passAtK['3'])
-      ? 3
-      : maxK
+  const k = DEFAULT_PASS_K
+  const kKey = String(k)
+  const maxN = Math.max(0, ...section.cells.map((c) => c.passed + c.failed))
+  const showK =
+    maxN > k &&
+    section.cells.some(
+      (c) => c.metrics.passHatK[kKey] !== undefined || c.metrics.passAtK[kKey] !== undefined,
+    )
   const headers = [
     hasVariant ? 'Variant' : 'Agent',
     'Pass rate',
-    ...(showK ? [`pass^${maxK}`, `pass@${atK}`] : []),
+    ...(showK ? [`pass^${k}`, `pass@${k}`] : []),
     'Steps',
     'Tools',
     'Time',
@@ -301,9 +303,9 @@ function cellsMarkdown(section: EvalSection, blockLevel: number): string[] {
         ? `${c.metrics.passRate.text} (${c.passed}/${counted})`
         : 'n/a'
     const passHat =
-      showK && counted >= 2 && c.metrics.passHatK.value !== null ? c.metrics.passHatK.text : 'n/a'
+      showK && counted > k && c.metrics.passHatK[kKey] ? c.metrics.passHatK[kKey]!.text : 'n/a'
     const passAt =
-      showK && c.metrics.passAtK[String(atK)] ? c.metrics.passAtK[String(atK)]!.text : 'n/a'
+      showK && counted > k && c.metrics.passAtK[kKey] ? c.metrics.passAtK[kKey]!.text : 'n/a'
     const costPerPass =
       hasPass && c.metrics.costPerSuccess.value !== null ? c.metrics.costPerSuccess.text : 'n/a'
     return [

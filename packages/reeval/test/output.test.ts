@@ -27,7 +27,7 @@ import { layout, render, tallyLine } from '../src/ui/layout.ts'
 import { cellMetrics } from '../src/view/gate.ts'
 import { readableRecord } from '../src/view/record.ts'
 import { buildRunReport } from '../src/view/report/build.ts'
-import { type SuiteTally, whatHappenedOf } from '../src/view/suite.ts'
+import { type SuiteTally, suiteResult, whatHappenedOf } from '../src/view/suite.ts'
 
 const UPDATE = !!process.env.REEVAL_UPDATE_SNAPSHOTS
 const PACKAGE_DIR = fileURLToPath(new URL('..', import.meta.url))
@@ -348,7 +348,7 @@ describe('every layout', () => {
       },
       {
         passRate: null,
-        passHatK: null,
+        passHatK: {},
         passAtK: {},
         steps: null,
         toolCalls: null,
@@ -360,8 +360,169 @@ describe('every layout', () => {
       mk('fail', { kind: 'aborted', message: 'The run was canceled' }),
     ] as never)
     assert.equal(passAndAborted.passRate, 1)
-    assert.equal(passAndAborted.passHatK, 1)
+    assert.deepEqual(passAndAborted.passHatK, { '1': 1 })
     assert.deepEqual(passAndAborted.passAtK, { '1': 1 })
+  })
+
+  test('cellMetricsTable and cellsMarkdown render pass^3 | pass@3 for n >= 4, omit for maxN <= 3, dash degraded rows, and keep k=3 under anyPass()', () => {
+    const mkTrials = (cell: string, pass: number, fail: number, infra = 0) => [
+      ...Array.from({ length: pass }, (_, i) => ({
+        id: `${cell}#p${i + 1}`,
+        key: `${cell}#p${i + 1}`,
+        cell,
+        n: i + 1,
+        outcome: 'pass' as const,
+        durationMs: 100,
+        timings: { setupMs: 0, agentMs: 100, checksMs: 0, judgeMs: 0 },
+        turns: [],
+        assertions: [],
+        judgements: [],
+        activity: { tools: 1, llmCalls: 1, fileEdits: 0 },
+        finalState: { changedFiles: [], files: {}, artifacts: [] },
+      })),
+      ...Array.from({ length: fail }, (_, i) => ({
+        id: `${cell}#f${i + 1}`,
+        key: `${cell}#f${i + 1}`,
+        cell,
+        n: pass + i + 1,
+        outcome: 'fail' as const,
+        durationMs: 100,
+        timings: { setupMs: 0, agentMs: 100, checksMs: 0, judgeMs: 0 },
+        turns: [],
+        assertions: [],
+        judgements: [],
+        activity: { tools: 1, llmCalls: 1, fileEdits: 0 },
+        finalState: { changedFiles: [], files: {}, artifacts: [] },
+      })),
+      ...Array.from({ length: infra }, (_, i) => ({
+        id: `${cell}#e${i + 1}`,
+        key: `${cell}#e${i + 1}`,
+        cell,
+        n: pass + fail + i + 1,
+        outcome: 'infra_error' as const,
+        durationMs: 100,
+        timings: { setupMs: 0, agentMs: 100, checksMs: 0, judgeMs: 0 },
+        turns: [],
+        assertions: [],
+        judgements: [],
+        activity: { tools: 0, llmCalls: 0, fileEdits: 0 },
+        finalState: { changedFiles: [], files: {}, artifacts: [] },
+      })),
+    ]
+    const mkCell = (
+      key: string,
+      env: string,
+      role: 'baseline' | 'variant',
+      trials: ReturnType<typeof mkTrials>,
+    ) => {
+      const pass = trials.filter((t) => t.outcome === 'pass').length
+      const fail = trials.filter((t) => t.outcome === 'fail').length
+      const infraError = trials.filter((t) => t.outcome === 'infra_error').length
+      return {
+        key,
+        harness: 'fake',
+        sandbox: 'fake',
+        environment: env,
+        variant: env,
+        role,
+        agent: { id: 'fake', harness: 'fake', model: null },
+        fingerprint: key,
+        fingerprintParts: {},
+        environmentDigest: null,
+        effort: null,
+        overrides: [],
+        trials: trials.length,
+        pass,
+        fail,
+        infraError,
+        skipped: 0,
+        passRate: pass + fail ? pass / (pass + fail) : null,
+        metrics: cellMetrics(trials as never),
+        outcome: 'fail' as const,
+      }
+    }
+    const seed = readableRecord(
+      JSON.parse(
+        readFileSync(corpusEntries().find((e) => e.name === 'baseline')!.runs[0]!.file, 'utf8'),
+      ),
+    ) as RunRecord
+    const baseRecord = (
+      evalCells: ReturnType<typeof mkCell>[],
+      evalTrials: ReturnType<typeof mkTrials>,
+      gates: Array<{
+        kind: 'any-pass' | 'all-pass'
+        source: 'eval'
+        outcome: 'pass' | 'fail'
+        actual: number
+      }>,
+    ) => ({
+      ...seed,
+      environments: [],
+      evals: [
+        {
+          id: 'pass-k-test',
+          key: 'pass-k-test',
+          slug: 'pass-k-test',
+          file: 'evals/pass-k.eval.ts',
+          group: [],
+          name: 'pass-k-test',
+          fingerprint: 'fp',
+          sources: [],
+          tags: [],
+          compare: { baseline: 'flaky', variants: ['steady', 'degraded'] },
+          gated: true,
+          gates,
+          outcome: 'pass' as const,
+          todo: false,
+          passRate: 0.5,
+          cells: evalCells,
+          trials: evalTrials,
+        },
+      ],
+    })
+
+    // maxN = 10 with 4/10, 9/10, and an infra-degraded 3/3 (7 infra errors) cell under anyPass()
+    const flakyTrials = mkTrials('fake/flaky/fake', 4, 6)
+    const steadyTrials = mkTrials('fake/steady/fake', 9, 1)
+    const degradedTrials = mkTrials('fake/degraded/fake', 3, 0, 7)
+    const rec10 = baseRecord(
+      [
+        mkCell('fake/flaky/fake', 'flaky', 'baseline', flakyTrials),
+        mkCell('fake/steady/fake', 'steady', 'variant', steadyTrials),
+        mkCell('fake/degraded/fake', 'degraded', 'variant', degradedTrials),
+      ],
+      [...flakyTrials, ...steadyTrials, ...degradedTrials],
+      [{ kind: 'any-pass', source: 'eval', outcome: 'pass', actual: 1 }],
+    ) as unknown as RunRecord
+
+    const cli10 = stripAnsi(
+      render(suiteResult(rec10), null, { color: false, verbose: false }).join('\n'),
+    )
+    assert.match(cli10, /pass rate\s+pass\^3\s+pass@3/)
+    assert.doesNotMatch(cli10, /pass\^10|pass@10/)
+    assert.match(cli10, /flaky\s+40% \(4\/10\)\s+3%\s+83%/)
+    assert.match(cli10, /steady\s+90% \(9\/10\)\s+70%\s+100%/)
+    assert.match(cli10, /degraded\s+100% \(3\/3\) · 7 infra errors\s+–\s+–/)
+
+    const md10 = runReportMarkdown(buildRunReport(rec10))
+    assert.match(md10, /\| Variant \| Pass rate \| pass\^3 \| pass@3 \|/)
+    assert.match(md10, /\| flaky \| 40% \(4\/10\) \| 3% \| 83% \|/)
+    assert.match(md10, /\| steady \| 90% \(9\/10\) \| 70% \| 100% \|/)
+    assert.match(md10, /\| degraded \| 100% \(3\/3\) \| n\/a \| n\/a \|/)
+
+    // maxN = 3 omits both pass^3 and pass@3 columns completely
+    const smallTrials = mkTrials('fake/small/fake', 2, 1)
+    const rec3 = baseRecord(
+      [mkCell('fake/small/fake', 'small', 'baseline', smallTrials)],
+      smallTrials,
+      [{ kind: 'all-pass', source: 'eval', outcome: 'fail', actual: 2 / 3 }],
+    ) as unknown as RunRecord
+    const cli3 = stripAnsi(
+      render(suiteResult(rec3), null, { color: false, verbose: false }).join('\n'),
+    )
+    assert.doesNotMatch(cli3, /pass\^|pass@/)
+    const md3 = runReportMarkdown(buildRunReport(rec3))
+    assert.doesNotMatch(md3, /pass\^|pass@/)
   })
 
   test('whatHappenedOf is deterministic: blank on pass/skip, short-circuits infra/aborted, extracts reason/judgement', () => {

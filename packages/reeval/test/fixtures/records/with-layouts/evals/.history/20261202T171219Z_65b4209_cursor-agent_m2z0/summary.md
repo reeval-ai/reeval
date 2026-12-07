@@ -37,7 +37,7 @@ Run `20261202T171219Z_65b4209_cursor-agent_m2z0` by cursor-agent, 2026-12-02, re
 | [keeps-the-plain-greeting](#keeps-the-plain-greeting) | ab; 1 coding harness, 2 environments, 8 trials | with-skill vs plain: -100 pts pass rate (0% vs 100%) | not reported |
 | [learns-the-house-style-from-the-skill](#learns-the-house-style-from-the-skill) | ab; 2 coding harnesses, 2 environments, 16 trials | with-skill vs plain: +50 pts pass rate (50% vs 0%) | not reported |
 | [reads-the-fixture-repo](#reads-the-fixture-repo) | task; 1 coding harness, 1 trial | 0% (0/1) (report-only) | not reported |
-| [starts-its-sandbox](#starts-its-sandbox) | task; 1 coding harness, 1 trial | infra error (infra error) | not reported |
+| [starts-its-sandbox](#starts-its-sandbox) | task; 1 coding harness, 1 trial | infra error | not reported |
 | [writes-greet-js](#writes-greet-js) | task; 1 coding harness, 1 trial | 100% (1/1) (gate: allPass() passed) | not reported |
 
 ## Coding harnesses
@@ -63,9 +63,9 @@ Report only: ungated, never fails the run. 3 counted trials over 3 cases, 1 codi
 
 Gates: report-only.
 
-| Agent | Pass rate | pass^3 | pass@3 | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| fake | 67% (2/3) | 0% | 100% | n/a | 1 | 150ms | n/a |
+| Agent | Pass rate | Steps | Tools | Time | Cost / pass |
+| --- | --- | --- | --- | --- | --- |
+| fake | 67% (2/3) | n/a | 1 | 150ms | n/a |
 
 ### Failures and caveats
 
@@ -85,9 +85,9 @@ All gates passed. 6 counted trials over 3 cases, 1 coding harness.
 
 Gates: passRate(0.6) passed.
 
-| Agent | Pass rate | pass^6 | pass@3 | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| advisor | 67% (4/6) | 0% | 100% | n/a | 0 | 89ms | n/a |
+| Agent | Pass rate | Steps | Tools | Time | Cost / pass |
+| --- | --- | --- | --- | --- | --- |
+| advisor | 67% (4/6) | n/a | 0 | 88ms | n/a |
 
 ### Failures and caveats
 
@@ -107,9 +107,9 @@ Failed gate. 2 counted trials, 1 coding harness.
 
 Gates: passRate(0.8) failed.
 
-| Agent | Pass rate | pass^2 | pass@2 | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| fake | 50% (1/2) | 0% | 100% | n/a | 1 | 140ms | n/a |
+| Agent | Pass rate | Steps | Tools | Time | Cost / pass |
+| --- | --- | --- | --- | --- | --- |
+| fake | 50% (1/2) | n/a | 1 | 140ms | n/a |
 
 ### Failures and caveats
 
@@ -169,10 +169,10 @@ n = 4 vs 4 counted trials. 95% CI +31 pts to +100 pts.
 
 Gates: report-only.
 
-| Variant | Pass rate | pass^4 | pass@3 | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| plain | 0% (0/4) | 0% | 0% | n/a | (1) | (177ms) | n/a |
-| with-skill | 100% (4/4) | 100% | 100% | n/a | 1 | 190ms | n/a |
+| Variant | Pass rate | Steps | Tools | Time | Cost / pass |
+| --- | --- | --- | --- | --- | --- |
+| plain | 0% (0/4) | n/a | (1) | (177ms) | n/a |
+| with-skill | 100% (4/4) | n/a | 1 | 196ms | n/a |
 
 ### Baseline vs. variants
 
@@ -234,11 +234,11 @@ n = 4 vs 4 counted trials. 95% CI +31 pts to +100 pts.
 
 Gates: allPass() failed.
 
-| Variant | Pass rate | pass^4 | pass@3 | Steps | Tools | Time | Cost / pass |
+| Variant | Pass rate | pass^3 | pass@3 | Steps | Tools | Time | Cost / pass |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| plain | 0% (0/4) | 0% | 0% | n/a | (1) | (187ms) | n/a |
-| with-skill | 100% (4/4) | 100% | 100% | n/a | 1 | 188ms | n/a |
-| with-doc | 0% (0/4) | 0% | 0% | n/a | (1) | (174ms) | n/a |
+| plain | 0% (0/4) | 0% | 0% | n/a | (1) | (188ms) | n/a |
+| with-skill | 100% (4/4) | 100% | 100% | n/a | 1 | 175ms | n/a |
+| with-doc | 0% (0/4) | 0% | 0% | n/a | (1) | (158ms) | n/a |
 
 ### Baseline vs. variants
 
@@ -304,10 +304,10 @@ n = 4 vs 4 counted trials. 95% CI +31 pts to +100 pts.
 
 Gates: report-only.
 
-| Variant | Pass rate | pass^4 | pass@3 | Steps | Tools | Time | Cost / pass |
+| Variant | Pass rate | pass^3 | pass@3 | Steps | Tools | Time | Cost / pass |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| plain | 0% (0/4) | 0% | 0% | n/a | (1) | (158ms) | n/a |
-| with-skill | 100% (4/4) | 100% | 100% | n/a | 1 | 161ms | n/a |
+| plain | 0% (0/4) | 0% | 0% | n/a | (1) | (155ms) | n/a |
+| with-skill | 100% (4/4) | 100% | 100% | n/a | 1 | 159ms | n/a |
 
 ### Baseline vs. variants
 
@@ -346,10 +346,10 @@ n = 4 vs 4 counted trials. 95% CI -100 pts to -31 pts.
 
 Gates: allPass() failed.
 
-| Variant | Pass rate | pass^4 | pass@3 | Steps | Tools | Time | Cost / pass |
+| Variant | Pass rate | pass^3 | pass@3 | Steps | Tools | Time | Cost / pass |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| plain | 100% (4/4) | 100% | 100% | n/a | 1 | 135ms | n/a |
-| with-skill | 0% (0/4) | 0% | 0% | n/a | (1) | (149ms) | n/a |
+| plain | 100% (4/4) | 100% | 100% | n/a | 1 | 134ms | n/a |
+| with-skill | 0% (0/4) | 0% | 0% | n/a | (1) | (158ms) | n/a |
 
 ### Baseline vs. variants
 
@@ -388,12 +388,12 @@ n = 8 vs 8 counted trials. 95% CI +7 pts to +78 pts.
 
 Gates: report-only.
 
-| Variant | Pass rate | pass^4 | pass@3 | Steps | Tools | Time | Cost / pass |
+| Variant | Pass rate | pass^3 | pass@3 | Steps | Tools | Time | Cost / pass |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| learner / plain | 0% (0/4) | 0% | 0% | n/a | (0) | (153ms) | n/a |
-| learner / with-skill | 100% (4/4) | 100% | 100% | n/a | 0 | 161ms | n/a |
-| terse / plain | 0% (0/4) | 0% | 0% | n/a | (0) | (136ms) | n/a |
-| terse / with-skill | 0% (0/4) | 0% | 0% | n/a | (0) | (134ms) | n/a |
+| learner / plain | 0% (0/4) | 0% | 0% | n/a | (0) | (158ms) | n/a |
+| learner / with-skill | 100% (4/4) | 100% | 100% | n/a | 0 | 162ms | n/a |
+| terse / plain | 0% (0/4) | 0% | 0% | n/a | (0) | (139ms) | n/a |
+| terse / with-skill | 0% (0/4) | 0% | 0% | n/a | (0) | (132ms) | n/a |
 
 ### Baseline vs. variants
 
@@ -446,7 +446,7 @@ Gates: report-only.
 
 `evals/starts-its-sandbox.eval.ts`. Task. 1 coding harness, 1 trial.
 
-**infra error** (infra error)
+**infra error**
 
 No trial counted: each ended in an infra error.
 

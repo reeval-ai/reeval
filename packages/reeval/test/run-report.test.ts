@@ -434,7 +434,7 @@ describe('readableRunReport', () => {
     ) as Record<string, unknown>
 
   /** The report's `z.record` fields, whose own keys are data, not fields. */
-  const RECORDS = new Set(['cells', 'counts', 'passAtK'])
+  const RECORDS = new Set(['cells', 'counts', 'passAtK', 'passHatK'])
 
   /** Adds `newerField` to every object in `value`, at every depth; returns how many it marked. */
   function markEveryObject(value: unknown, record = false): number {

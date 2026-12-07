@@ -353,10 +353,14 @@ function reportCellMetrics(m: CellMetrics): ReportCellMetrics {
   for (const [k, v] of Object.entries(m.passAtK)) {
     passAtK[k] = shareFigure(v)
   }
+  const passHatK: Record<string, Figure> = {}
+  for (const [k, v] of Object.entries(m.passHatK)) {
+    passHatK[k] = shareFigure(v)
+  }
   return {
     passRate: shareFigure(m.passRate),
     passAtK,
-    passHatK: shareFigure(m.passHatK),
+    passHatK,
     steps: countFigure(m.steps),
     passingSteps: countFigure(m.passingSteps),
     toolCalls: countFigure(m.toolCalls),
@@ -2158,7 +2162,7 @@ export function buildRunReport(record: RunRecord, options: RunReportOptions = {}
   const roster = buildRoster(evals, record)
 
   return {
-    reportVersion: 6,
+    reportVersion: 7,
     runId: record.runId,
     single,
     header,

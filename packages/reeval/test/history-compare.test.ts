@@ -548,8 +548,8 @@ export default defineEval({
       changes: ['gate changed'],
       gate: { base: 'anyPass()', head: 'allPass()', rescored: 'fail' },
       scores: {
-        base: { meanScore: 0.5, passAtK: 1, passHatK: 0 },
-        head: { meanScore: 0.5, passAtK: 1, passHatK: 0 },
+        base: { meanScore: 0.5 },
+        head: { meanScore: 0.5 },
       },
     })
 
@@ -1086,10 +1086,10 @@ describe('records from a newer reeval', () => {
   test('a newer schemaVersion: reeval show says to upgrade reeval, and the other readers skip it with a warning', async () => {
     const p = await fixture(OLD)
     await future(p.dir, (r) => {
-      r.schemaVersion = 5
+      r.schemaVersion = 6
     })
     const upgrade =
-      /written by a newer reeval \(schemaVersion 5; this reeval reads up to 4\)\. Upgrade reeval to read it\./
+      /written by a newer reeval \(schemaVersion 6; this reeval reads up to 5\)\. Upgrade reeval to read it\./
     const shown = await runCli(p.dir, ['show', newRun])
     assert.notEqual(shown.code, 0, shown.stdout + shown.stderr)
     assert.match(shown.stderr, upgrade)

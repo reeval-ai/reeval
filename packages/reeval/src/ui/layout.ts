@@ -5,7 +5,7 @@
 
 import stringWidth from 'string-width'
 import type { Interval } from '../stats.ts'
-import { median } from '../stats.ts'
+import { DEFAULT_PASS_K, median } from '../stats.ts'
 import { clip, formatDuration, plural } from '../text.ts'
 import { formatUsd } from '../view/cost.ts'
 import { formatCount } from '../view/effort.ts'
@@ -156,14 +156,6 @@ function effortCell(
   return all !== null ? t(`(${fmt(all)})`, c.dim) : t('–', c.dim)
 }
 
-/** `pass@k` column value: `3` when `maxK >= 3` (unless an `any-pass` gate targets `maxK`), else `maxK`. */
-function pickPassAtK(cells: readonly CellResult[], hasAnyPass: boolean): number {
-  const maxK = Math.max(0, ...cells.map((x) => countedOf(x)))
-  if (maxK < 2) return 0
-  if (!hasAnyPass && maxK >= 3 && cells.some((x) => x.metrics.passAtK['3'] !== undefined)) return 3
-  return maxK
-}
-
 const failing = (k: CheckResult) =>
   k.outcome.status === 'not run' || k.outcome.failed + k.outcome.errored > 0
 
@@ -285,11 +277,8 @@ function checkMatrix(
   return table(items, width)
 }
 
-/**
- * `hasAnyPass`: whether the eval has an `any-pass` gate. `explained`: the cells whose errors the
- * per-trial breakdown already shows.
- */
-type BodyOptions = { hasAnyPass: boolean; verbose: boolean; explained: Set<string> }
+/** `explained`: the cells whose errors the per-trial breakdown already shows. */
+type BodyOptions = { verbose: boolean; explained: Set<string> }
 
 /**
  * A variant's comparison with its baseline beyond pass rate: `5× faster · judge "tidy" +0.12`. Only
@@ -342,16 +331,21 @@ function cellMetricsTable(
   o: BodyOptions,
 ): string[] {
   if (!cells.length) return []
-  const maxK = Math.max(0, ...cells.map((x) => countedOf(x)))
-  const showK = maxK >= 2
-  const atK = showK ? pickPassAtK(cells, o.hasAnyPass) : 0
+  const k = DEFAULT_PASS_K
+  const kKey = String(k)
+  const maxN = Math.max(0, ...cells.map((x) => countedOf(x)))
+  const showK =
+    maxN > k &&
+    cells.some(
+      (x) => x.metrics.passHatK[kKey] !== undefined || x.metrics.passAtK[kKey] !== undefined,
+    )
   const hasVs = cells.some((x) => x.vs !== null)
   const header: Row = {
     indent,
     cells: [
       head,
       t('pass rate', c.dim),
-      ...(showK ? [t(`pass^${maxK}`, c.dim), t(`pass@${atK}`, c.dim)] : []),
+      ...(showK ? [t(`pass^${k}`, c.dim), t(`pass@${k}`, c.dim)] : []),
       t('steps', c.dim),
       t('tools', c.dim),
       t('time', c.dim),
@@ -363,11 +357,10 @@ function cellMetricsTable(
   for (const cell of cells) {
     const hasPass = cell.passed > 0
     const m = cell.metrics
-    const passHat =
-      showK && m.passHatK !== null && countedOf(cell) >= 2
-        ? scorePercent(m.passHatK)
-        : t('–', c.dim)
-    const passAtVal = showK ? m.passAtK[String(atK)] : undefined
+    const n = countedOf(cell)
+    const passHatVal = showK && n > k ? m.passHatK[kKey] : undefined
+    const passHat = passHatVal !== undefined ? scorePercent(passHatVal) : t('–', c.dim)
+    const passAtVal = showK && n > k ? m.passAtK[kKey] : undefined
     const passAt = passAtVal !== undefined ? scorePercent(passAtVal) : t('–', c.dim)
     const costPerPass =
       hasPass && m.costPerSuccess !== null ? formatUsd(m.costPerSuccess) : t('–', c.dim)
@@ -903,7 +896,6 @@ export function environmentLines(
   const all = e.cells ?? (e.cases ?? []).flatMap((k) => k.cells)
   const cells = [...new Map(all.map((cell) => [cell.key, cell])).values()]
   const o: BodyOptions = {
-    hasAnyPass: e.gates.some((g) => g.kind === 'any-pass'),
     verbose,
     explained,
   }

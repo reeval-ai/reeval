@@ -293,8 +293,8 @@ const LIST = [
   ],
   [
     '✗ explains-why-greet-js-fails  mean 67% · 1/2 trials ≥ 80%  gate: passRate(0.8) failed',
-    'agent            pass rate  pass^2  pass@2  steps  tools  time   cost / pass',
-    'fake             50% (1/2)  0%      100%    –      1      140ms  –',
+    'agent            pass rate  steps  tools  time   cost / pass',
+    'fake             50% (1/2)  –      1      140ms  –',
     'trial  result                             what happened  steps  tools  time   cost',
     '#1     Pass                                              –      1      140ms  –',
     '#2     Fail: judge:How clearly does the…  partly         –      1      106ms  –',

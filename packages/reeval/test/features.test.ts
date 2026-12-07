@@ -5521,9 +5521,9 @@ export const features: Feature[] = [
         { kind: 'all-pass', source: 'eval', outcome: 'pass', actual: 1 },
       ])
       assert.equal(lands?.minScore, 0.7)
-      assert.deepEqual(lands?.scores, { meanScore: 0.75, passAtK: 1, passHatK: 1 })
+      assert.deepEqual(lands?.scores, { meanScore: 0.75 })
       const canary = run.evals.find((e) => e.name === 'canary')
-      assert.deepEqual(canary?.scores, { meanScore: 0.75, passAtK: 0, passHatK: 0 })
+      assert.deepEqual(canary?.scores, { meanScore: 0.75 })
     },
   },
   {
@@ -5549,11 +5549,8 @@ export const features: Feature[] = [
       const lands = run.evals.find((e) => e.name === 'lands')
       assert.deepEqual(
         [lands?.gates, lands?.scores],
-        [
-          [{ kind: 'any-pass', source: 'eval', outcome: 'pass', actual: 1 }],
-          { meanScore: 0.5, passAtK: 1, passHatK: 0 },
-        ],
-        'one passing trial of two is pass@k',
+        [[{ kind: 'any-pass', source: 'eval', outcome: 'pass', actual: 1 }], { meanScore: 0.5 }],
+        'one passing trial of two passes anyPass()',
       )
     },
   },

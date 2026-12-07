@@ -53,9 +53,9 @@ Failed gate. 3 counted trials over 3 cases, 1 coding harness.
 
 Gates: allPass() failed.
 
-| Agent | Pass rate | pass^3 | pass@3 | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| fake | 67% (2/3) | 0% | 100% | n/a | 0 | 159ms | n/a |
+| Agent | Pass rate | Steps | Tools | Time | Cost / pass |
+| --- | --- | --- | --- | --- | --- |
+| fake | 67% (2/3) | n/a | 0 | 159ms | n/a |
 
 ### Failures and caveats
 

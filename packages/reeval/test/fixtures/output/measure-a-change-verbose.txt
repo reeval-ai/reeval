@@ -1,10 +1,10 @@
 ✗ greets-in-the-house-style  gate: allPass() failed
-  variant          pass rate   pass^4  pass@3  steps  tools  time     cost / pass  vs baseline
-  plain            0% (0/4)    0%      0%      –      (1)    (187ms)  –
+  variant          pass rate   pass^3  pass@3  steps  tools  time     cost / pass  vs baseline
+  plain            0% (0/4)    0%      0%      –      (1)    (188ms)  –
     error  score 0.00 below 1: succeeded:house greeting (required) scored 0.00; succeeded:exclaims errored: the task ran no c.exec labeled or running "exclaims" (it ran… (4 trials)
-  with-skill       100% (4/4)  100%    100%    –      1      188ms    –            +100 pts · helped
+  with-skill       100% (4/4)  100%    100%    –      1      175ms    –            +100 pts · helped
     difference +100 points, 95% interval +31…+100
-  with-doc         0% (0/4)    0%      0%      –      (1)    (174ms)  –            same
+  with-doc         0% (0/4)    0%      0%      –      (1)    (158ms)  –            same
     difference +0 points, 95% interval −49…+49
   trials · with-skill
   trial  result  what happened  steps  tools  time   cost
@@ -20,10 +20,10 @@
   #4     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      1      96ms   –
 
 · greets-once                report-only
-  variant          pass rate   pass^4  pass@3  steps  tools  time     cost / pass  vs baseline
-  plain            0% (0/4)    0%      0%      –      (1)    (158ms)  –
+  variant          pass rate   pass^3  pass@3  steps  tools  time     cost / pass  vs baseline
+  plain            0% (0/4)    0%      0%      –      (1)    (155ms)  –
     error  score 0.00 below 1: succeeded:house greeting scored 0.00 (4 trials)
-  with-skill       100% (4/4)  100%    100%    –      1      161ms    –            +100 pts · helped
+  with-skill       100% (4/4)  100%    100%    –      1      159ms    –            +100 pts · helped
     difference +100 points, 95% interval +31…+100
   trial  result  what happened  steps  tools  time   cost
   #1     Pass                   –      1      263ms  –
@@ -32,9 +32,9 @@
   #4     Pass                   –      1      86ms   –
 
 ✗ keeps-the-plain-greeting   gate: allPass() failed
-  variant          pass rate   pass^4  pass@3  steps  tools  time     cost / pass  vs baseline
-  plain            100% (4/4)  100%    100%    –      1      135ms    –
-  with-skill       0% (0/4)    0%      0%      –      (1)    (149ms)  –            −100 pts · made it worse
+  variant          pass rate   pass^3  pass@3  steps  tools  time     cost / pass  vs baseline
+  plain            100% (4/4)  100%    100%    –      1      134ms    –
+  with-skill       0% (0/4)    0%      0%      –      (1)    (158ms)  –            −100 pts · made it worse
     difference −100 points, 95% interval −100…−31
   trial  result                      what happened                   steps  tools  time   cost
   #1     Fail: succeeded:says hello  succeeded:says hello scored 0%  –      1      187ms  –

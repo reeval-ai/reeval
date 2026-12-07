@@ -193,7 +193,7 @@ const reportAgentSchema: z.ZodType<ReportAgent> = z.strictObject({
 const reportCellMetricsSchema: z.ZodType<ReportCellMetrics> = z.strictObject({
   passRate: figureSchema,
   passAtK: z.record(z.string(), figureSchema),
-  passHatK: figureSchema,
+  passHatK: z.record(z.string(), figureSchema),
   steps: figureSchema,
   passingSteps: figureSchema,
   toolCalls: figureSchema,
@@ -791,7 +791,7 @@ const trialIndexRowSchema: z.ZodType<TrialIndexRow> = z.strictObject({
 })
 
 export const runReportSchema: z.ZodType<RunReport> = z.strictObject({
-  reportVersion: z.literal(6),
+  reportVersion: z.literal(7),
   runId: z.string(),
   single: z.boolean(),
   header: runHeaderSchema,

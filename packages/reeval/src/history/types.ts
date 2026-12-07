@@ -55,7 +55,7 @@ export type ChangedFile = FileChange & {
 }
 
 /** Bumped only for a change that can't be additive, with a migration in `MIGRATIONS` (src/view/record.ts). */
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 5
 
 export type ArtifactLevel = 'all' | 'evidence' | 'failures' | 'none'
 export type RecordMode = 'manual' | 'ci' | 'always'
@@ -643,10 +643,6 @@ export type TrialRecord = {
 export type ScoreSummary = {
   /** The trials' mean score. */
   meanScore: number | null
-  /** pass@k: 1 when a trial passed, else 0. */
-  passAtK: number | null
-  /** pass^k: 1 when every trial passed, else 0. */
-  passHatK: number | null
 }
 
 export type EvalEntry = {
@@ -958,10 +954,10 @@ export type CellAgent = {
 export type CellMetrics = {
   /** pass / (pass + fail); null when nothing counted. */
   passRate: number | null
-  /** Unbiased pass@k for standard k values (`1`, `3`, `5`, `10`) where `k <= counted`. */
+  /** Unbiased pass@k for standard k values (`1`, `3`, `5`, `10`) plus `n` where `k <= counted`. */
   passAtK: Record<string, number>
-  /** pass^k: 1 when every counted trial passed, 0 when any failed, null when nothing counted. */
-  passHatK: number | null
+  /** Unbiased pass^k for standard k values (`1`, `3`, `5`, `10`) plus `n` where `k <= counted`. */
+  passHatK: Record<string, number>
   /** Median model calls across counted trials; null when unreported or nothing counted. */
   steps: number | null
   /** Median model calls across passing trials; null when no trial passed or unreported. */

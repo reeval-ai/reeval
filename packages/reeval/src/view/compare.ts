@@ -43,7 +43,7 @@ export type CompareRow = {
   cells?: { added: string[]; removed: string[] }
   /** Cells in both runs, with each side's lift (variants) and effort. */
   perCell?: CompareCell[]
-  /** Each side's mean score, pass@k and pass^k over the target's cells, null where it has none. */
+  /** Each side's mean score over the target's cells, null where it has none. */
   scores?: { base: ScoreSummary | null; head: ScoreSummary | null }
   /**
    * The sides whose `fail` is only trials the run's interrupt canceled, which `reeval show`

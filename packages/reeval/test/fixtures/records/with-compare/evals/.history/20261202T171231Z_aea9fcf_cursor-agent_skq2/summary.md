@@ -59,9 +59,9 @@ All gates passed. 3 counted trials over 3 cases, 1 coding harness.
 
 Gates: allPass() passed.
 
-| Agent | Pass rate | pass^3 | pass@3 | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| fake | 100% (3/3) | 100% | 100% | n/a | 0 | 166ms | n/a |
+| Agent | Pass rate | Steps | Tools | Time | Cost / pass |
+| --- | --- | --- | --- | --- | --- |
+| fake | 100% (3/3) | n/a | 0 | 165ms | n/a |
 
 ## greets-in-french
 

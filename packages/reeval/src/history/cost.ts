@@ -4,6 +4,7 @@
 // with no price gets no cost, never $0, and a sum counts what it left out in `unpriced`.
 import { type Pricer, pricerOf, tieredUsd } from '../cost.ts'
 import { loadPrices, type Prices } from '../prices.ts'
+import { meanPassMap } from '../stats.ts'
 import type { CostTotal, CostUsd, TokenUsage } from '../types.ts'
 import { totalTokens } from '../usage.ts'
 import { sumCosts } from '../view/cost.ts'
@@ -105,13 +106,31 @@ export function priceRecord(record: RunRecord, pricer: Pricer | null): RunRecord
       trials.push(out)
       return out
     })
+    const cases = e.cases?.map((k) => ({
+      ...k,
+      cells: k.cells.map((c) => {
+        const mine = priced.filter((a) => a.case === k.key && a.cell === c.key)
+        const cost = totals(mine)
+        const metrics = cellMetrics(mine, cost)
+        return { ...c, ...(cost ? { cost } : {}), metrics }
+      }),
+    }))
     const cells = e.cells.map((c) => {
       const mine = priced.filter((a) => a.cell === c.key)
       const cost = totals(mine)
-      const metrics = cellMetrics(mine, cost)
+      const base = cellMetrics(mine, cost)
+      const caseCells = cases?.flatMap((k) => k.cells.filter((kc) => kc.key === c.key))
+      const metrics =
+        caseCells && caseCells.length > 1
+          ? {
+              ...base,
+              passAtK: meanPassMap(caseCells.map((kc) => kc.metrics?.passAtK)),
+              passHatK: meanPassMap(caseCells.map((kc) => kc.metrics?.passHatK)),
+            }
+          : base
       return { ...c, ...(cost ? { cost } : {}), metrics }
     })
-    return { ...e, trials: priced, cells }
+    return { ...e, trials: priced, cells, ...(cases ? { cases } : {}) }
   })
   const run = totals(trials)
   return {

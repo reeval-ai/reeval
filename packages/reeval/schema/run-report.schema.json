@@ -1977,7 +1977,13 @@
           }
         },
         "passHatK": {
-          "$ref": "#/$defs/Figure"
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Figure"
+          }
         },
         "passingDurationMs": {
           "$ref": "#/$defs/Figure"
@@ -2415,7 +2421,7 @@
         },
         "reportVersion": {
           "type": "number",
-          "const": 6
+          "const": 7
         },
         "rollup": {
           "anyOf": [
@@ -2945,5 +2951,5 @@
       ]
     }
   },
-  "x-schemaVersion": 6
+  "x-schemaVersion": 7
 }

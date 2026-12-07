@@ -451,6 +451,10 @@ export class LocalEvalQuerySource implements EvalQuerySource {
       for (const [k, v] of Object.entries(c.metrics?.passAtK ?? {})) {
         passAtK[Number(k)] = v
       }
+      const passHatK: Record<number, number> = {}
+      for (const [k, v] of Object.entries(c.metrics?.passHatK ?? {})) {
+        passHatK[Number(k)] = v
+      }
       return {
         cellKey: c.key,
         agent: agentName(c),
@@ -458,7 +462,7 @@ export class LocalEvalQuerySource implements EvalQuerySource {
         role: c.role,
         passRate: c.metrics?.passRate ?? c.passRate,
         passAtK,
-        passHatK: c.metrics?.passHatK ?? null,
+        passHatK,
         steps: c.metrics?.steps ?? null,
         passingSteps: c.metrics?.passingSteps ?? null,
         toolCalls: c.metrics?.toolCalls ?? null,

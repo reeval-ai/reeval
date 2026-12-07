@@ -32,10 +32,14 @@ import {
   meanInterval,
   PAIRED_MIN,
   pairedLiftInterval,
+  passAtKMap,
+  passHatKMap,
   runsToSettle,
   signedRank,
   smallSample,
   t975,
+  unbiasedPassAtK,
+  unbiasedPassHatK,
   wilson,
 } from '../src/stats.ts'
 import { reclassifyTimeout, recordFailure } from '../src/trial/record.ts'
@@ -538,7 +542,7 @@ describe('gates', () => {
       pass: 0,
       fail: 4,
       passRate: 0,
-      scores: { meanScore: 0.79, passAtK: 0, passHatK: 0 },
+      scores: { meanScore: 0.79 },
       outcome: 'fail' as const,
     }
     const evalZero = evaluateGates(
@@ -555,7 +559,7 @@ describe('gates', () => {
       pass: 4,
       fail: 1,
       passRate: 0.8,
-      scores: { meanScore: 0.6, passAtK: 1, passHatK: 0 },
+      scores: { meanScore: 0.6 },
       outcome: 'pass' as const,
     }
     const evalPass = evaluateGates([{ kind: 'pass-rate', rate: 0.8, source: 'eval' }], [fourOfFive])
@@ -585,7 +589,7 @@ describe('gates', () => {
             infraError: 0,
             skipped: 0,
             passRate: 0,
-            scores: { meanScore: 0.79, passAtK: 0, passHatK: 0 },
+            scores: { meanScore: 0.79 },
             outcome: 'fail',
           },
         ],
@@ -648,19 +652,22 @@ describe('gates', () => {
     assert.equal(m.durationMs, 200)
     // Passing durationMs: [100, 10000] -> median 5050
     assert.equal(m.passingDurationMs, 5050)
-    // Hypergeometric pass@k for n=5, c=2:
-    // pass@1 = 1 - C(3,1)/C(5,1) = 1 - 3/5 = 0.4
-    // pass@3 = 1 - C(3,3)/C(5,3) = 1 - 1/10 = 0.9
-    // pass@5 = 1 - 0 = 1 (since n - c = 3 < 5)
+    // Hypergeometric pass@k and pass^k for n=5, c=2:
+    // pass@1 = 1 - C(3,1)/C(5,1) = 0.4; pass^1 = C(2,1)/C(5,1) = 0.4
+    // pass@3 = 1 - C(3,3)/C(5,3) = 0.9; pass^3 = 0 (c < 3)
+    // pass@5 = 1; pass^5 = 0
     near(m.passAtK[1] ?? -1, 0.4, 'pass@1')
     near(m.passAtK[3] ?? -1, 0.9, 'pass@3')
     near(m.passAtK[5] ?? -1, 1, 'pass@5')
+    near(m.passHatK[1] ?? -1, 0.4, 'pass^1')
+    assert.equal(m.passHatK[3], 0)
+    assert.equal(m.passHatK[5], 0)
     // Total cost across all 6 trials (including $2 infra_error) = $7; 2 passes -> $3.50/success
     assert.equal(m.costPerSuccess, 3.5)
 
     // rerollRecord() preserves cell.cost for costPerSuccess even when trials don't carry per-trial cost.
     const rec = {
-      schemaVersion: 4,
+      schemaVersion: 5,
       evals: [
         {
           id: 'e',
@@ -756,25 +763,37 @@ describe('gates', () => {
     )
   })
 
-  test('scores: the mean, pass@k and pass^k over the counted trials', () => {
+  test('unbiasedPassHatK and passHatKMap match exact hypergeometric probabilities', () => {
+    assert.equal(unbiasedPassHatK(0, 0, 1), undefined)
+    assert.equal(unbiasedPassHatK(3, 2, 0), undefined)
+    assert.equal(unbiasedPassHatK(3, 2, 4), undefined)
+    assert.equal(unbiasedPassHatK(10, 2, 3), 0)
+    assert.equal(unbiasedPassHatK(10, 10, 3), 1)
+    near(unbiasedPassHatK(10, 4, 3) ?? -1, 4 / 120, '4/10 pass^3')
+    near(unbiasedPassAtK(10, 4, 3) ?? -1, 1 - 20 / 120, '4/10 pass@3')
+    near(unbiasedPassHatK(10, 9, 3) ?? -1, 84 / 120, '9/10 pass^3')
+    near(unbiasedPassAtK(10, 9, 3) ?? -1, 1, '9/10 pass@3')
+    near(unbiasedPassHatK(4, 3, 3) ?? -1, 0.25, '3/4 pass^3')
+    assert.equal(unbiasedPassHatK(4, 2, 3), 0)
+
+    assert.deepEqual(passHatKMap(0, 0), {})
+    assert.deepEqual(passHatKMap(10, 4), { '1': 0.4, '3': 0.033, '5': 0, '10': 0 })
+    assert.deepEqual(passAtKMap(10, 4), { '1': 0.4, '3': 0.833, '5': 0.976, '10': 1 })
+    assert.deepEqual(passHatKMap(10, 9), { '1': 0.9, '3': 0.7, '5': 0.5, '10': 0 })
+    assert.deepEqual(passAtKMap(10, 9), { '1': 0.9, '3': 1, '5': 1, '10': 1 })
+  })
+
+  test('scores: mean score over the counted trials', () => {
     const at = (outcome: Outcome, score?: number) => ({
       outcome,
       ...(score !== undefined ? { score } : {}),
     })
     assert.deepEqual(
       scoresOf([at('pass', 0.9), at('fail', 0.3), at('infra_error'), at('skipped')]),
-      {
-        meanScore: 0.6,
-        passAtK: 1,
-        passHatK: 0,
-      },
+      { meanScore: 0.6 },
     )
-    assert.deepEqual(scoresOf([at('pass'), at('pass')]), { meanScore: 1, passAtK: 1, passHatK: 1 })
-    assert.deepEqual(scoresOf([at('infra_error')]), {
-      meanScore: null,
-      passAtK: null,
-      passHatK: null,
-    })
+    assert.deepEqual(scoresOf([at('pass'), at('pass')]), { meanScore: 1 })
+    assert.deepEqual(scoresOf([at('infra_error')]), { meanScore: null })
   })
 
   test('evaluateGates checks cell and lift gates', () => {

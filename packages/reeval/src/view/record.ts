@@ -82,7 +82,7 @@ export const SCHEMA_VERSIONS = {
   remarks: 2,
   'live-progress': 3,
   'capture-page': 1,
-  'run-events': 4,
+  'run-events': 5,
   'bundle-manifest': 3,
   'archive-manifest': 1,
   credentials: 1,

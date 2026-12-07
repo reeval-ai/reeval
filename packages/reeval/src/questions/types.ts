@@ -138,7 +138,7 @@ export type EvalQuestionCellMetrics = {
   role: 'baseline' | 'variant' | 'standalone'
   passRate: number | null
   passAtK: Record<number, number>
-  passHatK: number | null
+  passHatK: Record<number, number>
   steps: number | null
   passingSteps: number | null
   toolCalls: number | null
