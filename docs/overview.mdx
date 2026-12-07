@@ -17,7 +17,7 @@ Continue with [Eval-driven workflow](/getting-started/eval-driven-workflow) (how
 
 ## reeval primitives
 
-Every reeval suite names the same six building blocks. Learn these names once—the rest of the docs reuse them.
+A reeval suite is built from six named parts. You configure them; a run turns them into trials and a result:
 
 | Primitive | In plain terms | Docs |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ evals/
 └── .history/          # saved runs you choose to keep
 ```
 
-Three more settings show up often, but they are controls on top of those six: a [gateway](/configuration/gateways) chooses how model API calls are routed, a [suite](/evaluations/runs/suites) chooses a cheap PR set vs a larger nightly set, and a [gate](/evaluations/runs/gates) turns a soft report into a failing check when scores are too low. The [Glossary](/reference/glossary) defines every term.
+Three more settings show up often, but they are controls on top of those six: a [gateway](/configuration/gateways) chooses how model API calls are routed, a [suite](/evaluations/runs/suites) chooses a cheap PR set vs a larger nightly set, and a [gate](/evaluations/runs/gates) turns a soft report into a failing check when scores are too low.
 
 ## Eval-driven workflow
 
