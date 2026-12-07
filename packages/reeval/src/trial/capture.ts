@@ -20,11 +20,13 @@ import { captureUseSpend, runJourney, type StepShot } from '../capture/use.ts'
 import { untraced } from '../debug/docker.ts'
 import { debugLog } from '../debug/trial.ts'
 import { getRunContext } from '../engine/runtime.ts'
+import { UsageError } from '../errors.ts'
 import { hostModel } from '../explain/model.ts'
 import { gatewayScope, resolveModelGateway } from '../gateway/models.ts'
 import { openRouterFallbacks } from '../gateway/openrouter-models.ts'
 import { vertexSettingsIn } from '../gateway/vertex.ts'
 import { sha256 } from '../ids.ts'
+import { checkDirectLanguageModel, directModelCapabilities } from '../model-capabilities.ts'
 import { redactJson } from '../redact.ts'
 import { cacheDir } from '../root.ts'
 import { capabilitiesOf, sandboxKind } from '../sandbox/kinds.ts'
@@ -38,6 +40,8 @@ import type {
   CapturePageFile,
   CaptureStep,
   CaptureUse,
+  GatewayName,
+  ResolvedConfig,
   ServeHandle,
   ServeRecord,
 } from '../types.ts'
@@ -52,30 +56,55 @@ const BG_TAG = 'REEVAL_BACKGROUND'
 
 const isEvaluationModel = (model: string) => model.startsWith('typesafe-ai/')
 
-const languageModel = (model: unknown) =>
-  typeof model === 'string' && !isEvaluationModel(model) ? model : undefined
-
-/**
- * `analysis.model`, else the trial's judge (a profile's, group's or eval's over the config's),
- * whichever is first a language model.
- */
-function defaultCaptureModel(a: Trial): string | undefined {
+function captureModelGateway(model: string): GatewayName | undefined {
+  let config: ResolvedConfig
   try {
-    return languageModel(getRunContext().config.explain.model) ?? languageModel(a.spec.judge.model)
+    config = getRunContext().config
+  } catch {
+    return 'direct'
+  }
+  return resolveModelGateway(model, undefined, gatewayScope(config), 'capture model')
+}
+
+async function languageModelCandidate(model: unknown): Promise<string | undefined> {
+  if (typeof model !== 'string' || isEvaluationModel(model)) return undefined
+  try {
+    if ((captureModelGateway(model) ?? 'direct') === 'direct') {
+      const caps = await directModelCapabilities(model)
+      if (caps && !caps.language) return undefined
+    }
+    return model
   } catch {
     return undefined
   }
 }
 
-function resolveUse(
+/**
+ * `analysis.model`, else the trial's judge (a profile's, group's or eval's over the config's),
+ * whichever is first a language model.
+ */
+async function defaultCaptureModel(a: Trial): Promise<string | undefined> {
+  let explainModel: unknown
+  try {
+    explainModel = getRunContext().config.explain.model
+  } catch {
+    return undefined
+  }
+  return (
+    (await languageModelCandidate(explainModel)) ??
+    (await languageModelCandidate(a.spec.judge.model))
+  )
+}
+
+async function resolveUse(
   a: Trial,
   resolved: ResolvedCaptureCall,
   fakeSandbox: boolean,
-): CaptureUse | undefined {
+): Promise<CaptureUse | undefined> {
   if (resolved.fake) return { fake: resolved.fake }
   if (resolved.model) return { model: resolved.model }
   if (!resolved.instructions.length) return undefined
-  const fallback = defaultCaptureModel(a)
+  const fallback = await defaultCaptureModel(a)
   if (fallback) return { model: fallback }
   if (fakeSandbox) return undefined
   throw new Error(
@@ -261,7 +290,17 @@ export async function capturePage(
     throw new Error(`nothing listening on port ${resolved.port}`)
   }
   const fake = a.spec.sandbox.kind === 'fake'
-  const use = resolveUse(a, resolved, fake)
+  const use = await resolveUse(a, resolved, fake)
+  if (resolved.instructions.length > 0 && use && 'model' in use) {
+    if ((captureModelGateway(use.model) ?? 'direct') === 'direct') {
+      const problem = await checkDirectLanguageModel(
+        use.model,
+        { image: true, tools: true },
+        'The capture model',
+      )
+      if (problem) throw new UsageError(problem)
+    }
+  }
   a.captureNames.add(resolved.name)
   // `timeout` is the page's alone: a fresh host's browser download comes first.
   const bin = fake ? '' : await browserBinary(a)
