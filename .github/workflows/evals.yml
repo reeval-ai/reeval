@@ -49,6 +49,10 @@ jobs:
   # The action's own setup on a project that installs published reeval from npm, as a user's job
   # would run it. The checkout is only there to load the action from this commit.
   standalone:
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [standalone, standalone-pnpm]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: reeval
@@ -63,4 +67,4 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:
-          working-directory: evals/ci/fixtures/standalone
+          working-directory: evals/ci/fixtures/${{ matrix.project }}
