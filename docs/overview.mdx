@@ -7,7 +7,9 @@ People used to be the only users of your software. They could dig through vague 
 
 Unit tests rarely catch that failure. They check whether your code behaves as written, not whether an agent can complete a real workflow with your product.
 
-**reeval** is an open-source TypeScript evaluation harness that tests whether coding agents can use your product—your docs, SDKs, CLIs, MCP servers, and skills—reliably. You keep the evals next to your code in git. reeval runs real coding agents on tasks inside isolated sandboxes, grades what they leave behind with checks you control, and helps you compare product changes or fail CI when reliability drops.
+**reeval** is an open-source TypeScript evaluation harness built to test how coding agents use your product. Think of it like Vitest for product evaluations: you keep an eval suite next to your code, run real coding agents across isolated sandboxes, score what they actually produced with independent graders, compare fixes against frozen baselines, and gate CI when reliability drops.
+
+Unlike benchmark harnesses that hold the task fixed to evaluate models, reeval holds the agents constant to evaluate your product—and prove whether a change to your SDK, CLI, docs, MCP server, or skills actually helped. See [reeval and Harbor](/reference/harbor) for a side-by-side comparison.
 
 ```bash
 npm install -D reeval
