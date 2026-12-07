@@ -350,15 +350,26 @@ export function normalCdf(z: number): number {
   return z >= 0 ? (1 + erf) / 2 : (1 - erf) / 2
 }
 
-/** Standard sample-size thresholds reported in `metrics.passAtK` whenever `k <= n`. */
-export const STANDARD_PASS_AT_K = [1, 3, 5, 10] as const
+/** Default window `k` shown in CLI and Markdown `pass^k` / `pass@k` columns. */
+export const DEFAULT_PASS_K = 3
+
+/** Standard window sizes reported in `metrics.passAtK` and `metrics.passHatK` whenever `k <= n`. */
+export const STANDARD_PASS_K = [1, 3, 5, 10] as const
 
 /**
  * Unbiased estimator of pass@k: `1 - C(n - c, k) / C(n, k)` for `c` passing trials out of `n`.
- * Undefined when `k <= 0` or `k > n`.
+ * Undefined when inputs are non-integer or `n <= 0`, `k <= 0`, or `k > n`.
  */
 export function unbiasedPassAtK(n: number, c: number, k: number): number | undefined {
-  if (n <= 0 || k <= 0 || k > n) return undefined
+  if (
+    !Number.isInteger(n) ||
+    !Number.isInteger(c) ||
+    !Number.isInteger(k) ||
+    n <= 0 ||
+    k <= 0 ||
+    k > n
+  )
+    return undefined
   if (c <= 0) return 0
   if (n - c < k) return 1
   let prod = 1
@@ -367,16 +378,70 @@ export function unbiasedPassAtK(n: number, c: number, k: number): number | undef
 }
 
 /**
+ * Unbiased estimator of pass^k: `C(c, k) / C(n, k)` for `c` passing trials out of `n`.
+ * Undefined when inputs are non-integer or `n <= 0`, `k <= 0`, or `k > n`.
+ */
+export function unbiasedPassHatK(n: number, c: number, k: number): number | undefined {
+  if (
+    !Number.isInteger(n) ||
+    !Number.isInteger(c) ||
+    !Number.isInteger(k) ||
+    n <= 0 ||
+    k <= 0 ||
+    k > n
+  )
+    return undefined
+  if (c < k) return 0
+  if (c >= n) return 1
+  let prod = 1
+  for (let i = 0; i < k; i++) prod *= (c - i) / (n - i)
+  return prod
+}
+
+function passKMap(
+  n: number,
+  c: number,
+  fn: (n: number, c: number, k: number) => number | undefined,
+): Record<string, number> {
+  if (n <= 0) return {}
+  const ks = [...new Set([...STANDARD_PASS_K.filter((k) => k <= n), n])].sort((a, b) => a - b)
+  const out: Record<string, number> = {}
+  for (const k of ks) {
+    const v = fn(n, c, k)
+    if (v !== undefined) out[String(k)] = round3(v)
+  }
+  return out
+}
+
+/**
  * Unbiased pass@k across the standard `k` grid (`1, 3, 5, 10` for `k <= n`) plus `n` itself.
  * Empty when `n === 0`.
  */
-export function passAtKMap(n: number, c: number): Record<string, number> {
-  if (n <= 0) return {}
-  const ks = [...new Set([...STANDARD_PASS_AT_K.filter((k) => k <= n), n])].sort((a, b) => a - b)
+export const passAtKMap = (n: number, c: number): Record<string, number> =>
+  passKMap(n, c, unbiasedPassAtK)
+
+/**
+ * Unbiased pass^k across the standard `k` grid (`1, 3, 5, 10` for `k <= n`) plus `n` itself.
+ * Empty when `n === 0`.
+ */
+export const passHatKMap = (n: number, c: number): Record<string, number> =>
+  passKMap(n, c, unbiasedPassHatK)
+
+/**
+ * Mean per-k value across counted cases, keeping only `k` keys present in every non-empty case map
+ * so every reported `k` averages the same case population and preserves `pass^k <= pass@1 <= pass@k`.
+ */
+export function meanPassMap(
+  maps: ReadonlyArray<Record<string, number> | undefined>,
+): Record<string, number> {
+  const nonEmpty = maps.filter((m): m is Record<string, number> => !!m && Object.keys(m).length > 0)
+  if (!nonEmpty.length) return {}
+  const keys = Object.keys(nonEmpty[0]!)
+    .filter((k) => nonEmpty.every((m) => m[k] !== undefined))
+    .sort((a, b) => Number(a) - Number(b))
   const out: Record<string, number> = {}
-  for (const k of ks) {
-    const v = unbiasedPassAtK(n, c, k)
-    if (v !== undefined) out[String(k)] = round3(v)
+  for (const k of keys) {
+    out[k] = round3(nonEmpty.reduce((s, m) => s + m[k]!, 0) / nonEmpty.length)
   }
   return out
 }

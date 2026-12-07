@@ -16,7 +16,7 @@ import { contrastsOf } from '../contrasts.ts'
 import { runCost } from '../cost.ts'
 import { effortSample, filesChanged, formatCount, formatSeconds } from '../effort.ts'
 import type { Explanation } from '../explain.ts'
-import { cellIsGated, cellMetrics, trialCostUsd } from '../gate.ts'
+import { cellIsGated, evalCellMetrics, trialCostUsd } from '../gate.ts'
 import { gateStatusLine, gateSummary, standing } from '../gate-display.ts'
 import { labeledJudgments } from '../judgments.ts'
 import { isUngatedMiss } from '../model.ts'
@@ -353,10 +353,14 @@ function reportCellMetrics(m: CellMetrics): ReportCellMetrics {
   for (const [k, v] of Object.entries(m.passAtK)) {
     passAtK[k] = shareFigure(v)
   }
+  const passHatK: Record<string, Figure> = {}
+  for (const [k, v] of Object.entries(m.passHatK)) {
+    passHatK[k] = shareFigure(v)
+  }
   return {
     passRate: shareFigure(m.passRate),
     passAtK,
-    passHatK: shareFigure(m.passHatK),
+    passHatK,
     steps: countFigure(m.steps),
     passingSteps: countFigure(m.passingSteps),
     toolCalls: countFigure(m.toolCalls),
@@ -395,9 +399,7 @@ function buildReportCells(e: EvalEntry): ReportCell[] {
       failed: Math.max(0, cell.fail - aborted),
       infraError: cell.infraError,
       skipped: cell.skipped,
-      metrics: reportCellMetrics(
-        aborted === 0 && cell.metrics ? cell.metrics : cellMetrics(ran, cell.cost),
-      ),
+      metrics: reportCellMetrics(evalCellMetrics(e, cell, ran)),
     }
   })
 }
@@ -2158,7 +2160,7 @@ export function buildRunReport(record: RunRecord, options: RunReportOptions = {}
   const roster = buildRoster(evals, record)
 
   return {
-    reportVersion: 6,
+    reportVersion: 7,
     runId: record.runId,
     single,
     header,

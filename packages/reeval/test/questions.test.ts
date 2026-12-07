@@ -375,7 +375,7 @@ function buildSyntheticRun(dir: string): { run: RunRecord; evalEntry: EvalEntry;
         passRate: 0,
         meanScore: 0,
         passAtK: { '1': 0 },
-        passHatK: 0,
+        passHatK: { '1': 0 },
       },
       {
         key: 'fake/fast-skill/fake',
@@ -393,14 +393,14 @@ function buildSyntheticRun(dir: string): { run: RunRecord; evalEntry: EvalEntry;
         passRate: 1,
         meanScore: 1,
         passAtK: { '1': 1 },
-        passHatK: 1,
+        passHatK: { '1': 1 },
       },
     ],
     trials: [baseTrial, varTrial],
   } as EvalEntry
 
   const run = {
-    schemaVersion: 4,
+    schemaVersion: 5,
     id: runId,
     createdAt: '2026-01-01T00:00:00.000Z',
     reevalVersion: '0.31.0',
@@ -784,7 +784,7 @@ describe('pairwise reconciliation and matching', () => {
           passRate: 0.5,
           meanScore: 0.5,
           passAtK: {},
-          passHatK: 0,
+          passHatK: {},
         },
         {
           key: 'a/var/fake',
@@ -801,7 +801,7 @@ describe('pairwise reconciliation and matching', () => {
           passRate: 2 / 3,
           meanScore: 2 / 3,
           passAtK: {},
-          passHatK: 0,
+          passHatK: {},
         },
       ],
       trials: [

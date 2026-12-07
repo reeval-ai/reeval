@@ -192,7 +192,7 @@ End with a short message, not a report:
 
 ```text
 · invoice-amounts            report-only
-  variant             pass rate   pass^4  pass@3  steps  tools  time     cost / pass  vs baseline
+  variant             pass rate   pass^3  pass@3  steps  tools  time     cost / pass  vs baseline
   plain               0% (0/4)    0%      0%      –      (12)   (42.1s)  –
     error  score 0.33 below 1: total-in-cents scored 0.00; currency scored 0.00 (4 trials)
   with-billing-skill  100% (4/4)  100%    100%    –      6      18.4s    $0.04        +100 pts · helped

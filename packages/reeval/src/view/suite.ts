@@ -29,7 +29,7 @@ import type {
 } from '../types.ts'
 import { cellEffort } from './effort.ts'
 import { caseLabel } from './family.ts'
-import { cellIsGated, cellMetrics, targetCells, trialCostUsd } from './gate.ts'
+import { cellIsGated, evalCellMetrics, targetCells, trialCostUsd } from './gate.ts'
 import { gateShortName } from './gate-display.ts'
 import { checksByLabel, checkTries, labeledJudgments } from './judgments.ts'
 import { cellMeasures, familyMeasures, type Measure } from './measures.ts'
@@ -760,10 +760,7 @@ function cellsOf(
       failed: cell.fail,
       infraError: cell.infraError,
       skipped: cell.skipped,
-      metrics:
-        !ran.some((a) => a.error?.kind === 'aborted') && cell.metrics
-          ? cell.metrics
-          : cellMetrics(ran, cell.cost),
+      metrics: evalCellMetrics(e, cell, ran),
       trialRows,
       ...(cell.bestOf !== undefined
         ? {

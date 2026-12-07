@@ -49,7 +49,7 @@ describe('engine', () => {
       assert.doesNotMatch(r.stdout + r.stderr, leak)
     }
     const { run } = readRun(p.dir)
-    assert.equal(run.schemaVersion, 4)
+    assert.equal(run.schemaVersion, 5)
     assert.equal(run.status, 'complete')
     assert.deepEqual(run.summary, {
       evals: 1,
@@ -1401,7 +1401,7 @@ export default defineEval({
     )
     assert.match(
       r.stdout,
-      /^ {5}variant +pass rate +pass\^2 +pass@2 +steps +tools +time +cost \/ pass +vs baseline\n {5}plain +0% \(0\/2\) +0% +0% +– +\(0\) +\(\S+\) +–\n {7}error {2}score 0\.00 below 1: has-file:ok\.txt scored 0\.00 \(2 trials\)\n {5}skilled +100% \(2\/2\) +100% +100% +– +0 +\S+ +– +\+100 pts · helped$/m,
+      /^ {5}variant +pass rate +steps +tools +time +cost \/ pass +vs baseline\n {5}plain +0% \(0\/2\) +– +\(0\) +\(\S+\) +–\n {7}error {2}score 0\.00 below 1: has-file:ok\.txt scored 0\.00 \(2 trials\)\n {5}skilled +100% \(2\/2\) +– +0 +\S+ +– +\+100 pts · helped$/m,
     )
     assert.match(
       r.stdout,
@@ -1411,7 +1411,7 @@ export default defineEval({
     assert.match(r.stdout, /evals\/studied\.eval\.ts\n└─ · studied {2}0% \(0\/2\) {2}report-only$/m)
     assert.match(
       r.stdout,
-      /studied {2}0% \(0\/2\) {2}report-only\n {5}variant +pass rate +pass\^2 +pass@2 +steps +tools +time +cost \/ pass +vs baseline\n {5}plain +0% \(0\/2\) .*\n {7}error .*\n {5}skilled +0% \(0\/2\) .*same\n {5}trial .*\n {5}#1 +Fail: has-file:nope\.txt +has-file:nope\.txt scored 0%/m,
+      /studied {2}0% \(0\/2\) {2}report-only\n {5}variant +pass rate +steps +tools +time +cost \/ pass +vs baseline\n {5}plain +0% \(0\/2\) .*\n {7}error .*\n {5}skilled +0% \(0\/2\) .*same\n {5}trial .*\n {5}#1 +Fail: has-file:nope\.txt +has-file:nope\.txt scored 0%/m,
     )
   })
 

@@ -20,7 +20,7 @@ import { rowsOf } from './rows.ts'
 import type { CellRecord, RunRecord, TrialRecord } from './types.ts'
 
 /** Bump when the tables or views change: a database from another version is rebuilt. */
-const DB_VERSION = 30
+const DB_VERSION = 31
 /** This build of reeval, like the header cache: another reeval re-derives every row. */
 const BUILD = BUILD_ID
 const PART_KEYS = Object.keys(PART_COLUMNS) as Array<keyof typeof PART_COLUMNS>
@@ -152,7 +152,7 @@ CREATE TABLE cells (
   trials INTEGER, pass INTEGER, fail INTEGER, infra_error INTEGER, skipped INTEGER, pass_rate REAL,
   outcome TEXT, lift_vs TEXT, lift_points REAL, lift_lo REAL, lift_hi REAL, within_noise INTEGER,
   min_lift REAL, comparable TEXT, cases INTEGER, rate_lo REAL, rate_hi REAL, rate_method TEXT,
-  pass_at_k TEXT, pass_hat_k REAL, steps REAL, passing_steps REAL, tool_calls REAL,
+  pass_at_k TEXT, pass_hat_k TEXT, steps REAL, passing_steps REAL, tool_calls REAL,
   passing_tool_calls REAL, duration_ms REAL, passing_duration_ms REAL, cost_usd REAL,
   cost_per_success REAL,
   PRIMARY KEY (run_id, eval_key, key)
@@ -730,7 +730,7 @@ function insertRun(
         c.rate?.interval.hi ?? null,
         c.rate?.interval.method ?? null,
         json(m.passAtK),
-        m.passHatK,
+        json(m.passHatK),
         m.steps,
         m.passingSteps,
         m.toolCalls,

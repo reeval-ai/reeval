@@ -28,7 +28,7 @@ export function writePastCostRuns(root: string): void {
   for (const [runId, trials] of runs) {
     const record = {
       kind: 'reeval-run',
-      schemaVersion: 4,
+      schemaVersion: 5,
       runId,
       status: 'complete',
       evals: [

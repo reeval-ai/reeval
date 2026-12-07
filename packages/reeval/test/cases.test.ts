@@ -105,11 +105,20 @@ export default defineEval({
       Math.abs((entry?.gates[0]?.actual ?? 0) - 2 / 3) < 1e-9,
       String(entry?.gates[0]?.actual),
     )
+    // Per-case averaging: a=(2/2), b=(1/2), c=(0/2) -> pass@2 = (1+1+0)/3, pass^2 = (1+0+0)/3;
+    // no k > 2 keys fabricated from pooling 6 trials across 3 cases.
+    assert.deepEqual(entry?.cells[0]?.metrics.passAtK, { '1': 0.5, '2': 0.667 })
+    assert.deepEqual(entry?.cells[0]?.metrics.passHatK, { '1': 0.5, '2': 0.333 })
     const q = await runCli(p.dir, ['query', 'SELECT outcome, gates FROM evals', '--json'])
     assert.equal(q.code, 0, q.stdout + q.stderr)
     const [row] = JSON.parse(q.stdout)
     assert.equal(row.outcome, 'fail')
     assert.equal(row.gates, 'anyPass()')
+    const cq = await runCli(p.dir, ['query', 'SELECT pass_at_k, pass_hat_k FROM cells', '--json'])
+    assert.equal(cq.code, 0, cq.stdout + cq.stderr)
+    const [cellRow] = JSON.parse(cq.stdout)
+    assert.deepEqual(JSON.parse(cellRow.pass_at_k), { '1': 0.5, '2': 0.667 })
+    assert.deepEqual(JSON.parse(cellRow.pass_hat_k), { '1': 0.5, '2': 0.333 })
   })
 
   test('-v on a compare over cases prints the paired lift once, not a difference per case', async () => {

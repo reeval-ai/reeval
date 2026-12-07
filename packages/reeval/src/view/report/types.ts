@@ -46,7 +46,7 @@ export type MeasureCells = Record<MeasureKey, Spread | null>
 export type EvalShape = 'task' | 'ab' | 'discoverability' | 'regression'
 
 export type RunReport = {
-  reportVersion: 6
+  reportVersion: 7
   runId: string
   /** `evals.length === 1`: the eval is the `#` title and every block moves up one level. */
   single: boolean
@@ -179,7 +179,7 @@ export type ReportAgent = {
 export type ReportCellMetrics = {
   passRate: Figure
   passAtK: Record<string, Figure>
-  passHatK: Figure
+  passHatK: Record<string, Figure>
   steps: Figure
   passingSteps: Figure
   toolCalls: Figure

@@ -114,8 +114,8 @@ evals/throws.eval.ts
 
 evals/two-checks-fail.eval.ts
 └─ ✗ two-checks-fail  0% (0/2)  gate: allPass() failed
-     agent  pass rate  pass^2  pass@2  steps  tools  time  cost / pass
-     fake  0% (0/2)  0%  0%  –  (0)  (<t>)  –
+     agent  pass rate  steps  tools  time  cost / pass
+     fake  0% (0/2)  –  (0)  (<t>)  –
      trial  result  what happened  steps  tools  time  cost
      #1  Fail  first check 1 !== 2  –  0  <t>  –
        after turn 1
@@ -179,7 +179,7 @@ test('a compare whose effort holds prints its comparison, which every reader sha
   const list = listOf(run.stdout)
   assert.match(
     list,
-    /^ {5}variant +pass rate +pass\^4 +pass@3 +steps +tools +time +cost \/ pass +vs baseline\n {5}plain +100% \(4\/4\) +100% +100% +– +0 +(\d+(?:\.\d+)?)(ms|s) +–\n {5}marked +100% \(4\/4\) +100% +100% +– +0 +(\d+(?:\.\d+)?)(ms|s) +– +same · [4-6](?:\.\d)?× faster$/m,
+    /^ {5}variant +pass rate +pass\^3 +pass@3 +steps +tools +time +cost \/ pass +vs baseline\n {5}plain +100% \(4\/4\) +100% +100% +– +0 +(\d+(?:\.\d+)?)(ms|s) +–\n {5}marked +100% \(4\/4\) +100% +100% +– +0 +(\d+(?:\.\d+)?)(ms|s) +– +same · [4-6](?:\.\d)?× faster$/m,
   )
   const match =
     /plain +100% \(4\/4\) +100% +100% +– +0 +(\d+(?:\.\d+)?)(ms|s) +–\n {5}marked +100% \(4\/4\) +100% +100% +– +0 +(\d+(?:\.\d+)?)(ms|s)/m.exec(

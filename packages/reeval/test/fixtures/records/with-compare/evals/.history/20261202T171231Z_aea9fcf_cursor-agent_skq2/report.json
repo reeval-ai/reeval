@@ -1,5 +1,5 @@
 {
-  "reportVersion": 6,
+  "reportVersion": 7,
   "runId": "20261202T171231Z_aea9fcf_cursor-agent_skq2",
   "single": false,
   "header": {
@@ -326,8 +326,10 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -445,15 +447,13 @@
               "1": {
                 "value": 1,
                 "text": "100%"
-              },
-              "3": {
-                "value": 1,
-                "text": "100%"
               }
             },
             "passHatK": {
-              "value": 1,
-              "text": "100%"
+              "1": {
+                "value": 1,
+                "text": "100%"
+              }
             },
             "steps": {
               "value": null,
@@ -472,12 +472,12 @@
               "text": "0"
             },
             "durationMs": {
-              "value": 166.33333333333334,
-              "text": "166ms"
+              "value": 165,
+              "text": "165ms"
             },
             "passingDurationMs": {
-              "value": 166.33333333333334,
-              "text": "166ms"
+              "value": 165,
+              "text": "165ms"
             },
             "costUsd": {
               "value": null,
@@ -595,8 +595,10 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -738,8 +740,10 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -881,8 +885,10 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -1003,8 +1009,10 @@
               }
             },
             "passHatK": {
-              "value": 1,
-              "text": "100%"
+              "1": {
+                "value": 1,
+                "text": "100%"
+              }
             },
             "steps": {
               "value": null,
