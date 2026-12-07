@@ -7,7 +7,7 @@ import type {
   ScoreSummary,
   TrialRecord,
 } from '../history/types.ts'
-import { median, passAtKMap, passHatKMap } from '../stats.ts'
+import { meanPassMap, median, passAtKMap, passHatKMap } from '../stats.ts'
 import type { GateResult, Outcome, ResolvedGate } from '../types.ts'
 
 /** The gate's part of a fingerprint: omitted for a single eval-level `allPass()`. */
@@ -118,6 +118,27 @@ export function cellMetrics(
     passingDurationMs: median(passing.map((t) => t.durationMs)),
     costUsd,
     costPerSuccess,
+  }
+}
+
+/**
+ * Resolved cell metrics for an eval cell: uses stored `cell.metrics` unless aborted trials need
+ * excluding or `cell.metrics` is absent, and averages per-case `passAtK` / `passHatK` maps on
+ * multi-case evals instead of pooling heterogeneous cases.
+ */
+export function evalCellMetrics(
+  e: { cases?: ReadonlyArray<{ key: string }> },
+  cell: Pick<CellRecord, 'metrics' | 'cost'>,
+  ran: readonly TrialRecord[],
+): CellMetrics {
+  if (!ran.some((a) => a.error?.kind === 'aborted') && cell.metrics) return cell.metrics
+  const base = cellMetrics(ran, cell.cost)
+  if (!e.cases || e.cases.length <= 1) return base
+  const perCase = e.cases.map((k) => cellMetrics(ran.filter((a) => a.case === k.key)))
+  return {
+    ...base,
+    passAtK: meanPassMap(perCase.map((m) => m.passAtK)),
+    passHatK: meanPassMap(perCase.map((m) => m.passHatK)),
   }
 }
 

@@ -74,7 +74,7 @@ export default defineEval({
     assert.match(r.stdout, /^\[writes#2 bad\] ▶ writes-ok$/m)
     assert.match(
       r.stdout,
-      /evals\/writes-ok\.eval\.ts\n└─ ✗ writes-ok {2}50% \(2\/4\) {2}gate: allPass\(\) failed\n {5}agent +pass rate +pass\^2 +pass@2 +steps +tools +time +cost \/ pass\n {5}good +100% \(2\/2\) +100% +100% +.*\n {5}bad +0% \(0\/2\) +0% +0% +.*\n {5}trials · bad\n {5}trial +result +what happened +.*\n {5}#1 +Fail: has-file:ok\.txt +has-file:ok\.txt scored 0%/,
+      /evals\/writes-ok\.eval\.ts\n└─ ✗ writes-ok {2}50% \(2\/4\) {2}gate: allPass\(\) failed\n {5}agent +pass rate +steps +tools +time +cost \/ pass\n {5}good +100% \(2\/2\) +.*\n {5}bad +0% \(0\/2\) +.*\n {5}trials · bad\n {5}trial +result +what happened +.*\n {5}#1 +Fail: has-file:ok\.txt +has-file:ok\.txt scored 0%/,
     )
     assert.match(r.stdout, /^Done in \S+ · 1 eval · 0 passed · 1 failed gate \(allPass\)$/m)
     const thirds = await project('matrix-thirds', {
@@ -442,7 +442,7 @@ export default defineEval({
     assert.match(r.stdout, /^ {2}➜ {2}Scope: +1 eval file · 1 eval · 2 cells · 4 trials$/m)
     // A successful compare reads as one: the baseline's expected misses aren't failures.
     const block =
-      /✓ writes-ok {2}100% \(2\/2\) {2}gate: allPass\(\) passed\n[│ ]+variant +pass rate +pass\^2 +pass@2 +steps +tools +time +cost \/ pass +vs baseline\n[│ ]+base +0% \(0\/2\) +.*\n[│ ]+error {2}score 0\.00 below 1: has-file:ok\.txt scored 0\.00 \(2 trials\)\n[│ ]+skilled +100% \(2\/2\) +.* +\+100 pts · helped\n/
+      /✓ writes-ok {2}100% \(2\/2\) {2}gate: allPass\(\) passed\n[│ ]+variant +pass rate +steps +tools +time +cost \/ pass +vs baseline\n[│ ]+base +0% \(0\/2\) +.*\n[│ ]+error {2}score 0\.00 below 1: has-file:ok\.txt scored 0\.00 \(2 trials\)\n[│ ]+skilled +100% \(2\/2\) +.* +\+100 pts · helped\n/
     assert.match(r.stdout, block)
     assert.match(r.stdout, /^Done in \S+ · 1 eval · 1 passed$/m)
 
@@ -606,7 +606,7 @@ export default defineEval({
       e.outcome,
     ])
     const order = (a: string, b: string) => a.localeCompare(b)
-    const scores = { meanScore: 0.8, passAtK: 1, passHatK: 0 }
+    const scores = { meanScore: 0.8 }
     assert.deepEqual(
       cells.sort((a, b) => order(String(a[0]), String(b[0]))),
       [

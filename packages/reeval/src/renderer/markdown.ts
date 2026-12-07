@@ -280,12 +280,11 @@ function cellsMarkdown(section: EvalSection, blockLevel: number): string[] {
   const hasVariant = section.cells.some((c: ReportCell) => c.role === 'variant')
   const k = DEFAULT_PASS_K
   const kKey = String(k)
-  const maxN = Math.max(0, ...section.cells.map((c) => c.passed + c.failed))
-  const showK =
-    maxN > k &&
-    section.cells.some(
-      (c) => c.metrics.passHatK[kKey] !== undefined || c.metrics.passAtK[kKey] !== undefined,
-    )
+  const showK = section.cells.some(
+    (c) =>
+      c.passed + c.failed > k &&
+      (c.metrics.passHatK[kKey] !== undefined || c.metrics.passAtK[kKey] !== undefined),
+  )
   const headers = [
     hasVariant ? 'Variant' : 'Agent',
     'Pass rate',

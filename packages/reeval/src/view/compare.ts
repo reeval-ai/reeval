@@ -315,6 +315,7 @@ function gateChange(
   base: Cells,
   baseLifts?: readonly FamilyLiftSummary[],
   pooled = false,
+  baseCases?: ComparableEval['cases'],
 ): CompareRow['gate'] | undefined {
   const bLabel = gatesLabel(baseGates ?? []) || 'none'
   const hLabel = gatesLabel(headGates ?? []) || 'none'
@@ -331,11 +332,28 @@ function gateChange(
     }
   })
   const lifts = baseLifts?.length ? baseLifts.map((l) => ({ interval: { lo: l.lo } })) : undefined
+  const caseCells = baseCases?.length
+    ? new Map(
+        uncanceled.map((c) => [
+          c.key,
+          baseCases.flatMap((k) =>
+            k.cells
+              .filter((kc) => kc.key === c.key)
+              .map((kc) => ({
+                pass: kc.pass,
+                fail: Math.max(0, kc.fail - (kc.canceled ?? 0)),
+              })),
+          ),
+        ]),
+      )
+    : undefined
   return {
     base: bLabel,
     head: hLabel,
-    rescored: evaluateGates(headGates ?? [], uncanceled, lifts, { pooled: pooled || !!lifts })
-      .outcome,
+    rescored: evaluateGates(headGates ?? [], uncanceled, lifts, {
+      pooled: pooled || !!lifts,
+      ...(caseCells ? { caseCells } : {}),
+    }).outcome,
   }
 }
 
@@ -677,7 +695,7 @@ function evalRows(
       }
     }
     const over = scoped?.over ?? { base: b.cells ?? [], head: h.cells ?? [] }
-    const gate = gateChange(b.gates, h.gates, over.base, b.lifts, withCases || pooledCases)
+    const gate = gateChange(b.gates, h.gates, over.base, b.lifts, withCases || pooledCases, b.cases)
     if (gate || graders) {
       Object.assign(row, { changes: [...(gate ? ['gate changed'] : []), ...graderNote] })
     }

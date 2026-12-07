@@ -30,6 +30,7 @@ import {
   liftInterval,
   mcnemar,
   meanInterval,
+  meanPassMap,
   PAIRED_MIN,
   pairedLiftInterval,
   passAtKMap,
@@ -767,6 +768,10 @@ describe('gates', () => {
     assert.equal(unbiasedPassHatK(0, 0, 1), undefined)
     assert.equal(unbiasedPassHatK(3, 2, 0), undefined)
     assert.equal(unbiasedPassHatK(3, 2, 4), undefined)
+    assert.equal(unbiasedPassHatK(Number.NaN, 2, 1), undefined)
+    assert.equal(unbiasedPassHatK(3.5, 2, 1), undefined)
+    assert.equal(unbiasedPassAtK(Number.NaN, 2, 1), undefined)
+    assert.equal(unbiasedPassAtK(3, 1.5, 1), undefined)
     assert.equal(unbiasedPassHatK(10, 2, 3), 0)
     assert.equal(unbiasedPassHatK(10, 10, 3), 1)
     near(unbiasedPassHatK(10, 4, 3) ?? -1, 4 / 120, '4/10 pass^3')
@@ -781,6 +786,19 @@ describe('gates', () => {
     assert.deepEqual(passAtKMap(10, 4), { '1': 0.4, '3': 0.833, '5': 0.976, '10': 1 })
     assert.deepEqual(passHatKMap(10, 9), { '1': 0.9, '3': 0.7, '5': 0.5, '10': 0 })
     assert.deepEqual(passAtKMap(10, 9), { '1': 0.9, '3': 1, '5': 1, '10': 1 })
+
+    // meanPassMap keeps only k present in every counted case, avoiding survivorship bias
+    assert.deepEqual(meanPassMap([passAtKMap(5, 0), passAtKMap(2, 2)]), { '1': 0.5 })
+    assert.deepEqual(meanPassMap([passHatKMap(5, 0), passHatKMap(2, 2)]), { '1': 0.5 })
+    const degradedAt = meanPassMap([...Array(9).fill(passAtKMap(2, 0)), passAtKMap(4, 4)])
+    const degradedHat = meanPassMap([...Array(9).fill(passHatKMap(2, 0)), passHatKMap(4, 4)])
+    assert.deepEqual(degradedAt, { '1': 0.1 })
+    assert.deepEqual(degradedHat, { '1': 0.1 })
+    // Empty (0-counted-trial) cases are excluded, while matched standard k <= min(n_i) are averaged
+    assert.deepEqual(meanPassMap([passHatKMap(5, 4), passHatKMap(4, 2), passHatKMap(0, 0)]), {
+      '1': 0.65,
+      '3': 0.2,
+    })
   })
 
   test('scores: mean score over the counted trials', () => {

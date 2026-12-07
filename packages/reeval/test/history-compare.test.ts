@@ -637,6 +637,43 @@ export default defineEval({
     assert.equal((await runCli(p.dir, ['diff', '--fail-on-regression'])).code, 1)
   })
 
+  test('multi-case allPass() → anyPass() rescores per case so a 0/2 failing case is not marked regressed', async () => {
+    const evalFile = (gate: string) => `import { ${gate}, defineEval } from 'reeval'
+export default defineEval({
+  trials: 2,
+  gate: ${gate}(),
+  cases: [{ key: 'passing' }, { key: 'failing' }],
+  async task(c) {
+    await c.send('go')
+    if (c.case.key === 'failing') throw new Error('always fails')
+  },
+})
+`
+    const p = await gitProject('compare-cases-any-pass', {
+      'reeval.config.ts': fakeConfig(),
+      'evals/mixed.eval.ts': evalFile('allPass'),
+    })
+    assert.equal((await runCli(p.dir, ['run', '--record'])).code, 1)
+    await writeFile(join(p.dir, 'evals/mixed.eval.ts'), evalFile('anyPass'))
+    assert.equal((await runCli(p.dir)).code, 1)
+
+    const diffJson = await runCli(p.dir, ['diff', '--json'])
+    assert.equal(diffJson.code, 0, diffJson.stderr)
+    const [row] = JSON.parse(diffJson.stdout).rows as Array<{
+      id: string
+      status: string
+      base: string
+      head: string
+      gate?: { base: string; head: string; rescored: string }
+    }>
+    assert.equal(row?.id, 'mixed')
+    assert.equal(row?.base, 'fail')
+    assert.equal(row?.head, 'fail')
+    assert.deepEqual(row?.gate, { base: 'allPass()', head: 'anyPass()', rescored: 'fail' })
+    assert.equal(row?.status, 'same', 'identical failing case must not be marked regressed')
+    assert.equal((await runCli(p.dir, ['diff', '--fail-on-regression'])).code, 0)
+  })
+
   test('reeval compare has one row for an eval with cases without a gate, its cases inside it', async () => {
     const p = await gitProject('compare-family-ungated', {
       'evals/greets.eval.ts': `import assert from 'node:assert/strict'

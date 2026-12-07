@@ -333,12 +333,11 @@ function cellMetricsTable(
   if (!cells.length) return []
   const k = DEFAULT_PASS_K
   const kKey = String(k)
-  const maxN = Math.max(0, ...cells.map((x) => countedOf(x)))
-  const showK =
-    maxN > k &&
-    cells.some(
-      (x) => x.metrics.passHatK[kKey] !== undefined || x.metrics.passAtK[kKey] !== undefined,
-    )
+  const showK = cells.some(
+    (x) =>
+      countedOf(x) > k &&
+      (x.metrics.passHatK[kKey] !== undefined || x.metrics.passAtK[kKey] !== undefined),
+  )
   const hasVs = cells.some((x) => x.vs !== null)
   const header: Row = {
     indent,

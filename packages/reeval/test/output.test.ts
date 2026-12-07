@@ -606,7 +606,7 @@ describe('every layout', () => {
     target.cells[0].metrics = {
       passRate: 0,
       passAtK: { '1': 0 },
-      passHatK: 0,
+      passHatK: { '1': 0 },
       steps: 4,
       passingSteps: null,
       toolCalls: 7,

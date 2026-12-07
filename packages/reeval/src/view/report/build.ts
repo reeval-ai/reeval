@@ -16,7 +16,7 @@ import { contrastsOf } from '../contrasts.ts'
 import { runCost } from '../cost.ts'
 import { effortSample, filesChanged, formatCount, formatSeconds } from '../effort.ts'
 import type { Explanation } from '../explain.ts'
-import { cellIsGated, cellMetrics, trialCostUsd } from '../gate.ts'
+import { cellIsGated, evalCellMetrics, trialCostUsd } from '../gate.ts'
 import { gateStatusLine, gateSummary, standing } from '../gate-display.ts'
 import { labeledJudgments } from '../judgments.ts'
 import { isUngatedMiss } from '../model.ts'
@@ -399,9 +399,7 @@ function buildReportCells(e: EvalEntry): ReportCell[] {
       failed: Math.max(0, cell.fail - aborted),
       infraError: cell.infraError,
       skipped: cell.skipped,
-      metrics: reportCellMetrics(
-        aborted === 0 && cell.metrics ? cell.metrics : cellMetrics(ran, cell.cost),
-      ),
+      metrics: reportCellMetrics(evalCellMetrics(e, cell, ran)),
     }
   })
 }

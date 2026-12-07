@@ -358,10 +358,18 @@ export const STANDARD_PASS_K = [1, 3, 5, 10] as const
 
 /**
  * Unbiased estimator of pass@k: `1 - C(n - c, k) / C(n, k)` for `c` passing trials out of `n`.
- * Undefined when `n <= 0`, `k <= 0`, or `k > n`.
+ * Undefined when inputs are non-integer or `n <= 0`, `k <= 0`, or `k > n`.
  */
 export function unbiasedPassAtK(n: number, c: number, k: number): number | undefined {
-  if (n <= 0 || k <= 0 || k > n) return undefined
+  if (
+    !Number.isInteger(n) ||
+    !Number.isInteger(c) ||
+    !Number.isInteger(k) ||
+    n <= 0 ||
+    k <= 0 ||
+    k > n
+  )
+    return undefined
   if (c <= 0) return 0
   if (n - c < k) return 1
   let prod = 1
@@ -371,10 +379,18 @@ export function unbiasedPassAtK(n: number, c: number, k: number): number | undef
 
 /**
  * Unbiased estimator of pass^k: `C(c, k) / C(n, k)` for `c` passing trials out of `n`.
- * Undefined when `n <= 0`, `k <= 0`, or `k > n`.
+ * Undefined when inputs are non-integer or `n <= 0`, `k <= 0`, or `k > n`.
  */
 export function unbiasedPassHatK(n: number, c: number, k: number): number | undefined {
-  if (n <= 0 || k <= 0 || k > n) return undefined
+  if (
+    !Number.isInteger(n) ||
+    !Number.isInteger(c) ||
+    !Number.isInteger(k) ||
+    n <= 0 ||
+    k <= 0 ||
+    k > n
+  )
+    return undefined
   if (c < k) return 0
   if (c >= n) return 1
   let prod = 1
@@ -411,17 +427,21 @@ export const passAtKMap = (n: number, c: number): Record<string, number> =>
 export const passHatKMap = (n: number, c: number): Record<string, number> =>
   passKMap(n, c, unbiasedPassHatK)
 
-/** Mean per-k value across cases that report that k, avoiding pooling heterogeneous cases. */
+/**
+ * Mean per-k value across counted cases, keeping only `k` keys present in every non-empty case map
+ * so every reported `k` averages the same case population and preserves `pass^k <= pass@1 <= pass@k`.
+ */
 export function meanPassMap(
   maps: ReadonlyArray<Record<string, number> | undefined>,
 ): Record<string, number> {
-  const keys = [...new Set(maps.flatMap((m) => (m ? Object.keys(m) : [])))].sort(
-    (a, b) => Number(a) - Number(b),
-  )
+  const nonEmpty = maps.filter((m): m is Record<string, number> => !!m && Object.keys(m).length > 0)
+  if (!nonEmpty.length) return {}
+  const keys = Object.keys(nonEmpty[0]!)
+    .filter((k) => nonEmpty.every((m) => m[k] !== undefined))
+    .sort((a, b) => Number(a) - Number(b))
   const out: Record<string, number> = {}
   for (const k of keys) {
-    const vals = maps.flatMap((m) => (m?.[k] !== undefined ? [m[k]] : []))
-    if (vals.length) out[k] = round3(vals.reduce((a, b) => a + b, 0) / vals.length)
+    out[k] = round3(nonEmpty.reduce((s, m) => s + m[k]!, 0) / nonEmpty.length)
   }
   return out
 }
