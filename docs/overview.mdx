@@ -3,13 +3,11 @@ title: "Overview"
 description: "reeval tests whether coding agents can use your product reliably."
 ---
 
-People used to be the only users of your software. They could dig through vague docs, odd SDK errors, and incomplete examples until something worked.
+People used to be the only users of your software. They could dig through vague docs, odd SDK errors, and incomplete examples until something worked. Coding agents now do that work on their behalf: they read your docs, call your APIs, and use your SDKs, CLIs, MCP servers, and skills. When an agent gets stuck, it does not open a support ticket—it fails the job, spends the user's tokens, and the user moves on to a tool their agent can finish.
 
-Coding agents now do that work for them. An agent reads your docs, calls your APIs, and uses your SDKs, CLIs, MCP servers, and skills. When it gets stuck, it does not open a support ticket—it fails the job, spends the user's tokens, and the user tries a tool their agent can finish.
+Unit tests rarely catch that failure. They check whether your code behaves as written, not whether an agent can complete a real workflow with your product.
 
-Your unit tests rarely see that failure. They ask whether *your code* behaves. They do not ask whether an agent can complete a real workflow with your product.
-
-**reeval** is an open-source TypeScript harness for that second question. You keep a small evaluation suite next to your code. reeval starts real coding agents in clean, isolated workspaces, checks what they leave behind with checks you control, and helps you compare changes or fail CI when reliability drops.
+**reeval** is an open-source TypeScript evaluation harness built for that gap. You keep a small suite next to your code; reeval runs real coding agents in clean, isolated workspaces, checks what they leave behind with graders you control, and helps you compare changes or fail CI when reliability drops.
 
 ```bash
 npm install -D reeval
