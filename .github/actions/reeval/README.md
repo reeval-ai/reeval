@@ -24,6 +24,7 @@ jobs:
       contents: read
       pull-requests: write
     steps:
+      # TODO: replace with reeval-ai/reeval-action@v1 when published (the Marketplace needs the action at a repository's root)
       - uses: reeval-ai/reeval/.github/actions/reeval@main
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
