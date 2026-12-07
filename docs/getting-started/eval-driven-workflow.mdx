@@ -3,31 +3,37 @@ title: "Eval-driven workflow"
 description: "Discover, diagnose, prove, and protect one real agent workflow."
 ---
 
-[Overview](/overview) introduced the problem and reeval's building blocks. This page is the story of how you use them over time.
+Traditional tests verify what you already know to check. With coding agents, you rarely know what is broken ahead of time: your SDK types look clean, your docs make sense to you, and your unit tests are green.
 
-Pick **one** real user workflow: the kind of job a customer would ask an agent to finish with your product. Write it once as a [task](/reference/glossary#task) (the prompt) plus [graders](/reference/glossary#grader) (checks that run after the agent stops). Then move that same task through four stages. Do not swap the prompt every time you learn something new; change the product, the docs, or the checks instead.
+Eval-driven product development flips that around. Pick **one** real user workflow: a job a customer would ask an agent to finish with your product. Define it once as a [task](/reference/glossary#task) and [graders](/reference/glossary#grader), then move that same eval through four stages. Do not rewrite the prompt every time you learn something new; change your product, docs, skills, or graders instead.
 
-The [Quickstart](/getting-started/quickstart) is stage one in your own repo.
+The [Quickstart](/getting-started/quickstart) is Discover in your own repo.
 
-## Discover
+## 1. Discover
 
-**Goal:** Learn whether agents can complete the workflow at all, and how reliably.
+**Goal:** Measure whether agents can complete the workflow at all, and how reliably.
 
-Run the task several times. Each attempt is a [trial](/reference/glossary#trial). Agents are noisy, so one lucky pass is not evidence. Across trials, read:
+LLM outputs vary from run to run, so a single passing attempt proves nothing. Run the task across multiple [trials](/reference/glossary#trial) and target coding agents (pairing models with harnesses like Claude Code, Cursor, or Codex), then read:
 
-- how often the graders pass (**pass rate**)
-- whether the agent can succeed *eventually* vs *every time* ([pass@k and pass^k](/reference/statistics#rollups-per-cell))
-- how much work and money each success costs ([Measure](/results/measure))
+- **Pass rate:** How often the graders pass across trials.
+- **[`pass@k` and `pass^k`](/reference/statistics#rollups-per-cell):** Whether an agent can succeed *eventually* (`pass@k`) versus *every time in a row* (`pass^k`).
+- **Steps and cost per pass:** How much work and money each success actually costs, including tokens spent on failed trials ([Measure](/results/measure)).
 
-Leave the task **report-only** at first: do not set a `gate`, so a low score informs you without failing CI.
+Leave `gate` unset (**report-only**) or use `anyPass()` while reliability is low, so scores inform you without failing CI.
 
 ```ts
+import { defineEval } from '{{ pkg }}'
+import { succeeded } from '{{ pkg }}/graders'
+import { starter } from './environments.ts'
+
 export default defineEval({
-  environment: app,
+  environment: starter,
   trials: 10,
-  graders: [succeeded('npm test'), judge('Uses the package retry helper')],
+  graders: [succeeded('npm test')],
   task: async (c) => {
-    await c.send('Implement the checkout handler using the package API.')
+    await c.send(
+      'Implement POST /api/checkout in src/checkout.ts using @acme/sdk with idempotent retries.',
+    )
     await c.exec('npm test')
   },
 })
@@ -37,7 +43,7 @@ export default defineEval({
 
 **Examples:** [Test an SDK](/recipes/test-an-sdk) · [Test a CLI](/recipes/test-a-cli) · [Test recommendations](/recipes/test-recommendations) · [Judge an app](/recipes/judge-an-app) · [Compare harnesses](/recipes/compare-harnesses)
 
-## Diagnose
+## 2. Diagnose
 
 **Goal:** Learn *why* trials failed so you know what to fix.
 
@@ -49,19 +55,19 @@ There is no Diagnose group in Recipes. Start from failures on a Discover recipe.
 
 **Do it:** [Studio](/results/inspection/studio) · [Debugging](/results/inspection/debugging) · [Graders](/evaluations/grading/graders) · [`regrade`](/reference/cli#reeval-regrade)
 
-## Prove
+## 3. Prove
 
 **Goal:** Show that a change *you* shipped actually helped, not random run-to-run noise.
 
 Change a surface you control (docs, skill, SDK, error messages, MCP server). Keep the same prompt and graders. Put the change on a **variant** of the environment, keep the old setup as the **baseline**, and set `compare`. reeval reports [lift](/results/compare/lift): `helped`, `made it worse`, or `same`, with a confidence interval.
 
 ```ts
-const withDocs = app.extend('with-docs', ({ skill }) => ({
+const withDocs = starter.extend('with-docs', ({ skill }) => ({
   skills: [skill.local('./skills/our-api')],
 }))
 
 export default defineEval({
-  compare: { baseline: app, variants: [withDocs] },
+  compare: { baseline: starter, variants: [withDocs] },
   trials: 10,
   // same graders and task as Discover
 })
@@ -71,7 +77,7 @@ export default defineEval({
 
 **Examples:** [Measure a skill](/recipes/measure-a-skill) · [Measure your docs](/recipes/measure-your-docs) · [Measure MCP servers](/recipes/measure-mcp-servers)
 
-## Protect
+## 4. Protect
 
 **Goal:** Stop the workflow from getting worse in silence after it is good enough.
 
