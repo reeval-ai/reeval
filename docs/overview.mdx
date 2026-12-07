@@ -1,95 +1,84 @@
 ---
 title: "Overview"
-description: "Reeval helps you test whether coding agents use your software correctly."
+description: "reeval tests whether coding agents can use your product reliably."
 ---
 
-AI agents are now first-class users of your software. They read your docs, call your APIs, and use your SDKs, CLIs, MCP servers, and skills. When an agent fails with your product, users churn. Deterministic tests check that your software behaves as expected, not that an agent reliably completes a task.
+**reeval** is an open-source TypeScript evaluation harness built for developer products: SDKs, CLIs, MCP servers, skills, and documentation.
 
-**reeval** is an open-source TypeScript evaluation harness, and your evals and results live alongside your code in git.
+Coding agents are now first-class users of your software. They read your docs, call your APIs, and run your tools on developers' behalf. Unit tests check whether your code works as written; reeval checks whether an agent can reliably complete a real workflow with it.
 
-reeval tests agents the way they use your product. You write a [task](/reference/glossary#task): the prompt an agent gets, and the graders that check what it leaves behind. reeval runs real coding agents on the task, with each [trial](/reference/glossary#trial) in its own [sandbox](/reference/glossary#sandbox), and each [trajectory](/reference/glossary#trajectory) records every step the agent took.
+It runs coding agents inside isolated sandboxes, then grades the resulting workspace and trajectory after the agent exits using deterministic checks and LLM judges. Run identical tasks across a baseline and a variant to prove whether a change improves or regresses pass rates, tokens, and time, then gate CI when reliability drops.
 
-Install it and follow the [Quickstart](/getting-started/quickstart):
+Your evals live as code in your repository alongside the product you are changing, giving you reproducible evidence for pull requests and releases. Unlike benchmark harnesses that hold the task fixed to evaluate models, reeval holds the agents constant to evaluate your product (see [reeval and Harbor](/reference/harbor)).
+
+Install reeval:
 
 ```bash
 npm install -D reeval
 ```
 
-Each run shows which trials fail and which checks they missed, and reports each setup's tokens, tool calls, steps, time, and cost, so you can compare changes. Run the same evals after each change to catch regressions as your product and your agents change.
+Continue with [Eval-driven workflow](/getting-started/eval-driven-workflow) (how teams use reeval over time), then the [Quickstart](/getting-started/quickstart) (your first run).
 
-## What you can find out
+## reeval primitives
 
-<CardGroup cols={2}>
-  <Card title="Whether a skill helps" href="/recipes/measure-a-skill">
-    Run one task with and without the skill, and read the lift.
-  </Card>
-  <Card title="Whether docs help" href="/recipes/measure-your-docs">
-    Run one task with and without the docs, and read the effect.
-  </Card>
-  <Card title="Whether an MCP server helps" href="/recipes/measure-mcp-servers">
-    Check that agents call the server's tools, and whether answers improve.
-  </Card>
-  <Card title="Whether agents can use an SDK or CLI" href="/recipes/test-an-sdk">
-    Ask the agent to build with it, then run a hidden check. A CLI works the same way.
-  </Card>
-  <Card title="Whether agents pick your product" href="/recipes/test-recommendations">
-    Prompt for a final state without naming a tool, and judge what the agent picks.
-  </Card>
-  <Card title="Regressions before release" href="/recipes/gate-pull-requests">
-    Fail a pull request when this run regresses against a past run.
-  </Card>
-</CardGroup>
+A reeval suite is built from six named parts. You configure them; a run turns them into trials and a result:
 
-Ranking models on public benchmarks is a different job. See [reeval and Harbor](/reference/harbor).
+| Primitive | In plain terms | Docs |
+| --- | --- | --- |
+| Environment | The starting workspace: files, skills, MCP servers, secrets, setup | [Environments](/configuration/environments) |
+| Task | What you ask the agent to do, how many times, and how you score it | [Evaluate](/evaluations/evaluate) |
+| Agent | Which coding-agent product and model should try the task | [Agents](/configuration/agents) |
+| Sandbox | A fresh machine (container or cloud workspace) for each attempt | [Sandboxes](/configuration/sandboxes) |
+| Grader | An automatic check that runs after the agent stops | [Graders](/evaluations/grading/graders) |
+| Result | What you read afterward: pass rates, cost, comparisons, history | [Run output](/results/output) |
 
-## How reeval works
-
-You set up [agents](/reference/glossary#agent), [variants](/reference/glossary#variant) and [trials](/reference/glossary#trial), and reeval multiplies them into [sandboxes](/reference/glossary#sandbox): each trial of each agent on each variant runs in its own sandbox. [Graders](/reference/glossary#grader) read the workspace that each sandbox leaves behind. reeval then measures the results, compares them with the [baseline](/reference/glossary#baseline) and with [past runs](/reference/glossary#past-runs), and [analyzes](/reference/glossary#analysis) them.
-
-[Graders](/reference/glossary#grader) check files and commands first, and a [model grader](/reference/glossary#model-grader) judges only what code can't. Each trajectory stays in the [results viewer](/results/inspection/studio).
-
-The brand example in the [Quickstart](/getting-started/quickstart) prints a result like this:
+You write them in ordinary project files:
 
 ```text
-· brand  report-only
-  variant           pass  vs baseline
-  page              0 of 4
-    error  score 0.33 below 1: brand-orange scored 0.00; brand-fonts scored 0.00 (4 trials)
-     brand-guidelines  4 of 4  helped
+evals/
+├── environments.ts    # environments
+├── your-task.eval.ts  # tasks, graders, agents
+└── .history/          # saved runs you choose to keep
 ```
 
-The [baseline](/reference/glossary#baseline) passed 0 of 4 trials and the [variant](/reference/glossary#variant) passed 4 of 4, so the [statistical lift](/reference/glossary#statistical-lift) reads `helped`. The skill ships with evidence behind it. Run the same comparison on each later change, and a drop in lift shows up before users see it.
+On top of those six, you can add a [gateway](/configuration/gateways) to route model API calls, a [suite](/evaluations/runs/suites) to choose a cheap PR set vs a larger nightly set, and a [gate](/evaluations/runs/gates) to fail the process when a score is too low.
 
-## Explore the docs
+## Eval-driven workflow
 
-### Terms
+You usually do not know why agents fail until you watch them fail. Teams keep **one** real user workflow and walk it through four stages. The Recipes tab uses the same stage names.
 
-<Card title="Glossary" href="/reference/glossary">Define each term in a run, its config, and its result.</Card>
+1. **Discover**: Run the workflow many times. See how often agents succeed, how much work they do, and what it costs.
+2. **Diagnose**: Open the failing attempts. See the steps the agent took and what changed on disk. Tighten your checks.
+3. **Prove**: Change something you own (docs, skill, SDK, MCP). Run the same workflow again and see whether the change truly helped.
+4. **Protect**: When the workflow is reliable enough, fail pull requests or nightlies if it gets worse.
 
-### Configuration
+[Eval-driven workflow](/getting-started/eval-driven-workflow) expands each stage. [Quickstart](/getting-started/quickstart) is your first Discover run.
 
-<CardGroup cols={2}>
-  <Card title="Agents" href="/configuration/agents">Pick the agent harness and model that each run uses.</Card>
-  <Card title="Environments" href="/configuration/environments">Set the files, skills, rules, and servers each trial starts with.</Card>
-  <Card title="Sandboxes" href="/configuration/sandboxes">Choose the container each trial runs in.</Card>
-  <Card title="Gateways" href="/configuration/gateways">Route model calls through a gateway.</Card>
-</CardGroup>
-
-### Evaluations
+## Docs shortcuts
 
 <CardGroup cols={2}>
-  <Card title="Evaluate" href="/evaluations/evaluate">Write a task: its prompt, its turns, and its graders.</Card>
-  <Card title="Grading" href="/evaluations/grading/graders">Grade with code, a model, or a comparison of two sides.</Card>
-  <Card title="Runs" href="/evaluations/runs/running">Run, gate, and record tasks, and run them in CI.</Card>
-  <Card title="Hosted" href="/getting-started/cloud">Run trials off your machine in reeval cloud.</Card>
-</CardGroup>
-
-### Results
-
-<CardGroup cols={2}>
-  <Card title="Run output" href="/results/output">Read the result block that a run prints.</Card>
-  <Card title="Measure" href="/results/measure">Read pass rate, tokens, tool calls, turns, cost, and time.</Card>
-  <Card title="Compare" href="/results/compare/lift">See the statistical lift against a baseline, and past runs.</Card>
-  <Card title="Explain" href="/results/explain">Explain a run's results with an analysis model.</Card>
-  <Card title="Inspection" href="/results/inspection/studio">Open trajectories and artifacts in the results viewer.</Card>
+  <Card title="Evaluations" href="/evaluations/evaluate">
+    Write tasks, graders, gates, and CI.
+  </Card>
+  <Card title="Configuration" href="/configuration/agents">
+    Wire agents, environments, sandboxes, gateways.
+  </Card>
+  <Card title="Results" href="/results/output">
+    Read metrics, comparisons, and Studio.
+  </Card>
+  <Card title="Test an SDK" href="/recipes/test-an-sdk">
+    Full Discover example for an SDK.
+  </Card>
+  <Card title="Measure a skill" href="/recipes/measure-a-skill">
+    Full Prove example for a skill.
+  </Card>
+  <Card title="Gate pull requests" href="/recipes/gate-pull-requests">
+    Full Protect example for CI.
+  </Card>
+  <Card title="Glossary" href="/reference/glossary">
+    Look up a term.
+  </Card>
+  <Card title="CLI" href="/reference/cli">
+    Look up a command or flag.
+  </Card>
 </CardGroup>
