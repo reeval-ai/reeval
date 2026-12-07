@@ -3,17 +3,19 @@ title: "Overview"
 description: "reeval tests whether coding agents can use your product reliably."
 ---
 
-Unit tests check that your code behaves. They do not check that a coding agent can finish a real workflow with your docs, SDK, CLI, MCP server, or skills.
+Coding agents read your docs, call your APIs, and use your SDKs, CLIs, MCP servers, and skills. When they fail, users churn. Unit tests still pass: they check that your code behaves, not that an agent can finish the workflow.
 
-**reeval** is an open-source TypeScript harness for that second question. Suites live in the repo: agents run in isolated sandboxes, you grade the final state, and you compare or gate results in CI.
+**reeval** answers that second question. You keep evals in the repo, run real coding agents in isolated sandboxes, grade the final state yourself, and compare or gate results in CI.
 
 ```bash
 npm install -D reeval
 ```
 
-Next: [How you use it](/getting-started/how-you-use-it), then the [Quickstart](/getting-started/quickstart).
+Next: [Raise agent success](/getting-started/raise-agent-success), then the [Quickstart](/getting-started/quickstart).
 
-## What you configure
+## Measure whether agents succeed
+
+A run is built from these pieces:
 
 | Piece | Role | Docs |
 | --- | --- | --- |
@@ -33,21 +35,21 @@ evals/
 └── .history/          # only with --record; scratch stays in .reeval/
 ```
 
-## How you use it
+## Raise agent success
 
-Keep one task through four steps:
+You rarely know the failure mode up front. Keep one task and move it through four actions:
 
 1. **Discover** — multi-trial baseline ([Measure](/results/measure))
 2. **Diagnose** — Studio on failures; [`regrade`](/reference/cli#reeval-regrade) after grader changes
 3. **Prove** — change a surface you own; read [lift](/results/compare/lift)
 4. **Protect** — [gate](/evaluations/runs/gates) and [CI](/evaluations/runs/ci)
 
-[How you use it](/getting-started/how-you-use-it) is the map. [Quickstart](/getting-started/quickstart) is the first Discover run.
+Full map: [Raise agent success](/getting-started/raise-agent-success). First run: [Quickstart](/getting-started/quickstart).
 
-## Where to look
+## Explore the docs
 
 <CardGroup cols={2}>
-  <Card title="How you use it" href="/getting-started/how-you-use-it">
+  <Card title="Raise agent success" href="/getting-started/raise-agent-success">
     Discover → Diagnose → Prove → Protect.
   </Card>
   <Card title="Quickstart" href="/getting-started/quickstart">

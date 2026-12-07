@@ -59,7 +59,8 @@
     "/": "/overview",
     "/reference/matchers": "/evaluations/grading/graders",
     "/getting-started/the-space": "/overview",
-    "/getting-started/the-eval-loop": "/getting-started/how-you-use-it",
+    "/getting-started/the-eval-loop": "/getting-started/raise-agent-success",
+    "/getting-started/how-you-use-it": "/getting-started/raise-agent-success",
     "/getting-started/works-with": "/configuration/agents",
     "/evals/evaluate": "/evaluations/evaluate",
     "/evals/turns": "/evaluations/task/turns",
@@ -280,8 +281,8 @@
           "href": "/overview"
         },
         {
-          "title": "How you use it",
-          "href": "/getting-started/how-you-use-it"
+          "title": "Raise agent success",
+          "href": "/getting-started/raise-agent-success"
         },
         {
           "title": "Quickstart",

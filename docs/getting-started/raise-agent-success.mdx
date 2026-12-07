@@ -1,13 +1,13 @@
 ---
-title: "How you use it"
-description: "Discover, diagnose, prove, and protect one agent workflow."
+title: "Raise agent success"
+description: "Discover failures, fix what you ship, prove lift, and gate CI."
 ---
 
-Keep one [task](/reference/glossary#task) and its [graders](/reference/glossary#grader). Move them through four steps. The [Quickstart](/getting-started/quickstart) is the first Discover run.
+Agents fail on your product in ways unit tests miss. Keep one [task](/reference/glossary#task) and its [graders](/reference/glossary#grader). Raise success in four actions. The [Quickstart](/getting-started/quickstart) is the first Discover run.
 
 ## Discover
 
-Run several [trials](/reference/glossary#trial) across the [agents](/configuration/agents) you care about. Read pass rate, [pass@k / pass^k](/reference/statistics#rollups-per-cell), steps, and cost ([Measure](/results/measure)). Leave `gate` unset (`report-only`) while you learn the baseline.
+Measure whether agents can complete the workflow at all. Run several [trials](/reference/glossary#trial) across the [agents](/configuration/agents) you care about. Read pass rate, [pass@k / pass^k](/reference/statistics#rollups-per-cell), steps, and cost ([Measure](/results/measure)). Leave `gate` unset (`report-only`) until you trust the baseline.
 
 ```ts
 export default defineEval({
@@ -25,7 +25,7 @@ export default defineEval({
 
 ## Diagnose
 
-Open failing trials in [Studio](/results/inspection/studio) (trajectory and workspace diff). Prefer deterministic graders for behavior; [`judge()`](/evaluations/grading/graders) for diff or file contents—not the agent's summary. [`reeval regrade`](/reference/cli#reeval-regrade) rescores stored trials after grader changes.
+Find why they failed. Open [Studio](/results/inspection/studio) for the trajectory and workspace diff. Prefer deterministic graders for behavior; [`judge()`](/evaluations/grading/graders) for diff or file contents—not the agent's summary. [`reeval regrade`](/reference/cli#reeval-regrade) rescores stored trials after grader changes.
 
 No Diagnose recipe group—start from Discover failures.
 
@@ -33,7 +33,7 @@ No Diagnose recipe group—start from Discover failures.
 
 ## Prove
 
-Change something you ship. Keep the same prompt and graders. Put the change on a variant ([`.extend()`](/reference/environment-helpers)), set `compare`, and read [lift](/results/compare/lift) (`helped` / `made it worse` / `same`).
+Fix a surface you control (docs, skill, SDK, MCP). Keep the same prompt and graders. Put the change on a variant ([`.extend()`](/reference/environment-helpers)), set `compare`, and read [lift](/results/compare/lift) (`helped` / `made it worse` / `same`).
 
 ```ts
 const withDocs = app.extend('with-docs', ({ skill }) => ({
@@ -51,7 +51,7 @@ export default defineEval({
 
 ## Protect
 
-When the baseline is good enough, set `gate` (`passRate(...)` or `allPass()`), [`--record`](/evaluations/runs/recording) into `evals/.history/`, and fail regressions with [`reeval diff`](/results/compare/past-runs) in [CI](/evaluations/runs/ci).
+Stop silent regressions. Set `gate` (`passRate(...)` or `allPass()`), [`--record`](/evaluations/runs/recording) into `evals/.history/`, and fail drops with [`reeval diff`](/results/compare/past-runs) in [CI](/evaluations/runs/ci).
 
 ```ts
 export default defineEval({
