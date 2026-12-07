@@ -59,7 +59,7 @@
     "/": "/overview",
     "/reference/matchers": "/evaluations/grading/graders",
     "/getting-started/the-space": "/overview",
-    "/getting-started/how-you-use-it": "/overview",
+    "/getting-started/the-eval-loop": "/getting-started/how-you-use-it",
     "/getting-started/works-with": "/configuration/agents",
     "/evals/evaluate": "/evaluations/evaluate",
     "/evals/turns": "/evaluations/task/turns",
@@ -280,8 +280,8 @@
           "href": "/overview"
         },
         {
-          "title": "The eval loop",
-          "href": "/getting-started/the-eval-loop"
+          "title": "How you use it",
+          "href": "/getting-started/how-you-use-it"
         },
         {
           "title": "Quickstart",

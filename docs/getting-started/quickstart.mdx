@@ -5,7 +5,7 @@ description: "Run your first Discover trials, then optionally prove a change hel
 
 reeval runs a coding agent in a sandbox and checks the final state after the agent exits. This quickstart starts with **Discover**: one environment, several trials, report-only results. You can add a **Prove** comparison afterward.
 
-For the full Discover → Diagnose → Prove → Protect map, see [The eval loop](/getting-started/the-eval-loop).
+For the full Discover → Diagnose → Prove → Protect map, see [How you use it](/getting-started/how-you-use-it).
 
 ## Get started
 
@@ -121,7 +121,7 @@ export default defineEval({
 })
 ```
 
-The `greeter` environment comes from `evals/environments.ts` as written by `reeval init`. Graders run after the agent exits. For more information about assertions, see [Graders](/evaluations/grading/graders). For why several trials matter, see [Statistics](/reference/statistics#rollups-per-cell) and [Discover](/getting-started/the-eval-loop#discover).
+The `greeter` environment comes from `evals/environments.ts` as written by `reeval init`. Graders run after the agent exits. For more information about assertions, see [Graders](/evaluations/grading/graders). For why several trials matter, see [Statistics](/reference/statistics#rollups-per-cell) and [Discover](/getting-started/how-you-use-it#discover).
 
 ## 3. Run and read the baseline
 
@@ -145,7 +145,7 @@ Open failures in Studio:
 npx reeval studio
 ```
 
-That is **Diagnose**: trajectories, workspace diffs, and grader traces. For more information, see [Studio](/results/inspection/studio) and [Diagnose](/getting-started/the-eval-loop#diagnose).
+That is **Diagnose**: trajectories, workspace diffs, and grader traces. For more information, see [Studio](/results/inspection/studio) and [Diagnose](/getting-started/how-you-use-it#diagnose).
 
 ## 4. Optional — Prove: compare a change
 
@@ -231,13 +231,13 @@ npx reeval run brand
   brand-fonts       0 of 4  4 of 4
 ```
 
-The variant passed in 4 of 4 trials and the baseline in 0 of 4, so the effect reads `helped`. For more information about lift and confidence intervals, see [Measure lift against a baseline](/results/compare/lift) and [Prove](/getting-started/the-eval-loop#prove).
+The variant passed in 4 of 4 trials and the baseline in 0 of 4, so the effect reads `helped`. For more information about lift and confidence intervals, see [Measure lift against a baseline](/results/compare/lift) and [Prove](/getting-started/how-you-use-it#prove).
 
 ## Next steps
 
 | Step | Go next |
 | --- | --- |
-| Diagnose failures | [Studio](/results/inspection/studio) · [The eval loop § Diagnose](/getting-started/the-eval-loop#diagnose) |
-| Prove another surface | [Measure a skill](/recipes/measure-a-skill) · [The eval loop § Prove](/getting-started/the-eval-loop#prove) |
-| Protect in CI | [Gates](/evaluations/runs/gates) · [Gate pull requests](/recipes/gate-pull-requests) · [The eval loop § Protect](/getting-started/the-eval-loop#protect) |
+| Diagnose failures | [Studio](/results/inspection/studio) · [How you use it § Diagnose](/getting-started/how-you-use-it#diagnose) |
+| Prove another surface | [Measure a skill](/recipes/measure-a-skill) · [How you use it § Prove](/getting-started/how-you-use-it#prove) |
+| Protect in CI | [Gates](/evaluations/runs/gates) · [Gate pull requests](/recipes/gate-pull-requests) · [How you use it § Protect](/getting-started/how-you-use-it#protect) |
 | Product workflow recipe | [Test an SDK](/recipes/test-an-sdk) |

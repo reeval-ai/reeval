@@ -3,96 +3,78 @@ title: "Overview"
 description: "reeval tests whether coding agents can use your product reliably."
 ---
 
-Coding agents use your product the way developers do: they read docs, call APIs, and work through SDKs, CLIs, MCP servers, and skills. A green unit test says your code behaves. It does not say an agent can finish a real workflow with it.
+Unit tests check that your code behaves. They do not check that a coding agent can finish a real workflow with your docs, SDK, CLI, MCP server, or skills.
 
-**reeval** is an open-source TypeScript harness for that second question. You keep an eval suite in the repo, run coding agents in isolated sandboxes, grade the final state yourself, and compare or gate results in CI.
+**reeval** is an open-source TypeScript harness for that second question. Suites live in the repo: agents run in isolated sandboxes, you grade the final state, and you compare or gate results in CI.
 
 ```bash
 npm install -D reeval
 ```
 
-Start with the [Quickstart](/getting-started/quickstart).
+Next: [How you use it](/getting-started/how-you-use-it), then the [Quickstart](/getting-started/quickstart).
 
 ## What you configure
 
-A run is assembled from a small set of pieces. Name them in config and in `*.eval.ts` files; reeval expands them into trials and reports.
-
 | Piece | Role | Docs |
 | --- | --- | --- |
-| Environment | Files, repos, skills, rules, MCP servers, secrets, and setup the agent starts with | [Environments](/configuration/environments) |
-| Task | Prompt, turns or cases, trial count, graders, and optional gate | [Evaluate](/evaluations/evaluate) |
-| Agent | Harness and model under test | [Agents](/configuration/agents) |
+| Environment | What the agent starts with (files, skills, MCP, secrets) | [Environments](/configuration/environments) |
+| Task | Prompt, trials, graders, optional gate | [Evaluate](/evaluations/evaluate) |
+| Agent | Harness and model | [Agents](/configuration/agents) |
 | Sandbox | Fresh container or cloud workspace per trial | [Sandboxes](/configuration/sandboxes) |
-| Grader | Check of workspace and trajectory after the agent exits | [Graders](/evaluations/grading/graders) |
-| Result | Pass rates, effort and cost, lift, trajectories, recorded history | [Run output](/results/output) |
+| Grader | Checks after the agent exits | [Graders](/evaluations/grading/graders) |
+| Result | Pass rates, cost, lift, trajectories, history | [Run output](/results/output) |
 
-Related: [gateways](/configuration/gateways) for model routing, [suites](/evaluations/runs/suites) for PR vs nightly size, [gates](/evaluations/runs/gates) for when a miss fails the process. Definitions live in the [Glossary](/reference/glossary).
-
-A typical suite looks like this on disk:
+Also: [gateways](/configuration/gateways), [suites](/evaluations/runs/suites), [gates](/evaluations/runs/gates). Terms: [Glossary](/reference/glossary).
 
 ```text
 evals/
 ├── environments.ts
 ├── your-task.eval.ts
-└── .history/
+└── .history/          # only with --record; scratch stays in .reeval/
 ```
-
-Scratch runs stay under gitignored `.reeval/`. Only `--record` writes compact snapshots into `evals/.history/`.
 
 ## How you use it
 
-You rarely know the agent failure mode in advance. Treat one task as a loop:
+Keep one task through four steps:
 
-1. **Discover** — multi-trial runs; read pass rate, pass@k, pass^k, steps, and cost ([Measure](/results/measure)).
-2. **Diagnose** — open failing trials in [Studio](/results/inspection/studio); tighten [graders](/evaluations/grading/graders); [`reeval regrade`](/reference/cli#reeval-regrade) without re-running agents.
-3. **Prove** — change a surface you own; [compare](/results/compare/lift) against a frozen baseline until lift is real.
-4. **Protect** — set a [gate](/evaluations/runs/gates) and [CI](/evaluations/runs/ci) so later changes cannot silently drop reliability.
+1. **Discover** — multi-trial baseline ([Measure](/results/measure))
+2. **Diagnose** — Studio on failures; [`regrade`](/reference/cli#reeval-regrade) after grader changes
+3. **Prove** — change a surface you own; read [lift](/results/compare/lift)
+4. **Protect** — [gate](/evaluations/runs/gates) and [CI](/evaluations/runs/ci)
 
-[The eval loop](/getting-started/the-eval-loop) expands each step with links into how-tos and recipes. The [Quickstart](/getting-started/quickstart) is a first Discover run, then an optional Prove comparison.
+[How you use it](/getting-started/how-you-use-it) is the map. [Quickstart](/getting-started/quickstart) is the first Discover run.
 
-## Where to look in the docs
-
-### Documentation
+## Where to look
 
 <CardGroup cols={2}>
-  <Card title="Getting started" href="/getting-started/the-eval-loop">
-    The eval loop map, then the Quickstart Discover run.
+  <Card title="How you use it" href="/getting-started/how-you-use-it">
+    Discover → Diagnose → Prove → Protect.
+  </Card>
+  <Card title="Quickstart" href="/getting-started/quickstart">
+    First Discover trials, optional Prove.
   </Card>
   <Card title="Evaluations" href="/evaluations/evaluate">
-    Tasks, graders, gates, recording, and CI.
+    Tasks, graders, gates, CI.
   </Card>
   <Card title="Configuration" href="/configuration/agents">
-    Agents, environments, sandboxes, and gateways.
+    Agents, environments, sandboxes, gateways.
   </Card>
   <Card title="Results" href="/results/output">
-    Metrics, lift, past runs, and Studio.
+    Metrics, lift, Studio.
   </Card>
-</CardGroup>
-
-### Recipes
-
-<CardGroup cols={2}>
   <Card title="Test an SDK" href="/recipes/test-an-sdk">
-    Discover: can agents build with your SDK?
+    Discover recipe.
   </Card>
   <Card title="Measure a skill" href="/recipes/measure-a-skill">
-    Prove: with vs without the skill, read lift.
-  </Card>
-  <Card title="Measure your docs" href="/recipes/measure-your-docs">
-    Prove: with vs without docs, read lift.
+    Prove recipe.
   </Card>
   <Card title="Gate pull requests" href="/recipes/gate-pull-requests">
-    Protect: fail a PR when a task regresses.
+    Protect recipe.
   </Card>
-</CardGroup>
-
-### Reference
-
-<CardGroup cols={2}>
   <Card title="Glossary" href="/reference/glossary">
-    Names for the parts of a run and what results report.
+    Names for runs and results.
   </Card>
   <Card title="CLI" href="/reference/cli">
-    Commands, flags, and exit codes.
+    Commands and flags.
   </Card>
 </CardGroup>

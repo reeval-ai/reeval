@@ -1,0 +1,69 @@
+---
+title: "How you use it"
+description: "Discover, diagnose, prove, and protect one agent workflow."
+---
+
+Keep one [task](/reference/glossary#task) and its [graders](/reference/glossary#grader). Move them through four steps. The [Quickstart](/getting-started/quickstart) is the first Discover run.
+
+## Discover
+
+Run several [trials](/reference/glossary#trial) across the [agents](/configuration/agents) you care about. Read pass rate, [pass@k / pass^k](/reference/statistics#rollups-per-cell), steps, and cost ([Measure](/results/measure)). Leave `gate` unset (`report-only`) while you learn the baseline.
+
+```ts
+export default defineEval({
+  environment: app,
+  trials: 10,
+  graders: [succeeded('npm test'), judge('Uses the package retry helper')],
+  task: async (c) => {
+    await c.send('Implement the checkout handler using the package API.')
+    await c.exec('npm test')
+  },
+})
+```
+
+[Quickstart](/getting-started/quickstart) · [Running](/evaluations/runs/running) · [Measure](/results/measure) · [Test an SDK](/recipes/test-an-sdk) · [Test a CLI](/recipes/test-a-cli) · [Test recommendations](/recipes/test-recommendations) · [Judge an app](/recipes/judge-an-app) · [Compare harnesses](/recipes/compare-harnesses)
+
+## Diagnose
+
+Open failing trials in [Studio](/results/inspection/studio) (trajectory and workspace diff). Prefer deterministic graders for behavior; [`judge()`](/evaluations/grading/graders) for diff or file contents—not the agent's summary. [`reeval regrade`](/reference/cli#reeval-regrade) rescores stored trials after grader changes.
+
+No Diagnose recipe group—start from Discover failures.
+
+[Studio](/results/inspection/studio) · [Debugging](/results/inspection/debugging) · [Graders](/evaluations/grading/graders) · [Explain](/results/explain) · [`regrade`](/reference/cli#reeval-regrade)
+
+## Prove
+
+Change something you ship. Keep the same prompt and graders. Put the change on a variant ([`.extend()`](/reference/environment-helpers)), set `compare`, and read [lift](/results/compare/lift) (`helped` / `made it worse` / `same`).
+
+```ts
+const withDocs = app.extend('with-docs', ({ skill }) => ({
+  skills: [skill.local('./skills/our-api')],
+}))
+
+export default defineEval({
+  compare: { baseline: app, variants: [withDocs] },
+  trials: 10,
+  // same graders and task as Discover
+})
+```
+
+[Lift](/results/compare/lift) · [Environments](/configuration/environments) · [Measure a skill](/recipes/measure-a-skill) · [Measure your docs](/recipes/measure-your-docs) · [Measure MCP servers](/recipes/measure-mcp-servers)
+
+## Protect
+
+When the baseline is good enough, set `gate` (`passRate(...)` or `allPass()`), [`--record`](/evaluations/runs/recording) into `evals/.history/`, and fail regressions with [`reeval diff`](/results/compare/past-runs) in [CI](/evaluations/runs/ci).
+
+```ts
+export default defineEval({
+  environment: withDocs,
+  trials: 10,
+  gate: passRate(0.9),
+  // same graders and task
+})
+```
+
+[Gates](/evaluations/runs/gates) · [CI](/evaluations/runs/ci) · [Suites](/evaluations/runs/suites) · [Gate pull requests](/recipes/gate-pull-requests) · [Track past runs](/recipes/track-past-runs)
+
+## Next
+
+[Quickstart](/getting-started/quickstart) — first Discover trials, then optional Prove.
