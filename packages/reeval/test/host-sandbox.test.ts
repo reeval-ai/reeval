@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer as createHttpServer } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
-import { type AddressInfo, createServer } from 'node:net'
+import { type AddressInfo, connect, createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -2143,6 +2143,159 @@ describe('host() model-call telemetry across harnesses', () => {
         /^http:\/\/127\.0\.0\.1:\d+$/,
         `${d.harness} runs proxy on darwin`,
       )
+    }
+  })
+
+  test('preserves corporate/custom CAs from baseEnv and process.env NODE_EXTRA_CA_CERTS and SSL_CERT_FILE for tunneled HTTPS calls', async () => {
+    const upstream = await startMockHttps((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' }).end('corp-ca-ok')
+    })
+    const parent = await makeTemp('reeval-host-custom-ca-')
+    const sharedCache = await makeTemp('reeval-host-custom-ca-cache-')
+    const extraCa = createCertificateAuthority()
+    const baseBundleFile = join(parent, 'corp-bundle.pem')
+    const baseExtraCaFile = join(parent, 'base-extra-ca.pem')
+    const procExtraCaFile = join(parent, 'proc-extra-ca.pem')
+    await writeFile(baseBundleFile, upstream.ca)
+    await writeFile(baseExtraCaFile, upstream.ca)
+    await writeFile(procExtraCaFile, extraCa.cert)
+
+    const prevProcExtraCa = process.env.NODE_EXTRA_CA_CERTS
+    process.env.NODE_EXTRA_CA_CERTS = procExtraCaFile
+    const descriptor = claudeCode({ model: 'claude-sonnet-5-5' })
+    const box = await createHostSandbox(host({ dir: parent }), {
+      env: {
+        SSL_CERT_FILE: baseBundleFile,
+        NODE_EXTRA_CA_CERTS: baseExtraCaFile,
+      },
+      egress: ALLOW_ALL,
+      harness: descriptor,
+      brokering: brokeringFor(descriptor),
+      keychainTrust: agentOf(descriptor)?.keychainTrust,
+      cacheDir: sharedCache,
+      lookup: upstream.lookup,
+    })
+    try {
+      const caPem = await readFile(join(box.stateDir, 'ca.pem'), 'utf8')
+      const caBundlePem = await readFile(join(box.stateDir, 'ca-bundle.pem'), 'utf8')
+      assert.ok(caPem.includes(upstream.ca.trim()), 'ca.pem preserves baseEnv.NODE_EXTRA_CA_CERTS')
+      assert.ok(
+        caPem.includes(extraCa.cert.trim()),
+        'ca.pem preserves process.env.NODE_EXTRA_CA_CERTS',
+      )
+      assert.ok(
+        caBundlePem.includes(upstream.ca.trim()),
+        'ca-bundle.pem preserves baseEnv.SSL_CERT_FILE',
+      )
+      assert.ok(
+        caBundlePem.includes(extraCa.cert.trim()),
+        'ca-bundle.pem preserves process.env.NODE_EXTRA_CA_CERTS',
+      )
+
+      // Tunneled HTTPS request to a non-model host signed only by upstream.ca succeeds with NO env override.
+      const res = await fetchInSandbox(box, `https://corp.internal.test:${upstream.port}/check`)
+      assert.equal(res.status, 200)
+      assert.equal(res.body, 'corp-ca-ok')
+    } finally {
+      if (prevProcExtraCa === undefined) delete process.env.NODE_EXTRA_CA_CERTS
+      else process.env.NODE_EXTRA_CA_CERTS = prevProcExtraCa
+      await box.destroy()
+      await upstream.close()
+    }
+  })
+
+  test('removes CA files and shuts down proxy port on destroy() and cleans up on startup failure', async () => {
+    const parent = await makeTemp('reeval-host-teardown-')
+    const sharedCache = await makeTemp('reeval-host-teardown-cache-')
+    const descriptor = claudeCode({ model: 'claude-sonnet-5-5' })
+    const box = await createHostSandbox(host({ dir: parent }), {
+      env: {},
+      egress: ALLOW_ALL,
+      harness: descriptor,
+      brokering: brokeringFor(descriptor),
+      cacheDir: sharedCache,
+    })
+
+    const envRes = await box.exec('printf "%s" "$HTTPS_PROXY"')
+    const proxyPort = Number(new URL(envRes.stdout).port)
+    assert.ok(proxyPort > 0)
+    const caPath = join(box.stateDir, 'ca.pem')
+    const caBundlePath = join(box.stateDir, 'ca-bundle.pem')
+    assert.equal(existsSync(caPath), true)
+    assert.equal(existsSync(caBundlePath), true)
+
+    await box.destroy()
+    // Idempotent second destroy does not throw.
+    await box.destroy()
+
+    assert.equal(existsSync(caPath), false)
+    assert.equal(existsSync(caBundlePath), false)
+    assert.equal(existsSync(box.stateDir), false)
+
+    // The proxy port refuses new TCP connections once destroyed.
+    await assert.rejects(
+      new Promise<void>((resolve, reject) => {
+        const socket = connect({ host: '127.0.0.1', port: proxyPort })
+        socket.once('connect', () => {
+          socket.destroy()
+          resolve()
+        })
+        socket.once('error', reject)
+      }),
+      (e: NodeJS.ErrnoException) => e.code === 'ECONNREFUSED',
+    )
+
+    // Startup failure after startHostTelemetryProxy succeeds cleans up base, stateDir, and CA files.
+    const failParent = await makeTemp('reeval-host-startup-fail-')
+    const badCacheFile = join(parent, 'not-a-directory')
+    await writeFile(badCacheFile, 'file')
+    await assert.rejects(
+      createHostSandbox(host({ dir: failParent }), {
+        env: {},
+        egress: ALLOW_ALL,
+        harness: descriptor,
+        brokering: brokeringFor(descriptor),
+        cacheDir: badCacheFile,
+      }),
+    )
+    assert.deepEqual(await readdir(failParent), [])
+  })
+
+  test('loopback requests bypass the telemetry proxy via NO_PROXY', async () => {
+    let seenUrl: string | undefined
+    let seenProxyHeader: string | string[] | undefined
+    const localServer = createHttpServer((req, res) => {
+      seenUrl = req.url
+      seenProxyHeader = req.headers['proxy-connection']
+      res.writeHead(200, { 'content-type': 'text/plain' }).end('direct-loopback')
+    })
+    await new Promise<void>((done) => localServer.listen(0, '127.0.0.1', done))
+    const localPort = (localServer.address() as AddressInfo).port
+
+    const parent = await makeTemp('reeval-host-noproxy-')
+    const sharedCache = await makeTemp('reeval-host-noproxy-cache-')
+    const descriptor = claudeCode({ model: 'claude-sonnet-5-5' })
+    const box = await createHostSandbox(host({ dir: parent }), {
+      env: {},
+      egress: ALLOW_ALL,
+      harness: descriptor,
+      brokering: brokeringFor(descriptor),
+      cacheDir: sharedCache,
+    })
+    try {
+      const envRes = await box.exec('printf "%s" "$HTTP_PROXY"')
+      assert.match(envRes.stdout, /^http:\/\/127\.0\.0\.1:\d+$/)
+
+      const res = await fetchInSandbox(box, `http://127.0.0.1:${localPort}/ping`)
+      assert.equal(res.status, 200)
+      assert.equal(res.body, 'direct-loopback')
+      assert.equal(seenUrl, '/ping', 'request went directly with relative path, not proxied')
+      assert.equal(seenProxyHeader, undefined)
+      assert.deepEqual(box.modelCalls?.(), [])
+    } finally {
+      await box.destroy()
+      localServer.closeAllConnections()
+      await new Promise<void>((done) => localServer.close(() => done()))
     }
   })
 })

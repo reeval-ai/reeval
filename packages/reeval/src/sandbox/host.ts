@@ -173,18 +173,41 @@ const SYSTEM_CA_BUNDLES = [
   '/etc/pki/tls/certs/ca-bundle.crt',
 ]
 
-async function systemCaBundle(): Promise<string> {
+async function readNonEmptyFile(file: string): Promise<string | undefined> {
+  try {
+    const content = await readFile(file, 'utf8')
+    return content.trim() ? content : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function systemCaBundle(baseEnv: Record<string, string>): Promise<string> {
   const candidates = [
-    ...(process.env.SSL_CERT_FILE ? [process.env.SSL_CERT_FILE] : []),
+    baseEnv.SSL_CERT_FILE,
+    baseEnv.CURL_CA_BUNDLE,
+    baseEnv.REQUESTS_CA_BUNDLE,
+    baseEnv.GIT_SSL_CAINFO,
+    process.env.SSL_CERT_FILE,
     ...SYSTEM_CA_BUNDLES,
-  ]
-  for (const file of candidates) {
-    try {
-      const content = await readFile(file, 'utf8')
-      if (content.trim()) return content
-    } catch {}
+  ].filter((file): file is string => Boolean(file))
+  for (const file of new Set(candidates)) {
+    const content = await readNonEmptyFile(file)
+    if (content) return content
   }
   return rootCertificates.join('\n')
+}
+
+async function extraCaCerts(baseEnv: Record<string, string>): Promise<string[]> {
+  const files = [baseEnv.NODE_EXTRA_CA_CERTS, process.env.NODE_EXTRA_CA_CERTS].filter(
+    (file): file is string => Boolean(file),
+  )
+  const certs: string[] = []
+  for (const file of new Set(files)) {
+    const content = await readNonEmptyFile(file)
+    if (content) certs.push(content.trimEnd())
+  }
+  return certs
 }
 
 type HostTelemetryProxy = {
@@ -212,9 +235,20 @@ async function startHostTelemetryProxy(options: {
   const ca = createCertificateAuthority()
   const caPath = join(stateDir, 'ca.pem')
   const caBundlePath = join(stateDir, 'ca-bundle.pem')
-  const baseBundle = await systemCaBundle()
-  await writeFile(caPath, ca.cert, { mode: 0o644 })
-  await writeFile(caBundlePath, `${baseBundle.trimEnd()}\n${ca.cert}`, { mode: 0o644 })
+  const [baseBundle, extraCerts] = await Promise.all([
+    systemCaBundle(baseEnv),
+    extraCaCerts(baseEnv),
+  ])
+  const proxyCa = ca.cert.trimEnd()
+  await writeFile(caPath, `${[...extraCerts, proxyCa].join('\n')}\n`, { mode: 0o644 })
+  await writeFile(caBundlePath, `${[baseBundle.trimEnd(), ...extraCerts, proxyCa].join('\n')}\n`, {
+    mode: 0o644,
+  })
+  const upstreamCerts = [
+    ...extraCerts,
+    ...(options.upstreamCA ? [options.upstreamCA.trimEnd()] : []),
+  ]
+  const upstreamCA = upstreamCerts.length ? `${upstreamCerts.join('\n')}\n` : undefined
 
   const asked: string[] = []
   const upstreams = new Map<string, number>()
@@ -263,7 +297,7 @@ async function startHostTelemetryProxy(options: {
     decryptModelHosts: true,
     ...(brokering.modelResponses ? { modelResponses: brokering.modelResponses } : {}),
     ...(brokering.modelCalls ? { modelCalls: brokering.modelCalls } : {}),
-    ...(options.upstreamCA ? { upstreamCA: options.upstreamCA } : {}),
+    ...(upstreamCA ? { upstreamCA } : {}),
     ...(options.lookup ? { lookup: options.lookup } : {}),
     log: process.env.REEVAL_DEBUG ? (line) => console.error(line) : undefined,
     onEvent,
@@ -271,14 +305,26 @@ async function startHostTelemetryProxy(options: {
 
   const server = createServer({ allowHalfOpen: true }, (socket) => proxy.handle(socket))
   server.unref()
+  let closed = false
+  const close = async () => {
+    if (closed) return
+    closed = true
+    proxy.close()
+    await new Promise<void>((resolve) => {
+      if (!server.listening) return resolve()
+      server.close(() => resolve())
+    })
+  }
   const port = await new Promise<number>((resolve, reject) => {
-    server.once('error', reject)
+    server.once('error', (error) => {
+      void close().finally(() => reject(error))
+    })
     server.listen(0, '127.0.0.1', () => {
-      server.off('error', reject)
+      server.removeAllListeners('error')
       server.on('error', () => {})
       const address = server.address()
       if (typeof address === 'object' && address && address.port > 0) resolve(address.port)
-      else reject(new Error('host telemetry proxy got no TCP port'))
+      else void close().finally(() => reject(new Error('host telemetry proxy got no TCP port')))
     })
   })
 
@@ -308,10 +354,7 @@ async function startHostTelemetryProxy(options: {
         .map(([provider, count]) => ({ provider, calls: count }))
         .sort((a, b) => b.calls - a.calls || a.provider.localeCompare(b.provider)),
     reportedCostUsd: () => cost,
-    async close() {
-      proxy.close()
-      await new Promise<void>((resolve) => server.close(() => resolve()))
-    },
+    close,
   }
 }
 
@@ -360,9 +403,6 @@ export async function createHostSandbox(
   try {
     await mkdir(workdir)
     await mkdir(stateDir)
-    const sharedCache = options.cacheDir ?? hostHarnessCacheDir()
-    await mkdir(sharedCache, { recursive: true })
-    await symlink(sharedCache, join(base, '.ai-sdk-harness'), 'dir')
     const baseEnv = withoutOtel(options.env ?? {})
     const calls: ModelCall[] = []
     const platform = options.platform ?? process.platform
@@ -387,6 +427,9 @@ export async function createHostSandbox(
         })
       }
     }
+    const sharedCache = options.cacheDir ?? hostHarnessCacheDir()
+    await mkdir(sharedCache, { recursive: true })
+    await symlink(sharedCache, join(base, '.ai-sdk-harness'), 'dir')
     const { local, runnerSession } = await import('@reeval/agents')
     runner = local({
       cwd: base,

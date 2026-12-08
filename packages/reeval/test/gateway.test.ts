@@ -846,6 +846,12 @@ describe('OpenRouter routes', () => {
         ['openrouter.ai', ['POST'], { exact: '/api/v1/messages/count_tokens' }],
       ],
     )
+    const brokering = brokeringFor({ ...claude, gateway: 'openrouter' } as HarnessDescriptor)
+    assert.deepEqual(
+      brokering?.modelCalls?.map((e) => e.host),
+      ['openrouter.ai'],
+      'OpenRouter Claude Code does not inherit api.anthropic.com from direct WIRE',
+    )
     assert.equal(agent.modelId?.('claude-haiku-4-5'), 'anthropic/claude-haiku-4.5')
     assert.equal(anthropicOnOpenRouter('claude-opus-4-5'), 'anthropic/claude-opus-4.5')
     assert.equal(anthropicOnOpenRouter('claude-opus-5'), 'anthropic/claude-opus-5')

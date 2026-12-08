@@ -3064,12 +3064,24 @@ describe('the model a response names, on a modelResponses endpoint', () => {
       addresses: ['10.20.30.40'],
     })
 
-    // Under custom/deny-all, allowPrivate has no effect.
+    // Under custom/deny-all, allowPrivate has no effect (RFC1918 and loopback stay blocked).
     const denyAllCheck = createPolicyCheck(
       { mode: 'deny-all' },
       { allowPrivate: true, lookup: async () => ['10.20.30.40'] },
     )
     assert.equal((await denyAllCheck('internal.example')).allowed, false)
+
+    const customPrivateCheck = createPolicyCheck(
+      { mode: 'custom', allowedHosts: ['internal.example'] },
+      { allowPrivate: true, lookup: async () => ['10.20.30.40'] },
+    )
+    assert.equal((await customPrivateCheck('internal.example')).allowed, false)
+
+    const customLoopbackCheck = createPolicyCheck(
+      { mode: 'custom', allowedHosts: ['internal.example'] },
+      { allowPrivate: true, lookup: async () => ['127.0.0.1'] },
+    )
+    assert.equal((await customLoopbackCheck('internal.example')).allowed, false)
   })
 
   test('a request off the model calls reads no usage', async () => {
