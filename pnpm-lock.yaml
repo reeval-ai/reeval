@@ -565,7 +565,7 @@ importers:
         specifier: workspace:0.1.19
         version: link:../harness-goose
       '@reeval/harness-grok-build':
-        specifier: workspace:0.1.14
+        specifier: workspace:0.1.15
         version: link:../harness-grok-build
       '@reeval/harness-opencode':
         specifier: workspace:0.2.18
@@ -904,7 +904,7 @@ importers:
         specifier: workspace:0.1.19
         version: link:../harness-goose
       '@reeval/harness-grok-build':
-        specifier: workspace:0.1.14
+        specifier: workspace:0.1.15
         version: link:../harness-grok-build
       '@reeval/harness-opencode':
         specifier: workspace:0.2.18
