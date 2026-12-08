@@ -182,8 +182,8 @@ export type TuiState = {
   overviewSort: OverviewSortState
   overviewScroll: number
   dashboard: DashboardState
-  /** Cursor in the open project switcher, or null when it is closed. */
-  projectPicker: number | null
+  /** The repo under the cursor in the open project switcher, or null when it is closed. */
+  projectPicker: string | null
   /** A project chosen in the switcher, for the app to load; null once loaded. */
   requestedRepoRoot: string | null
   /** A thread opened from the dashboard returns there when closed. */
@@ -1265,17 +1265,28 @@ function cycleOverviewSort(sort: OverviewSortState, section: OverviewSectionId):
   return { ...sort, unread: next }
 }
 
-function reduceProjectPicker(state: TuiState, cursor: number, key: TuiKeyEvent): TuiState {
+/** Index of the picker's repo in the project list (which reorders as sessions arrive). */
+function pickerIndex(state: TuiState, repoRoot: string): number {
+  return Math.max(
+    0,
+    state.snapshot.projects.findIndex((p) => p.repoRoot === repoRoot),
+  )
+}
+
+function reduceProjectPicker(state: TuiState, cursor: string, key: TuiKeyEvent): TuiState {
   const projects = state.snapshot.projects
   const last = Math.max(0, projects.length - 1)
+  const idx = pickerIndex(state, cursor)
+  const moveTo = (i: number): TuiState => ({
+    ...state,
+    projectPicker: projects[Math.max(0, Math.min(last, i))]?.repoRoot ?? cursor,
+  })
   if (key.escape || key.input === 'p' || key.leftArrow) return { ...state, projectPicker: null }
   if (key.input === 'q') return { ...state, quit: true }
-  if (key.downArrow || key.input === 'j') {
-    return { ...state, projectPicker: Math.min(last, cursor + 1) }
-  }
-  if (key.upArrow || key.input === 'k') return { ...state, projectPicker: Math.max(0, cursor - 1) }
+  if (key.downArrow || key.input === 'j') return moveTo(idx + 1)
+  if (key.upArrow || key.input === 'k') return moveTo(idx - 1)
   if (key.return || key.rightArrow) {
-    const chosen = projects[Math.min(cursor, last)]
+    const chosen = projects[idx]
     return {
       ...state,
       projectPicker: null,
@@ -1293,8 +1304,7 @@ export function reduceTuiKey(state: TuiState, key: TuiKeyEvent): TuiState {
   }
   if (state.projectPicker !== null) return reduceProjectPicker(state, state.projectPicker, key)
   if (!state.searchActive && key.input === 'p') {
-    const current = state.snapshot.projects.findIndex((p) => p.repoRoot === state.snapshot.repoRoot)
-    return { ...state, projectPicker: Math.max(0, current) }
+    return { ...state, projectPicker: state.snapshot.repoRoot }
   }
   const next = reduceTuiKeyInner(state, key)
   // A thread opened from the dashboard goes back there once its detail view closes.
@@ -1303,7 +1313,8 @@ export function reduceTuiKey(state: TuiState, key: TuiKeyEvent): TuiState {
     state.tab === 'threads' &&
     state.detailSessionId !== null &&
     next.tab === 'threads' &&
-    next.detailSessionId === null
+    next.detailSessionId === null &&
+    !next.searchActive
   ) {
     return { ...next, tab: 'dashboard', returnToDashboard: false }
   }
@@ -1802,7 +1813,7 @@ export function renderTuiFrame(
     const stepHint = selectedExpanded ? '→ timeline' : '→ open'
     footerHint = state.searchActive
       ? 'Type to filter  ·  Enter confirm  ·  Esc clear  ·  Ctrl+C quit'
-      : `↑↓ move  ·  ${stepHint}  ·  ← close  ·  / search  ·  Tab overview  ·  r refresh  ·  q quit`
+      : `↑↓ move  ·  ${stepHint}  ·  ← close  ·  / search  ·  p project  ·  Tab overview  ·  r refresh  ·  q quit`
   }
 
   const footer = [c.dim('─'.repeat(Math.min(width, 120))), `  ${c.dim(footerHint)}`]
@@ -2559,16 +2570,17 @@ function renderOverviewLines(state: TuiState, width: number, c: Colors): Rendere
 
 function renderProjectPicker(
   state: TuiState,
-  cursor: number,
+  cursor: string,
   width: number,
   c: Colors,
 ): RenderedLine[] {
+  const selected = pickerIndex(state, cursor)
   const lines: RenderedLine[] = [
     { text: `  ${c.bold(c.brand('Projects'))}  ${c.dim('repositories with recorded sessions')}` },
     { text: '' },
   ]
   state.snapshot.projects.forEach((p, i) => {
-    const sel = i === cursor
+    const sel = i === selected
     const current = p.repoRoot === state.snapshot.repoRoot
     const ptr = sel ? c.blue('❯') : ' '
     const label = clip(p.repoRoot, Math.max(20, width - 40))
@@ -2577,7 +2589,7 @@ function renderProjectPicker(
     )
     lines.push({
       text: `  ${ptr} ${sel ? c.bold(label) : label}  ${meta}${current ? `  ${c.teal('● current')}` : ''}`,
-      itemId: `project:${i}`,
+      itemId: `project:${p.repoRoot}`,
     })
   })
   return lines

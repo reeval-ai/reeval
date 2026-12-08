@@ -8,6 +8,7 @@ import { createElement as h, useCallback, useEffect, useState } from 'react'
 import { redactSecrets } from '../redact.ts'
 import { colors, depthOf } from '../ui/colors.ts'
 import { resolveRepoRoot, sessionsDbPath, sessionsSpoolDir } from './paths.ts'
+import { buildDashboardBoxes, dashboardFocusId } from './tui-dashboard.ts'
 import {
   applyTuiSnapshot,
   createInitialTuiState,
@@ -66,7 +67,10 @@ function SessionsTuiApp({ initial, load, dbPath }: AppProps) {
   const doRefresh = useCallback(() => {
     try {
       const next = load(repoRoot)
-      setState((prev) => applyTuiSnapshot(prev, next))
+      // A refresh started before a project switch must not bring the old project back.
+      setState((prev) =>
+        prev.snapshot.repoRoot === next.repoRoot ? applyTuiSnapshot(prev, next) : prev,
+      )
     } catch {
       // Keep previous snapshot on transient read contention.
     }
@@ -171,9 +175,7 @@ function SessionsTuiApp({ initial, load, dbPath }: AppProps) {
     state.projectPicker !== null
       ? `project:${state.projectPicker}`
       : state.tab === 'dashboard'
-        ? state.dashboard.open !== null
-          ? `row:${state.dashboard.row}`
-          : `box:${state.dashboard.box}`
+        ? dashboardFocusId(state.dashboard, buildDashboardBoxes(state.snapshot.report))
         : state.tab === 'overview'
           ? state.overviewSelectedKey
           : state.detailSessionId !== null
@@ -205,6 +207,7 @@ export async function runSessionsTui(options: SessionsTuiOptions): Promise<numbe
   const repoRoot = resolveRepoRoot(options.cwd)
   const dbPath = options.dbPath ?? sessionsDbPath()
 
+  // `--spec` names a spec in the repo the TUI started in; another project loads without it.
   const load = (root: string) =>
     loadTuiSnapshot({
       cwd: root,
@@ -212,7 +215,7 @@ export async function runSessionsTui(options: SessionsTuiOptions): Promise<numbe
       ...(options.sinceIso ? { sinceIso: options.sinceIso } : {}),
       ...(options.sinceLabel ? { sinceLabel: options.sinceLabel } : {}),
       ...(options.harness ? { harness: options.harness } : {}),
-      ...(options.specRef ? { specRef: options.specRef } : {}),
+      ...(options.specRef && root === repoRoot ? { specRef: options.specRef } : {}),
     })
 
   const initial = load(repoRoot)

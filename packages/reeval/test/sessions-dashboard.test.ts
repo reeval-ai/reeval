@@ -6,20 +6,25 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
+import stringWidth from 'string-width'
 import { ingestHookPayload } from '../src/sessions/hook.ts'
 import {
   buildDashboardBoxes,
   DASHBOARD_BOX_ROWS,
   type DashboardState,
+  dashboardFocusId,
   initialDashboardState,
   reduceDashboardKey,
+  renderDashboardBox,
   renderDashboardLines,
 } from '../src/sessions/tui-dashboard.ts'
 import {
+  applyTuiSnapshot,
   createInitialTuiState,
   loadTuiSnapshot,
   reduceTuiKey,
   renderTuiFrame,
+  type TuiSnapshot,
   type TuiState,
 } from '../src/sessions/tui-model.ts'
 import { colors, stripAnsi } from '../src/ui/colors.ts'
@@ -191,8 +196,10 @@ describe('dashboard rendering', () => {
     const state: DashboardState = {
       box: 'friction',
       open: 'friction',
-      row: 0,
-      expanded: new Set([0]),
+      row: 'shell:gh pr view <arg> --repo <arg>:GraphQL: Could not resolve to a <value>',
+      expanded: new Set([
+        'shell:gh pr view <arg> --repo <arg>:GraphQL: Could not resolve to a <value>',
+      ]),
     }
     const text = renderDashboardLines(state, boxes, 120, colors(false)).map((l) => l.text)
     assert.ok(text[0]?.includes('Friction'))
@@ -288,7 +295,7 @@ describe('dashboard in the TUI', () => {
       ],
     )
     st = press(st, { input: 'p' })
-    assert.equal(st.projectPicker, 1, 'the cursor starts on the current project')
+    assert.equal(st.projectPicker, a, 'the cursor starts on the current project')
     const picker = renderTuiFrame(st, 140, colors(false))
     assert.ok(picker.body.some((l) => l.text.includes(a) && l.text.includes('● current')))
     st = press(st, { input: '', return: true })
@@ -302,5 +309,144 @@ describe('dashboard in the TUI', () => {
     const switched = createInitialTuiState(loadTuiSnapshot({ cwd: b }))
     assert.equal(switched.snapshot.repoRoot, b)
     assert.equal(switched.snapshot.report.totalSessions, 1)
+  })
+})
+
+describe('dashboard review fixes', () => {
+  test('wide characters keep every grid line within the terminal width', () => {
+    const repo = makeRepo()
+    recordSession(repo, 'sess-wide', '2026-12-01')
+    const snap = loadTuiSnapshot({ cwd: repo })
+    const report = {
+      ...snap.report,
+      sessions: snap.report.sessions.map((s) => ({
+        ...s,
+        title: '修复登录页面的错误 🚀🚀 并更新文档',
+      })),
+      insights: {
+        ...snap.report.insights,
+        tokens: {
+          ...snap.report.insights.tokens,
+          topSessions: snap.report.insights.tokens.topSessions.map((s) => ({
+            ...s,
+            title: '修复登录页面的错误 🚀🚀 并更新文档和测试用例',
+          })),
+        },
+      },
+    }
+    const boxes = buildDashboardBoxes(report)
+    for (const width of [80, 110, 140]) {
+      for (const l of renderDashboardLines(initialDashboardState(), boxes, width, colors(true))) {
+        assert.ok(stringWidth(l.text) <= width, `${width}: ${stripAnsi(l.text)}`)
+      }
+      const open: DashboardState = { ...initialDashboardState(), box: 'sessions', open: 'sessions' }
+      for (const l of renderDashboardLines(open, boxes, width, colors(true))) {
+        assert.ok(stringWidth(l.text) <= width, `list ${width}: ${stripAnsi(l.text)}`)
+      }
+    }
+  })
+
+  test('a zero share draws no bar block', () => {
+    const box = {
+      id: 'tokens' as const,
+      title: 'Token usage',
+      summary: '',
+      empty: '',
+      headers: ['Cost'],
+      numeric: [true],
+      rows: [
+        { key: 'a', cells: ['$1'], detail: [], sessionId: null, share: 1 },
+        { key: 'b', cells: ['$0'], detail: [], sessionId: null, share: 0 },
+      ],
+    }
+    const lines = renderDashboardBox(box, 40, false, colors(false), 0)
+    assert.ok(lines.some((l) => l.includes('████████ ')))
+    assert.ok(lines.some((l) => l.includes('░░░░░░░░ ')))
+  })
+
+  test('the session log lists one row per session, and Enter opens that session', () => {
+    let st = createInitialTuiState(loadTuiSnapshot({ cwd: recordedRepo() }))
+    st = press(st, { input: '', return: true })
+    assert.equal(st.dashboard.open, 'sessions')
+    assert.equal(st.dashboard.row, 'sess-bbbb')
+    st = press(st, { input: '', downArrow: true })
+    assert.equal(st.dashboard.row, 'sess-aaaa')
+    st = press(st, { input: '', return: true })
+    assert.equal(st.detailSessionId, 'sess-aaaa')
+  })
+
+  test('the selection and expanded rows follow their items when rows reorder', () => {
+    const snap = loadTuiSnapshot({ cwd: recordedRepo() })
+    let st = createInitialTuiState(snap)
+    st = press(st, { input: '5' }, { input: '', return: true }, { input: '', downArrow: true })
+    const selected = st.dashboard.row
+    st = press(st, { input: '', rightArrow: true })
+    assert.ok(selected && st.dashboard.expanded.has(selected))
+    const reordered: TuiSnapshot = {
+      ...snap,
+      report: {
+        ...snap.report,
+        insights: {
+          ...snap.report.insights,
+          tokens: {
+            ...snap.report.insights.tokens,
+            topSessions: [...snap.report.insights.tokens.topSessions].reverse(),
+          },
+        },
+      },
+    }
+    st = applyTuiSnapshot(st, reordered)
+    const boxes = buildDashboardBoxes(st.snapshot.report)
+    assert.equal(dashboardFocusId(st.dashboard, boxes), `row:${selected}`)
+    const text = renderTuiFrame(st, 140, colors(false)).body.map((l) => l.text)
+    const pointer = text.findIndex((l) => l.includes('❯'))
+    assert.ok(text[pointer + 1]?.includes(selected?.slice(0, 8) ?? '?'), 'details stay under it')
+  })
+
+  test('Esc and ← collapse an expanded row before closing the list', () => {
+    let st = createInitialTuiState(loadTuiSnapshot({ cwd: recordedRepo() }))
+    st = press(st, { input: '2' }, { input: '', return: true }, { input: '', rightArrow: true })
+    assert.equal(st.dashboard.expanded.size, 1)
+    st = press(st, { input: '', escape: true })
+    assert.equal(st.dashboard.expanded.size, 0)
+    assert.equal(st.dashboard.open, 'friction')
+    st = press(st, { input: 'l' }, { input: 'h' })
+    assert.equal(st.dashboard.open, 'friction', 'h collapses first, like ←')
+    st = press(st, { input: 'h' })
+    assert.equal(st.dashboard.open, null)
+  })
+
+  test('/ inside a thread opened from the dashboard searches threads', () => {
+    let st = createInitialTuiState(loadTuiSnapshot({ cwd: recordedRepo() }))
+    st = press(st, { input: '2' }, { input: '', return: true }, { input: '', return: true })
+    assert.equal(st.detailSessionId, 'sess-bbbb')
+    st = press(st, { input: '/' })
+    assert.equal(st.tab, 'threads')
+    assert.equal(st.searchActive, true)
+    st = press(st, { input: 's' })
+    assert.equal(st.tab, 'threads')
+    assert.equal(st.searchQuery, 's')
+  })
+
+  test('the picker follows its repo when the list reorders, and p types while searching', () => {
+    const a = recordedRepo()
+    const b = makeRepo()
+    recordSession(b, 'sess-cccc', '2026-12-03')
+    let st = createInitialTuiState(loadTuiSnapshot({ cwd: a }))
+    st = press(st, { input: 'p' })
+    assert.equal(st.projectPicker, a)
+    st = applyTuiSnapshot(st, {
+      ...st.snapshot,
+      projects: [...st.snapshot.projects].reverse(),
+    })
+    st = press(st, { input: '', return: true })
+    assert.equal(st.requestedRepoRoot, null, 'still on the current repo after the reorder')
+    st = press(st, { input: 'p' }, { input: 'q' })
+    assert.equal(st.quit, true)
+
+    let search = createInitialTuiState(loadTuiSnapshot({ cwd: a }), 'threads')
+    search = press(search, { input: '/' }, { input: 'p' })
+    assert.equal(search.projectPicker, null)
+    assert.equal(search.searchQuery, 'p')
   })
 })
