@@ -1401,6 +1401,40 @@ describe('host() + fx() model-call telemetry', () => {
     }
   })
 
+  test('recordEgress keeps servedModels null for a brokered sandbox with traffic and modelCalls but no servedModels', () => {
+    const record: EvalRecord = {
+      outcome: 'pass',
+      turns: [],
+      timings: { setupMs: 0, agentMs: 100, diffMs: 0, checksMs: 0, judgeMs: 0 },
+      checks: [],
+      judgments: [],
+    }
+    const trialState = {
+      spec: { agent: claudeCode({ model: 'claude-sonnet-4-6' }), egress: ALLOW_ALL },
+      env: { plugins: [] },
+      record,
+      turnSteps: new Map(),
+    }
+    const brokeredSandbox = {
+      traffic: () => ({ contacted: [], blocked: [], unresolved: [] }),
+      modelCalls: () => [
+        {
+          startedAt: 1_700_000_000_000,
+          ms: 120,
+          firstByteMs: 30,
+          request: 'POST api.anthropic.com/v1/messages',
+          status: 200,
+          usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, reasoning: null },
+          model: 'claude-sonnet-4-6-20260101',
+          tools: 1,
+        },
+      ],
+    }
+    recordEgress(trialState as never, brokeredSandbox as never)
+    assert.equal(record.egress?.recorded, true)
+    assert.equal(record.servedModels, null)
+  })
+
   test('createAgentHarness wires in-process fx-relay model calls on host() and never double-counts with an egress gateway', async () => {
     if (process.platform !== 'linux' && process.platform !== 'darwin') return
     const upstream = createHttpServer((req, res) => {

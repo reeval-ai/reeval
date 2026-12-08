@@ -268,11 +268,13 @@ export function recordEgress(a: Trial, sandbox: Sandbox | undefined): void {
   const recordedModels = sandbox?.servedModels?.()
   if (recordedModels !== undefined) {
     a.record.servedModels = recordedModels
-  } else {
+  } else if (!traffic) {
     const fromCalls = [
       ...new Set((sandbox?.modelCalls?.() ?? []).flatMap((c) => (c.model ? [c.model] : []))),
     ]
     a.record.servedModels = fromCalls.length ? fromCalls : null
+  } else {
+    a.record.servedModels = null
   }
   const asked = sandbox?.askedModels?.() ?? []
   if (asked.length) a.record.askedModels = asked

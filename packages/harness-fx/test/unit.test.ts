@@ -2036,3 +2036,104 @@ test('createFx only forwards onModelCall when the sandbox does not broker reques
     await new Promise<void>((done) => upstream.close(() => done()))
   }
 })
+
+test('in-process relay discards oversized SSE lines and still parses subsequent events cleanly', async () => {
+  const calls: FxRelayModelCall[] = []
+  const upstream = createServer(async (req, res) => {
+    for await (const _ of req) {
+      // Drain request body.
+    }
+    if (req.url === '/v1/chat/completions') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      // Emit a >4 MiB line without a newline, then terminate it and emit a valid usage/model line.
+      const pad = 'x'.repeat(1024 * 1024)
+      res.write('data: {"pad":"')
+      for (let i = 0; i < 5; i++) res.write(pad)
+      res.write('"}\n')
+      res.write(
+        `data: ${JSON.stringify({
+          model: 'gpt-5.5',
+          choices: [],
+          usage: { prompt_tokens: 15, completion_tokens: 5 },
+        })}\n\n`,
+      )
+      res.end('data: [DONE]\n\n')
+      return
+    }
+    res.writeHead(404).end()
+  })
+  await new Promise<void>((done) => upstream.listen(0, '127.0.0.1', done))
+  const relay = await startFxRelay({
+    upstream: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
+    onModelCall: (call) => calls.push(call),
+  })
+  try {
+    const res = await fetch(`${relay.url}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [] }),
+    })
+    assert.equal(res.status, 200)
+    await res.text()
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0]?.model, 'gpt-5.5')
+    assert.deepEqual(calls[0]?.usage, {
+      input: 15,
+      output: 5,
+      cacheRead: 0,
+      cacheWrite: 0,
+      reasoning: null,
+    })
+  } finally {
+    await relay.close()
+    upstream.closeAllConnections()
+    await new Promise<void>((done) => upstream.close(() => done()))
+  }
+})
+
+test('in-process relay close() does not hang if response body is never consumed and awaits onModelCall', async () => {
+  const events: string[] = []
+  const relay = await startFxRelay({
+    upstream: 'http://127.0.0.1:1',
+    fetch: async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start() {
+            // Intentionally stays open unless canceled.
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      ),
+    onModelCall: () => {
+      events.push('onModelCall')
+    },
+  })
+  // Simulate res.writeHead throwing on the 200 response before r.body is ever read or canceled.
+  relay.server.prependListener('request', (_req, res) => {
+    const orig = res.writeHead.bind(res)
+    res.writeHead = ((statusCode: number, ...args: unknown[]) => {
+      if (statusCode === 200) throw new Error('simulated writeHead failure')
+      return (orig as (...a: unknown[]) => typeof res)(statusCode, ...args)
+    }) as typeof res.writeHead
+  })
+  try {
+    const res = await fetch(`${relay.url}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [] }),
+    })
+    assert.equal(res.status, 502)
+    await res.text()
+    // r.body was never consumed, so onModelCall has not fired yet until relay.close() cancels it.
+    assert.deepEqual(events, [])
+    await Promise.race([
+      relay.close().then(() => events.push('closed')),
+      sleep(1000).then(() => {
+        throw new Error('relay.close() hung on unconsumed response body')
+      }),
+    ])
+    assert.deepEqual(events, ['onModelCall', 'closed'])
+  } finally {
+    await relay.close()
+  }
+})

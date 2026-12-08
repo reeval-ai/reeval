@@ -227,6 +227,7 @@ export type FxRelayModelCall = {
 
 const REQUEST_INSPECT_LIMIT = 16 * 1024 * 1024
 const RESPONSE_JSON_LIMIT = 4 * 1024 * 1024
+const SSE_LINE_LIMIT = 4 * 1024 * 1024
 
 const USAGE_FIELDS = new Set([
   'input_tokens',
@@ -373,6 +374,7 @@ function createResponseObserver(isSse: boolean, ok: boolean) {
   const rawFields: Record<string, number> = {}
   const decoder = isSse && ok ? new StringDecoder('utf8') : null
   let pending = ''
+  let pendingOverflow = false
   const jsonChunks: Uint8Array[] = []
   let jsonBytes = 0
   let jsonTooBig = false
@@ -457,11 +459,37 @@ function createResponseObserver(isSse: boolean, ok: boolean) {
     push(chunk: Uint8Array) {
       if (!ok) return
       if (decoder) {
-        const lines = (
-          pending + decoder.write(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength))
-        ).split('\n')
-        pending = lines.pop() ?? ''
-        for (const line of lines) inspectSseLine(line)
+        const text = decoder.write(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength))
+        const lines = text.split('\n')
+        if (lines.length === 1) {
+          if (!pendingOverflow) {
+            if (pending.length + text.length <= SSE_LINE_LIMIT) {
+              pending += text
+            } else {
+              pending = ''
+              pendingOverflow = true
+            }
+          }
+          return
+        }
+        const first = lines[0] ?? ''
+        if (!pendingOverflow) {
+          if (pending.length + first.length <= SSE_LINE_LIMIT) {
+            inspectSseLine(pending + first)
+          }
+        }
+        pending = ''
+        pendingOverflow = false
+        for (let i = 1; i < lines.length - 1; i++) {
+          const line = lines[i] ?? ''
+          if (line.length <= SSE_LINE_LIMIT) inspectSseLine(line)
+        }
+        const tail = lines[lines.length - 1] ?? ''
+        if (tail.length <= SSE_LINE_LIMIT) {
+          pending = tail
+        } else {
+          pendingOverflow = true
+        }
         return
       }
       if (jsonTooBig) return
@@ -476,9 +504,13 @@ function createResponseObserver(isSse: boolean, ok: boolean) {
     flush() {
       if (!ok) return
       if (decoder) {
-        const tail = pending + decoder.end()
+        const tail = decoder.end()
+        if (!pendingOverflow) {
+          const full = pending + tail
+          if (full && full.length <= SSE_LINE_LIMIT) inspectSseLine(full)
+        }
         pending = ''
-        if (tail) inspectSseLine(tail)
+        pendingOverflow = false
         return
       }
       if (jsonTooBig || jsonChunks.length === 0) return
@@ -497,6 +529,7 @@ function observeRelayFetch(
   baseFetch: typeof globalThis.fetch,
   onModelCall: (call: FxRelayModelCall) => void,
   inFlight: Set<Promise<void>>,
+  activeCancels: Set<() => void>,
 ): typeof globalThis.fetch {
   return async (input, init) => {
     const method = (init?.method ?? 'GET').toUpperCase()
@@ -550,6 +583,7 @@ function observeRelayFetch(
             if (!requestTooBig && requestChunks.length > 0) {
               tools = extractRequestTools(Buffer.concat(requestChunks).toString('utf8'))
             }
+            requestChunks.length = 0
           },
         }),
       )
@@ -561,12 +595,13 @@ function observeRelayFetch(
       resolveDone = resolve
     })
     inFlight.add(done)
+    let cleanup: (() => void) | undefined
     let emitted = false
     const emit = () => {
       if (emitted) return
       emitted = true
+      cleanup?.()
       inFlight.delete(done)
-      resolveDone()
       const ok = status !== null && status >= 200 && status <= 299
       try {
         onModelCall({
@@ -579,7 +614,10 @@ function observeRelayFetch(
           model: ok ? (observer?.model() ?? null) : null,
           tools,
         })
-      } catch {}
+      } catch {
+      } finally {
+        resolveDone()
+      }
     }
 
     let r: Response
@@ -600,6 +638,21 @@ function observeRelayFetch(
     const isSse = /event-stream/i.test(r.headers.get('content-type') ?? '')
     observer = createResponseObserver(isSse, status >= 200 && status <= 299)
     const obs = observer
+    const abortBody = () => {
+      obs.flush()
+      emit()
+      void reader.cancel().catch(() => {})
+    }
+    const signal = init?.signal
+    activeCancels.add(abortBody)
+    signal?.addEventListener('abort', abortBody, { once: true })
+    cleanup = () => {
+      activeCancels.delete(abortBody)
+      signal?.removeEventListener('abort', abortBody)
+    }
+    if (signal?.aborted) {
+      abortBody()
+    }
     const wrappedBody = new ReadableStream<Uint8Array>({
       async pull(controller) {
         try {
@@ -629,11 +682,16 @@ function observeRelayFetch(
         await reader.cancel(reason).catch(() => {})
       },
     })
-    return new Response(wrappedBody, {
-      status: r.status,
-      statusText: r.statusText,
-      headers: r.headers,
-    })
+    try {
+      return new Response(wrappedBody, {
+        status: r.status,
+        statusText: r.statusText,
+        headers: r.headers,
+      })
+    } catch (error) {
+      abortBody()
+      throw error
+    }
   }
 }
 
@@ -668,9 +726,10 @@ export async function startFxRelay(options: FxRelayOptions): Promise<FxRelay> {
   const host = options.host ?? '127.0.0.1'
   const requestedPort = options.port ?? 0
   const inFlight = new Set<Promise<void>>()
+  const activeCancels = new Set<() => void>()
   const baseFetch = options.fetch ?? globalThis.fetch
   const relayFetch = options.onModelCall
-    ? observeRelayFetch(baseFetch, options.onModelCall, inFlight)
+    ? observeRelayFetch(baseFetch, options.onModelCall, inFlight, activeCancels)
     : baseFetch
   const { server, abortAll } = buildRelayServer(
     {
@@ -719,6 +778,7 @@ export async function startFxRelay(options: FxRelayOptions): Promise<FxRelay> {
           server.closeAllConnections()
         })
       }
+      for (const cancel of [...activeCancels]) cancel()
       if (inFlight.size > 0) {
         await Promise.allSettled([...inFlight])
       }
