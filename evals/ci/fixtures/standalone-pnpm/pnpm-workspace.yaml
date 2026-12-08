@@ -1,0 +1,8 @@
+# Its own workspace root, so pnpm stops here instead of joining the repository's workspace.
+packages: []
+# The fixture tracks reeval's latest release, which pins the AI SDK exactly; every other package
+# keeps the age rule.
+minimumReleaseAgeExclude:
+  - reeval
+  - ai
+  - '@ai-sdk/*'

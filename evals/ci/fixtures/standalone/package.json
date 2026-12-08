@@ -1,0 +1,8 @@
+{
+  "name": "reeval-action-standalone",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "reeval": "0.33.0"
+  }
+}

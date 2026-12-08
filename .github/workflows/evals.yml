@@ -1,0 +1,70 @@
+# reeval on its own evals through .github/actions/reeval: nightly, on demand and on PRs that change
+# the action, this workflow or evals/ci. It spends model credit.
+name: evals
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - evals/ci/**
+      - .github/actions/reeval/**
+      - .github/workflows/evals.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  evals:
+    name: evals
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: reeval
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # reeval diff finds its base among the commits HEAD descends from, so it needs the full history.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm build
+      - uses: ./.github/actions/sandbox-images
+      - uses: ./.github/actions/reeval
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        with:
+          setup: false
+          command: node packages/reeval/dist/cli.js
+          config: evals/ci/reeval.config.ts
+          history-path: evals/ci/fixtures/.history
+
+  # The action's own setup on a project that installs published reeval from npm, as a user's job
+  # would run it. The checkout is only there to load the action from this commit.
+  standalone:
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [standalone, standalone-pnpm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: reeval
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/reeval
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        with:
+          working-directory: evals/ci/fixtures/${{ matrix.project }}
