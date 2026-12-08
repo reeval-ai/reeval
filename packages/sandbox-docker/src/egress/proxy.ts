@@ -54,6 +54,16 @@ export type EgressProxyOptions = {
   lookup?: Lookup
   /** Let the gateway reach the host's loopback addresses. For tests only. */
   allowLoopback?: boolean
+  /**
+   * Allow loopback, link-local, private and reserved addresses under `allow-all` (for unisolated
+   * `host()` telemetry proxies).
+   */
+  allowPrivate?: boolean
+  /**
+   * Decrypt CONNECT tunnels to hosts named in `modelCalls` / `modelResponses` even without
+   * credential transformation rules (for unbrokered telemetry observation on `host()`).
+   */
+  decryptModelHosts?: boolean
   /** `false` sends responses from brokered hosts back unscrubbed. For tests only. */
   scrubResponses?: boolean
   /** How long a decrypted CONNECT waits for its client's first byte, in ms. For tests only. */
@@ -488,6 +498,14 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
   const tokenHosts = derived.flatMap((d) => [d.endpoint.host, ...d.hosts])
   const locals = options.localResponses ?? []
   const localHosts = locals.map((l) => l.match.host)
+  const modelHosts = options.decryptModelHosts
+    ? [
+        ...new Set([
+          ...(options.modelCalls ?? []).map((e) => e.host),
+          ...(options.modelResponses ?? []).map((e) => e.host),
+        ]),
+      ]
+    : []
   const checkFiller = (filler: Filler | undefined) => {
     const problem = filler && fillerUrlProblem(filler.url)
     if (problem) throw new Error(`a filler's URL ${problem}`)
@@ -772,7 +790,8 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
         decrypts(rules, host) ||
         substitutes(allSubs(), host) ||
         hostAllowed(tokenHosts, host) ||
-        hostAllowed(localHosts, host)
+        hostAllowed(localHosts, host) ||
+        hostAllowed(modelHosts, host)
       ) {
         log(`reeval:egress CONNECT ${host}:${port} decrypt`)
         socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
@@ -1671,6 +1690,7 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
     delete headers.connection
     const readsEffort =
       !!readsModel ||
+      !!readsUsage ||
       setsCredential(rules, target.host) ||
       substitutes(allSubs(), target.host) ||
       hostAllowed(tokenHosts, target.host)

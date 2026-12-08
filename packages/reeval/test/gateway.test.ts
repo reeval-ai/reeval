@@ -730,6 +730,16 @@ describe('Vercel AI Gateway routes', () => {
     assert.equal(on('GET', 'ai-gateway.vercel.sh', '/v1/messages'), false)
     assert.equal(on('GET', 'ai-gateway.vercel.sh', '/v1/models'), false)
     assert.equal(on('POST', 'api.anthropic.com', '/v1/messages'), false)
+    assert.equal(
+      onEndpoint(brokering?.modelCalls ?? [], {
+        method: 'POST',
+        host: 'ai-gateway.vercel.sh',
+        path: '/v1/messages',
+        headers: {},
+      }),
+      true,
+    )
+    assert.equal(brokering?.servedModel, undefined)
     const codexBrokering = brokeringFor({ ...codex, gateway: 'vercel' } as HarnessDescriptor)
     const onCodex = (host: string, path: string) =>
       onEndpoint(codexBrokering?.endpoints ?? [], { method: 'POST', host, path, headers: {} })

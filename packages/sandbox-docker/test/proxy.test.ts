@@ -10,7 +10,7 @@ import tls from 'node:tls'
 import { gzipSync } from 'node:zlib'
 import { createCertificateAuthority, issueServerCertificate } from '../src/egress/cert.ts'
 import { link } from '../src/egress/mux.ts'
-import type { NetworkPolicy } from '../src/egress/policy.ts'
+import { createPolicyCheck, type NetworkPolicy } from '../src/egress/policy.ts'
 import {
   createEgressProxy,
   type EgressEvent,
@@ -376,6 +376,9 @@ async function startProxy(
     | 'derivedTokens'
     | 'onEvent'
     | 'modelResponses'
+    | 'modelCalls'
+    | 'decryptModelHosts'
+    | 'allowPrivate'
     | 'localResponses'
     | 'credentialFiller'
     | 'firstByteTimeout'
@@ -2998,6 +3001,75 @@ describe('the model a response names, on a modelResponses endpoint', () => {
     } finally {
       gw.close()
     }
+  })
+
+  test('decryptModelHosts observes modelCalls without transformation rules and tunnels other hosts', async () => {
+    const events: EgressEvent[] = []
+    const gw = await startProxy(undefined, {
+      decryptModelHosts: true,
+      modelCalls: [{ host: HOST, path: { exact: '/messages' }, method: ['POST'] }],
+      onEvent: (e) => events.push(e),
+    })
+    try {
+      // No addTransformations() call: unbrokered observation only.
+      const r = await viaProxy(gw, HOST, h1.port, {
+        method: 'POST',
+        path: '/messages',
+        body: JSON.stringify({ tools: [{ name: 'bash' }, { name: 'read' }] }),
+      })
+      assert.equal(r.status, 200)
+      const e = await requestEvent(events)
+      assert.ok(e?.type === 'request')
+      assert.equal(e.via, 'decrypted')
+      assert.equal(e.modelCall, true)
+      assert.equal(e.usageModel, 'claude-sonnet-5')
+      assert.deepEqual(e.responseUsage, {
+        input_tokens: 12,
+        cache_read_input_tokens: 400,
+        cache_creation_input_tokens: 30,
+        output_tokens: 250,
+      })
+      assert.equal(e.requestTools, 2)
+
+      // A host outside modelCalls/modelResponses is tunneled opaque (verified with upstream CA, not proxy CA).
+      const other = await startUpstream(OTHER, false)
+      try {
+        const tunneled = await viaProxy({ ...gw, ca: upstreamCa }, OTHER, other.port, {
+          method: 'GET',
+          path: '/plain',
+        })
+        assert.equal(tunneled.status, 200)
+        assert.ok(gw.lines.some((l) => l.includes(`CONNECT ${OTHER}:${other.port} tunnel`)))
+      } finally {
+        other.close()
+      }
+    } finally {
+      gw.close()
+    }
+  })
+
+  test('allowPrivate permits private RFC1918 addresses under allow-all without weakening default allow-all', async () => {
+    const deniedCheck = createPolicyCheck(
+      { mode: 'allow-all' },
+      { lookup: async () => ['10.20.30.40'] },
+    )
+    assert.equal((await deniedCheck('internal.example')).allowed, false)
+
+    const allowedCheck = createPolicyCheck(
+      { mode: 'allow-all' },
+      { allowPrivate: true, lookup: async () => ['10.20.30.40'] },
+    )
+    assert.deepEqual(await allowedCheck('internal.example'), {
+      allowed: true,
+      addresses: ['10.20.30.40'],
+    })
+
+    // Under custom/deny-all, allowPrivate has no effect.
+    const denyAllCheck = createPolicyCheck(
+      { mode: 'deny-all' },
+      { allowPrivate: true, lookup: async () => ['10.20.30.40'] },
+    )
+    assert.equal((await denyAllCheck('internal.example')).allowed, false)
   })
 
   test('a request off the model calls reads no usage', async () => {

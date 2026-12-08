@@ -2,15 +2,32 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer as createHttpServer } from 'node:http'
+import { createServer as createHttpsServer } from 'node:https'
 import { type AddressInfo, createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { createSecureContext } from 'node:tls'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { resolveBridgeEndpoint, resolveBridgePort } from '@ai-sdk/harness/utils'
 import { agent, runnerSession } from '@reeval/agents'
-import { writeTar } from '@reeval/sandbox-docker'
-import { claudeCode, cursor, fakeAgent, fx, goose, grokBuild, opencode } from '../src/agent.ts'
+import {
+  createCertificateAuthority,
+  issueServerCertificate,
+  writeTar,
+} from '@reeval/sandbox-docker'
+import {
+  antigravity,
+  claudeCode,
+  codex,
+  cursor,
+  fakeAgent,
+  fx,
+  goose,
+  grokBuild,
+  opencode,
+  pi,
+} from '../src/agent.ts'
 import { parseYamlConfig, resolveConfig, resolveConfigData } from '../src/config.ts'
 import { reevalConfigDataSchema } from '../src/contract/config.ts'
 import { declaredSandboxSchema } from '../src/contract/environment.ts'
@@ -19,6 +36,7 @@ import { runnerOf } from '../src/environment/runner.ts'
 import { defineEnvironment } from '../src/environment.ts'
 import { UsageError } from '../src/errors.ts'
 import { createAgentHarness } from '../src/harness/agent.ts'
+import { agentOf, brokeringFor } from '../src/harness/agents.ts'
 import { normalizeStream, workspacePrefix } from '../src/harness/trajectory.ts'
 import { assembleRun, llmCalls, trajectoryLines } from '../src/history/assemble.ts'
 import { recordFileName, trialKey } from '../src/ids.ts'
@@ -38,6 +56,7 @@ import { capabilitiesOf, SANDBOX_KINDS } from '../src/sandbox/kinds.ts'
 import { CloudUnsupported, place } from '../src/sandbox/place.ts'
 import { InfraError } from '../src/sandbox/types.ts'
 import { docker, host } from '../src/sandbox.ts'
+import { agentSpans } from '../src/trace/agent-spans.ts'
 import { recordEgress, recordTimeline } from '../src/trial/record.ts'
 import { copyWorkspace, writeFiles } from '../src/trial/session.ts'
 import type { EvalRecord, PlannedEgress } from '../src/types.ts'
@@ -1571,6 +1590,559 @@ describe('host() + fx() model-call telemetry', () => {
       await box.destroy()
       upstream.closeAllConnections()
       await new Promise<void>((done) => upstream.close(() => done()))
+    }
+  })
+})
+
+describe('host() model-call telemetry across harnesses', () => {
+  async function startMockHttps(
+    handler: (
+      req: import('node:http').IncomingMessage,
+      res: import('node:http').ServerResponse,
+    ) => void,
+  ) {
+    const upstreamCa = createCertificateAuthority()
+    const pemOf = (hostName: string) => {
+      const leaf = issueServerCertificate(upstreamCa, hostName)
+      return {
+        key:
+          typeof leaf.key === 'string' || Buffer.isBuffer(leaf.key)
+            ? leaf.key
+            : leaf.key.export({ type: 'pkcs8', format: 'pem' }),
+        cert: leaf.cert,
+      }
+    }
+    const defaultLeaf = pemOf('localhost')
+    const server = createHttpsServer(
+      {
+        key: defaultLeaf.key,
+        cert: defaultLeaf.cert,
+        SNICallback(servername, cb) {
+          cb(null, createSecureContext(pemOf(servername)))
+        },
+      },
+      handler,
+    )
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    const port = (server.address() as AddressInfo).port
+    return {
+      port,
+      ca: upstreamCa.cert,
+      lookup: async () => ['127.0.0.1'],
+      async close() {
+        server.closeAllConnections()
+        await new Promise<void>((done) => server.close(() => done()))
+      },
+    }
+  }
+
+  /** Runs Node's fetch inside the host sandbox using its injected HTTPS_PROXY + CA env. */
+  async function fetchInSandbox(
+    box: Awaited<ReturnType<typeof createHostSandbox>>,
+    url: string,
+    body: object = {},
+    extraEnv?: Record<string, string>,
+  ) {
+    const script = `const r = await fetch(${JSON.stringify(url)}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(body))} }); process.stdout.write(String(r.status) + '\\n' + await r.text());`
+    const result = await box.exec(`node -e ${JSON.stringify(script)}`, {
+      ...(extraEnv ? { env: extraEnv } : {}),
+    })
+    assert.equal(result.exitCode, 0, `sandbox fetch failed: ${result.stderr}`)
+    const [statusLine, ...rest] = result.stdout.split('\n')
+    return { status: Number(statusLine), body: rest.join('\n') }
+  }
+
+  test('captures claude-code model-call telemetry over HTTPS and flows into trajectory, llmCalls, timeSplit.modelMs, and LLM agentSpans', async () => {
+    const upstream = await startMockHttps((req, res) => {
+      if (req.url === '/v1/messages') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            id: 'msg_1',
+            model: 'claude-sonnet-5-5-20260101',
+            usage: {
+              input_tokens: 120,
+              cache_read_input_tokens: 300,
+              cache_creation_input_tokens: 20,
+              output_tokens: 45,
+            },
+          }),
+        )
+        return
+      }
+      res.writeHead(200, { 'content-type': 'text/plain' }).end('opaque-ok')
+    })
+
+    const parent = await makeTemp('reeval-host-claude-proxy-')
+    const sharedCache = await makeTemp('reeval-host-claude-cache-')
+    const descriptor = claudeCode({ model: 'claude-sonnet-5-5' })
+    const box = await createHostSandbox(host({ dir: parent }), {
+      env: { NO_PROXY: 'internal.corp' },
+      egress: ALLOW_ALL,
+      harness: descriptor,
+      brokering: brokeringFor(descriptor),
+      keychainTrust: agentOf(descriptor)?.keychainTrust,
+      cacheDir: sharedCache,
+      upstreamCA: upstream.ca,
+      lookup: upstream.lookup,
+    })
+    try {
+      // Proxy env is injected, NO_PROXY preserves loopback and merges user entries, and CA bundle exists.
+      const envCheck = await box.exec(
+        'printf "%s|%s|%s|%s" "$HTTPS_PROXY" "$NODE_USE_ENV_PROXY" "$NO_PROXY" "$SSL_CERT_FILE"',
+      )
+      const [proxyUrl, useEnvProxy, noProxy, sslCertFile] = envCheck.stdout.split('|')
+      assert.match(proxyUrl ?? '', /^http:\/\/127\.0\.0\.1:\d+$/)
+      assert.equal(useEnvProxy, '1')
+      assert.equal(noProxy, 'localhost,127.0.0.1,::1,[::1],internal.corp')
+      assert.ok(sslCertFile && existsSync(sslCertFile))
+      assert.equal(box.traffic, undefined, 'host() keeps egress.recorded false')
+
+      const turnStart = Date.now() - 50
+      const res = await fetchInSandbox(
+        box,
+        `https://api.anthropic.com:${upstream.port}/v1/messages`,
+        {
+          model: 'claude-sonnet-5-5',
+          tools: [{ name: 'bash' }, { name: 'edit' }],
+        },
+      )
+      assert.equal(res.status, 200)
+
+      // A non-model host is tunneled opaque (verified with upstream CA only, NOT proxy CA).
+      const upstreamCaFile = join(parent, 'upstream-only-ca.pem')
+      await writeFile(upstreamCaFile, upstream.ca)
+      const opaque = await fetchInSandbox(
+        box,
+        `https://opaque.example.test:${upstream.port}/ping`,
+        {},
+        { NODE_EXTRA_CA_CERTS: upstreamCaFile },
+      )
+      assert.equal(opaque.status, 200)
+      assert.equal(opaque.body, 'opaque-ok')
+
+      const calls = box.modelCalls?.() ?? []
+      assert.equal(calls.length, 1)
+      assert.equal(calls[0]?.request, 'POST api.anthropic.com/v1/messages')
+      assert.equal(calls[0]?.status, 200)
+      assert.equal(calls[0]?.model, 'claude-sonnet-5-5-20260101')
+      assert.equal(calls[0]?.tools, 2)
+      assert.deepEqual(calls[0]?.usage, {
+        input: 120,
+        output: 45,
+        cacheRead: 300,
+        cacheWrite: 20,
+        reasoning: null,
+      })
+
+      const turnEnd = Date.now() + 50
+      const evalRecord: EvalRecord = {
+        outcome: 'pass',
+        startedAt: new Date(turnStart).toISOString(),
+        turns: [
+          {
+            prompt: 'Fix the bug',
+            status: 'completed',
+            durationMs: turnEnd - turnStart,
+            startedAt: new Date(turnStart).toISOString(),
+            text: 'Fixed.',
+            model: 'claude-sonnet-5-5',
+            usage: { input: 120, output: 45, cacheRead: 300, cacheWrite: 20, reasoning: null },
+            trajectory: [
+              {
+                ts: new Date(turnStart + 5).toISOString(),
+                type: 'tool',
+                atMs: 5,
+                tool: 'bash',
+                toolCallId: 'tc_1',
+                input: { command: 'ls' },
+                output: 'ok',
+                ok: true,
+                durationMs: 10,
+              },
+            ],
+          },
+        ],
+        timings: { setupMs: 10, agentMs: turnEnd - turnStart, diffMs: 5, checksMs: 5, judgeMs: 0 },
+        checks: [],
+        judgements: [],
+      }
+      const trial = {
+        record: evalRecord,
+        spec: {
+          agent: descriptor,
+          egress: ALLOW_ALL,
+          environment: { name: 'default' },
+        },
+        env: { plugins: [] },
+        turnSteps: new Map(),
+      }
+
+      recordEgress(trial as never, box)
+      assert.equal(evalRecord.egress?.recorded, false)
+      assert.deepEqual(evalRecord.servedModels, ['claude-sonnet-5-5-20260101'])
+
+      await box.destroy()
+      recordTimeline(trial as never, box)
+
+      const modelCallEvents = evalRecord.turns[0]?.trajectory.filter((e) => e.type === 'model-call')
+      assert.equal(modelCallEvents?.length, 1)
+      assert.equal(modelCallEvents?.[0]?.model, 'claude-sonnet-5-5-20260101')
+      assert.equal(modelCallEvents?.[0]?.role, 'main')
+      assert.equal(llmCalls(evalRecord.turns), 1)
+      assert.ok((evalRecord.timeSplit?.modelMs ?? 0) >= 0)
+
+      // Agent spans (spans.jsonl / OTel LLM spans) emit a `chat <model>` LLM span for the model call.
+      const spans = agentSpans({
+        runId: 'run-host-claude',
+        evalId: 'e1',
+        key: 'claude-code-host/e1/host#1',
+        cell: 'claude-code-host',
+        n: 1,
+        harness: descriptor,
+        record: evalRecord,
+      })
+      const llmSpan = spans.find((s) => s.attributes?.['openinference.span.kind'] === 'LLM')
+      assert.ok(llmSpan, 'expected an LLM chat span in agentSpans')
+      assert.equal(llmSpan.name, 'chat claude-sonnet-5-5-20260101')
+      assert.equal(llmSpan.attributes?.['gen_ai.operation.name'], 'chat')
+      assert.equal(llmSpan.attributes?.['gen_ai.response.model'], 'claude-sonnet-5-5-20260101')
+      assert.equal(llmSpan.attributes?.['gen_ai.usage.input_tokens'], 440)
+      assert.equal(llmSpan.attributes?.['gen_ai.usage.output_tokens'], 45)
+      assert.equal(llmSpan.attributes?.['http.response.status_code'], 200)
+      assert.equal(llmSpan.attributes?.['reeval.model_call.role'], 'main')
+
+      // Full run assembly preserves llmCalls, servedModels, and trajectory.jsonl model-call entries.
+      const stagingDir = await makeTemp('reeval-host-claude-stage-')
+      const evalId = 'e1'
+      const cellKey = 'claude-code-host'
+      const key = trialKey(evalId, cellKey, 1)
+      await mkdir(join(stagingDir, 'evals'), { recursive: true })
+      await writeFile(join(stagingDir, 'evals', recordFileName(key)), JSON.stringify(evalRecord))
+      const config = await resolveConfig(
+        { agents: descriptor, sandbox: host(), egress: 'allow-all' },
+        parent,
+        'reeval.config.ts',
+      )
+      const assembled = await assembleRun({
+        ctx: {
+          runId: 'run-host-claude',
+          root: parent,
+          stagingDir,
+          config,
+          suite: null,
+          concurrency: 1,
+        } as never,
+        engine: {
+          unhandledErrors: [],
+          evals: [
+            {
+              id: evalId,
+              key,
+              file: 'e.eval.ts',
+              group: [],
+              name: 'host claude-code',
+              state: 'passed',
+              durationMs: turnEnd - turnStart,
+              errors: [],
+              formattedErrors: [],
+              meta: undefined,
+              trial: {
+                key,
+                n: 1,
+                cell: { key: cellKey, name: cellKey, label: cellKey },
+                agent: descriptor,
+                sandbox: host(),
+                egress: ALLOW_ALL,
+                tags: [],
+                gates: [],
+                plan: { excluded: false },
+              } as never,
+            },
+          ],
+        } as never,
+        startedAt: new Date(turnStart),
+        endedAt: new Date(turnEnd),
+        interrupted: false,
+        budgetReached: false,
+        plan: {
+          cells: [],
+          evals: [],
+          trials: 1,
+          budget: {},
+          estimateMs: 0,
+          sandboxes: [host()],
+          sandboxWarnings: [],
+        } as never,
+        author: 'tester',
+        reeval: '0.0.0',
+        runtime: { name: 'node', version: process.version },
+        language: { name: 'typescript' },
+        enginePackages: {},
+        sandbox: { images: [] } as never,
+        git: null,
+        worktreePatch: null,
+        lockfiles: [],
+        runner: { kind: 'local', hostHash: 'test' },
+      })
+      const assembledTrial = assembled.record.evals[0]?.trials[0]
+      assert.ok(assembledTrial)
+      assert.equal(assembledTrial.activity.llmCalls, 1)
+      assert.deepEqual(assembledTrial.servedModels, ['claude-sonnet-5-5-20260101'])
+      const trajPath = assembledTrial.finalState.files.trajectory?.path
+      assert.ok(trajPath)
+      const trajBytes = assembled.artifacts.get(trajPath)
+      assert.ok(trajBytes)
+      const modelLines = new TextDecoder()
+        .decode(trajBytes)
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+        .filter((e) => e.type === 'model-call')
+      assert.equal(modelLines.length, 1)
+      assert.equal(modelLines[0]?.model, 'claude-sonnet-5-5-20260101')
+    } finally {
+      await box.destroy()
+      await upstream.close()
+    }
+  })
+
+  test('captures model-call telemetry for claude-code (vercel), codex, cursor, opencode (openrouter), pi, antigravity, goose, and grok-build on linux', async () => {
+    let cursorStreamRes: import('node:http').ServerResponse | undefined
+    const upstream = await startMockHttps((req, res) => {
+      if (req.url === '/v1/messages') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            model: 'claude-haiku-5-5-20260101',
+            usage: { input_tokens: 15, output_tokens: 8 },
+          }),
+        )
+        return
+      }
+      if (req.url === '/v1/responses') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            model: 'gpt-5.6-luna',
+            reasoning: { effort: 'medium' },
+            usage: { input_tokens: 30, output_tokens: 12 },
+          }),
+        )
+        return
+      }
+      if (req.url === '/agent.v1.AgentService/RunSSE') {
+        cursorStreamRes = res
+        res.writeHead(200, { 'content-type': 'text/event-stream' })
+        res.write('data: {"ok":true}\n\n')
+        res.end()
+        return
+      }
+      if (req.url === '/api/v1/chat/completions') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            model: 'anthropic/claude-haiku-4.5',
+            provider: 'Anthropic',
+            usage: { prompt_tokens: 40, completion_tokens: 16, cost: 0.0042 },
+          }),
+        )
+        return
+      }
+      if (req.url === '/v1/chat/completions') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            model: 'grok-4.6',
+            usage: { prompt_tokens: 25, completion_tokens: 10 },
+          }),
+        )
+        return
+      }
+      if (req.url?.startsWith('/v1beta/models/gemini-3.8-flash:streamGenerateContent')) {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            modelVersion: 'gemini-3.8-flash',
+            usageMetadata: { promptTokenCount: 55, candidatesTokenCount: 22 },
+          }),
+        )
+        return
+      }
+      res.writeHead(404).end()
+    })
+
+    try {
+      const cases = [
+        {
+          name: 'claude-code (vercel)',
+          descriptor: claudeCode({ model: 'claude-haiku-5-5', gateway: 'vercel' }),
+          host: 'ai-gateway.vercel.sh',
+          path: '/v1/messages',
+          expectedModel: 'claude-haiku-5-5-20260101',
+          expectedInput: 15,
+          expectedOutput: 8,
+        },
+        {
+          name: 'codex',
+          descriptor: codex({ model: 'gpt-5.6-luna' }),
+          host: 'api.openai.com',
+          path: '/v1/responses',
+          expectedModel: 'gpt-5.6-luna[effort=medium]',
+          expectedInput: 30,
+          expectedOutput: 12,
+        },
+        {
+          name: 'cursor',
+          descriptor: cursor({ model: 'composer-2.5' }),
+          host: 'api2.cursor.sh',
+          path: '/agent.v1.AgentService/RunSSE',
+          expectedModel: null,
+          expectedStream: true,
+        },
+        {
+          name: 'opencode (openrouter)',
+          descriptor: opencode({ model: 'anthropic/claude-haiku-4.5', gateway: 'openrouter' }),
+          host: 'openrouter.ai',
+          path: '/api/v1/chat/completions',
+          expectedModel: 'anthropic/claude-haiku-4.5',
+          expectedInput: 40,
+          expectedOutput: 16,
+          expectedUpstream: 'Anthropic',
+          expectedCost: 0.0042,
+        },
+        {
+          name: 'pi',
+          descriptor: pi({ model: 'xai/grok-4.6' }),
+          host: 'api.x.ai',
+          path: '/v1/responses',
+          expectedModel: 'gpt-5.6-luna',
+          expectedInput: 30,
+          expectedOutput: 12,
+        },
+        {
+          name: 'antigravity',
+          descriptor: antigravity({ model: 'gemini-3.8-flash' }),
+          host: 'generativelanguage.googleapis.com',
+          path: '/v1beta/models/gemini-3.8-flash:streamGenerateContent',
+          expectedModel: 'gemini-3.8-flash',
+          expectedInput: 55,
+          expectedOutput: 22,
+        },
+        {
+          name: 'goose',
+          descriptor: goose({ model: 'openai/gpt-5.4-mini' }),
+          host: 'api.openai.com',
+          path: '/v1/chat/completions',
+          expectedModel: 'grok-4.6',
+          expectedInput: 25,
+          expectedOutput: 10,
+        },
+        {
+          name: 'grok-build',
+          descriptor: grokBuild({ model: 'grok-4.6' }),
+          host: 'api.x.ai',
+          path: '/v1/chat/completions',
+          expectedModel: 'grok-4.6',
+          expectedInput: 25,
+          expectedOutput: 10,
+        },
+      ] as const
+
+      for (const c of cases) {
+        const parent = await makeTemp('reeval-host-matrix-')
+        const sharedCache = await makeTemp('reeval-host-matrix-cache-')
+        const box = await createHostSandbox(host({ dir: parent }), {
+          env: {},
+          egress: ALLOW_ALL,
+          harness: c.descriptor,
+          brokering: brokeringFor(c.descriptor),
+          keychainTrust: agentOf(c.descriptor)?.keychainTrust,
+          platform: 'linux',
+          cacheDir: sharedCache,
+          upstreamCA: upstream.ca,
+          lookup: upstream.lookup,
+        })
+        try {
+          const res = await fetchInSandbox(box, `https://${c.host}:${upstream.port}${c.path}`, {
+            tools: [{ name: 'bash' }],
+          })
+          assert.equal(res.status, 200, c.name)
+          const calls = box.modelCalls?.() ?? []
+          assert.equal(calls.length, 1, `${c.name}: expected 1 model call`)
+          assert.equal(calls[0]?.model, c.expectedModel, `${c.name}: model`)
+          assert.equal(calls[0]?.status, 200, `${c.name}: status`)
+          if ('expectedStream' in c && c.expectedStream) {
+            assert.equal(calls[0]?.stream, true, `${c.name}: stream`)
+          } else {
+            assert.equal(calls[0]?.usage?.input, c.expectedInput, `${c.name}: input tokens`)
+            assert.equal(calls[0]?.usage?.output, c.expectedOutput, `${c.name}: output tokens`)
+          }
+          if ('expectedUpstream' in c) {
+            assert.deepEqual(box.upstreams?.(), [{ provider: c.expectedUpstream, calls: 1 }])
+            assert.equal(box.reportedCostUsd?.(), c.expectedCost)
+          }
+        } finally {
+          await box.destroy()
+        }
+      }
+      assert.ok(cursorStreamRes)
+    } finally {
+      await upstream.close()
+    }
+  })
+
+  test('skips TLS MITM proxy for fx (uses fx-relay) and for macOS keychainTrust harnesses, while keeping it active for non-keychainTrust harnesses on darwin', async () => {
+    const parent = await makeTemp('reeval-host-gating-')
+    const sharedCache = await makeTemp('reeval-host-gating-cache-')
+
+    const proxyFor = async (
+      descriptor: Parameters<typeof brokeringFor>[0],
+      platform: NodeJS.Platform,
+    ) => {
+      const box = await createHostSandbox(host({ dir: parent }), {
+        env: {},
+        egress: ALLOW_ALL,
+        harness: descriptor,
+        brokering: brokeringFor(descriptor),
+        keychainTrust: agentOf(descriptor)?.keychainTrust,
+        platform,
+        cacheDir: sharedCache,
+      })
+      try {
+        const r = await box.exec('printf "%s" "$HTTPS_PROXY"')
+        return r.stdout
+      } finally {
+        await box.destroy()
+      }
+    }
+
+    // fx uses in-process fx-relay on both platforms and must not start a competing egress proxy.
+    assert.equal(await proxyFor(fx({ model: 'openai/gpt-5.5', gateway: 'vercel' }), 'linux'), '')
+    assert.equal(await proxyFor(fx({ model: 'openai/gpt-5.5', gateway: 'vercel' }), 'darwin'), '')
+
+    // keychainTrust harnesses skip MITM proxy on macOS (Security.framework ignores SSL_CERT_FILE),
+    // but enable it on Linux where SSL_CERT_FILE is honored.
+    for (const d of [
+      codex({ model: 'gpt-5.6-luna' }),
+      antigravity({ model: 'gemini-3.8-flash' }),
+      goose({ model: 'openai/gpt-5.4-mini' }),
+      grokBuild({ model: 'grok-4.6' }),
+    ]) {
+      assert.equal(await proxyFor(d, 'darwin'), '', `${d.harness} skips MITM on darwin`)
+      assert.match(
+        await proxyFor(d, 'linux'),
+        /^http:\/\/127\.0\.0\.1:\d+$/,
+        `${d.harness} runs proxy on linux`,
+      )
+    }
+
+    // Non-keychainTrust harnesses run the telemetry proxy on both darwin and linux.
+    for (const d of [
+      claudeCode({ model: 'claude-sonnet-5-5' }),
+      cursor({ model: 'composer-2.5' }),
+      opencode({ model: 'anthropic/claude-haiku-4-5' }),
+      pi({ model: 'xai/grok-4.6' }),
+    ]) {
+      assert.match(
+        await proxyFor(d, 'darwin'),
+        /^http:\/\/127\.0\.0\.1:\d+$/,
+        `${d.harness} runs proxy on darwin`,
+      )
     }
   })
 })
