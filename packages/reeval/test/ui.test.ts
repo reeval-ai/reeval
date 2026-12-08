@@ -289,7 +289,11 @@ function render(
 const lines = (...l: string[]) => `${l.join('\n')}\n`
 
 const LIST = [
-  ['✓ writes-greet-js              100% (1/1)                   gate: allPass() passed'],
+  [
+    '✓ writes-greet-js              100% (1/1)                   gate: allPass() passed',
+    'agent            pass rate   avg score  steps (med)  time (med)  cost / pass  gate (allPass)',
+    'fake             100% (1/1)  100%       –            88ms        –            PASS',
+  ],
   [
     '✗ greets-in-french             0% (0/1)                     gate: allPass() failed',
     'agent            pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)',
@@ -1197,7 +1201,7 @@ describe('interactive renderer', () => {
     assert.equal(list(text()), list(piped))
   })
 
-  test('finished TUI rows keep detail for passing/report-only evals while scrollback stays compact', async () => {
+  test('finished TUI rows keep per-trial detail for passing/report-only evals while scrollback shows the summary table only', async () => {
     let store: ListStore | undefined
     let text = ''
     const out = {
@@ -1234,8 +1238,140 @@ describe('interactive renderer', () => {
       passing.detail.some((l) => l.text.includes('Pass')),
       `expected trial Pass detail, got: ${JSON.stringify(passing.detail.map((l) => l.text))}`,
     )
-    // Scrollback printed after quitting stays compact (one line for passing evals).
+    // Scrollback printed after quitting includes the per-cell summary table, without per-trial rows.
     assert.equal(text, lines('  ◆  Finished.', ...RESULT))
+  })
+
+  test('clean passing single-cell runs show the summary table across plain, agent, and interactive scrollback without blank lines for skipped or zero-ran canceled rows', async () => {
+    const passingEval = record.evals.find((e) => e.name === 'writes-greet-js')
+    const skippedEval = record.evals.find((e) => e.name === 'greets-in-welsh')
+    assert.ok(passingEval && skippedEval)
+    const ungatedPassing = {
+      ...passingEval,
+      id: 'report-only-pass',
+      key: 'report-only-pass',
+      name: 'report-only-pass',
+      gated: false,
+      gates: [],
+    }
+    const canceledWithTrial = {
+      ...passingEval,
+      id: 'canceled-mid-run',
+      key: 'canceled-mid-run',
+      name: 'canceled-mid-run',
+      outcome: 'fail' as const,
+      cells: passingEval.cells.map((c) => ({
+        ...c,
+        pass: 0,
+        fail: 1,
+        passRate: null,
+        outcome: 'fail' as const,
+      })),
+      trials: passingEval.trials.map((a) => ({
+        ...a,
+        outcome: 'fail' as const,
+        error: { kind: 'aborted' as const, message: 'The run was canceled' },
+      })),
+    }
+    const notRunEval = {
+      ...passingEval,
+      id: 'canceled-not-started',
+      key: 'canceled-not-started',
+      name: 'canceled-not-started',
+      outcome: 'skipped' as const,
+      cells: passingEval.cells.map((c) => ({
+        ...c,
+        pass: 0,
+        fail: 0,
+        skipped: 1,
+        passRate: null,
+        outcome: 'skipped' as const,
+      })),
+      trials: passingEval.trials.map((a) => ({
+        ...a,
+        outcome: 'skipped' as const,
+      })),
+    }
+    const cleanSingleRecord: RunRecord = {
+      ...record,
+      status: 'complete',
+      evals: [passingEval],
+    }
+    const mixedRecord: RunRecord = {
+      ...record,
+      status: 'interrupted',
+      evals: [passingEval, ungatedPassing, skippedEval, canceledWithTrial, notRunEval],
+    }
+    const singleEvents = interleaved.map((e) =>
+      e.type === 'run-end' ? { ...e, record: cleanSingleRecord } : e,
+    )
+    const mixedEvents = interleaved.map((e) =>
+      e.type === 'run-end' ? { ...e, record: mixedRecord } : e,
+    )
+
+    const expectedSinglePlain = [
+      'evals/results.eval.ts',
+      '└─ ✓ writes-greet-js  100% (1/1)  gate: allPass() passed',
+      '     agent            pass rate   avg score  steps (med)  time (med)  cost / pass  gate (allPass)',
+      '     fake             100% (1/1)  100%       –            88ms        –            PASS',
+      '',
+      'Done in 6m 05s · 1 eval · 1 passed',
+      'Browse it: reeval studio · summary .reeval/runs/run-1/summary.md',
+    ]
+
+    const plainOut = render(singleEvents, options({ outputLogs: 'none', heartbeatMs: 0 }))
+    assert.equal(plainOut, lines('  ◆  Running...', '', ...expectedSinglePlain))
+    assert.doesNotMatch(plainOut, /\btrial +score +result\b/, 'no per-trial rows without -v')
+
+    let agentOut = ''
+    const agent = new AgentRenderer({
+      out: { write: (chunk: string) => (agentOut += chunk) },
+      output: options({ mode: 'agent', outputLogs: 'none', heartbeatMs: 0 }),
+    })
+    for (const e of singleEvents) agent.onEvent(e)
+    agent.close()
+    assert.equal(
+      agentOut,
+      lines(
+        '  ◆  Running...',
+        '',
+        'evals/results.eval.ts',
+        '  ✓ writes-greet-js  100% (1/1)  gate: allPass() passed',
+        '    agent            pass rate   avg score  steps (med)  time (med)  cost / pass  gate (allPass)',
+        '    fake             100% (1/1)  100%       –            88ms        –            PASS',
+        '',
+        'Done in 6m 05s · 1 eval · 1 passed',
+        'Browse it: reeval studio · summary .reeval/runs/run-1/summary.md',
+      ),
+    )
+
+    const { renderer, text } = interactive(
+      async () =>
+        ({
+          mountList: () => ({ waitUntilExit: async () => {}, unmount: () => {} }),
+        }) as never,
+    )
+    for (const e of singleEvents) renderer.onEvent(e)
+    renderer.close()
+    await renderer.wait()
+    assert.equal(text(), lines('  ◆  Finished.', '', ...expectedSinglePlain))
+
+    // Verbose (-v) adds the per-trial breakdown once without duplicating the summary table.
+    const verboseOut = render(
+      singleEvents,
+      options({ outputLogs: 'none', heartbeatMs: 0 }),
+      false,
+      1,
+    )
+    assert.equal(verboseOut.match(/agent +pass rate/g)?.length, 1)
+    assert.match(verboseOut, /^ {5}trial +score +result/m)
+
+    // Ungated passing shows its table without a gate column; skipped/not-run emit no blank lines.
+    const mixedOut = render(mixedEvents, options({ outputLogs: 'none', heartbeatMs: 0 }))
+    assert.match(
+      mixedOut,
+      /^├─ · report-only-pass +100% \(1\/1\) +report-only\n│ {4}agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass\n│ {4}fake +100% \(1\/1\) +100% +– +88ms +–\n├─ – greets-in-welsh +skipped\n├─ ○ canceled-mid-run +canceled\n│ {4}agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\)\n│ {4}fake +1 canceled +– +– +– +– +n\/a\n│ {4}trial +score +result +what happened +steps +tools +time +cost\n│ {4}#1 +– +Canceled +The run was canceled +– +1 +88ms +–\n└─ – canceled-not-started +not run\n\nInterrupted:/m,
+    )
   })
 
   test("if Ink can't load, the run prints as a pipe's does, and wait resolves", async () => {

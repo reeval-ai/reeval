@@ -1011,6 +1011,8 @@ export default defineEval({
         '',
         'evals/passes.eval.ts',
         '  ✓ passes  100% (1/1)  gate: allPass() passed',
+        '    agent  pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)',
+        '    fake  100% (1/1)  100%  –  <t>  –  PASS',
         '',
       ],
     )

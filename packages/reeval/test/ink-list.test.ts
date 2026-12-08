@@ -27,7 +27,6 @@ const row = (id: string, over: Partial<StatusRow> = {}): StatusRow => ({
   summary: '1 of 1 trial passed',
   detail: [],
   remarks: 0,
-  compare: false,
   ...over,
 })
 

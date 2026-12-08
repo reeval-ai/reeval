@@ -104,6 +104,8 @@ evals/compares.eval.ts
 
 evals/passes.eval.ts
 └─ ✓ passes  100% (1/1)  gate: allPass() passed
+     agent  pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)
+     fake  100% (1/1)  100%  –  <t>  –  PASS
 
 evals/throws.eval.ts
 └─ ✗ throws  0% (0/1)  gate: allPass() failed
@@ -129,7 +131,7 @@ evals/two-checks-fail.eval.ts
 
 Done in <time> · 5 evals · 2 passed · 3 failed gates (allPass)`
 
-test('the status list: one line a pass, and a sentence for each way an eval went', async () => {
+test('the status list: summary table on every ran eval, and trial breakdown on misses', async () => {
   const p = await project('status-list', {
     'reeval.config.ts': fakeConfig({ harness: '{ turnMs: 1000 }' }),
     ...EVALS,
@@ -489,7 +491,7 @@ export default defineEval({
   )
 })
 
-test('interactive evalRow populates detail for passing report-only and multi-trial evals without changing plain output', async () => {
+test('interactive evalRow adds per-trial detail for passing report-only and multi-trial evals while plain prints their summary tables', async () => {
   const p = await project('status-interactive-detail', {
     'reeval.config.ts': fakeConfig({ harness: '{ turnMs: 1000 }' }),
     'evals/add.eval.ts': `import { defineEval } from 'reeval'
@@ -511,6 +513,21 @@ export default defineEval({
   })
   const plain = await runCli(p.dir, ['run', '--ui', 'plain'])
   assert.equal(plain.code, 0, plain.stdout + plain.stderr)
+  const plainList = stableList(listOf(plain.stdout))
+  assert.match(
+    plainList,
+    /evals\/add\.eval\.ts\n└─ · add {2}100% \(1\/1\) {2}report-only\n {5}agent {2}pass rate {2}avg score {2}steps \(med\) {2}time \(med\) {2}cost \/ pass\n {5}fake {2}100% \(1\/1\) {2}100% {2}– {2}<t> {2}–\n/,
+    'plain passing report-only eval prints its summary table without a gate column',
+  )
+  assert.match(
+    plainList,
+    /evals\/many\.eval\.ts\n└─ ✓ many {2}100% \(10\/10\) {2}gate: allPass\(\) passed\n {5}agent {2}pass rate {2}avg score {2}pass\^3 {2}pass@3 {2}steps \(med\) {2}time \(med\) {2}cost \/ pass {2}gate \(allPass\)\n {5}fake {2}100% \(10\/10\) {2}100% {2}100% {2}100% {2}– {2}<t> {2}– {2}PASS\n/,
+    'plain passing multi-trial single-cell eval prints its summary table with pass^k/pass@k',
+  )
+  assert.doesNotMatch(plainList, /trial {2}score {2}result/, 'no per-trial rows without -v')
+  const dryRun = await runCli(p.dir, ['run', '--dry-run', '--ui', 'plain'])
+  assert.equal(dryRun.code, 0, dryRun.stdout + dryRun.stderr)
+  assert.doesNotMatch(dryRun.stdout, /pass rate|Done in/, 'dry-run prints only the plan')
   const { run } = readRun(p.dir)
   const evals = suiteResult(run).files.flatMap((f) => f.evals)
   const add = evals.find((e) => e.name === 'add')

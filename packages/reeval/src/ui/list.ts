@@ -139,9 +139,11 @@ export function fileLines(files: StatusFile[], o: ListTextOptions): string[] {
 }
 
 /**
- * The whole list once, as the run ends: misses, compares and evals with remarks expanded (with `-v`, every
- * row), other passes on one line each. `full` adds the detail the interactive list keeps behind
- * `→ more` (the rest of each message, file excerpts, snapshots); `-v` implies it.
+ * The whole list once, as the run ends: every row with detail (its per-cell summary table, plus
+ * trial breakdowns on misses or with `-v`, answers and remarks) expands under its heading, while
+ * rows with no detail (skipped, todo, not run) stay on one line. `full` adds the detail the
+ * interactive list keeps behind `→ more` (the rest of each message, file excerpts, snapshots);
+ * `-v` implies it.
  */
 export function listLines(
   list: StatusList,
@@ -152,16 +154,7 @@ export function listLines(
   full = verbose,
 ): string[] {
   const capped = full && !verbose
-  const expand = (row: StatusRow) =>
-    row.detail.length > 0 &&
-    (verbose ||
-      row.compare ||
-      row.oracle ||
-      row.answers ||
-      row.remarks > 0 ||
-      row.missed ||
-      row.icon === 'fail' ||
-      row.icon === 'canceled')
+  const expand = (row: StatusRow) => row.detail.length > 0
   return [
     ...list.errors.flatMap((e) => [c.red(`error: ${e.split('\n')[0] ?? ''}`)]),
     ...(list.errors.length ? [''] : []),
@@ -461,7 +454,7 @@ export class LiveList {
       .join(' · ')
     // With cases, a failed trial's message is its case row's note.
     const detail = cases ? caseLines(e.trials, failed) : e.trials.map((a) => this.#trialLine(a))
-    return { id: e.id, name: e.name, icon, summary, detail, remarks: 0, compare: false }
+    return { id: e.id, name: e.name, icon, summary, detail, remarks: 0 }
   }
 
   /** A trial as a detail line. A failed check is a fail, its message dim; only an error (a timeout, infra) is red. */
