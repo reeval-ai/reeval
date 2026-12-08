@@ -251,8 +251,8 @@ export default defineConfig({
       writeFileSync(join(here, 'README.md'), packageReadme(readme, pkg.version))
       cpSync(join(here, '../..', 'CHANGELOG.md'), join(here, 'CHANGELOG.md'))
       // The consumer skills ship beside dist/: reeval's, for an agent writing evals against
-      // the installed version, and the setup and eval rubric skills it links to (remarks'
-      // fixes point to the rubric).
+      // the installed version, the setup and eval rubric skills it links to (remarks' fixes
+      // point to the rubric), and the sessions review skill for `reeval sessions` data.
       rmSync(join(here, 'skills'), { recursive: true, force: true })
       cpSync(join(here, '../..', 'skills'), join(here, 'skills'), { recursive: true })
       writeFileSync(
