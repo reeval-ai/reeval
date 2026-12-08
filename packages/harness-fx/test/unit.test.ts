@@ -24,7 +24,7 @@ import {
   fxVertexBaseUrl,
   withSandboxEnv,
 } from '../src/fx-harness.ts'
-import { startFxRelay } from '../src/fx-relay.ts'
+import { type FxRelayModelCall, startFxRelay } from '../src/fx-relay.ts'
 import { FxStreamTranslator, fxCallsSplit, fxMcpSegment, withUsageSplit } from '../src/fx-stream.ts'
 import { VERSION } from '../src/version.ts'
 
@@ -1632,6 +1632,406 @@ test('in-process relay aborts upstream fetches promptly on client abort and on r
     process.off('uncaughtException', onUncaught)
     process.off('unhandledRejection', onRejection)
     await relay.close()
+    upstream.closeAllConnections()
+    await new Promise<void>((done) => upstream.close(() => done()))
+  }
+})
+
+test('in-process relay records Chat Completions SSE model calls with TTFB, usage, model, and tools', async () => {
+  const calls: FxRelayModelCall[] = []
+  const upstream = createServer(async (req, res) => {
+    for await (const _ of req) {
+      // Drain request body.
+    }
+    if (req.url === '/v1/models' || req.url === '/coding-agent/v1/models') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ data: [{ id: 'gpt-5.5' }] }))
+      return
+    }
+    if (req.url === '/v1/chat/completions?case=openai') {
+      await sleep(30)
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write(
+        `data: ${JSON.stringify({
+          model: 'gpt-5.5-2026-01',
+          choices: [{ delta: { content: 'hi' } }],
+        })}\n\n`,
+      )
+      await sleep(25)
+      res.write(
+        `data: ${JSON.stringify({
+          model: 'gpt-5.5-2026-01',
+          choices: [],
+          usage: {
+            prompt_tokens: 120,
+            completion_tokens: 45,
+            prompt_tokens_details: { cached_tokens: 20 },
+            completion_tokens_details: { reasoning_tokens: 10 },
+          },
+        })}\n\n`,
+      )
+      res.end('data: [DONE]\n\n')
+      return
+    }
+    if (req.url === '/v1/chat/completions?case=gemini') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write(
+        `data: ${JSON.stringify({
+          model: 'google/gemini-3.8-flash',
+          choices: [],
+          usage: { prompt_tokens: 100, completion_tokens: 30, total_tokens: 200 },
+        })}\n\n`,
+      )
+      res.end('data: [DONE]\n\n')
+      return
+    }
+    res.writeHead(404).end()
+  })
+  await new Promise<void>((done) => upstream.listen(0, '127.0.0.1', done))
+  const relay = await startFxRelay({
+    upstream: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
+    onModelCall: (call) => calls.push(call),
+  })
+  try {
+    assert.equal((await fetch(`${relay.url}/v1/models`)).status, 200)
+    assert.equal((await fetch(`${relay.url}/coding-agent/v1/models`)).status, 200)
+    assert.equal(calls.length, 0)
+
+    const r1 = await fetch(`${relay.url}/v1/chat/completions?case=openai`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hi' }],
+        tools: [
+          { type: 'function', function: { name: 'read_file' } },
+          { type: 'function', function: { name: 'write_file' } },
+        ],
+      }),
+    })
+    assert.equal(r1.status, 200)
+    await r1.text()
+
+    const r2 = await fetch(`${relay.url}/v1/chat/completions?case=gemini`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'google/gemini-3.8-flash',
+        messages: [{ role: 'user', content: 'think' }],
+      }),
+    })
+    assert.equal(r2.status, 200)
+    await r2.text()
+
+    assert.equal(calls.length, 2)
+    const [c1, c2] = calls as [FxRelayModelCall, FxRelayModelCall]
+    assert.equal(c1.request, 'POST 127.0.0.1/v1/chat/completions')
+    assert.equal(c1.status, 200)
+    assert.equal(c1.model, 'gpt-5.5-2026-01')
+    assert.equal(c1.tools, 2)
+    assert.ok(c1.firstByteMs !== null && c1.firstByteMs >= 20, `firstByteMs=${c1.firstByteMs}`)
+    assert.ok(
+      c1.durationMs >= (c1.firstByteMs ?? 0) && c1.durationMs >= 45,
+      `durationMs=${c1.durationMs}`,
+    )
+    assert.deepEqual(c1.usage, {
+      input: 100,
+      output: 45,
+      cacheRead: 20,
+      cacheWrite: 0,
+      reasoning: 10,
+    })
+
+    assert.equal(c2.model, 'google/gemini-3.8-flash')
+    assert.equal(c2.tools, 0)
+    assert.deepEqual(c2.usage, {
+      input: 100,
+      output: 100,
+      cacheRead: 0,
+      cacheWrite: 0,
+      reasoning: 70,
+    })
+  } finally {
+    await relay.close()
+    upstream.closeAllConnections()
+    await new Promise<void>((done) => upstream.close(() => done()))
+  }
+})
+
+test('in-process relay records Vercel AI Gateway language-model SSE calls with modelId and AI SDK usage', async () => {
+  const calls: FxRelayModelCall[] = []
+  const upstream = createServer(async (req, res) => {
+    for await (const _ of req) {
+      // Drain request body.
+    }
+    if (req.url === '/v4/ai/language-model') {
+      await sleep(20)
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      const parts = [
+        { type: 'stream-start', warnings: [] },
+        { type: 'response-metadata', id: 'gen_1', modelId: 'anthropic/claude-sonnet-5' },
+        { type: 'text-delta', id: '0', delta: 'hello' },
+        {
+          type: 'finish',
+          finishReason: 'stop',
+          usage: {
+            inputTokens: { total: 500, noCache: 100, cacheRead: 350, cacheWrite: 50 },
+            outputTokens: { total: 80, text: 60, reasoning: 20 },
+          },
+        },
+      ]
+      for (const p of parts) res.write(`data: ${JSON.stringify(p)}\n\n`)
+      res.end()
+      return
+    }
+    res.writeHead(404).end()
+  })
+  await new Promise<void>((done) => upstream.listen(0, '127.0.0.1', done))
+  const relay = await startFxRelay({
+    upstream: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
+    effort: 'medium',
+    onModelCall: (call) => calls.push(call),
+  })
+  try {
+    const res = await fetch(`${relay.url}/v4/ai/language-model`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        tools: [{ name: 'bash' }, { name: 'read' }, { name: 'edit' }],
+        prompt: [],
+      }),
+    })
+    assert.equal(res.status, 200)
+    await res.text()
+
+    assert.equal(calls.length, 1)
+    const [call] = calls as [FxRelayModelCall]
+    assert.equal(call.request, 'POST 127.0.0.1/v4/ai/language-model')
+    assert.equal(call.status, 200)
+    assert.equal(call.model, 'anthropic/claude-sonnet-5')
+    assert.equal(call.tools, 3)
+    assert.ok(call.firstByteMs !== null && call.firstByteMs >= 15)
+    assert.ok(call.durationMs >= call.firstByteMs)
+    assert.deepEqual(call.usage, {
+      input: 100,
+      output: 80,
+      cacheRead: 350,
+      cacheWrite: 50,
+      reasoning: 20,
+    })
+  } finally {
+    await relay.close()
+    upstream.closeAllConnections()
+    await new Promise<void>((done) => upstream.close(() => done()))
+  }
+})
+
+test('in-process relay records non-SSE JSON, non-2xx errors, fetch errors, and drains in-flight calls on close()', async () => {
+  const calls: FxRelayModelCall[] = []
+  let markHung: (() => void) | undefined
+  const hung = new Promise<void>((resolve) => {
+    markHung = resolve
+  })
+  const upstream = createServer(async (req, res) => {
+    for await (const _ of req) {
+      // Drain request body.
+    }
+    if (req.url === '/v1/chat/completions?case=json') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          model: 'gpt-5.5',
+          usage: { prompt_tokens: 40, completion_tokens: 12 },
+        }),
+      )
+      return
+    }
+    if (req.url === '/v1/chat/completions?case=429') {
+      res.writeHead(429, { 'content-type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          model: 'must-not-record-on-error',
+          usage: { prompt_tokens: 99, completion_tokens: 1 },
+          error: { message: 'rate limited' },
+        }),
+      )
+      return
+    }
+    if (req.url === '/v1/chat/completions?case=hang') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write('data: {"model":"gpt-5.5","choices":[{"delta":{"content":"partial"}}]}\n\n')
+      markHung?.()
+      return
+    }
+    res.writeHead(404).end()
+  })
+  await new Promise<void>((done) => upstream.listen(0, '127.0.0.1', done))
+  const base = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`
+  const relay = await startFxRelay({
+    upstream: base,
+    effort: 'high',
+    fetch: (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.includes('case=neterr')) {
+        return Promise.reject(new TypeError('connection refused'))
+      }
+      return globalThis.fetch(input, init)
+    },
+    onModelCall: (call) => calls.push(call),
+  })
+  try {
+    const rJson = await fetch(`${relay.url}/v1/chat/completions?case=json`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [], tools: [{ type: 'function' }] }),
+    })
+    assert.equal(rJson.status, 200)
+    await rJson.text()
+
+    const r429 = await fetch(`${relay.url}/v1/chat/completions?case=429`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [] }),
+    })
+    assert.equal(r429.status, 429)
+    await r429.text()
+
+    const rErr = await fetch(`${relay.url}/v1/chat/completions?case=neterr`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [] }),
+    })
+    assert.equal(rErr.status, 502)
+    await rErr.text()
+
+    const rHang = await fetch(`${relay.url}/v1/chat/completions?case=hang`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [] }),
+    })
+    assert.equal(rHang.status, 200)
+    await hung
+    const reader = rHang.body?.getReader()
+    await reader?.read()
+    await relay.close()
+    await reader?.cancel().catch(() => {})
+
+    assert.equal(calls.length, 4)
+    const [cJson, c429, cErr, cHang] = calls as [
+      FxRelayModelCall,
+      FxRelayModelCall,
+      FxRelayModelCall,
+      FxRelayModelCall,
+    ]
+    assert.equal(cJson.status, 200)
+    assert.equal(cJson.model, 'gpt-5.5')
+    assert.equal(cJson.tools, 1)
+    assert.deepEqual(cJson.usage, {
+      input: 40,
+      output: 12,
+      cacheRead: 0,
+      cacheWrite: 0,
+      reasoning: null,
+    })
+    assert.equal(c429.status, 429)
+    assert.equal(c429.model, null)
+    assert.equal(c429.usage, null)
+    assert.equal(cErr.status, null)
+    assert.equal(cErr.firstByteMs, null)
+    assert.equal(cErr.model, null)
+    assert.equal(cErr.usage, null)
+    assert.equal(cHang.status, 200)
+    assert.equal(cHang.model, 'gpt-5.5')
+    assert.ok(cHang.firstByteMs !== null)
+  } finally {
+    await relay.close()
+    upstream.closeAllConnections()
+    await new Promise<void>((done) => upstream.close(() => done()))
+  }
+})
+
+test('createFx only forwards onModelCall when the sandbox does not broker requests (no double-counting)', async () => {
+  const upstream = createServer((req, res) => {
+    if (req.url === '/v4/ai/language-model') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.end(
+        `data: ${JSON.stringify({ type: 'response-metadata', modelId: 'openai/gpt-5.5' })}\n\n`,
+      )
+      return
+    }
+    res.writeHead(404).end()
+  })
+  await new Promise<void>((done) => upstream.listen(0, '127.0.0.1', done))
+  const gatewayUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`
+
+  const runWith = async (withBrokering: boolean) => {
+    const observed: FxRelayModelCall[] = []
+    let statusDuringSpawn = 0
+    const home = mkdtempSync(join(tmpdir(), 'fx-nodouble-'))
+    const harness = createFx({
+      auth: { AI_GATEWAY_API_KEY: 'test-key' },
+      model: 'openai/gpt-5.5',
+      gatewayUrl,
+      requireCredentialBrokering: false,
+      inProcessRelay: true,
+      onModelCall: (call) => observed.push(call),
+    })
+    const sandboxSession: Record<string, unknown> = {
+      id: withBrokering ? 'docker-trial-1' : 'host-trial-1',
+      defaultWorkingDirectory: home,
+      ports: [41234],
+      writeTextFile: async () => {},
+      readTextFile: async () => null,
+      run: async ({ command }: { command: string }) => {
+        if (command.includes('printf') && command.includes('$HOME')) {
+          return { exitCode: 0, stdout: home, stderr: '' }
+        }
+        return { exitCode: 0, stdout: '', stderr: '' }
+      },
+      spawn: async (opts: { env?: Record<string, string> }) => {
+        const chatUrl = opts.env?.FX_GATEWAY_CHAT_URL
+        assert.ok(chatUrl, 'expected FX_GATEWAY_CHAT_URL')
+        const res = await fetch(chatUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ prompt: [] }),
+        })
+        statusDuringSpawn = res.status
+        await res.text()
+        throw new Error('stop-after-spawn')
+      },
+      getPortEndpoint: async ({ port }: { port: number }) => ({ url: `http://127.0.0.1:${port}` }),
+      restricted() {
+        return this
+      },
+      ...(withBrokering ? { addRequestTransformations: async () => {} } : {}),
+    }
+    await assert.rejects(
+      harness.doStart({
+        sessionId: 's-nodouble',
+        sandboxSession: sandboxSession as never,
+        sessionWorkDir: join(home, 'work'),
+        permissionMode: 'allow-all',
+      } as never),
+      /stop-after-spawn/,
+    )
+    assert.equal(statusDuringSpawn, 200)
+    return observed
+  }
+
+  try {
+    const brokeredCalls = await runWith(true)
+    assert.equal(
+      brokeredCalls.length,
+      0,
+      'brokered sandbox must not fire onModelCall alongside its egress gateway',
+    )
+
+    const hostCalls = await runWith(false)
+    assert.equal(hostCalls.length, 1)
+    assert.equal(hostCalls[0]?.model, 'openai/gpt-5.5')
+    assert.equal(hostCalls[0]?.status, 200)
+  } finally {
     upstream.closeAllConnections()
     await new Promise<void>((done) => upstream.close(() => done()))
   }

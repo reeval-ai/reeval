@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import type { Runner } from '@reeval/agents'
 import type { EgressCapabilities } from '@reeval/sandbox-docker'
 import { shellQuote } from '@reeval/sandbox-docker/process'
+import type { ModelCall } from '../model-calls.ts'
 import { withoutOtel } from '../otel-env.ts'
 import { cacheDir } from '../root.ts'
 import { hostListening } from '../trial/serve.ts'
@@ -209,6 +210,7 @@ export async function createHostSandbox(
       ports: [bridgePort],
     })
     const activeRunner = runner
+    const calls: ModelCall[] = []
     let destroyed: Promise<void> | undefined
     const resolvePath = (path: string) =>
       path.startsWith('~/') ? join(base, path.slice(2)) : join(workdir, path)
@@ -220,6 +222,10 @@ export async function createHostSandbox(
       network,
       local: true,
       runnerInfo,
+      modelCalls: () => [...calls],
+      recordModelCall: (call) => {
+        calls.push(call)
+      },
       execOwn: (command, { signal } = {}) =>
         execVia(activeRunner, command, { cwd: workdir, ...(signal ? { signal } : {}) }),
       exec: (command, { cwd, env: extra, signal } = {}) =>

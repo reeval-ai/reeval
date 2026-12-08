@@ -22,7 +22,9 @@ export {
 } from './fx-harness.ts'
 export {
   type FxRelay,
+  type FxRelayModelCall,
   type FxRelayOptions,
+  type FxRelayTokenUsage,
   startFxRelay,
 } from './fx-relay.ts'
 export { FxStreamTranslator, fxMcpSegment } from './fx-stream.ts'

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:net'
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { createServer as createHttpServer } from 'node:http'
+import { type AddressInfo, createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -19,6 +20,8 @@ import { defineEnvironment } from '../src/environment.ts'
 import { UsageError } from '../src/errors.ts'
 import { createAgentHarness } from '../src/harness/agent.ts'
 import { normalizeStream, workspacePrefix } from '../src/harness/trajectory.ts'
+import { assembleRun, llmCalls, trajectoryLines } from '../src/history/assemble.ts'
+import { recordFileName, trialKey } from '../src/ids.ts'
 import { planEval } from '../src/plan-eval.ts'
 import { boat } from '../src/provider-boat.ts'
 import { daytona } from '../src/provider-daytona.ts'
@@ -34,9 +37,10 @@ import {
 import { capabilitiesOf, SANDBOX_KINDS } from '../src/sandbox/kinds.ts'
 import { CloudUnsupported, place } from '../src/sandbox/place.ts'
 import { InfraError } from '../src/sandbox/types.ts'
-import { host } from '../src/sandbox.ts'
+import { docker, host } from '../src/sandbox.ts'
+import { recordEgress, recordTimeline } from '../src/trial/record.ts'
 import { copyWorkspace, writeFiles } from '../src/trial/session.ts'
-import type { PlannedEgress } from '../src/types.ts'
+import type { EvalRecord, PlannedEgress } from '../src/types.ts'
 import { project, runCli } from './helpers.ts'
 
 const ALLOW_ALL: PlannedEgress = { policy: 'allow-all', auto: [], allowed: [] }
@@ -1127,6 +1131,412 @@ describe('trajectory path normalization and createAgentHarness on host()', () =>
       }
     } finally {
       await box.destroy()
+    }
+  })
+})
+
+describe('host() + fx() model-call telemetry', () => {
+  test('host() modelCalls flow through recordEgress, recordTimeline, and assembleRun into llmCalls, timeSplit.modelMs, and trajectory.jsonl', async () => {
+    const parent = await makeTemp('reeval-host-telemetry-')
+    const sharedCache = await makeTemp('reeval-host-telemetry-cache-')
+    const stagingDir = await makeTemp('reeval-host-telemetry-staging-')
+    const box = await createHostSandbox(host({ dir: parent }), {
+      env: {},
+      egress: ALLOW_ALL,
+      cacheDir: sharedCache,
+    })
+    try {
+      const turnStart = 1_700_000_000_000
+      const mainUsage1 = { input: 100, output: 40, cacheRead: 20, cacheWrite: 0, reasoning: 10 }
+      const mainUsage2 = { input: 150, output: 60, cacheRead: 80, cacheWrite: 0, reasoning: 15 }
+      const sideUsage = { input: 30, output: 10, cacheRead: 0, cacheWrite: 0, reasoning: null }
+
+      box.recordModelCall?.({
+        startedAt: turnStart + 100,
+        ms: 400,
+        firstByteMs: 80,
+        request: 'POST api.openai.com/v1/chat/completions',
+        status: 200,
+        usage: mainUsage1,
+        model: 'gpt-5.5-2026-01',
+        tools: 4,
+      })
+      box.recordModelCall?.({
+        startedAt: turnStart + 550,
+        ms: 150,
+        firstByteMs: 30,
+        request: 'POST api.openai.com/v1/chat/completions',
+        status: 200,
+        usage: sideUsage,
+        model: 'gpt-5.5-mini',
+        tools: 0,
+      })
+      box.recordModelCall?.({
+        startedAt: turnStart + 800,
+        ms: 500,
+        firstByteMs: 90,
+        request: 'POST api.openai.com/v1/chat/completions',
+        status: 200,
+        usage: mainUsage2,
+        model: 'gpt-5.5-2026-01',
+        tools: 4,
+      })
+
+      assert.equal(box.modelCalls?.().length, 3)
+
+      const turn = {
+        prompt: 'fix bug',
+        status: 'completed' as const,
+        startedAt: new Date(turnStart).toISOString(),
+        durationMs: 2000,
+        text: 'done',
+        usage: { input: 250, output: 100, cacheRead: 100, cacheWrite: 0, reasoning: 25 },
+        model: null,
+        trajectory: [
+          {
+            ts: new Date(turnStart + 520).toISOString(),
+            atMs: 520,
+            type: 'tool' as const,
+            toolCallId: 't1',
+            tool: 'bash',
+            input: { command: 'echo ok' },
+            output: 'ok',
+            ok: true,
+            durationMs: 200,
+          },
+        ],
+      }
+
+      const evalRecord: EvalRecord = {
+        outcome: 'pass',
+        turns: [turn],
+        timings: { setupMs: 10, agentMs: 2000, diffMs: 5, checksMs: 5, judgeMs: 0 },
+        checks: [],
+        judgments: [],
+      }
+
+      const trialState = {
+        spec: { agent: fx({ model: 'gpt-5.5' }), egress: ALLOW_ALL },
+        env: { plugins: [] },
+        record: evalRecord,
+        turnSteps: new Map([[turn, [mainUsage1, mainUsage2]]]),
+      }
+
+      recordEgress(trialState as never, box)
+      recordTimeline(trialState as never, box)
+
+      assert.equal(evalRecord.egress?.recorded, false)
+      assert.deepEqual(evalRecord.servedModels, ['gpt-5.5-2026-01', 'gpt-5.5-mini'])
+      assert.equal(llmCalls(evalRecord.turns, false), 2)
+      assert.ok(evalRecord.timeSplit)
+      // Main + side model calls cover [100..500] (400ms), [550..700] (overlaps tool [520..720] -> tool wins), [800..1300] (500ms) => modelMs = 900ms.
+      assert.equal(evalRecord.timeSplit.modelMs, 900)
+      assert.equal(evalRecord.timeSplit.toolMs, 200)
+      assert.equal(
+        evalRecord.timeSplit.modelMs +
+          evalRecord.timeSplit.toolMs +
+          evalRecord.timeSplit.waitingMs +
+          evalRecord.timeSplit.otherMs,
+        2000,
+      )
+
+      // Verify full assembleRun pipeline produces trajectory.jsonl, activity.llmCalls, timeSplit.modelMs, servedModel, and callUsage.
+      const cellKey = 'fx:gpt-5.5'
+      const evalId = 'e.eval.ts › host fx'
+      const key = trialKey(evalId, cellKey, 1)
+      await mkdir(join(stagingDir, 'evals'), { recursive: true })
+      await writeFile(join(stagingDir, 'evals', recordFileName(key)), JSON.stringify(evalRecord))
+
+      const config = resolveConfig(
+        { agents: fx({ model: 'gpt-5.5' }), sandbox: host(), egress: 'allow-all' },
+        parent,
+        'reeval.config.ts',
+      )
+      const assembled = await assembleRun({
+        ctx: {
+          runId: 'test-host-fx',
+          root: parent,
+          stagingDir,
+          config,
+          suite: null,
+          concurrency: 1,
+        } as never,
+        engine: {
+          unhandledErrors: [],
+          evals: [
+            {
+              id: evalId,
+              key,
+              file: 'e.eval.ts',
+              group: [],
+              name: 'host fx',
+              state: 'passed',
+              durationMs: 2020,
+              errors: [],
+              formattedErrors: [],
+              meta: undefined,
+              trial: {
+                key,
+                n: 1,
+                cell: { key: cellKey, name: cellKey, label: cellKey },
+                agent: fx({ model: 'gpt-5.5' }),
+                sandbox: host(),
+                egress: ALLOW_ALL,
+                tags: [],
+                gates: [],
+                plan: { excluded: false },
+              } as never,
+            },
+          ],
+        } as never,
+        startedAt: new Date(turnStart),
+        endedAt: new Date(turnStart + 2020),
+        interrupted: false,
+        budgetReached: false,
+        plan: {
+          cells: [],
+          evals: [],
+          trials: 1,
+          budget: {},
+          estimateMs: 0,
+          sandboxes: [host()],
+          sandboxWarnings: [],
+        } as never,
+        author: 'tester',
+        reeval: '0.0.0',
+        runtime: { name: 'node', version: process.version },
+        language: { name: 'typescript' },
+        enginePackages: {},
+        sandbox: { images: [] } as never,
+        git: null,
+        worktreePatch: null,
+        lockfiles: [],
+        runner: { kind: 'local', hostHash: 'test' },
+      })
+
+      const assembledTrial = assembled.record.evals[0]?.trials[0]
+      assert.ok(assembledTrial)
+      assert.equal(assembledTrial.activity.llmCalls, 2)
+      assert.equal(assembledTrial.timeSplit?.modelMs, 900)
+      assert.equal(assembledTrial.egress?.recorded, false)
+      assert.deepEqual(assembledTrial.servedModels, ['gpt-5.5-2026-01', 'gpt-5.5-mini'])
+      assert.equal(assembledTrial.turns[0]?.servedModel, 'gpt-5.5-2026-01')
+      assert.deepEqual(assembledTrial.turns[0]?.callUsage, [mainUsage1, mainUsage2])
+
+      const trajPath = assembledTrial.finalState.files.trajectory?.path
+      assert.ok(trajPath)
+      const trajBytes = assembled.artifacts.get(trajPath)
+      assert.ok(trajBytes)
+      const modelLines = new TextDecoder()
+        .decode(trajBytes)
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+        .filter((e) => e.type === 'model-call')
+      assert.equal(modelLines.length, 3)
+      assert.deepEqual(
+        modelLines.map((e) => ({
+          role: e.role,
+          model: e.model,
+          status: e.status,
+          durationMs: e.durationMs,
+          firstByteMs: e.firstByteMs,
+        })),
+        [
+          { role: 'main', model: 'gpt-5.5-2026-01', status: 200, durationMs: 400, firstByteMs: 80 },
+          { role: 'side', model: 'gpt-5.5-mini', status: 200, durationMs: 150, firstByteMs: 30 },
+          { role: 'main', model: 'gpt-5.5-2026-01', status: 200, durationMs: 500, firstByteMs: 90 },
+        ],
+      )
+      assert.equal(
+        trajectoryLines(evalRecord)
+          .split('\n')
+          .filter((l) => l.includes('"type":"model-call"')).length,
+        3,
+      )
+    } finally {
+      await box.destroy()
+    }
+  })
+
+  test('host() without any recorded model calls keeps servedModels, timeSplit.modelMs, and llmCalls null', async () => {
+    const parent = await makeTemp('reeval-host-nocalls-')
+    const sharedCache = await makeTemp('reeval-host-nocalls-cache-')
+    const box = await createHostSandbox(host({ dir: parent }), {
+      env: {},
+      egress: ALLOW_ALL,
+      cacheDir: sharedCache,
+    })
+    try {
+      const turn = {
+        prompt: 'hi',
+        status: 'completed' as const,
+        startedAt: new Date(1_700_000_000_000).toISOString(),
+        durationMs: 500,
+        text: 'ok',
+        usage: null,
+        model: null,
+        trajectory: [],
+      }
+      const record: EvalRecord = {
+        outcome: 'pass',
+        turns: [turn],
+        timings: { setupMs: 0, agentMs: 500, diffMs: 0, checksMs: 0, judgeMs: 0 },
+        checks: [],
+        judgments: [],
+      }
+      const trialState = {
+        spec: { agent: claudeCode({ model: 'claude-sonnet-4-6' }), egress: ALLOW_ALL },
+        env: { plugins: [] },
+        record,
+        turnSteps: new Map(),
+      }
+      recordEgress(trialState as never, box)
+      recordTimeline(trialState as never, box)
+      assert.equal(record.servedModels, null)
+      assert.equal(record.timeSplit?.modelMs, null)
+      assert.equal(llmCalls(record.turns, false), null)
+    } finally {
+      await box.destroy()
+    }
+  })
+
+  test('createAgentHarness wires in-process fx-relay model calls on host() and never double-counts with an egress gateway', async () => {
+    if (process.platform !== 'linux' && process.platform !== 'darwin') return
+    const upstream = createHttpServer((req, res) => {
+      if (req.url === '/v4/ai/language-model') {
+        res.writeHead(200, { 'content-type': 'text/event-stream' })
+        res.write(
+          `data: ${JSON.stringify({ type: 'response-metadata', id: 'g1', modelId: 'openai/gpt-5.5' })}\n\n`,
+        )
+        res.end(
+          `data: ${JSON.stringify({
+            type: 'finish',
+            finishReason: 'stop',
+            usage: {
+              inputTokens: { total: 60, noCache: 50, cacheRead: 10, cacheWrite: 0 },
+              outputTokens: { total: 25, text: 20, reasoning: 5 },
+            },
+          })}\n\n`,
+        )
+        return
+      }
+      res.writeHead(404).end()
+    })
+    await new Promise<void>((done) => upstream.listen(0, '127.0.0.1', done))
+    const upstreamUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`
+
+    const prevKey = process.env.AI_GATEWAY_API_KEY
+    const prevGw = process.env.AI_GATEWAY_BASE_URL
+    process.env.AI_GATEWAY_API_KEY = 'test-host-key'
+    process.env.AI_GATEWAY_BASE_URL = upstreamUrl
+
+    const parent = await makeTemp('reeval-host-fx-wire-')
+    const sharedCache = await makeTemp('reeval-host-fx-wire-cache-')
+    const box = await createHostSandbox(host({ dir: parent }), {
+      env: {},
+      egress: ALLOW_ALL,
+      cacheDir: sharedCache,
+    })
+    try {
+      // Pre-populate a stub fx binary so install: 'auto' stays offline and fast.
+      await mkdir(join(box.home, '.local', 'bin'), { recursive: true })
+      await writeFile(join(box.home, '.local', 'bin', 'fx'), '#!/bin/sh\necho 0.0.18\n', {
+        mode: 0o755,
+      })
+      await writeFile(join(box.home, '.local', 'bin', 'fx-acp'), '#!/bin/sh\nexit 1\n', {
+        mode: 0o755,
+      })
+
+      // 1. On host(), createAgentHarness(fx, host()) records live fx-relay calls into box.modelCalls().
+      const hostHarness = createAgentHarness(
+        fx({ model: 'openai/gpt-5.5', gateway: 'vercel' }),
+        host(),
+      )
+      const origSpawn = box.network.spawn.bind(box.network)
+      const origReadBinaryFile = box.network.readBinaryFile.bind(box.network)
+      const readBootstrap = async (opts: { path: string }) =>
+        opts.path.includes('.bootstrap-') ? new Uint8Array() : origReadBinaryFile(opts as never)
+      let hostRelayUrl: string | undefined
+      const hostBoxWithIntercept = {
+        ...box,
+        network: Object.assign(Object.create(Object.getPrototypeOf(box.network)), box.network, {
+          readBinaryFile: readBootstrap,
+          spawn: async (opts: { command: string; env?: Record<string, string> }) => {
+            if (opts.env?.FX_GATEWAY_CHAT_URL) {
+              hostRelayUrl = opts.env.FX_GATEWAY_CHAT_URL
+              const res = await fetch(hostRelayUrl, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ tools: [{ name: 'bash' }], prompt: [] }),
+              })
+              assert.equal(res.status, 200)
+              await res.text()
+              return origSpawn({ command: 'exit 1' })
+            }
+            return origSpawn(opts as never)
+          },
+        }),
+      }
+      await assert.rejects(
+        hostHarness.start(
+          hostBoxWithIntercept as never,
+          new AbortController().signal,
+          { skills: [], mcp: [], plugins: [] },
+          { log: () => {} } as never,
+        ),
+      )
+      assert.ok(hostRelayUrl)
+      const recorded = box.modelCalls?.() ?? []
+      assert.equal(recorded.length, 1)
+      assert.equal(recorded[0]?.model, 'openai/gpt-5.5')
+      assert.equal(recorded[0]?.status, 200)
+      assert.equal(recorded[0]?.tools, 1)
+      assert.deepEqual(recorded[0]?.usage, {
+        input: 50,
+        output: 25,
+        cacheRead: 10,
+        cacheWrite: 0,
+        reasoning: 5,
+      })
+
+      // 2. On a brokered sandbox (docker() + egress gateway), recordModelCall is never called alongside the gateway.
+      let gatewaySideCalls = 0
+      const dockerHarness = createAgentHarness(
+        fx({ model: 'openai/gpt-5.5', gateway: 'vercel' }),
+        docker(),
+      )
+      const brokeredBox = {
+        ...box,
+        local: false,
+        traffic: () => ({ contacted: [], blocked: [], unresolved: [] }),
+        recordModelCall: () => {
+          gatewaySideCalls++
+        },
+        network: Object.assign(Object.create(Object.getPrototypeOf(box.network)), box.network, {
+          id: 'docker-trial-1',
+          readBinaryFile: readBootstrap,
+          addRequestTransformations: async () => {},
+          spawn: () => origSpawn({ command: 'exit 1' }),
+        }),
+      }
+      await assert.rejects(
+        dockerHarness.start(
+          brokeredBox as never,
+          new AbortController().signal,
+          { skills: [], mcp: [], plugins: [] },
+          { log: () => {} } as never,
+        ),
+      )
+      assert.equal(gatewaySideCalls, 0)
+    } finally {
+      if (prevKey === undefined) delete process.env.AI_GATEWAY_API_KEY
+      else process.env.AI_GATEWAY_API_KEY = prevKey
+      if (prevGw === undefined) delete process.env.AI_GATEWAY_BASE_URL
+      else process.env.AI_GATEWAY_BASE_URL = prevGw
+      await box.destroy()
+      upstream.closeAllConnections()
+      await new Promise<void>((done) => upstream.close(() => done()))
     }
   })
 })

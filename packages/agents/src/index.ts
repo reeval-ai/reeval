@@ -159,6 +159,7 @@ export type {
   EventTime,
   FileEditEvent,
   ModelCallEvent,
+  ObservedModelCall,
   ProviderStopRecord,
   SubagentRun,
   SubagentUsage,

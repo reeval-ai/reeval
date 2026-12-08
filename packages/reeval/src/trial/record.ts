@@ -265,7 +265,15 @@ export function recordEgress(a: Trial, sandbox: Sandbox | undefined): void {
     const hosts = expectedBlocked.map((h) => `${h.host}:${h.port} ×${h.connections}`).join(', ')
     debugLog('gateway', `expected blocks, not logged per request: ${hosts} · ${expected.why}`)
   }
-  a.record.servedModels = sandbox?.servedModels?.() ?? null
+  const recordedModels = sandbox?.servedModels?.()
+  if (recordedModels !== undefined) {
+    a.record.servedModels = recordedModels
+  } else {
+    const fromCalls = [
+      ...new Set((sandbox?.modelCalls?.() ?? []).flatMap((c) => (c.model ? [c.model] : []))),
+    ]
+    a.record.servedModels = fromCalls.length ? fromCalls : null
+  }
   const asked = sandbox?.askedModels?.() ?? []
   if (asked.length) a.record.askedModels = asked
   const upstreams = sandbox?.upstreams?.() ?? []
