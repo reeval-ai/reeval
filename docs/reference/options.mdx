@@ -261,7 +261,7 @@ For more information about the token fields, see [`TokenUsage`](/reference/run-r
 - **Claude Code:** each turn's `model` is the model id Claude Code reports. `servedModels` is null, because the API requests name no model.
 - **Antigravity:** each turn's `model` is the model the CLI reports at the start of the turn, or else the last brokered request's model. `servedModels` lists the model id in each brokered path `/v1beta/models/<model>:streamGenerateContent`, which can include a model the CLI calls for a title or a checkpoint.
 - **Codex:** the egress gateway reads the served model and effort from the response body. The turn's `model` and `servedModels` hold `<model>` or `<model>[effort=<value>]`. `servedEffort` is the reasoning effort in that label, and `effort` is the factory value, or `medium` when unset.
-- **OpenCode:** the stream names only the model OpenCode was configured with, so each turn's `model` is the model on the turn's last brokered request. `servedModels` comes from the request URL for a provider whose model path names the model (`amazon-bedrock/` and `ofox/`) and from the response body for every other provider, with `[effort=<value>]` when the response names an effort.
+- **OpenCode:** the stream names only the model OpenCode was configured with, so each turn's `model` is the model on the turn's last brokered request. `servedModels` comes from the request URL for a provider whose model path names the model (`amazon-bedrock/`, `ofox/` and `saygm/`) and from the response body for every other provider, with `[effort=<value>]` when the response names an effort.
 - **Goose:** each turn's `model` is the model id from the last brokered `POST /v1beta/models/<model>:streamGenerateContent` request in the turn (on Anthropic, OpenAI or xAI, the model its last response named), or null when that turn made none. `servedModels` lists every such id.
 - **pi:** each turn's `model` is the model pi names on its first assistant message. `servedModels` comes from the brokered request URL on Google's Gemini API and from the response body on every other provider, with `[effort=<value>]` when OpenAI's Responses API names an effort.
 - **fx:** fx names only its configured model over ACP, so the egress gateway reads the served model from each response, such as the dated snapshot OpenAI answers `gpt-5.5` with. On Vercel AI Gateway, a stream that names no model, such as Gemini's, leaves `servedModels` null and records the model each call asked for in `askedModels`.
@@ -318,7 +318,8 @@ For more information about the automatic hosts, see [Block non-automatic hosts](
 | Alibaba Token Plan (China) | `alibaba-token-plan-cn/…` | `ALIBABA_TOKEN_PLAN_API_KEY` | `Authorization: Bearer` | `token-plan.maas.qianwenaiapi.com` |
 | Amazon Bedrock | `amazon-bedrock/…` | `AWS_BEARER_TOKEN_BEDROCK` | `Authorization: Bearer` | `bedrock-mantle.{AWS_REGION}.api.aws`, `bedrock-runtime.{AWS_REGION}.amazonaws.com` |
 | Ambient | `ambient/…` | `AMBIENT_API_KEY` | `Authorization: Bearer` | `api.ambient.xyz` |
-| AMD Token Lab | `amd-tokenlab/…` | `AMD_TOKENLAB_API_KEY` | `Authorization: Bearer` | `api.tokenlab.amd.com` |
+| AMD Token Factory (China) | `amd/…` | `AMD_API_KEY` | `Authorization: Bearer` | `developer.amd.com.cn` |
+| AMD Token Lab (Global) | `amd-tokenlab/…` | `AMD_TOKENLAB_API_KEY` | `Authorization: Bearer` | `api.tokenlab.amd.com` |
 | AnonRouter | `anonrouter/…` | `ANONROUTER_API_KEY` | `Authorization: Bearer` | `api.anonrouter.ai` |
 | Anthropic | `anthropic/…` | `ANTHROPIC_API_KEY` | `x-api-key` | `api.anthropic.com` |
 | AnyAPI | `anyapi/…` | `ANYAPI_API_KEY` | `Authorization: Bearer` | `api.anyapi.ai` |
@@ -379,6 +380,7 @@ For more information about the automatic hosts, see [Block non-automatic hosts](
 | FrogBot | `frogbot/…` | `FROGBOT_API_KEY` | `Authorization: Bearer` | `app.frogbot.ai` |
 | Gisoo | `gisoo/…` | `GISOO_API_KEY` | `Authorization: Bearer` | `gisoo.pro` |
 | GMI Cloud | `gmicloud/…` | `GMICLOUD_API_KEY` | `Authorization: Bearer` | `api.gmi-serving.com` |
+| Gnani AI | `gnani/…` | `GNANI_API_KEY` | `Authorization: Bearer` | `api.vachana.ai` |
 | Google | `google/…` | `GOOGLE_GENERATIVE_AI_API_KEY` | `x-goog-api-key` | `generativelanguage.googleapis.com` |
 | GraphN | `graphn/…` | `GRAPHN_API_KEY` | `Authorization: Bearer` | `model.graphn.ai` |
 | GreenPT | `greenpt/…` | `GREENPT_API_KEY` | `Authorization: Bearer` | `api.greenpt.ai` |
@@ -511,6 +513,7 @@ For more information about the automatic hosts, see [Block non-automatic hosts](
 | SambaNova | `sambanova/…` | `SAMBANOVA_API_KEY` | `Authorization: Bearer` | `api.sambanova.ai` |
 | SandBase | `sandbase/…` | `SANDBASE_API_KEY` | `Authorization: Bearer` | `api.sandbase.ai` |
 | Sarvam AI | `sarvam/…` | `SARVAM_API_KEY` | `Authorization: Bearer` | `api.sarvam.ai` |
+| SayGM | `saygm/…` | `SAYGM_API_KEY` | `Authorization: Bearer`, `x-api-key`, `x-goog-api-key` | `api.saygm.com` |
 | Scaleway | `scaleway/…` | `SCALEWAY_API_KEY` | `Authorization: Bearer` | `api.scaleway.ai` |
 | SCNet Token Plan | `scnet-token-plan/…` | `SCNET_API_KEY` | `Authorization: Bearer` | `api.scnet.cn` |
 | SCX.ai | `scx-ai/…` | `SCX_API_KEY` | `Authorization: Bearer` | `api.scx.ai` |
@@ -529,6 +532,7 @@ For more information about the automatic hosts, see [Block non-automatic hosts](
 | stepping stone AG | `stepping-stone/…` | `STONEY_API_KEY` | `Authorization: Bearer` | `llm.stoney-cloud.com` |
 | Subconscious | `subconscious/…` | `SUBCONSCIOUS_API_KEY` | `x-api-key` | `api.subconscious.dev` |
 | submodel | `submodel/…` | `SUBMODEL_INSTAGEN_ACCESS_KEY` | `Authorization: Bearer` | `llm.submodel.ai` |
+| SubQ | `subq/…` | `SUBQ_API_KEY` | `Authorization: Bearer` | `api.subq.ai` |
 | superbot | `superbot-gg/…` | `SUPERBOT_API_KEY` | `Authorization: Bearer` | `api.superbot.gg` |
 | Synthetic | `synthetic/…` | `SYNTHETIC_API_KEY` | `Authorization: Bearer` | `api.synthetic.new` |
 | Synthorai | `synthorai/…` | `SYNTHORAI_API_KEY` | `Authorization: Bearer` | `synthorai.io` |

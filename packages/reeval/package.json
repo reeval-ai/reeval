@@ -232,7 +232,7 @@
     "@reeval/harness-fx": "workspace:0.1.16",
     "@reeval/harness-goose": "workspace:0.1.18",
     "@reeval/harness-grok-build": "workspace:0.1.14",
-    "@reeval/harness-opencode": "workspace:0.2.17",
+    "@reeval/harness-opencode": "workspace:0.2.18",
     "@reeval/harness-pi": "workspace:0.2.11",
     "@reeval/sandbox-docker": "workspace:*",
     "@reeval/vm-api": "workspace:*",
