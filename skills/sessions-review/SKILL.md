@@ -11,8 +11,9 @@ description: >
 
 `reeval sessions` records metadata from Claude Code and Cursor sessions: tool calls, timings,
 tokens, and a scrubbed error template for each failure. It never stores prompts, replies, file
-contents or tool output, so every finding is a symptom. Your job is the diagnosis: trace each
-symptom to the context file, missing doc or slow command behind it, and propose the edit.
+contents or tool output, so every finding is a symptom. Your job is the diagnosis: confirm each
+symptom against the session's calls, trace it to the context file, missing doc or slow command
+behind it, and propose the edit.
 
 ## 1. Pull the report
 
@@ -20,55 +21,71 @@ symptom to the context file, missing doc or slow command behind it, and propose 
 npx reeval sessions --json --since 14d > /tmp/sessions.json
 ```
 
-No sessions? Hooks aren't installed: `npx reeval sessions init`, then come back after some
-real work. `--since` takes `7d`, `12h`, `2w`; a window after a fix shows whether it held.
+No sessions? Try a longer `--since` (`30d`, `2w`) first. If there are still none, hooks aren't
+installed: `npx reeval sessions init` writes hook config into the repo, so ask the user before
+running it, then come back after some real work.
 
 The JSON is large. Read the parts you need, with `jq`:
 
 | Path | Holds |
 |---|---|
-| `.insights.friction[]` | A failure recurring across sessions: `fingerprint` (the command with arguments as `<arg>`), `errorSig`, `failures`, `sessions`, `days`, `sampleCommand`, `sessionIds`, `hint` |
-| `.insights.thrash[]` | Loops: `retry_loop` (same command rerun after failing), `edit_fail_cycle` (a file edited between failures), `reread` (an unchanged file read 3+ times); `target`, `sessions`, `maxRepeats` |
-| `.insights.longTurns[]` | Turns past `.insights.thresholds.longTurnMs`: `toolMs` vs `modelMs`, `slowest` call, `tokens` |
-| `.insights.tokens` | `cacheHitPct`, `medianTurn1InputTokens` (context every session starts with), `sessionsWithCompaction`, `byModel`, `topSessions`, `topTurns` |
-| `.deadAssets[]`, `.topReadDocs[]`, `.contextTokens` | Context files never read, the most read, eager vs lazy tokens |
+| `.insights.friction[]` | A failure seen in 2+ sessions or 3+ times: `fingerprint` (the command with arguments as `<arg>`, or the tool name), `errorSig`, `failures`, `sessions`, `days`, `sampleCommand`, `sessionIds`, `hint` |
+| `.insights.thrash[]` | Loops: `retry_loop` (the exact same command rerun after failing), `edit_fail_cycle` (a file edited between failures), `reread` (the same part of an unchanged file read 3+ times); `target`, `sessions`, `occurrences`, `maxRepeats`, `sessionIds`, `hint` |
+| `.insights.longTurns[]` | Turns past `.insights.thresholds.longTurnMs`: `activeMs`, `toolMs` vs `modelMs`, `slowest` call, `tokens` |
+| `.insights.tokens` | `cacheHitPct`, `medianTurn1InputTokens`, `sessionsWithCompaction`, `byModel`, `topSessions`, `topTurns` |
+| `.contextTokens` | `medianEagerClaude` / `medianEagerCursor`: the repo's own always-loaded context; lazy tokens available and read |
+| `.deadAssets[]`, `.topReadDocs[]` | Context files no session read in the window, and the most read |
 | `.sessions[]` | Per session: `title`, `turns`, `durationMs`, `costUsd`, `toolErrors` |
 
-`errorSig` replaces every literal value with a placeholder (`<path>`, `<str>`, `<n>`, `<url>`).
-Read it as the error's shape; the original values are gone by design.
+`errorSig` keeps only error vocabulary; every literal value is a placeholder (`<path>`,
+`<str>`, `<n>`, `<url>`, `<value>`). Read it as the error's shape; the original values are gone
+by design.
 
-## 2. Diagnose each finding
+## 2. Confirm, then diagnose each finding
 
-Read the repo's agent context first: `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, skill folders,
-and the scripts in `package.json` (or the build files). Then work through every friction and
-thrash item, and the top long turns and token items, and find the cause in that context:
+Read the repo's agent context first: `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`,
+`.claude/rules/`, skills in `.agents/skills/`, `.claude/skills/` and `.cursor/skills/`, and the
+scripts in `package.json` (or the build files).
+
+Then go through every friction and thrash item, and the top long turns and token items. The
+matching behind them is heuristic, so before diagnosing one, open the calls around it in a
+session it names:
+
+```bash
+npx reeval sessions --json -v --since 14d \
+  | jq --arg id "<session-id>" '.sessions[] | select(.sessionId == $id) | .events[]'
+```
+
+Dismiss what the calls show is normal work: different test files run one after another, a long
+file read in pages, a search that legitimately came up empty. Merge items that share a command
+or file (friction and a `retry_loop` on `pnpm test <arg>`) into one finding. Then find the cause:
 
 | Finding | Look for | Typical fix |
 |---|---|---|
-| Friction, `command not found` / `enoent` | The tool isn't installed or isn't on PATH in agent shells | Setup step in AGENTS.md, or point at the binary (`./node_modules/.bin/x`) |
+| Friction, `command not found` / `ENOENT` | The tool isn't installed or isn't on PATH in agent shells | Setup step in AGENTS.md, or point at the binary (`./node_modules/.bin/x`) |
 | Friction, wrong flags / usage | No doc shows the working invocation, so the agent guesses | One line in AGENTS.md with the exact command, or a script that wraps it |
 | Friction, auth or permission denied | The agent can't authenticate or is sandboxed | Document the auth step, allowlist it, or name the command to use instead |
+| Friction from tests, typecheck or lint | Usually the task itself: the agent fixing what it broke | Dismiss, unless the same `errorSig` recurs across unrelated sessions (a flaky test, a broken setup step) |
 | Friction on one fingerprint, many sessions | A rule or skill sends agents down this path | Fix or remove that instruction |
 | `retry_loop` | The agent can't tell why the command failed | Document what to check before rerunning (a log, a prerequisite) |
 | `edit_fail_cycle` | Slow or unclear validation for that file | A narrower, faster check for the file's area, and where it lives |
 | `reread` | A doc too long to keep in context, or one read for a single fact | Split it, or move the fact into a rule |
 | Long turn, mostly `toolMs` | The `slowest` call: a full test suite or build | A targeted command, documented as the one to run mid-task |
 | Long turn, mostly `modelMs` | Large context or vague instructions | Trim eager context; make the instruction for that task concrete |
-| High `medianTurn1InputTokens` | Big always-loaded rules, `CLAUDE.md` imports, `alwaysApply` rules | Move reference material behind a pointer the agent reads on demand |
-| `deadAssets` | Never read: no pointer to it, or a pointer worded so nothing triggers it | Delete it, or reword the pointer that should reach it |
+| High `.contextTokens.medianEager*` | Big always-loaded rules, `CLAUDE.md` imports, `alwaysApply` rules | Move reference material behind a pointer the agent reads on demand |
+| `deadAssets` | Nothing read it in this window. A rarely needed skill or doc is normal; one that should have been read wasn't reached | Reword the pointer that should reach it; delete it only if nothing ever should |
 
-Open the sessions behind a finding with `npx reeval sessions --plain -v --since 14d` and find
-them by `sessionIds` to see the timeline around the failure.
+`medianTurn1InputTokens` is mostly the agent tool's own system prompt and tools, which the repo
+doesn't control. Compare it across sessions, but judge the repo's share by `medianEager*`.
 
-A finding is accounted for when it has a cause and a fix, or a reason it needs none (a one-off
-outage, a failure that was the task itself).
+A finding is accounted for when it has a cause and a fix, or a reason it needs none.
 
 ## 3. Report
 
-Rank by cost: sessions affected × repeats, then time (`activeMs`), then dollars. For each
-finding give:
+Rank by reach: sessions affected, then repeats (`failures`, `occurrences`), then cost: `activeMs`
+for long turns, dollars for token items. For each finding give:
 
-- **Evidence**: the numbers and session ids from the report.
+- **Evidence**: the numbers and session ids from the report, and what the calls showed.
 - **Cause**: what in the repo produces it, with the file and line.
 - **Fix**: the exact edit, as a diff.
 
@@ -77,12 +94,21 @@ when the user says to.
 
 ## 4. Prove the fix
 
-For a fix that matters, scaffold an eval from a session that hit the problem, so the change is
-measured instead of assumed:
+For a fix that matters, scaffold an eval from a session that hit the problem:
 
 ```bash
 npx reeval sessions to-eval <session-id>
 ```
 
-Then run it with and without the fix (the reeval skill covers `compare`). After the fix ships,
-pull the report again with a `--since` window that starts after it and check the finding is gone.
+It writes a skeleton: the session's commit, the files it touched as `hasFile` checks, its
+validation commands as `succeeded` checks, and a `TODO` prompt. Make it test the problem:
+
+- Replace the `TODO` with the developer task from the session's `title`.
+- Add a check for the finding itself, such as `withinLimits` for a slow or costly turn, or a
+  trajectory grader (`ran`, `shellCommands`) for a command the agent kept getting wrong. See
+  [../reeval/references/evals.md](../reeval/references/evals.md).
+- Run it as a `compare`: the repo as it is against the repo with the fix. See
+  [../reeval/references/compare.md](../reeval/references/compare.md).
+
+After the fix ships, pull the report again with a `--since` window that starts after it and
+check the finding is gone.
