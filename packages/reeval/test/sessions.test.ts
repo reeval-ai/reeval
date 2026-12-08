@@ -1105,7 +1105,7 @@ describe('reeval sessions, spec evaluation, and to-eval', () => {
       'Context tokens (eager vs lazy)',
       'Files & docs read',
       'Unread context files (0 reads across 3 sessions)',
-      'Most re-edited files (thrash)',
+      'Most re-edited files',
       'Outlier sessions',
       'Spec evaluation: okf-bundle',
     ]) {

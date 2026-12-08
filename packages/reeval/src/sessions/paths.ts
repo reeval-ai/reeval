@@ -590,6 +590,46 @@ export function sanitizeSessionTitle(raw: string): string | null {
   return cleaned.length > MAX_TITLE_CHARS ? `${cleaned.slice(0, MAX_TITLE_CHARS - 1)}…` : cleaned
 }
 
+const MAX_ERROR_SIGNATURE_CHARS = 160
+const ERROR_LINE_RE =
+  /\b(?:error|err!|fail(?:ed|ure)?|fatal|exception|denied|not found|no such|cannot|can't|unable|invalid|unknown|missing|refused|timed? ?out|abort(?:ed)?|panic)\b/i
+const FILE_NAME_RE =
+  /\b[\w-]+\.(?:[cm]?[jt]sx?|json|ya?ml|mdx?|py|rb|go|rs|swift|kt|java|mm?|h|cc?|cpp|sh|toml|lock|txt|log|gradle|xml|plist)\b/gi
+const BARE_EXIT_LINE_RE = /^(?:exit(?:ed with)? code[: ]+\d+|command failed|error)[.:]?$/i
+
+/**
+ * Reduces a failed tool result to a short, single-line error template with no literal values:
+ * secrets, URLs, emails, paths, quoted strings, hashes, ids and numbers become placeholders such
+ * as `<path>` or `<n>`. Returns null when nothing error-like is left. The template keeps only the
+ * error's shape (e.g. `error: unknown option <str>`), so it groups the same failure across
+ * sessions without persisting tool output.
+ */
+export function scrubErrorSignature(raw: string): string | null {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !BARE_EXIT_LINE_RE.test(l))
+  const line = lines.find((l) => ERROR_LINE_RE.test(l)) ?? lines[0]
+  if (!line) return null
+  const scrubbed = redactSecrets(line.replace(INLINE_SECRET_RE, '$1<secret>'))
+    .replace(/\[REDACTED[^\]]*\]/g, '<secret>')
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<url>')
+    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '<email>')
+    .replace(/(["'`])(?:(?!\1).){0,200}\1/g, '<str>')
+    .replace(/(?:~|\.{1,2}|[\w.@+-]+)?(?:\/[\w.@+-]+)+\/?/g, '<path>')
+    .replace(FILE_NAME_RE, '<path>')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<id>')
+    .replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b/gi, '<hex>')
+    .replace(/\b\d+(?:[.:]\d+)*\b/g, '<n>')
+    .replace(/(<(?:path|str|n|hex|id|url|email|secret)>)(?:[\s,]*\1)+/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!scrubbed || !/[a-z]{3}/i.test(scrubbed.replace(/<\w+>/g, ''))) return null
+  return scrubbed.length > MAX_ERROR_SIGNATURE_CHARS
+    ? `${scrubbed.slice(0, MAX_ERROR_SIGNATURE_CHARS - 1)}…`
+    : scrubbed
+}
+
 /**
  * Synthesizes a fallback thread label from git branch and top touched repo-local directories
  * when no prompt title was captured.

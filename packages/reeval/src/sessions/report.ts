@@ -7,11 +7,17 @@ import {
   listAgentsForSessions,
   listEventsForSessions,
   listSessions,
+  listTurnsForSessions,
   openSessionsDb,
   readLatestSnapshotHash,
   readSnapshotFiles,
 } from './db.ts'
 import { drainPendingSpools } from './hook.ts'
+import {
+  computeSessionsInsights,
+  MIN_TURNS_FOR_RELATIVE,
+  type SessionsInsights,
+} from './insights.ts'
 import {
   normalizeToolDisplayName,
   resolveRepoRoot,
@@ -195,6 +201,8 @@ export type SessionsReport = {
   topFailingCommands: FailingCommandStat[]
   thrashFiles: ThrashFileStat[]
   outliers: OutlierSessionStat[]
+  /** Friction, thrash, long turns and token usage across the sessions (see `insights.ts`). */
+  insights: SessionsInsights
   sessions: SessionReportItem[]
   spec: SpecEvaluationSummary | null
   /**
@@ -927,6 +935,14 @@ export function buildSessionsReport(options: {
       topFailingCommands,
       thrashFiles,
       outliers,
+      insights: computeSessionsInsights({
+        sessions,
+        eventsBySession,
+        turnsBySession: listTurnsForSessions(
+          db,
+          sessions.map((s) => s.sessionId),
+        ),
+      }),
       sessions: sessionItems,
       spec: specSummary,
     }
@@ -1021,6 +1037,11 @@ function emptyReport(
     topFailingCommands: [],
     thrashFiles: [],
     outliers: [],
+    insights: computeSessionsInsights({
+      sessions: [],
+      eventsBySession: new Map(),
+      turnsBySession: new Map(),
+    }),
     sessions: [],
     spec: specName
       ? {
@@ -1069,6 +1090,191 @@ function renderPlainTable(
   out.push(indent + widths.map((w) => '─'.repeat(w)).join('  '))
   for (const row of rows) out.push(formatRow(row))
   return out
+}
+
+const THRASH_LABELS: Record<SessionsInsights['thrash'][number]['kind'], string> = {
+  retry_loop: 'retry loop',
+  edit_fail_cycle: 'edit/fail cycle',
+  reread: 'unchanged re-read',
+}
+
+function longTurnHeading(i: SessionsInsights): string {
+  const t = i.thresholds
+  return t.longTurnBasis === 'relative'
+    ? `Long turns (>= ${formatSlowDuration(t.longTurnMs)}, slowest 10% of ${formatNum(t.turnsSampled)} turns)`
+    : `Long turns (>= ${formatSlowDuration(t.longTurnMs)}; fewer than ${MIN_TURNS_FOR_RELATIVE} turns recorded, so a fixed threshold)`
+}
+
+function tokenSummaryLine(i: SessionsInsights): string {
+  const t = i.tokens
+  const parts = [
+    `${formatNum(t.totalTokens)} tokens`,
+    `cache hit ${t.cacheHitPct}%`,
+    ...(t.costUsd !== null ? [`$${t.costUsd.toFixed(3)}`] : []),
+    ...(t.medianTurn1InputTokens !== null
+      ? [`median first-call context ${formatNum(t.medianTurn1InputTokens)}`]
+      : []),
+    ...(t.sessionsWithCompaction > 0
+      ? [`${plural(t.sessionsWithCompaction, 'session')} compacted`]
+      : []),
+  ]
+  return parts.join('  |  ')
+}
+
+function insightsPlainLines(i: SessionsInsights): string[] {
+  const lines: string[] = []
+  if (i.friction.length > 0) {
+    lines.push('', 'Friction (the same failure recurring)')
+    lines.push(
+      ...renderPlainTable(
+        ['Fails', 'Sessions', 'Command / tool', 'Error'],
+        i.friction.map((f) => [
+          formatNum(f.failures),
+          formatNum(f.sessions),
+          clipText(f.fingerprint, 48),
+          clipText(f.errorSig ?? '—', 60),
+        ]),
+        ['right', 'right', 'left', 'left'],
+      ),
+    )
+  }
+  if (i.thrash.length > 0) {
+    lines.push('', 'Thrash (loops within a session)')
+    lines.push(
+      ...renderPlainTable(
+        ['Kind', 'Sessions', 'Times', 'Max repeats', 'Target'],
+        i.thrash.map((t) => [
+          THRASH_LABELS[t.kind],
+          formatNum(t.sessions),
+          formatNum(t.occurrences),
+          formatNum(t.maxRepeats),
+          clipText(t.target, 56),
+        ]),
+        ['left', 'right', 'right', 'right', 'left'],
+      ),
+    )
+  }
+  if (i.longTurns.length > 0) {
+    lines.push('', longTurnHeading(i))
+    lines.push(
+      ...renderPlainTable(
+        ['Active', 'Tools', 'Model', 'Calls', 'Slowest call', 'Session', 'Turn'],
+        i.longTurns.map((t) => [
+          formatSlowDuration(t.activeMs),
+          formatSlowDuration(t.toolMs),
+          formatSlowDuration(t.modelMs),
+          formatNum(t.toolCalls),
+          t.slowest
+            ? `${clipText(t.slowest.label, 32)} (${formatSlowDuration(t.slowest.durationMs)})`
+            : '—',
+          t.sessionId.slice(0, 12),
+          String(t.turn),
+        ]),
+        ['right', 'right', 'right', 'right', 'left', 'left', 'right'],
+      ),
+    )
+  }
+  if (i.tokens.totalTokens > 0) {
+    lines.push('', 'Token usage', `  ${tokenSummaryLine(i)}`)
+    if (i.tokens.topTurns.length > 0) {
+      lines.push(
+        ...renderPlainTable(
+          ['Tokens', 'Output', 'Cache read', 'Session', 'Turn', 'Title'],
+          i.tokens.topTurns
+            .slice(0, 10)
+            .map((t) => [
+              formatNum(t.tokens),
+              formatNum(t.outputTokens),
+              formatNum(t.cacheReadTokens),
+              t.sessionId.slice(0, 12),
+              String(t.turn),
+              clipText(t.title ?? '—', 40),
+            ]),
+          ['right', 'right', 'right', 'left', 'right', 'left'],
+        ),
+      )
+    }
+  }
+  return lines
+}
+
+function insightsMarkdownLines(i: SessionsInsights): string[] {
+  const lines: string[] = []
+  if (i.friction.length > 0) {
+    lines.push('', '## Friction (the same failure recurring)', '')
+    lines.push(
+      ...renderMarkdownTable(
+        ['Fails', 'Sessions', 'Command / tool', 'Error', 'Hint'],
+        i.friction.map((f) => [
+          formatNum(f.failures),
+          formatNum(f.sessions),
+          `\`${f.fingerprint}\``,
+          f.errorSig ? `\`${f.errorSig}\`` : '—',
+          f.hint,
+        ]),
+        ['right', 'right', 'left', 'left', 'left'],
+      ),
+    )
+  }
+  if (i.thrash.length > 0) {
+    lines.push('', '## Thrash (loops within a session)', '')
+    lines.push(
+      ...renderMarkdownTable(
+        ['Kind', 'Sessions', 'Times', 'Max repeats', 'Target'],
+        i.thrash.map((t) => [
+          THRASH_LABELS[t.kind],
+          formatNum(t.sessions),
+          formatNum(t.occurrences),
+          formatNum(t.maxRepeats),
+          `\`${t.target}\``,
+        ]),
+        ['left', 'right', 'right', 'right', 'left'],
+      ),
+    )
+  }
+  if (i.longTurns.length > 0) {
+    lines.push('', `## ${longTurnHeading(i)}`, '')
+    lines.push(
+      ...renderMarkdownTable(
+        ['Active', 'Tools', 'Model', 'Calls', 'Slowest call', 'Session', 'Turn'],
+        i.longTurns.map((t) => [
+          formatSlowDuration(t.activeMs),
+          formatSlowDuration(t.toolMs),
+          formatSlowDuration(t.modelMs),
+          formatNum(t.toolCalls),
+          t.slowest
+            ? `\`${clipText(t.slowest.label, 48)}\` (${formatSlowDuration(t.slowest.durationMs)})`
+            : '—',
+          `\`${t.sessionId.slice(0, 12)}\``,
+          String(t.turn),
+        ]),
+        ['right', 'right', 'right', 'right', 'left', 'left', 'right'],
+      ),
+    )
+  }
+  if (i.tokens.totalTokens > 0) {
+    lines.push('', '## Token usage', '', tokenSummaryLine(i))
+    if (i.tokens.topTurns.length > 0) {
+      lines.push(
+        '',
+        ...renderMarkdownTable(
+          ['Tokens', 'Output', 'Cache read', 'Session', 'Turn', 'Title'],
+          i.tokens.topTurns
+            .slice(0, 10)
+            .map((t) => [
+              formatNum(t.tokens),
+              formatNum(t.outputTokens),
+              formatNum(t.cacheReadTokens),
+              `\`${t.sessionId.slice(0, 12)}\``,
+              String(t.turn),
+              t.title ?? '—',
+            ]),
+          ['right', 'right', 'right', 'left', 'right', 'left'],
+        ),
+      )
+    }
+  }
+  return lines
 }
 
 function escapeMdCell(s: string): string {
@@ -1348,9 +1554,11 @@ export function formatSessionsReport(r: SessionsReport, options?: { verbose?: bo
     )
   }
 
-  // Most re-edited thrash files
+  lines.push(...insightsPlainLines(r.insights))
+
+  // Most re-edited files
   if (r.thrashFiles.length > 0) {
-    lines.push('', 'Most re-edited files (thrash)')
+    lines.push('', 'Most re-edited files')
     lines.push(
       ...renderPlainTable(
         ['Path', 'Max/session', 'Total edits', 'Sessions'],
@@ -1630,8 +1838,10 @@ export function formatSessionsMarkdown(r: SessionsReport, options?: { verbose?: 
     )
   }
 
+  lines.push(...insightsMarkdownLines(r.insights))
+
   if (r.thrashFiles.length > 0) {
-    lines.push('', '## Most re-edited files (thrash)', '')
+    lines.push('', '## Most re-edited files', '')
     lines.push(
       ...renderMarkdownTable(
         ['Path', 'Max/session', 'Total edits', 'Sessions'],

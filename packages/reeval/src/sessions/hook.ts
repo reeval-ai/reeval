@@ -40,7 +40,7 @@ import {
   summarizeToolDetail,
 } from './paths.ts'
 import { harnessLazyTokens, snapshotContext, snapshotLazyTokensForHarness } from './snapshot.ts'
-import { parseClaudeSubagents } from './subagents.ts'
+import { foldSubagentTokensIntoTurns, parseClaudeSubagents } from './subagents.ts'
 import { normalizeToolCall, parseTranscriptJsonl } from './transcript.ts'
 import type {
   ContextFileSnapshot,
@@ -1078,7 +1078,8 @@ function ingestClaudeCode(
         subagentUsage: subagentUsageOf(agents),
         updatedAt: ts,
       }
-      upsertSessionWithEvents(db, session, events, agents)
+      const turns = foldSubagentTokensIntoTurns(parsed.turnStats, subagents)
+      upsertSessionWithEvents(db, session, events, agents, undefined, turns)
       if (lower === 'sessionend') deleteSpool(sessionRepoRoot, 'claude-code', sessionId)
     }
   } finally {
@@ -2003,7 +2004,7 @@ function materializeCursorSession(
         (id) => getSession(db, id)?.harness === 'cursor',
       )
     : []
-  upsertSessionWithEvents(db, session, events, agents, orphans)
+  upsertSessionWithEvents(db, session, events, agents, orphans, parsed?.turnStats)
 }
 
 export type LiveSpoolFile = {

@@ -1,0 +1,818 @@
+// Tests for `reeval sessions` insights: scrubbed error signatures, per-turn capture, command
+// fingerprints, friction, thrash, long turns and token usage.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, beforeEach, describe, test } from 'node:test'
+import {
+  deleteSessions,
+  listRepoRoots,
+  listSessionEvents,
+  listTurnsForSessions,
+  openSessionsDb,
+  upsertSessionWithEvents,
+} from '../src/sessions/db.ts'
+import { ingestHookPayload } from '../src/sessions/hook.ts'
+import {
+  computeSessionsInsights,
+  FALLBACK_LONG_TURN_MS,
+  findSessionThrash,
+  fingerprintCommand,
+  MIN_LONG_TURN_MS,
+} from '../src/sessions/insights.ts'
+import { scrubErrorSignature } from '../src/sessions/paths.ts'
+import {
+  buildSessionsReport,
+  formatSessionsMarkdown,
+  formatSessionsReport,
+} from '../src/sessions/report.ts'
+import { foldSubagentTokensIntoTurns } from '../src/sessions/subagents.ts'
+import { parseTranscriptJsonl } from '../src/sessions/transcript.ts'
+import type { NormalizedEvent, SessionRecord, SessionTurnRecord } from '../src/sessions/types.ts'
+
+const dirs: string[] = []
+let savedDbEnv: string | undefined
+
+beforeEach(() => {
+  savedDbEnv = process.env.REEVAL_SESSIONS_DB
+  const dbDir = mkdtempSync(join(tmpdir(), 'reeval-insights-db-'))
+  dirs.push(dbDir)
+  process.env.REEVAL_SESSIONS_DB = join(dbDir, 'sessions.db')
+})
+
+afterEach(() => {
+  if (savedDbEnv === undefined) delete process.env.REEVAL_SESSIONS_DB
+  else process.env.REEVAL_SESSIONS_DB = savedDbEnv
+  while (dirs.length) rmSync(dirs.pop() as string, { recursive: true, force: true })
+})
+
+function makeRepo(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'reeval-insights-repo-'))
+  dirs.push(dir)
+  writeFileSync(join(dir, 'AGENTS.md'), '# Agents\n')
+  execFileSync('git', ['init', '-b', 'main'], { cwd: dir, stdio: 'ignore' })
+  return dir
+}
+
+function writeJsonl(path: string, rows: readonly unknown[]): string {
+  writeFileSync(path, `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`, 'utf8')
+  return path
+}
+
+function session(overrides: Partial<SessionRecord> & { sessionId: string }): SessionRecord {
+  return {
+    repoRoot: '/repo',
+    worktreePath: null,
+    harness: 'claude-code',
+    model: 'claude-opus-5-5',
+    title: null,
+    startedAt: '2026-12-01T10:00:00Z',
+    endedAt: null,
+    durationMs: null,
+    gitSha: null,
+    gitBranch: null,
+    turns: 1,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    turn1InputTokens: null,
+    costUsd: null,
+    bundleHashStart: null,
+    bundleHashEnd: null,
+    bundleModified: false,
+    eagerTokens: 0,
+    lazyTokensAvailable: 0,
+    lazyTokensRead: 0,
+    toolCalls: 0,
+    toolErrors: 0,
+    preCompacts: 0,
+    updatedAt: '2026-12-01T10:00:00Z',
+    ...overrides,
+  }
+}
+
+function turnRow(turn: number, activeMs: number | null, tokens = 0): SessionTurnRecord {
+  return {
+    turn,
+    startedAt: null,
+    activeMs,
+    inputTokens: tokens,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  }
+}
+
+const shell = (
+  command: string,
+  opts: { turn?: number; ok?: boolean; errorSig?: string; ts?: string; durationMs?: number } = {},
+): NormalizedEvent => ({
+  type: 'shell_exec',
+  tool: 'Bash',
+  ts: opts.ts ?? '2026-12-01T10:00:00Z',
+  turn: opts.turn ?? 1,
+  command,
+  program: command.split(' ')[0] as string,
+  ok: opts.ok ?? true,
+  ...(opts.ok === false ? { exitCode: 1 } : {}),
+  ...(opts.errorSig ? { errorSig: opts.errorSig } : {}),
+  ...(opts.durationMs !== undefined ? { durationMs: opts.durationMs } : {}),
+})
+
+const edit = (path: string, turn = 1): NormalizedEvent => ({
+  type: 'file_edit',
+  tool: 'Edit',
+  ts: '2026-12-01T10:00:00Z',
+  turn,
+  path,
+  ok: true,
+})
+
+const read = (path: string, turn = 1): NormalizedEvent => ({
+  type: 'file_read',
+  tool: 'Read',
+  ts: '2026-12-01T10:00:00Z',
+  turn,
+  path,
+  loadReason: 'tool_read',
+  ok: true,
+})
+
+describe('scrubErrorSignature', () => {
+  test('keeps the error shape and replaces every literal value with a placeholder', () => {
+    assert.equal(
+      scrubErrorSignature(
+        'cat: /Users/alice/work/secret-proj/src/db.ts: No such file or directory',
+      ),
+      'cat: <path>: No such file or directory',
+    )
+    assert.equal(
+      scrubErrorSignature("error: unknown option '--frozen'"),
+      'error: unknown option <str>',
+    )
+    assert.equal(
+      scrubErrorSignature('Exit code 1\nfatal: ambiguous argument abc1234def99: unknown revision'),
+      'fatal: ambiguous argument <hex>: unknown revision',
+    )
+    assert.equal(
+      scrubErrorSignature('src/foo.ts(12,3): error TS2345: Argument of type "x" is wrong'),
+      '<path>(<n>): error TS2345: Argument of type <str> is wrong',
+    )
+    assert.equal(
+      scrubErrorSignature('request id 0b9e3c1a-4f7e-4a8e-9a1d-2b1f6c3d4e5f failed with 503'),
+      'request id <id> failed with <n>',
+    )
+  })
+
+  test('redacts urls, emails and secrets', () => {
+    const sig = scrubErrorSignature(
+      'Error: POST https://api.example.com/v1/x?key=abc failed for bob@example.com token=ghp_abcdefghijklmnopqrstuvwxyz0123456789',
+    )
+    assert.equal(sig, 'Error: POST <url> failed for <email> token=<secret>')
+    for (const leak of ['api.example.com', 'bob@', 'ghp_']) {
+      assert.equal(sig?.includes(leak), false, `leaked ${leak}`)
+    }
+  })
+
+  test('prefers an error-looking line over noise, and returns null without one', () => {
+    assert.equal(
+      scrubErrorSignature('Compiling 12 modules\nwarming cache\nError: Cannot find module foo'),
+      'Error: Cannot find module foo',
+    )
+    assert.equal(scrubErrorSignature('Exit code 1'), null)
+    assert.equal(scrubErrorSignature('   \n\n'), null)
+    assert.equal(scrubErrorSignature('/a/b/c 42'), null)
+  })
+
+  test('clips long lines', () => {
+    const sig = scrubErrorSignature(`error: ${'word '.repeat(100)}`) ?? ''
+    assert.ok(sig.length <= 160)
+    assert.ok(sig.endsWith('…'))
+  })
+})
+
+describe('fingerprintCommand', () => {
+  test('groups the same command with different arguments', () => {
+    const a = fingerprintCommand('gh issue view 9537 --repo invertase/react-native-firebase')
+    const b = fingerprintCommand('gh issue view 12 --repo reeval-ai/reeval')
+    assert.equal(a, 'gh issue view <arg> --repo <arg>')
+    assert.equal(a, b)
+  })
+
+  test('drops cd segments and env assignments, keeps each segment of a pipeline', () => {
+    assert.equal(
+      fingerprintCommand('cd /tmp/x && FOO=1 git log --oneline -n 400 | grep -iE "94"'),
+      'git log --oneline -n <arg> ; grep -iE <arg>',
+    )
+  })
+
+  test('treats programs without subcommands as taking only arguments', () => {
+    assert.equal(fingerprintCommand('sed -n 280,430p packages/app/x.ts'), 'sed -n <arg>')
+    assert.equal(fingerprintCommand('grep foo src/a.ts'), 'grep <arg>')
+    assert.equal(fingerprintCommand('npx frog list --cwd "$X"'), 'frog list --cwd <arg>')
+  })
+
+  test('keeps one script name for package runners and git', () => {
+    assert.equal(fingerprintCommand('pnpm test foo'), 'pnpm test <arg>')
+    assert.equal(fingerprintCommand('pnpm run lint fix'), 'pnpm run lint <arg>')
+    assert.equal(fingerprintCommand('git checkout main'), 'git checkout <arg>')
+  })
+})
+
+describe('transcript per-turn capture and error signatures', () => {
+  test('records each turn’s start, active time and tokens', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reeval-insights-t-'))
+    dirs.push(dir)
+    const path = writeJsonl(join(dir, 't.jsonl'), [
+      {
+        type: 'user',
+        timestamp: '2026-12-01T10:00:00Z',
+        message: { role: 'user', content: 'one' },
+      },
+      {
+        type: 'assistant',
+        requestId: 'r1',
+        timestamp: '2026-12-01T10:00:30Z',
+        message: {
+          role: 'assistant',
+          usage: { input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 1000 },
+          content: [],
+        },
+      },
+      // Streamed duplicate of r1 must not double count.
+      {
+        type: 'assistant',
+        requestId: 'r1',
+        timestamp: '2026-12-01T10:00:31Z',
+        message: {
+          role: 'assistant',
+          usage: { input_tokens: 100, output_tokens: 12 },
+          content: [],
+        },
+      },
+      {
+        type: 'user',
+        timestamp: '2026-12-01T11:00:00Z',
+        message: { role: 'user', content: 'two' },
+      },
+      {
+        type: 'assistant',
+        requestId: 'r2',
+        timestamp: '2026-12-01T11:02:00Z',
+        message: {
+          role: 'assistant',
+          usage: { input_tokens: 5, output_tokens: 500, cache_creation_input_tokens: 50 },
+          content: [],
+        },
+      },
+    ])
+    const parsed = parseTranscriptJsonl(path, dir)
+    assert.deepEqual(parsed.turnStats, [
+      {
+        turn: 1,
+        startedAt: '2026-12-01T10:00:00Z',
+        activeMs: 31_000,
+        inputTokens: 100,
+        outputTokens: 12,
+        cacheReadTokens: 1000,
+        cacheWriteTokens: 0,
+      },
+      {
+        turn: 2,
+        startedAt: '2026-12-01T11:00:00Z',
+        activeMs: 120_000,
+        inputTokens: 5,
+        outputTokens: 500,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 50,
+      },
+    ])
+    // Per-turn totals match the session totals.
+    assert.equal(
+      parsed.turnStats.reduce((a, t) => a + t.outputTokens, 0),
+      parsed.outputTokens,
+    )
+  })
+
+  test('stores a scrubbed error signature on failed calls only, never the raw output', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reeval-insights-t-'))
+    dirs.push(dir)
+    const path = writeJsonl(join(dir, 't.jsonl'), [
+      { type: 'user', timestamp: '2026-12-01T10:00:00Z', message: { role: 'user', content: 'go' } },
+      {
+        type: 'assistant',
+        timestamp: '2026-12-01T10:00:01Z',
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'tool_use', id: 'a', name: 'Bash', input: { command: 'cat /secret/x.ts' } },
+            { type: 'tool_use', id: 'b', name: 'Bash', input: { command: 'ls' } },
+            { type: 'tool_use', id: 'c', name: 'Read', input: { file_path: join(dir, 'gone.md') } },
+          ],
+        },
+      },
+      {
+        type: 'user',
+        timestamp: '2026-12-01T10:00:02Z',
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'a',
+              is_error: true,
+              content: 'Exit code 1\ncat: /secret/x.ts: No such file or directory',
+            },
+            { type: 'tool_result', tool_use_id: 'b', content: 'README.md\nsecret-file.txt' },
+            {
+              type: 'tool_result',
+              tool_use_id: 'c',
+              is_error: true,
+              content: [{ type: 'text', text: 'File does not exist: /home/me/gone.md' }],
+            },
+          ],
+        },
+      },
+    ])
+    const parsed = parseTranscriptJsonl(path, dir)
+    const [a, b, c] = parsed.events.filter((e) => e.type !== 'turn_start')
+    assert.equal(a?.errorSig, 'cat: <path>: No such file or directory')
+    assert.equal(a?.exitCode, 1)
+    assert.equal(b?.errorSig, undefined)
+    assert.equal(c?.errorSig, 'File does not exist: <path>')
+    const serialized = JSON.stringify(parsed.events)
+    assert.equal(serialized.includes('secret-file.txt'), false)
+    assert.equal(serialized.includes('/home/me'), false)
+  })
+
+  test('folds subagent tokens into the turn that spawned them', () => {
+    const agent = {
+      agentId: 'x',
+      parentAgentId: null,
+      spawnToolUseId: 't1',
+      agentType: null,
+      description: null,
+      model: null,
+      depth: 1,
+      background: false,
+      finished: true,
+      startedAt: null,
+      endedAt: null,
+      durationMs: null,
+      inputTokens: 7,
+      outputTokens: 3,
+      cacheReadTokens: 100,
+      cacheWriteTokens: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+    }
+    const turns = [turnRow(1, 1000, 10), turnRow(2, 1000, 20)]
+    const folded = foldSubagentTokensIntoTurns(turns, [
+      { agent, events: [], turn: 2 },
+      { agent: { ...agent, agentId: 'y', inputTokens: null }, events: [], turn: 1 },
+      { agent: { ...agent, agentId: 'z' }, events: [] },
+    ])
+    assert.equal(folded[0]?.inputTokens, 10)
+    assert.equal(folded[0]?.cacheReadTokens, 100)
+    assert.equal(folded[1]?.inputTokens, 27)
+    assert.equal(folded[1]?.outputTokens, 3)
+    // Input rows are not mutated.
+    assert.equal(turns[1]?.inputTokens, 20)
+  })
+})
+
+describe('findSessionThrash', () => {
+  test('flags retry loops only when the repeated command failed', () => {
+    const hits = findSessionThrash([
+      shell('pnpm test a.ts', { ok: false }),
+      shell('pnpm test b.ts', { ok: false }),
+      shell('pnpm test c.ts'),
+      shell('git status'),
+      shell('git status'),
+      shell('git status'),
+    ])
+    assert.deepEqual(
+      hits.filter((h) => h.kind === 'retry_loop'),
+      [{ kind: 'retry_loop', target: 'pnpm test <arg>', repeats: 3 }],
+    )
+  })
+
+  test('does not join runs across turns', () => {
+    const hits = findSessionThrash([
+      shell('pnpm lint', { ok: false, turn: 1 }),
+      shell('pnpm lint', { ok: false, turn: 2 }),
+      shell('pnpm lint', { ok: false, turn: 3 }),
+    ])
+    assert.equal(hits.length, 0)
+  })
+
+  test('flags edit/fail cycles on one file', () => {
+    const hits = findSessionThrash([
+      edit('src/a.ts'),
+      shell('pnpm typecheck', { ok: false }),
+      edit('src/a.ts'),
+      shell('pnpm typecheck', { ok: false }),
+      edit('src/a.ts'),
+      edit('src/b.ts'),
+      edit('src/b.ts'),
+      edit('src/b.ts'),
+    ])
+    assert.ok(hits.some((h) => h.kind === 'edit_fail_cycle' && h.target === 'src/a.ts'))
+    assert.equal(
+      hits.some((h) => h.target === 'src/b.ts'),
+      false,
+      'edits with no failures between them are not a cycle',
+    )
+  })
+
+  test('counts unchanged re-reads, reset by an edit, and ignores subagent events', () => {
+    const hits = findSessionThrash([
+      read('docs/big.md'),
+      read('docs/big.md', 2),
+      read('docs/big.md', 3),
+      read('src/a.ts'),
+      read('src/a.ts'),
+      edit('src/a.ts'),
+      read('src/a.ts'),
+      { ...read('docs/other.md'), agentId: 'sub' },
+      { ...read('docs/other.md'), agentId: 'sub' },
+      { ...read('docs/other.md'), agentId: 'sub' },
+    ])
+    assert.deepEqual(hits, [{ kind: 'reread', target: 'docs/big.md', repeats: 3 }])
+  })
+})
+
+describe('computeSessionsInsights', () => {
+  test('groups friction by command fingerprint and error signature across sessions', () => {
+    const sig = 'GraphQL: Could not resolve to an issue'
+    const s1 = session({ sessionId: 's1', startedAt: '2026-12-01T10:00:00Z' })
+    const s2 = session({ sessionId: 's2', startedAt: '2026-12-02T10:00:00Z' })
+    const insights = computeSessionsInsights({
+      sessions: [s1, s2],
+      eventsBySession: new Map([
+        [
+          's1',
+          [
+            shell('gh issue view 1 --repo a/b', {
+              ok: false,
+              errorSig: sig,
+              ts: '2026-12-01T10:00:00Z',
+            }),
+            shell('pnpm build', { ok: false, errorSig: 'other' }),
+          ],
+        ],
+        [
+          's2',
+          [
+            shell('gh issue view 2 --repo c/d', {
+              ok: false,
+              errorSig: sig,
+              ts: '2026-12-02T10:00:00Z',
+            }),
+          ],
+        ],
+      ]),
+      turnsBySession: new Map(),
+    })
+    assert.equal(insights.friction.length, 1, 'a one-off failure in one session is not friction')
+    const f = insights.friction[0]
+    assert.equal(f?.fingerprint, 'gh issue view <arg> --repo <arg>')
+    assert.equal(f?.errorSig, sig)
+    assert.equal(f?.failures, 2)
+    assert.equal(f?.sessions, 2)
+    assert.equal(f?.days, 2)
+    assert.deepEqual(f?.sessionIds, ['s2', 's1'])
+    assert.equal(f?.sampleCommand, 'gh issue view 2 --repo c/d')
+    assert.ok(f?.hint)
+  })
+
+  test('aggregates thrash across sessions', () => {
+    const loop = [
+      shell('pnpm test x', { ok: false }),
+      shell('pnpm test y', { ok: false }),
+      shell('pnpm test z'),
+    ]
+    const insights = computeSessionsInsights({
+      sessions: [session({ sessionId: 'a' }), session({ sessionId: 'b' })],
+      eventsBySession: new Map([
+        ['a', loop],
+        ['b', [...loop, shell('pnpm test w', { ok: false })]],
+      ]),
+      turnsBySession: new Map(),
+    })
+    assert.equal(insights.thrash.length, 1)
+    assert.equal(insights.thrash[0]?.sessions, 2)
+    assert.equal(insights.thrash[0]?.maxRepeats, 4)
+  })
+
+  test('uses a fixed long-turn threshold until enough turns are recorded', () => {
+    const insights = computeSessionsInsights({
+      sessions: [session({ sessionId: 'a' })],
+      eventsBySession: new Map([
+        [
+          'a',
+          [
+            shell('xcodebuild build', { turn: 2, durationMs: 90_000 }),
+            shell('ls', { turn: 2, durationMs: 1_000, ok: false }),
+            { ...shell('pnpm test', { turn: 2, durationMs: 50_000 }), agentId: 'sub' },
+          ],
+        ],
+      ]),
+      turnsBySession: new Map([['a', [turnRow(1, 10_000), turnRow(2, 150_000, 42)]]]),
+    })
+    assert.equal(insights.thresholds.longTurnBasis, 'fixed')
+    assert.equal(insights.thresholds.longTurnMs, FALLBACK_LONG_TURN_MS)
+    assert.equal(insights.longTurns.length, 1)
+    const t = insights.longTurns[0]
+    assert.equal(t?.turn, 2)
+    assert.equal(t?.toolMs, 91_000, 'subagent calls are not added to main-agent tool time')
+    assert.equal(t?.modelMs, 59_000)
+    assert.equal(t?.toolCalls, 2)
+    assert.equal(t?.toolErrors, 1)
+    assert.deepEqual(t?.slowest, { label: 'xcodebuild', durationMs: 90_000 })
+    assert.equal(t?.tokens, 42)
+  })
+
+  test('switches to the repo’s own p90 once enough turns are recorded', () => {
+    const turns = Array.from({ length: 20 }, (_, i) => turnRow(i + 1, (i + 1) * 10_000))
+    const insights = computeSessionsInsights({
+      sessions: [session({ sessionId: 'a' })],
+      eventsBySession: new Map(),
+      turnsBySession: new Map([['a', turns]]),
+    })
+    assert.equal(insights.thresholds.longTurnBasis, 'relative')
+    assert.equal(insights.thresholds.turnsSampled, 20)
+    assert.equal(insights.thresholds.longTurnMs, 180_000)
+    assert.deepEqual(
+      insights.longTurns.map((t) => t.turn),
+      [20, 19, 18],
+    )
+
+    const quick = computeSessionsInsights({
+      sessions: [session({ sessionId: 'a' })],
+      eventsBySession: new Map(),
+      turnsBySession: new Map([['a', Array.from({ length: 30 }, (_, i) => turnRow(i + 1, 1_000))]]),
+    })
+    assert.equal(quick.thresholds.longTurnMs, MIN_LONG_TURN_MS, 'never flags trivially short turns')
+    assert.equal(quick.longTurns.length, 0)
+  })
+
+  test('summarizes token usage, cache hits, models and the heaviest turns', () => {
+    const insights = computeSessionsInsights({
+      sessions: [
+        session({
+          sessionId: 'a',
+          model: 'opus',
+          inputTokens: 100,
+          outputTokens: 50,
+          cacheReadTokens: 800,
+          cacheWriteTokens: 100,
+          costUsd: 1.5,
+          turn1InputTokens: 900,
+          preCompacts: 1,
+        }),
+        session({
+          sessionId: 'b',
+          model: 'sonnet',
+          inputTokens: 10,
+          outputTokens: 5,
+          costUsd: 0.25,
+          turn1InputTokens: 100,
+        }),
+      ],
+      eventsBySession: new Map(),
+      turnsBySession: new Map([['a', [turnRow(1, 1000, 30), turnRow(2, 1000, 900)]]]),
+    })
+    const t = insights.tokens
+    assert.equal(t.totalTokens, 1065)
+    assert.equal(t.costUsd, 1.75)
+    assert.equal(t.cacheHitPct, 79.2)
+    assert.equal(t.medianTurn1InputTokens, 500)
+    assert.equal(t.sessionsWithCompaction, 1)
+    assert.deepEqual(
+      t.byModel.map((m) => m.model),
+      ['opus', 'sonnet'],
+    )
+    assert.deepEqual(
+      t.topSessions.map((s) => s.sessionId),
+      ['a', 'b'],
+    )
+    assert.deepEqual(
+      t.topTurns.map((x) => [x.sessionId, x.turn, x.tokens]),
+      [
+        ['a', 2, 900],
+        ['a', 1, 30],
+      ],
+    )
+  })
+
+  test('is empty for no sessions', () => {
+    const insights = computeSessionsInsights({
+      sessions: [],
+      eventsBySession: new Map(),
+      turnsBySession: new Map(),
+    })
+    assert.deepEqual(insights.friction, [])
+    assert.deepEqual(insights.thrash, [])
+    assert.deepEqual(insights.longTurns, [])
+    assert.equal(insights.tokens.totalTokens, 0)
+    assert.equal(insights.tokens.costUsd, null)
+  })
+})
+
+describe('sessions db: turns and error signatures', () => {
+  test('round-trips per-turn rows and error signatures, and deletes them with the session', () => {
+    const db = openSessionsDb()
+    try {
+      upsertSessionWithEvents(
+        db,
+        session({ sessionId: 's1', repoRoot: '/r1' }),
+        [shell('pnpm lint', { ok: false, errorSig: 'error: <n> problems' })],
+        undefined,
+        undefined,
+        [turnRow(1, 5000, 10), turnRow(2, null, 20)],
+      )
+      upsertSessionWithEvents(
+        db,
+        session({ sessionId: 's2', repoRoot: '/r2', startedAt: '2026-12-05T00:00:00Z' }),
+        [],
+      )
+      assert.equal(listSessionEvents(db, 's1')[0]?.errorSig, 'error: <n> problems')
+      assert.deepEqual(
+        listTurnsForSessions(db, ['s1', 's2'])
+          .get('s1')
+          ?.map((t) => [t.turn, t.activeMs]),
+        [
+          [1, 5000],
+          [2, null],
+        ],
+      )
+      assert.deepEqual(listTurnsForSessions(db, ['s2']).get('s2'), [])
+
+      // A re-ingest without turns keeps the stored ones; one with turns replaces them.
+      upsertSessionWithEvents(db, session({ sessionId: 's1', repoRoot: '/r1' }), [])
+      assert.equal(listTurnsForSessions(db, ['s1']).get('s1')?.length, 2)
+      upsertSessionWithEvents(
+        db,
+        session({ sessionId: 's1', repoRoot: '/r1' }),
+        [],
+        undefined,
+        undefined,
+        [turnRow(1, 1, 1)],
+      )
+      assert.equal(listTurnsForSessions(db, ['s1']).get('s1')?.length, 1)
+
+      assert.deepEqual(
+        listRepoRoots(db).map((r) => [r.repoRoot, r.sessions]),
+        [
+          ['/r2', 1],
+          ['/r1', 1],
+        ],
+      )
+
+      deleteSessions(db, ['s1'])
+      assert.deepEqual(listTurnsForSessions(db, ['s1']).get('s1'), [])
+    } finally {
+      db.close()
+    }
+  })
+
+  test('migrates a database recorded before turns and error signatures existed', () => {
+    const path = process.env.REEVAL_SESSIONS_DB as string
+    const old = new DatabaseSync(path)
+    old.exec(`
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO meta VALUES ('schema_version', '1');
+      CREATE TABLE events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, repo_root TEXT NOT NULL,
+        seq INTEGER NOT NULL, type TEXT NOT NULL, ts TEXT NOT NULL, turn INTEGER, path TEXT,
+        tool TEXT, command TEXT, program TEXT, detail TEXT, exit_code INTEGER, ok INTEGER,
+        skill_name TEXT, load_reason TEXT, line_offset INTEGER, line_limit INTEGER,
+        est_tokens INTEGER, is_lazy_doc INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER,
+        agent_id TEXT
+      );
+      INSERT INTO events (session_id, repo_root, seq, type, ts) VALUES ('old', '/r', 0, 'session_start', 'x');
+    `)
+    old.close()
+    const db = openSessionsDb(path)
+    try {
+      const cols = (db.prepare('PRAGMA table_info(events)').all() as Array<{ name: string }>).map(
+        (c) => c.name,
+      )
+      assert.ok(cols.includes('error_sig'))
+      assert.deepEqual(listTurnsForSessions(db, ['old']).get('old'), [])
+      assert.equal(listSessionEvents(db, 'old').length, 1)
+    } finally {
+      db.close()
+    }
+  })
+})
+
+describe('reeval sessions report insights', () => {
+  test('a recorded Claude Code session surfaces friction, long turns and tokens in every format', () => {
+    const repo = makeRepo()
+    mkdirSync(join(repo, 'src'), { recursive: true })
+    const transcript = (id: string, day: string) =>
+      writeJsonl(join(repo, `${id}.jsonl`), [
+        {
+          type: 'user',
+          timestamp: `${day}T10:00:00Z`,
+          message: { role: 'user', content: 'fix it' },
+        },
+        {
+          type: 'assistant',
+          requestId: `${id}-r1`,
+          timestamp: `${day}T10:00:05Z`,
+          message: {
+            role: 'assistant',
+            model: 'claude-opus-5-5',
+            usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 4000 },
+            content: [
+              {
+                type: 'tool_use',
+                id: `${id}-a`,
+                name: 'Bash',
+                input: { command: `gh pr view ${id.length} --repo acme/private-thing` },
+              },
+            ],
+          },
+        },
+        {
+          type: 'user',
+          timestamp: `${day}T10:03:00Z`,
+          message: {
+            role: 'user',
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: `${id}-a`,
+                is_error: true,
+                content:
+                  'Exit code 1\nGraphQL: Could not resolve to a PullRequest with the number of 7.',
+              },
+            ],
+          },
+        },
+        {
+          type: 'assistant',
+          requestId: `${id}-r2`,
+          timestamp: `${day}T10:03:10Z`,
+          message: {
+            role: 'assistant',
+            usage: { input_tokens: 10, output_tokens: 20 },
+            content: [],
+          },
+        },
+      ])
+    for (const [id, day] of [
+      ['sess-one', '2026-12-01'],
+      ['sess-two', '2026-12-02'],
+    ] as const) {
+      ingestHookPayload(
+        'claude-code',
+        { session_id: id, cwd: repo, timestamp: `${day}T10:00:00Z` },
+        'SessionStart',
+      )
+      ingestHookPayload(
+        'claude-code',
+        {
+          session_id: id,
+          cwd: repo,
+          transcript_path: transcript(id, day),
+          timestamp: `${day}T10:05:00Z`,
+        },
+        'SessionEnd',
+      )
+    }
+
+    const report = buildSessionsReport({ cwd: repo })
+    const { friction, longTurns, tokens } = report.insights
+    assert.equal(friction.length, 1)
+    assert.equal(friction[0]?.fingerprint, 'gh pr view <arg> --repo <arg>')
+    assert.equal(
+      friction[0]?.errorSig,
+      'GraphQL: Could not resolve to a PullRequest with the number of <n>.',
+    )
+    assert.equal(friction[0]?.sessions, 2)
+    assert.equal(longTurns.length, 2, 'both 190s turns pass the fixed 120s threshold')
+    assert.equal(longTurns[0]?.activeMs, 190_000)
+    assert.equal(tokens.topTurns[0]?.tokens, 5230)
+
+    const plain = formatSessionsReport(report)
+    for (const heading of [
+      'Friction (the same failure recurring)',
+      'Long turns (>= ',
+      'Token usage',
+    ]) {
+      assert.ok(plain.includes(heading), `plain report missing ${heading}`)
+    }
+    const md = formatSessionsMarkdown(report)
+    assert.ok(md.includes('## Friction (the same failure recurring)'))
+    assert.ok(md.includes(friction[0]?.hint as string))
+    assert.equal(JSON.stringify(report.insights).includes('number of 7'), false)
+  })
+})

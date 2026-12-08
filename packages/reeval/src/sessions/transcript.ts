@@ -6,11 +6,12 @@ import {
   normalizeSessionPath,
   sanitizeCommand,
   sanitizeSessionTitle,
+  scrubErrorSignature,
   skillNameFromPath,
   summarizeShellProgram,
   summarizeToolDetail,
 } from './paths.ts'
-import type { NormalizedEvent } from './types.ts'
+import type { NormalizedEvent, SessionTurnRecord } from './types.ts'
 
 export type ParsedTranscript = {
   model: string | null
@@ -35,6 +36,8 @@ export type ParsedTranscript = {
   lastTs: string | null
   /** Agent/Task tool calls in this transcript, each with the turn it ran in. */
   spawns: Array<{ toolUseId: string; turn: number }>
+  /** Per-turn start, active time and tokens, in turn order. */
+  turnStats: SessionTurnRecord[]
 }
 
 export type ParseTranscriptOptions = {
@@ -102,6 +105,16 @@ function extractCommandFromInput(input: Record<string, unknown>): string | undef
   return asString(input.command) ?? asString(input.cmd)
 }
 
+function resultText(result: Record<string, unknown>): string {
+  const content = result.content
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .map((part) => (isObj(part) && typeof part.text === 'string' ? part.text : ''))
+    .filter(Boolean)
+    .join('\n')
+}
+
 function extractExitCodeFromResult(result: Record<string, unknown>): number | null {
   const direct = asNumber(result.exit_code) ?? asNumber(result.exitCode)
   if (direct !== undefined) return direct
@@ -137,6 +150,7 @@ export function parseTranscriptJsonl(
     firstTs: null,
     lastTs: null,
     spawns: [],
+    turnStats: [],
   }
   if (!transcriptPath || !existsSync(transcriptPath)) return empty
 
@@ -148,6 +162,9 @@ export function parseTranscriptJsonl(
   }
 
   const usageByRequest = new Map<string, UsageBucket>()
+  const turnByRequest = new Map<string, number>()
+  const turnStarts = new Map<number, string>()
+  const turnActiveMs = new Map<number, number>()
   let anonymousSeq = 0
   let firstCallTotalInput: number | null = null
   let model: string | null = null
@@ -173,8 +190,11 @@ export function parseTranscriptJsonl(
       currentTurnLastMs !== null &&
       currentTurnLastMs >= currentTurnStartMs
     ) {
-      activeDurationTotal += currentTurnLastMs - currentTurnStartMs
+      const ms = currentTurnLastMs - currentTurnStartMs
+      activeDurationTotal += ms
       hasActiveDuration = true
+      const turn = Math.max(turns, 1)
+      turnActiveMs.set(turn, (turnActiveMs.get(turn) ?? 0) + ms)
     }
     currentTurnStartMs = null
     currentTurnLastMs = null
@@ -190,6 +210,7 @@ export function parseTranscriptJsonl(
     input: Record<string, unknown>
     ok: boolean | null
     exitCode: number | null
+    errorSig: string | null
   }
   type TimelineItem =
     | { kind: 'turn_start'; ts: string; turn: number }
@@ -268,6 +289,9 @@ export function parseTranscriptJsonl(
               target.ok = !isError
               const code = extractExitCodeFromResult(block)
               if (code !== null) target.exitCode = code
+              if (isError || (code !== null && code !== 0)) {
+                target.errorSig = scrubErrorSignature(resultText(block))
+              }
               if (
                 target.durationMs === null &&
                 target.startMs !== null &&
@@ -296,6 +320,7 @@ export function parseTranscriptJsonl(
         flushTurnDuration()
         turns++
         timelineItems.push({ kind: 'turn_start', ts, turn: turns })
+        if (rawTs) turnStarts.set(turns, rawTs)
         if (title === null && firstPromptText !== null) {
           title = sanitizeSessionTitle(firstPromptText)
         }
@@ -343,6 +368,7 @@ export function parseTranscriptJsonl(
             }
           : { input, output, cacheRead, cacheWrite }
         usageByRequest.set(key, next)
+        if (!turnByRequest.has(key)) turnByRequest.set(key, Math.max(turns, 1))
         if (firstCallTotalInput === null && input + cacheRead + cacheWrite > 0) {
           firstCallTotalInput = input + cacheRead + cacheWrite
         }
@@ -368,6 +394,7 @@ export function parseTranscriptJsonl(
             input: parseBlockInput(block.input),
             ok: true,
             exitCode: null,
+            errorSig: null,
           }
           timelineItems.push({ kind: 'tool', tool: entry })
           toolById.set(id, entry)
@@ -404,12 +431,34 @@ export function parseTranscriptJsonl(
       turn: t.turn,
       ok: t.ok,
       exitCode: t.exitCode,
+      ...(t.errorSig ? { errorSig: t.errorSig } : {}),
       ...(t.durationMs !== null ? { durationMs: t.durationMs } : {}),
     })
     events.push(...normalized)
   }
 
   flushTurnDuration()
+
+  const turnStats: SessionTurnRecord[] = []
+  for (let turn = 1; turn <= Math.max(turns, turnByRequest.size > 0 ? 1 : 0); turn++) {
+    turnStats.push({
+      turn,
+      startedAt: turnStarts.get(turn) ?? null,
+      activeMs: turnActiveMs.get(turn) ?? null,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    })
+  }
+  for (const [key, u] of usageByRequest) {
+    const stat = turnStats[(turnByRequest.get(key) ?? 1) - 1]
+    if (!stat) continue
+    stat.inputTokens += u.input
+    stat.outputTokens += u.output
+    stat.cacheReadTokens += u.cacheRead
+    stat.cacheWriteTokens += u.cacheWrite
+  }
 
   const finalCost =
     costStateUsd !== null
@@ -436,6 +485,7 @@ export function parseTranscriptJsonl(
     firstTs,
     lastTs,
     spawns,
+    turnStats,
   }
 }
 
@@ -448,6 +498,7 @@ export function normalizeToolCall(args: {
   turn?: number
   ok?: boolean | null
   exitCode?: number | null
+  errorSig?: string
   durationMs?: number
 }): NormalizedEvent[] {
   const lower = args.tool.toLowerCase()
@@ -456,6 +507,7 @@ export function normalizeToolCall(args: {
     tool: args.tool,
     ...(args.turn !== undefined ? { turn: args.turn } : {}),
     ...(args.ok !== undefined ? { ok: args.ok } : {}),
+    ...(args.errorSig ? { errorSig: args.errorSig } : {}),
     ...(args.durationMs !== undefined ? { durationMs: args.durationMs } : {}),
   }
 

@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { sanitizeSessionTitle } from './paths.ts'
 import { parseTranscriptJsonl } from './transcript.ts'
-import type { NormalizedEvent, SessionAgentRecord } from './types.ts'
+import type { NormalizedEvent, SessionAgentRecord, SessionTurnRecord } from './types.ts'
 
 const MAX_AGENT_TYPE_CHARS = 64
 
@@ -16,6 +16,28 @@ export type ParsedSubagent = {
   agent: Omit<SessionAgentRecord, 'sessionId' | 'lazyTokensRead'>
   /** Tagged with `agentId`, and with the main-agent turn that spawned it (no `turn_start` rows). */
   events: NormalizedEvent[]
+  /** The main-agent turn that spawned it, directly or through other subagents. */
+  turn?: number
+}
+
+/**
+ * Adds each subagent's tokens to the main-agent turn that spawned it. Subagents with no known
+ * turn, or no reported tokens, are left out.
+ */
+export function foldSubagentTokensIntoTurns(
+  turns: readonly SessionTurnRecord[],
+  subagents: readonly ParsedSubagent[],
+): SessionTurnRecord[] {
+  const out = turns.map((t) => ({ ...t }))
+  for (const sub of subagents) {
+    const target = sub.turn !== undefined ? out.find((t) => t.turn === sub.turn) : undefined
+    if (!target) continue
+    target.inputTokens += sub.agent.inputTokens ?? 0
+    target.outputTokens += sub.agent.outputTokens ?? 0
+    target.cacheReadTokens += sub.agent.cacheReadTokens ?? 0
+    target.cacheWriteTokens += sub.agent.cacheWriteTokens ?? 0
+  }
+  return out
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -149,6 +171,7 @@ export function parseClaudeSubagents(
         toolErrors: parsed.toolErrors,
       },
       events,
+      ...(turn !== undefined ? { turn } : {}),
     }
   })
 }

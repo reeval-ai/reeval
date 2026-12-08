@@ -2936,6 +2936,12 @@ export const inventory: InventoryFeature[] = [
     unit: ['reeval/test/sessions.test.ts'],
   },
   {
+    id: 'sessions.insights',
+    area: 'CLI and runner',
+    name: '`reeval sessions` insights: friction, thrash, long turns and token usage from per-turn rows and scrubbed error signatures',
+    unit: ['reeval/test/sessions-insights.test.ts'],
+  },
+  {
     id: 'sdk.python',
     area: 'CLI and runner',
     name: 'Python eval authoring SDK (conformance goldens and fake run)',
