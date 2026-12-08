@@ -96,7 +96,7 @@ import { redactSecrets, registerSecret } from '../src/redact.ts'
 import { createFakeSandbox, posixShell } from '../src/sandbox/fake.ts'
 import { InfraError, type Sandbox } from '../src/sandbox/types.ts'
 import { fakeSandbox } from '../src/sandbox.ts'
-import { unbiasedPassKWarning } from '../src/stats.ts'
+import { cellDiagnosticNotes, partialCrashNote, unbiasedPassKWarning } from '../src/stats.ts'
 import { defineSuite } from '../src/suite.ts'
 import { clip } from '../src/text.ts'
 import { createChecks } from '../src/trial/checks.ts'
@@ -104,7 +104,7 @@ import { traceEnvironment } from '../src/trial/debug.ts'
 import { startWithRetry, writeFiles } from '../src/trial/session.ts'
 import type { Trial, TrialSpec } from '../src/trial/state.ts'
 import type { EvalOptions, ExecResult, Outcome, ResolvedSuite } from '../src/types.ts'
-import { gatePart } from '../src/view/gate.ts'
+import { evaluateGates, gatePart } from '../src/view/gate.ts'
 import { runOutcome } from '../src/view/model.ts'
 import { splitPatch } from '../src/view/patch.ts'
 import { project } from './helpers.ts'
@@ -2618,7 +2618,7 @@ test('cascade: suite defaults sit under evals, limits narrow unless pinned, --tr
   assert.deepEqual(narrowed.notes, [
     'agents 2 → 1 (suite pr)',
     'compare off (suite pr)',
-    'trials 3 → 1 (suite pr)',
+    'trials 5 → 1 (suite pr)',
   ])
   const pinned = cascade(
     base,
@@ -3363,5 +3363,113 @@ ${extra}
     assert.deepEqual(planFor(2, 3, 'simple').warnings, [])
     // skipped eval: silent
     assert.deepEqual(planFor(2, 3, 'unbiased', true).warnings, [])
+  })
+
+  test('suite trials.count overrides top-level config.trials.count while eval and --trials still win', () => {
+    const cfg = resolveConfigData(
+      {
+        agents: [agentData],
+        trials: { count: 5, passK: 3 },
+        suites: [defineSuite('fast', { trials: { count: 2, estimator: 'simple' } })],
+      },
+      'reeval.config.ts',
+    )
+    const fast = selectSuite(cfg, 'fast')
+    assert.ok(fast)
+
+    // Suite count (2) and estimator ('simple') override config count (5); passK (3) inherits from config.
+    const fromSuite = cascade(
+      { ...base, trials: cfg.trials, passK: cfg.passK, estimator: cfg.estimator },
+      [],
+      'e',
+      { suite: fast },
+    )
+    assert.equal(fromSuite.resolved.trials, 2)
+    assert.equal(fromSuite.resolved.passK, 3)
+    assert.equal(fromSuite.resolved.estimator, 'simple')
+
+    // Eval-level trials (4) wins over suite count (2), keeping suite estimator and config passK.
+    const fromEval = cascade(
+      { ...base, trials: cfg.trials, passK: cfg.passK, estimator: cfg.estimator },
+      [{ options: { trials: 4 }, where: 'e' }],
+      'e',
+      { suite: fast },
+    )
+    assert.equal(fromEval.resolved.trials, 4)
+    assert.equal(fromEval.resolved.passK, 3)
+    assert.equal(fromEval.resolved.estimator, 'simple')
+
+    // CLI --trials (7) wins over eval/suite/config count without altering passK or estimator.
+    const fromCli = cascade(
+      { ...base, trials: cfg.trials, passK: cfg.passK, estimator: cfg.estimator },
+      [{ options: { trials: 4 }, where: 'e' }],
+      'e',
+      { suite: fast, trials: 7 },
+    )
+    assert.equal(fromCli.resolved.trials, 7)
+    assert.equal(fromCli.resolved.passK, 3)
+    assert.equal(fromCli.resolved.estimator, 'simple')
+  })
+
+  test('evaluateGates fails pass and min-lift gates when any target cell is all-crashed alongside a passing cell', () => {
+    const passing = {
+      role: 'variant' as const,
+      pass: 3,
+      fail: 0,
+      passRate: 1,
+      outcome: 'pass' as const,
+      lift: { lo: 0.5 },
+    }
+    const crashed = {
+      role: 'variant' as const,
+      pass: 0,
+      fail: 0,
+      passRate: null,
+      outcome: 'infra_error' as const,
+    }
+    const baseline = {
+      role: 'baseline' as const,
+      pass: 0,
+      fail: 3,
+      passRate: 0,
+      outcome: 'fail' as const,
+    }
+
+    for (const gate of [
+      { kind: 'all-pass' as const, source: 'eval' as const },
+      { kind: 'any-pass' as const, source: 'eval' as const },
+      { kind: 'pass-rate' as const, rate: 0.5, source: 'eval' as const },
+      { kind: 'min-lift' as const, min: 0.2, source: 'eval' as const },
+    ]) {
+      const res = evaluateGates([gate], [baseline, passing, crashed])
+      assert.equal(res.results[0]?.outcome, 'fail', `${gate.kind} must fail on crashed target`)
+      assert.equal(res.outcome, 'fail', `${gate.kind} eval outcome must fail`)
+    }
+  })
+
+  test('cellDiagnosticNotes avoids unbiased hint when multi-case sampleN === 0 and reports mixed crash + cancel total', () => {
+    // Multi-case cell where one case passed (valid = 3) and another case all-crashed (sampleN = 0).
+    assert.deepEqual(
+      cellDiagnosticNotes([{ planned: 3, valid: 3, crashed: 3, sampleN: 0 }], 3, 'unbiased'),
+      [partialCrashNote(3, 6, 3)],
+    )
+    // Mixed crash + cancel with 0 valid trials does not claim "All 2 trials crashed."
+    assert.deepEqual(
+      cellDiagnosticNotes(
+        [{ planned: 4, valid: 0, crashed: 2, canceled: 2, sampleN: 0 }],
+        3,
+        'unbiased',
+      ),
+      [partialCrashNote(2, 4, 0)],
+    )
+    // 1 valid trial with 0 crashes (e.g. rest canceled) does not blame crashing sandboxes.
+    assert.deepEqual(
+      cellDiagnosticNotes(
+        [{ planned: 4, valid: 1, crashed: 0, canceled: 3, sampleN: 1 }],
+        3,
+        'unbiased',
+      ),
+      [],
+    )
   })
 })

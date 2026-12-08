@@ -970,7 +970,8 @@ export function cascade(
     }
     if (suite.passK !== undefined) out.passK = suite.passK
     if (suite.estimator !== undefined) out.estimator = suite.estimator
-    if (out.trials === undefined && suite.trials !== undefined && options.trials === undefined) {
+    const evalSetTrials = levels.some((l) => l.options.trials !== undefined)
+    if (!evalSetTrials && suite.trials !== undefined && options.trials === undefined) {
       out.trials = suite.trials
       out.sources = { ...out.sources, trials: `suites.${suite.name}` }
     }

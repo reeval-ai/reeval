@@ -7,7 +7,7 @@ import stringWidth from 'string-width'
 import type { Interval } from '../stats.ts'
 import { cellDiagnosticNotes, meanPassMap, median } from '../stats.ts'
 import { clip, formatDuration, plural } from '../text.ts'
-import type { GateResult, Outcome, PassEstimator } from '../types.ts'
+import type { GateResult, PassEstimator } from '../types.ts'
 import { formatUsd } from '../view/cost.ts'
 import { formatCount } from '../view/effort.ts'
 import { gateStatusLine, standing, tallyParts } from '../view/gate-display.ts'
@@ -25,6 +25,7 @@ import type {
   EvalResult,
   PooledEnvironment,
   QuestionResult,
+  ResultOutcome,
   ScoredTrial,
   SuiteResult,
 } from '../view/suite.ts'
@@ -148,13 +149,14 @@ const medianCell = (c: Colors, v: number | null, fmt: (x: number) => string): st
 function gateCellText(
   c: Colors,
   gated: boolean,
-  outcome: Outcome,
+  outcome: ResultOutcome,
   counted: number,
   crashed: number,
 ): string | Text {
   if (!gated) return t('n/a', c.dim)
+  if (counted === 0) return crashed > 0 ? t('FAIL', c.red) : t('n/a', c.dim)
   if (outcome === 'pass') return t('PASS', c.green)
-  if (outcome === 'fail' || (counted === 0 && crashed > 0)) return t('FAIL', c.red)
+  if (outcome === 'fail') return t('FAIL', c.red)
   return t('n/a', c.dim)
 }
 
@@ -410,6 +412,8 @@ function cellMetricsTable(
       planned: x.planned,
       valid: countedOf(x),
       crashed: x.infraError,
+      canceled: canceledOf(x),
+      skipped: x.skipped,
       sampleN: x.sampleN,
     })),
     k,
@@ -538,6 +542,7 @@ function pooledMetrics(cases: CaseResult[], key: string) {
   let maxPlanned = 0
   const passAtEntries: Array<{ map: Record<string, number>; weight: number }> = []
   const passHatEntries: Array<{ map: Record<string, number>; weight: number }> = []
+  const cellMeanScores: Array<{ mean: number; weight: number }> = []
   const trials: CellResult['trialRows'] = []
   for (const k of cases) {
     const cell = k.cells.find((x) => x.key === key)
@@ -552,12 +557,21 @@ function pooledMetrics(cases: CaseResult[], key: string) {
     maxPlanned = Math.max(maxPlanned, cell.planned)
     passAtEntries.push({ map: cell.metrics.passAtK, weight: n })
     passHatEntries.push({ map: cell.metrics.passHatK, weight: n })
+    if (cell.metrics.meanScore != null && n > 0) {
+      cellMeanScores.push({ mean: cell.metrics.meanScore, weight: n })
+    }
     trials.push(...cell.trialRows.filter((tr) => tr.outcome === 'pass' || tr.outcome === 'fail'))
   }
   const stepsOf = (list: typeof trials) =>
     median(list.flatMap((tr) => (tr.steps !== null ? [tr.steps] : [])))
   const scores = trials.flatMap((tr) => (tr.score !== null ? [tr.score] : []))
-  const meanScore = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null
+  const weightedCellMeanScore = cellMeanScores.length
+    ? cellMeanScores.reduce((a, b) => a + b.mean * b.weight, 0) /
+      cellMeanScores.reduce((a, b) => a + b.weight, 0)
+    : null
+  const meanScore = scores.length
+    ? scores.reduce((a, b) => a + b, 0) / scores.length
+    : weightedCellMeanScore
   const costs = trials.flatMap((tr) => (tr.costUsd !== null ? [tr.costUsd] : []))
   const totalCost = costs.length ? costs.reduce((a, b) => a + b, 0) : null
   return {
@@ -712,6 +726,8 @@ function pooledBody(
         planned: m.maxPlanned,
         valid: m.counted,
         crashed: m.infraError,
+        canceled: m.canceled,
+        skipped: m.skipped,
         sampleN: m.minCaseCounted,
       })),
     k,

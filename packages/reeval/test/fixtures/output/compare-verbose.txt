@@ -3,10 +3,10 @@ can't compare    billing
   base             20261202T171228Z_aea9fcf_cursor-agent_jppe  pass
   head             20261202T171231Z_aea9fcf_cursor-agent_skq2  fail
   fake/with-doc/fake  tools 0 → 0 (×–) · agent <0.1s → <0.1s
-  agent            pass rate  steps  tools  time     cost / pass
-  fake             0% (0/1)   –      (0)    (120ms)  –
-  trial  result                                 what happened                              steps  tools  time   cost
-  #1     Fail: succeeded:amount in minor units  succeeded:amount in minor units scored 0%  –      0      120ms  –
+  agent            pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)
+  fake             0% (0/1)   0%         –            120ms       –            FAIL
+  trial  score  result                                 what happened                              steps  tools  time   cost
+  #1     0%     Fail: succeeded:amount in minor units  succeeded:amount in minor units scored 0%  –      0      120ms  –
 
 fixed            buttons
   fake/-/fake      tools 0 → 0 (×–) · agent <0.1s → <0.1s
@@ -31,10 +31,10 @@ removed          side-base
 
 new              side-head
   head             20261202T171231Z_aea9fcf_cursor-agent_skq2  fail
-  agent            pass rate  steps  tools  time     cost / pass
-  fake             0% (0/1)   –      (0)    (102ms)  –
-  trial  result                            what happened                         steps  tools  time   cost
-  #1     Fail: succeeded:spanish greeting  succeeded:spanish greeting scored 0%  –      0      102ms  –
+  agent            pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)
+  fake             0% (0/1)   0%         –            102ms       –            FAIL
+  trial  score  result                            what happened                         steps  tools  time   cost
+  #1     0%     Fail: succeeded:spanish greeting  succeeded:spanish greeting scored 0%  –      0      102ms  –
 
 same             writes-greet-js
   fake/-/fake      tools 0 → 0 (×–) · agent <0.1s → <0.1s

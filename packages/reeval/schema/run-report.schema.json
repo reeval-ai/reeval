@@ -798,7 +798,7 @@
         "passK": {
           "description": "Resolved window `k` for `pass^k` and `pass@k` reporting.",
           "type": "integer",
-          "minimum": 1,
+          "minimum": 2,
           "maximum": 9007199254740991
         },
         "primary": {

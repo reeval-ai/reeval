@@ -449,6 +449,12 @@ function buildReportCells(e: EvalEntry, passOpts: PassKMapOptions): ReportCell[]
   })
 }
 
+function gradePassed(g: GradeRecord, minScore: number): boolean | null {
+  if (g.error !== undefined) return false
+  if (g.score === null) return null
+  return g.score >= (g.required ? 1 : minScore)
+}
+
 function buildCheckSummary(e: EvalEntry): CheckSummaryRow[] {
   const counted = e.trials.filter((a) => countedOutcome(a.outcome) && a.error?.kind !== 'aborted')
   if (!counted.length) return []
@@ -457,10 +463,11 @@ function buildCheckSummary(e: EvalEntry): CheckSummaryRow[] {
     const stats = new Map<string, { passed: number; total: number }>()
     for (const a of counted) {
       for (const g of a.grades ?? []) {
-        if (g.error === undefined && g.score === null) continue
+        const pass = gradePassed(g, e.minScore)
+        if (pass === null) continue
         const row = stats.get(g.grader) ?? { passed: 0, total: 0 }
         row.total++
-        if (g.error === undefined && g.score !== null && g.score >= 1) row.passed++
+        if (pass) row.passed++
         stats.set(g.grader, row)
       }
     }
@@ -2142,7 +2149,7 @@ function gradeSummary(g: GradeRecord): string | null {
   return null
 }
 
-function gradeRow(g: GradeRecord): GradeRow {
+function gradeRow(g: GradeRecord, minScore: number): GradeRow {
   const json = g.grade === undefined ? null : JSON.stringify(g.grade)
   return {
     grader: g.grader,
@@ -2150,7 +2157,7 @@ function gradeRow(g: GradeRecord): GradeRow {
     score: g.score,
     weight: g.weight,
     required: g.required,
-    passed: g.error !== undefined ? false : g.score === null ? null : g.score >= 1,
+    passed: gradePassed(g, minScore),
     summary: gradeSummary(g),
     grade: json === null ? null : json.length > 200 ? `${json.slice(0, 199)}…` : json,
     error: g.error ?? null,
@@ -2176,7 +2183,7 @@ function buildTrialIndex(ctx: Ctx): TrialIndexRow[] {
       const canceled =
         a.outcome === 'fail' && a.error?.kind === 'aborted' && record.status === 'interrupted'
       const grades: GradeRow[] | undefined = a.grades?.length
-        ? a.grades.map(gradeRow)
+        ? a.grades.map((g) => gradeRow(g, e.minScore))
         : a.assertions?.length
           ? a.assertions
               .filter((x) => x.status !== 'not_applicable')

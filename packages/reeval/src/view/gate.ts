@@ -237,7 +237,7 @@ export function evaluateGates(
   const hasVariants = cells.some((c) => c.role === 'variant')
   const targets = targetCells(cells)
   const countedTargets = targets.filter((c) => c.pass + c.fail > 0)
-  const anyTargetCrashed = targets.some((c) => c.outcome === 'infra_error')
+  const anyTargetCrashed = targets.some((c) => c.pass + c.fail === 0 && c.outcome === 'infra_error')
   const liftLoOf = (c: GateEvalCell): number | undefined => c.lift?.interval?.lo ?? c.lift?.lo
   const anyPassRate = (c: GateEvalCell): number => {
     const perCase = c.key ? opts?.caseCells?.get(c.key) : undefined
@@ -266,7 +266,7 @@ export function evaluateGates(
       const allHaveLift = lifts?.length
         ? true
         : countedTargets.every((c) => liftLoOf(c) !== undefined)
-      const passed = allHaveLift && los.every((lo) => liftPassesMin(lo, g.min))
+      const passed = !anyTargetCrashed && allHaveLift && los.every((lo) => liftPassesMin(lo, g.min))
       return { ...g, outcome: passed ? 'pass' : 'fail', actual }
     }
     if (countedTargets.length === 0) {
@@ -277,9 +277,11 @@ export function evaluateGates(
       return r !== null ? [r] : []
     })
     const actual = rates.length ? Math.min(...rates) : null
-    const passed = countedTargets.every((c) =>
-      g.kind === 'any-pass' ? anyPassRate(c) >= 1 : cellPassesGate(c, g),
-    )
+    const passed =
+      !anyTargetCrashed &&
+      countedTargets.every((c) =>
+        g.kind === 'any-pass' ? anyPassRate(c) >= 1 : cellPassesGate(c, g),
+      )
     return { ...g, outcome: passed ? 'pass' : 'fail', actual }
   })
 

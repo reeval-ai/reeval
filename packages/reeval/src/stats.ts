@@ -389,13 +389,15 @@ export type CellDiagnosticInput = {
   planned: number
   valid: number
   crashed: number
+  canceled?: number
+  skipped?: number
   sampleN: number
 }
 
 /**
  * Diagnostic footnotes below a summary table, following the pass@k / pass^k control flow:
- * - all trials crashed (`valid === 0 && crashed > 0`): `All <count> trials crashed. See logs.`
- * - partial crashes (`crashed > 0 && valid > 0`): `<crashed> of <count> trials crashed. Metrics use <valid> valid trials.`
+ * - all trials crashed (`valid === 0 && crashed > 0` with no canceled/skipped): `All <count> trials crashed. See logs.`
+ * - partial crashes (`crashed > 0` with other trials): `<crashed> of <count> trials crashed. Metrics use <valid> valid trials.`
  * - `planned > 1 && sampleN === 1` (either estimator): `Only 1 valid trial. Rerun, or fix the crashing sandboxes.`
  * - `planned > 1 && sampleN > 1 && estimator === 'unbiased' && sampleN < passK`: `unbiasedPassKWarning(passK)`
  * Deduplicated in order so multi-cell tables never repeat the same footnote.
@@ -411,16 +413,23 @@ export function cellDiagnosticNotes(
     if (!notes.includes(line)) notes.push(line)
   }
   for (const c of cells) {
+    const other = (c.canceled ?? 0) + (c.skipped ?? 0)
     if (c.valid === 0) {
-      if (c.crashed > 0) add(allTrialsCrashedNote(c.crashed))
+      if (c.crashed > 0) {
+        add(
+          other === 0
+            ? allTrialsCrashedNote(c.crashed)
+            : partialCrashNote(c.crashed, c.crashed + other, 0),
+        )
+      }
       continue
     }
     if (c.crashed > 0) {
-      add(partialCrashNote(c.crashed, c.valid + c.crashed, c.valid))
+      add(partialCrashNote(c.crashed, c.valid + c.crashed + other, c.valid))
     }
-    if (!showK || c.planned <= 1) continue
+    if (!showK || c.planned <= 1 || c.sampleN <= 0) continue
     if (c.sampleN === 1) {
-      add(SINGLE_VALID_TRIAL_NOTE)
+      if (c.crashed > 0) add(SINGLE_VALID_TRIAL_NOTE)
     } else if (estimator === 'unbiased' && c.sampleN < passK) {
       add(unbiasedPassKWarning(passK))
     }

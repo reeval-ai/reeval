@@ -1157,7 +1157,7 @@ No trial counted: each ended in an infra error.
 
 ### Cell metrics
 
-Gates: allPass() skipped.
+Gates: allPass() failed.
 
 | Agent | Pass Rate | Avg Score | Steps (med) | Time (med) | Cost / Pass | Gate (allPass) |
 | --- | --- | --- | --- | --- | --- | --- |

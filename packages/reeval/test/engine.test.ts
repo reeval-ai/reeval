@@ -1506,7 +1506,7 @@ export default defineEval({
     assert.equal(r.code, 3, r.stdout)
     assert.match(
       r.stdout,
-      /^└─ · agent {2}infra error\n {5}agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\)\n {5}fake +1 infra error +– +– +– +– +n\/a\n {5}trial +score +result +what happened +steps +tools +time +cost\n {5}#1 +– +Infra error +agent CLI failed to start /m,
+      /^└─ · agent {2}infra error\n {5}agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\)\n {5}fake +n\/a +n\/a +– +– +– +FAIL\n {5}All 1 trials crashed\. See logs\.\n {5}trial +score +result +what happened +steps +tools +time +cost\n {5}#1 +– +Infra error +agent CLI failed to start /m,
     )
     assert.match(r.stdout, /^Done in \S+ · 1 eval · 1 infra error$/m)
     const [e] = readRun(p.dir).evals

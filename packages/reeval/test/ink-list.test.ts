@@ -321,10 +321,13 @@ test('when finished with passing/report-only evals, → and Enter open, ← and 
             summary: '100% (1/1)',
             target: 'report-only',
             detail: [
-              { depth: 0, text: 'agent  pass rate   steps  tools  time  cost / pass' },
-              { depth: 0, text: 'fake   100% (1/1)  –      0      1.0s  –' },
-              { depth: 0, text: 'trial  result  what happened  steps  tools  time  cost' },
-              { depth: 0, text: '#1     Pass                   –      0      1.0s  –' },
+              {
+                depth: 0,
+                text: 'agent  pass rate   avg score  steps (med)  time (med)  cost / pass',
+              },
+              { depth: 0, text: 'fake   100% (1/1)  100%       –            1.0s        –' },
+              { depth: 0, text: 'trial  score  result  what happened  steps  tools  time  cost' },
+              { depth: 0, text: '#1     100%   Pass                   –      0      1.0s  –' },
             ],
           }),
           row('mul', {
@@ -332,8 +335,8 @@ test('when finished with passing/report-only evals, → and Enter open, ← and 
             summary: '100% (1/1)',
             target: 'gate: allPass() passed',
             detail: [
-              { depth: 0, text: 'trial  result  what happened  steps  tools  time  cost' },
-              { depth: 0, text: '#1     Pass                   –      0      2.0s  –' },
+              { depth: 0, text: 'trial  score  result  what happened  steps  tools  time  cost' },
+              { depth: 0, text: '#1     100%   Pass                   –      0      2.0s  –' },
             ],
           }),
         ],
@@ -347,18 +350,22 @@ test('when finished with passing/report-only evals, → and Enter open, ← and 
     await settle()
     assert.match(app.frame(), /^ {2}◆ {2}Finished\.$/m)
     assert.match(app.frame(), /^❯ · add {2}100% \(1\/1\) {2}report-only$/m)
-    assert.doesNotMatch(app.frame(), /#1 +Pass/, 'collapsed before opening')
+    assert.doesNotMatch(app.frame(), /#1 +100% +Pass/, 'collapsed before opening')
 
     // Open with →; pressing → again when there is no extra full detail still closes on one ←.
     app.stdin.write(KEY.right)
     await settle()
     assert.match(app.frame(), /agent +pass rate/, '→ opens the finished report-only eval')
-    assert.match(app.frame(), /#1 +Pass/)
+    assert.match(app.frame(), /#1 +100% +Pass/)
     app.stdin.write(KEY.right)
     await settle()
     app.stdin.write(KEY.left)
     await settle()
-    assert.doesNotMatch(app.frame(), /#1 +Pass/, 'one ← closes when there is no hidden full detail')
+    assert.doesNotMatch(
+      app.frame(),
+      /#1 +100% +Pass/,
+      'one ← closes when there is no hidden full detail',
+    )
 
     // Move to second eval and toggle with Enter.
     app.stdin.write(KEY.down)

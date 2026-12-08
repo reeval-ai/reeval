@@ -1,19 +1,19 @@
 · learns-the-house-style-from-the-skill  report-only
   learner
-    variant        pass rate   pass^3  pass@3  steps  tools  time     cost / pass  vs baseline
-    plain          0% (0/4)    0%      0%      –      (0)    (158ms)  –
+    variant        pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  vs baseline
+    plain          0% (0/4)    0%         0%      0%      –            158ms       –
       error  score 0.00 below 1: succeeded:house greeting scored 0.00 (4 trials)
-    with-skill     100% (4/4)  100%    100%    –      0      162ms    –            +100 pts · helped
+    with-skill     100% (4/4)  100%       100%    100%    –            162ms       –            +100 pts · helped
   terse
-    variant        pass rate  pass^3  pass@3  steps  tools  time     cost / pass  vs baseline
-    plain          0% (0/4)   0%      0%      –      (0)    (139ms)  –
+    variant        pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  vs baseline
+    plain          0% (0/4)   0%         0%      0%      –            139ms       –
       error  score 0.00 below 1: succeeded:house greeting scored 0.00 (4 trials)
-    with-skill     0% (0/4)   0%      0%      –      (0)    (132ms)  –            same
+    with-skill     0% (0/4)   0%         0%      0%      –            132ms       –            same
   trials · terse
-  trial  result                          what happened                       steps  tools  time   cost
-  #1     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      181ms  –
-  #2     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      115ms  –
-  #3     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      90ms   –
-  #4     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      148ms  –
+  trial  score  result                          what happened                       steps  tools  time   cost
+  #1     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      181ms  –
+  #2     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      115ms  –
+  #3     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      90ms   –
+  #4     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      148ms  –
 
 1 eval · 1 report-only

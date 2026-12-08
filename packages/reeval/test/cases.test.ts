@@ -72,7 +72,7 @@ export default defineEval({
     })
     const r = await runCli(p.dir, ['run', '--ui', 'plain'])
     assert.equal(r.code, 1, r.stdout + r.stderr)
-    assert.match(r.stdout, /^ {5}#q4 · #2 +Fail +ok false !== true /m)
+    assert.match(r.stdout, /^ {5}#q4 · #2 +0% +Fail +ok false !== true /m)
     assert.doesNotMatch(r.stdout, /#q5 /)
     assert.match(r.stdout, /^ {5}\+12 more failed · 4 passed \(-v\)$/m)
     assert.doesNotMatch(r.stdout, /#q1[12] /, 'a passing case has no row')
@@ -97,8 +97,8 @@ export default defineEval({
     const r = await runCli(p.dir, ['run', '--ui', 'plain'])
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.doesNotMatch(r.stdout, /trials at 100% \(pass@6\)/, 'canary: not pooled over the cases')
-    assert.match(r.stdout, /^ {5}#c · #1 +Fail +ok false !== true /m)
-    assert.match(r.stdout, /^ {5}#c · #2 +Fail +ok false !== true /m)
+    assert.match(r.stdout, /^ {5}#c · #1 +0% +Fail +ok false !== true /m)
+    assert.match(r.stdout, /^ {5}#c · #2 +0% +Fail +ok false !== true /m)
     const entry = readRun(p.dir).run.evals[0]
     assert.equal(entry?.outcome, 'fail')
     assert.ok(
@@ -147,8 +147,31 @@ export default defineEval({
     assert.doesNotMatch(r.stdout, /difference [−+]\d+ points/, 'no unpaired difference per case')
   })
 
-  test('CLI pooled rollup shows pass^3 | pass@3 for multi-case trials >= 4 and suppresses it for trials: 3', async () => {
-    // trials: 3 across 2 cases (pooled n = 6, per-case n = 3): degenerate -> no pass^3 | pass@3
+  test('CLI pooled rollup shows pass^3 | pass@3 for multi-case trials >= 3 and suppresses it for trials: 1', async () => {
+    // trials: 1 across 2 cases: planned === 1 -> no pass^3 | pass@3
+    const p1 = await project('cases-trials-1', {
+      'reeval.config.ts': fakeConfig(),
+      'evals/e.eval.ts': `import assert from 'node:assert/strict'
+import { defineEnvironment, defineEval } from 'reeval'
+const base = defineEnvironment('base', { env: { MODE: 'base' } })
+const improved = base.extend('improved', { env: { MODE: 'improved' } })
+export default defineEval({
+  cases: [{ key: 'a' }, { key: 'b' }],
+  trials: 1,
+  compare: { baseline: base, variants: [improved] },
+  async task(c) {
+    await c.send('go')
+    const mode = (await c.exec('printf %s "$MODE"')).stdout
+    assert.equal(mode === 'improved' || mode === 'base', true, 'ok')
+  },
+})
+`,
+    })
+    const r1 = await runCli(p1.dir, ['run', '--ui', 'plain'])
+    assert.equal(r1.code, 0, r1.stdout + r1.stderr)
+    assert.doesNotMatch(r1.stdout, /pass\^3|pass@3/, r1.stdout)
+
+    // trials: 3 across 2 cases: per-case n = 3 === k -> shows pass^3 | pass@3
     const p3 = await project('cases-trials-3', {
       'reeval.config.ts': fakeConfig(),
       'evals/e.eval.ts': `import assert from 'node:assert/strict'
@@ -169,9 +192,9 @@ export default defineEval({
     })
     const r3 = await runCli(p3.dir, ['run', '--ui', 'plain'])
     assert.equal(r3.code, 0, r3.stdout + r3.stderr)
-    assert.doesNotMatch(r3.stdout, /pass\^3|pass@3/, r3.stdout)
+    assert.match(r3.stdout, /pass\^3 +pass@3/, r3.stdout)
 
-    // trials: 5 across 2 cases (non-compare): non-degenerate -> pooled rollup with pass^3 | pass@3
+    // trials: 5 across 2 cases (non-compare, ungated): pooled rollup with pass^3 | pass@3
     const p5 = await project('cases-trials-5', {
       'reeval.config.ts': fakeConfig(),
       'evals/e.eval.ts': `import assert from 'node:assert/strict'
@@ -189,8 +212,11 @@ export default defineEval({
     })
     const r5 = await runCli(p5.dir, ['run', '--ui', 'plain'])
     assert.equal(r5.code, 0, r5.stdout + r5.stderr)
-    assert.match(r5.stdout, /agent +pass rate +pass\^3 +pass@3 +steps +tools +time +cost \/ pass/)
-    assert.match(r5.stdout, /80% \(8\/10\) +40% +100%/)
+    assert.match(
+      r5.stdout,
+      /agent +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +cost \/ pass/,
+    )
+    assert.match(r5.stdout, /80% \(8\/10\) +80% +40% +100%/)
 
     // trials: 5 across 2 cases (compare): non-degenerate -> pooled rollup with pass^3 | pass@3 + vs baseline
     const p5cmp = await project('cases-trials-5-compare', {
@@ -215,9 +241,9 @@ export default defineEval({
     assert.equal(r5cmp.code, 0, r5cmp.stdout + r5cmp.stderr)
     assert.match(
       r5cmp.stdout,
-      /variant +pass rate +pass\^3 +pass@3 +steps +tools +time +cost \/ pass +vs baseline/,
+      /variant +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\) +vs baseline/,
     )
-    assert.match(r5cmp.stdout, /base +60% \(6\/10\) +10% +100%/)
-    assert.match(r5cmp.stdout, /improved +100% \(10\/10\) +100% +100%/)
+    assert.match(r5cmp.stdout, /base +60% \(6\/10\) +60% +10% +100%/)
+    assert.match(r5cmp.stdout, /improved +100% \(10\/10\) +100% +100% +100%/)
   })
 })

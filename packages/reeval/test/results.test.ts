@@ -1106,8 +1106,8 @@ describe('gates', () => {
       block,
       /variant +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +cost \/ pass +vs baseline/,
     )
-    assert.match(block, /base +80% \(8\/10\) +– +40% +100%/)
-    assert.match(block, /var +86% \(6\/7\) · 3 infra errors +– +n\/a +n\/a/)
+    assert.match(block, /base +80% \(8\/10\) +80% +40% +100%/)
+    assert.match(block, /var +86% \(6\/7\) · 3 infra errors +86% +n\/a +n\/a/)
     assert.match(block, /These metrics require either the simple estimator/)
   })
 

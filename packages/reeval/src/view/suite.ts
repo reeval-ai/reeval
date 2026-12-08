@@ -286,7 +286,7 @@ export type CellResult = {
   order: number
   /** Its failures fail the eval (its gate isn't `'none'`). */
   gated: boolean
-  outcome: Outcome
+  outcome: ResultOutcome
   /** Every trial: `passed + failed + infraError + skipped`. */
   trials: number
   /** Configured trials per case for this cell. */
@@ -755,8 +755,13 @@ function cellsOf(
       .filter((x): x is OracleCheckRecord => x !== undefined)
     const passK = record.config.passK ?? DEFAULT_PASS_K
     const estimator = record.config.estimator ?? DEFAULT_PASS_ESTIMATOR
-    const aborted = ran.filter((a) => a.outcome === 'fail' && a.error?.kind === 'aborted').length
+    const failedTrials = ran.filter((a) => a.outcome === 'fail')
+    const aborted = failedTrials.filter((a) => a.error?.kind === 'aborted').length
     const sampleN = cell.pass + Math.max(0, cell.fail - aborted)
+    const outcome: ResultOutcome =
+      cell.outcome === 'fail' && failedTrials.length > 0 && aborted === failedTrials.length
+        ? 'canceled'
+        : cell.outcome
     return {
       path,
       key: cell.key,
@@ -769,7 +774,7 @@ function cellsOf(
       vs: baseline?.key ?? null,
       order,
       gated: cellIsGated(e.cells, cell, e.gated),
-      outcome: cell.outcome,
+      outcome,
       trials: cell.trials,
       planned: cell.trials,
       sampleN,

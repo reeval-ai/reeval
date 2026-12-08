@@ -35,24 +35,18 @@ export function countFigure(value: number | null | undefined, missing = 'not rep
 }
 
 /**
- * A score from 0 to 1 as a whole percent, rounded (`67%` for 2/3). Without a threshold, values
- * strictly between 0 and 1 use `<1%` below 1% and `>99%` above 99%; with a threshold, values stay
- * inside `1%`–`99%` and below `threshold` when `x < threshold`: `79%` for 0.796 against 0.8.
+ * A score from 0 to 1 as a whole percent, rounded (`67%` for 2/3). Values strictly between 0 and 1
+ * use `<1%` below 1% and `>99%` above 99% (except when clamped below a `threshold < 1`); with a
+ * threshold, values under `threshold` never round up to it: `79%` for 0.796 against 0.8.
  */
 export function scorePercent(x: number, threshold?: number): string {
-  if (threshold === undefined) {
-    if (x <= 0) return '0%'
-    if (x >= 1) return '100%'
-    if (x > 0.99) return '>99%'
-    if (x < 0.01) return '<1%'
-    return `${Math.round(x * 100)}%`
-  }
+  if (x <= 0) return '0%'
+  if (x >= 1) return '100%'
+  if (x < 0.01 && (threshold === undefined || x < threshold)) return '<1%'
+  if (x > 0.99 && (threshold === undefined || threshold >= 1 || x >= threshold)) return '>99%'
   let n = Math.round(x * 100)
-  if (x > 0 && n === 0) n = 1
-  for (const t of [1, threshold]) {
-    if (t !== undefined && x < t) n = Math.min(n, Math.round(t * 100) - 1)
-  }
-  return `${Math.max(0, n)}%`
+  if (threshold !== undefined && x < threshold) n = Math.min(n, Math.round(threshold * 100) - 1)
+  return `${Math.max(1, Math.min(99, n))}%`
 }
 
 /** A share from 0 to 1 as a whole percent, `75%` (see `scorePercent`); `n/a` for none. */

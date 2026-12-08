@@ -617,7 +617,7 @@ const evalSectionSchema = z.strictObject({
   captures: captureGallerySchema.nullable(),
   failures: failureClustersSchema.nullable(),
   minScore: z.number().min(0).max(1),
-  passK: z.number().int().min(1),
+  passK: z.number().int().min(2),
   estimator: z.enum(['unbiased', 'simple']),
   gated: z.boolean(),
   gates: z.array(reportGateSchema),

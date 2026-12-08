@@ -306,11 +306,15 @@ function cellsMarkdown(section: EvalSection, blockLevel: number): string[] {
     const allCrashed = counted === 0 && c.infraError > 0
     const gateCell = !c.gated
       ? 'n/a'
-      : c.outcome === 'pass'
-        ? 'PASS'
-        : c.outcome === 'fail' || allCrashed
+      : counted === 0
+        ? allCrashed
           ? 'FAIL'
           : 'n/a'
+        : c.outcome === 'pass'
+          ? 'PASS'
+          : c.outcome === 'fail'
+            ? 'FAIL'
+            : 'n/a'
     return [
       c.label,
       passRate,
@@ -324,12 +328,18 @@ function cellsMarkdown(section: EvalSection, blockLevel: number): string[] {
   })
   lines.push(table(headers, rows), '')
   const notes = cellDiagnosticNotes(
-    section.cells.map((c) => ({
-      planned: c.planned,
-      valid: c.passed + c.failed,
-      crashed: c.infraError,
-      sampleN: c.sampleN,
-    })),
+    section.cells.map((c) => {
+      const valid = c.passed + c.failed
+      const canceled = Math.max(0, c.trials - valid - c.infraError - c.skipped)
+      return {
+        planned: c.planned,
+        valid,
+        crashed: c.infraError,
+        canceled,
+        skipped: c.skipped,
+        sampleN: c.sampleN,
+      }
+    }),
     k,
     section.estimator,
   )
@@ -341,6 +351,7 @@ function trialVerdict(outcome: TrialIndexRow['outcome']): string {
   if (outcome === 'pass') return 'PASS'
   if (outcome === 'fail') return 'FAIL'
   if (outcome === 'infra_error') return 'ERROR'
+  if (outcome === 'canceled') return 'CANCELED'
   return 'SKIP'
 }
 
