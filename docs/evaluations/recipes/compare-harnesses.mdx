@@ -59,10 +59,10 @@ The block prints one row per agent. The counts can differ:
 
 ```text
 ✗ stream  gate: allPass() failed
-  agent                        pass rate   pass^3  pass@3  steps  tools  time   cost / pass
-  cursor:composer-2.5          100% (4/4)  100%    100%    –      6      18.2s  $0.04
-  claude-code:claude-sonnet-5  100% (4/4)  100%    100%    –      5      15.4s  $0.05
-  codex:gpt-5.6-luna           75% (3/4)   25%     100%    –      7      21.0s  $0.06
+  agent                        pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  gate (allPass)
+  cursor:composer-2.5          100% (4/4)  100%       100%    100%    –            18.2s       $0.04        PASS
+  claude-code:claude-sonnet-5  100% (4/4)  100%       100%    100%    –            15.4s       $0.05        PASS
+  codex:gpt-5.6-luna           75% (3/4)   88%        25%     100%    –            21.0s       $0.06        FAIL
   grader               cursor:composer-2.5  claude-code:claude-sonnet-5  codex:gpt-5.6-luna
   adds-the-ai-package  4 of 4               4 of 4                       3 of 4
     expected file package.json to exist

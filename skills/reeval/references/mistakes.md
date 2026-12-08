@@ -18,8 +18,8 @@ Each row is a mistake, what reeval says and the fix.
 | A question and no language model | `questions "…" (…) needs a language model` (exit 2) | Set `explain.model`, give the question its own `model`, or configure a judge language model |
 | `import { baseline }` | `reeval has no baseline` | Name the baseline in `compare: { baseline }`; it isn't an export |
 | `repeat: 3` / `times` | `Unknown option "repeat" … Did you mean "trials"?` | `trials: 3` |
-| `trials: { bestOf: 4 }` | `trials.bestOf … must be an odd whole number of 3 or more` | `trials: { bestOf: 3 }` or `5` |
-| `trials: { bestOf: 3 }` with `compare` | `… compares environments, so it can't take trials: { bestOf: 3 }` | a fixed count, `trials: 4` |
+| `trials: { passK: 1 }` | `trials.passK … must be a whole number of at least 2` | `trials: { passK: 3 }` (whole number ≥ 2) |
+| `trials: { passK: 3 }` on `defineEval` | `trials in … must be a whole number of at least 1` | Set `passK` / `estimator` on `defineConfig` or `defineSuite`; evals take a plain count |
 | Judge model `'gemini-3.8-flash'` | needs a provider prefix | `'google/gemini-3.8-flash'` |
 | `opencode({ model: 'gemini-3.8-flash' })` | `an OpenCode model id names its provider` (exit 2) | `'google/gemini-3.8-flash'` |
 | No `judge.model` anywhere | `judge grader … has no model` | Set one, or `fakeJudge()` |

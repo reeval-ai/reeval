@@ -3,15 +3,47 @@ title: "How statistics work"
 description: "Understand when reeval can tell whether a change helped."
 ---
 
-These statistical thresholds are fixed; you can't configure them.
+Significance thresholds for lift, effort, and flakiness are fixed; [`trials`](/reference/options#trials) configures `passK` and `estimator` for `pass@k` and `pass^k` reporting.
 
 For more information about the run model, see [Run](/reference/glossary#run). For more information about configuring a comparison, see [Measure lift against a baseline](/results/compare/lift).
 
-## Pass rates and the Wilson interval
+## Pass rates, `pass@k`, and `pass^k`
 
-Pass rate (`pass@1`) is `c / n`, where `c` is passing trials and `n` is counted trials (passes plus failures, excluding infra errors and skips). A 95% Wilson score interval stays between 0 and 1, including with all passes, all failures, or no counted trials.
+Pass rate (`pass@1`) is `c / n`, where `c` is passing trials and `n` is valid (counted) trials — passes plus failures, excluding infra errors (crashes) and skips. A 95% Wilson score interval stays between 0 and 1, including with all passes, all failures, or no counted trials.
 
-For a grading window `k` (`1 <= k <= n`, distinct from counted trials `n`), reeval computes both `pass@k` and `pass^k` with unbiased hypergeometric estimators: `pass@k` is `1 - C(n - c, k) / C(n, k)` and `pass^k` is `C(c, k) / C(n, k)`. Both are persisted as maps over `k ∈ {1, 3, 5, 10, n}` (where `k <= n`) on `CellMetrics` and in `cells`. CLI and Markdown tables display matched `pass^3` and `pass@3` columns whenever at least one cell has `n >= 4`, and print `–` (CLI) or `n/a` (Markdown) on individual rows with `n <= 3`.
+`pass@k` (at least one pass in `k` trials) and `pass^k` (all `k` trials passing) use a fixed grading window `k` independent of the trial count `n`. Configure them at the project (`defineConfig` / `reeval.yaml`) or suite (`defineSuite`) level with `trials: { count?, passK?, estimator? }` (suite fields override config; `--trials` and `maxTrials` change `count` only):
+
+| Field | Default | Allowed values |
+|---|---|---|
+| `count` | — | Integer `>= 1` |
+| `passK` | `3` | Integer `>= 2` |
+| `estimator` | `'unbiased'` | `'unbiased'`, `'simple'` |
+
+Neither `passK` nor `estimator` affects trial execution, cell fingerprints, or CI gates (`allPass`, `anyPass`, `passRate`, and `minLift` always evaluate pass rate).
+
+- **`unbiased` (default):** hypergeometric estimators `pass@k = 1 - C(n - c, k) / C(n, k)` and `pass^k = C(c, k) / C(n, k)`, defined for `n >= k` (including `n === k`).
+- **`simple`:** plug-in estimators `pass@k = 1 - (1 - p)^k` and `pass^k = p^k` where `p = c / n`. Summary column headers append `(simple)` — for example, `pass^3 (simple)` and `pass@3 (simple)`.
+
+For example, with `n = 5`, `c = 2`, and `k = 3`:
+
+| Estimator | `pass^3` | `pass@3` |
+|---|---|---|
+| `simple` | `0.4^3` = 6.4% (`6%`) | `1 - 0.6^3` = 78.4% (`78%`) |
+| `unbiased` | `(2·1·0) / (5·4·3)` = `0%` | `1 - (3·2·1) / (5·4·3)` = `90%` |
+
+Without a threshold, percentages strictly between `99%` and `100%` display as `>99%`, and values strictly between `0%` and `1%` display as `<1%`; exact `0%` and `100%` stay as-is.
+
+Both maps persist over `k ∈ {1, 3, 5, 10}`, configured `passK`, and `n` (filtered to `k <= n` under `unbiased`) on `CellMetrics` and in `cells` (`pass_at_k`, `pass_hat_k`). On evaluations with `cases`, reeval computes `pass@k` and `pass^k` per case and averages them weighted by each case's counted trials (under `unbiased`, each counted case needs `n >= k`).
+
+### Display, warnings, and crash diagnostics
+
+- **1-trial debug runs:** `pass^k` and `pass@k` columns are hidden only when every cell in the table has planned trials `count === 1`.
+- **Pre-run warning (`unbiased` with `1 < count < passK`):** `reeval run` and `reeval run --dry-run` warn before starting:
+  `pass^<k> / pass@<k>: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.`
+- **All trials crashed (`valid === 0`):** `Pass Rate`, `Avg Score`, `pass^k`, and `pass@k` print `n/a`, gated cells fail (`FAIL`), and the table notes `All <count> trials crashed. See logs.`
+- **Partial crashes (`crashed > 0` and `valid > 0`):** the table notes `<crashed> of <count> trials crashed. Metrics use <valid> valid trials.`
+- **Single valid trial in a multi-trial run (`planned > 1` and `valid === 1`, either estimator):** `pass^k` and `pass@k` print `n/a` and the table notes `Only 1 valid trial. Rerun, or fix the crashing sandboxes.`
+- **`unbiased` with `1 < valid < passK`:** `pass^k` and `pass@k` print `n/a` and print the `n < k` diagnostic note above.
 
 ## Lift and Newcombe's interval
 
@@ -49,9 +81,9 @@ The remark names the `trials`, never fewer than four, at which a difference that
 ## One comparison over every measure
 
 ```text
-     environment      pass          vs baseline
-     plain            4 of 4
-     marked           4 of 4  same  5× faster
+     variant  pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  vs baseline
+     plain    100% (4/4)  100%       100%    100%    –            30s         $0.08
+     marked   100% (4/4)  100%       100%    100%    –            6s          $0.04        same · 5× faster
 ```
 
 reeval compares each variant with its baseline on every measure the run has, each with the test reeval already prints it with. The status list's `vs baseline` column names the measures whose difference holds; `-v` adds the ones that only lean, each marked `(leans)`, and each variant's interval; a judged assertion shows its judge's score, not also its pass rate. The status list, `reeval compare -v`, the remarks, the `reeval explain` digest and `reeval query measure_effects` all read this one comparison, so they never disagree.

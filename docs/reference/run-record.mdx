@@ -24,13 +24,13 @@ Each row is one closed alias. `RecordMode` is the `record` option.
 
 [//]: # (/generated:record-values)
 
-`CellRole` is `baseline` or `variant`. `CellGate` is `all`, `{ passRate: number }`, or `none`. `CheckVerdict` is `discriminates`, `both-pass`, `both-fail`, or `mixed`. `EgressPolicy` is `proxy`, `allow-all`, `deny-all`, or `{ allow: string[] }`. `SkillPlacement` is `harness` or `workspace`. `WebEventType` is `web-search` or `web-fetch`. `CompareCut` is `within` or `across`.
+`CellRole` is `baseline` or `variant`. `CellGate` is `all`, `{ passRate: number }`, or `none`. `CheckVerdict` is `discriminates`, `both-pass`, `both-fail`, or `mixed`. `EgressPolicy` is `proxy`, `allow-all`, `deny-all`, or `{ allow: string[] }`. `PassEstimator` is `unbiased` or `simple`. `SkillPlacement` is `harness` or `workspace`. `WebEventType` is `web-search` or `web-fetch`. `CompareCut` is `within` or `across`.
 
 For more information about which hosts a sandbox can reach, see [Egress](/configuration/environments/egress).
 
 ## Record types
 
-`kind` is `reeval-run`, and `schemaVersion` is `5` (`events.ndjson` uses `schemaVersion` `5`, and `report.json` uses `reportVersion` `7`). `git` is null outside a Git repository, or when that repository has no commits. `author` is `ci` on a CI run, and otherwise a slug of the Git user name. `config.concurrency` is how many trials run together, and `config.configHash` omits it.
+`kind` is `reeval-run`, and `schemaVersion` is `6` (`events.ndjson` uses `schemaVersion` `6`, and `report.json` uses `reportVersion` `8`). `git` is null outside a Git repository, or when that repository has no commits. `author` is `ci` on a CI run, and otherwise a slug of the Git user name. `config.concurrency` is how many trials run together, and `config.configHash` omits it.
 
 For more information about the keys on `stack.judge.state`, see [Judgments](/evaluations/grading/judgments).
 

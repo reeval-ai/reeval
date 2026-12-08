@@ -47,7 +47,7 @@ description: "Options set how evaluations run. Each key is accepted in set place
 
 reeval applies the `reeval.config.ts` file, then the selected profile's `defaults`, then each eval file's `defineEval()` call. A profile `limit` then narrows `trials`, `compare`, and `agents`, except the keys in `pin`.
 
-A later level replaces most keys, `compare` whole. `env` merges by name, `judge` field by field, `capture` shallowly, and `tags` and `pin` keep every value. `--trials` then replaces `trials`. `--tag` filters which evaluations run, and `--concurrency` caps the trials running at once; neither changes an evaluation's options.
+A later level replaces most keys, `compare` whole. `env` merges by name, `judge` field by field, `capture` shallowly, and `tags` and `pin` keep every value. For `trials`, a suite overrides `count`, `passK`, and `estimator` per-field over the config, while groups and evaluations set a plain count only. `--trials` then replaces the trial count (keeping `passK` and `estimator`). `--tag` filters which evaluations run, and `--concurrency` caps the trials running at once; neither changes an evaluation's options.
 
 For more information about overriding an option, see [Group evaluations](/evaluations/task/groups#see-how-options-cascade).
 
@@ -803,10 +803,12 @@ For more information about environments, see [Define an environment](/configurat
 
 ## `trials`
 
-`trials` is the number of trials in each cell.
+`trials` configures the number of trials in each cell and, at the config or suite level, how `pass^k` and `pass@k` are reported.
 
-<Property name="trials" type="number | { bestOf: number }" optional>
-  A whole number of at least 1, or `{ bestOf: n }` with `n` odd and at least 3, which stops each cell once trials that reach `minScore`, or those that don't, have a majority of `n` and gates on that majority. `bestOf` is refused on an evaluation with `compare`. `--trials` replaces it after a profile `limit`, pinned or not.
+<Property name="trials" type="number | { count?: number; passK?: number; estimator?: 'unbiased' | 'simple' }" optional>
+  In `defineConfig()`, `reeval.yaml`, and `defineSuite()`, either a whole number of at least 1 or `{ count?, passK?, estimator? }`: `count` is a whole number `>= 1`, `passK` (default `3`) is a whole number `>= 2`, and `estimator` (default `'unbiased'`) is `'unbiased'` or `'simple'`. Suite fields override config fields; groups, `defineEval()`, and the Python SDK accept a plain whole number `>= 1` only. `--trials` and a suite's `maxTrials` replace or cap `count` only, preserving `passK` and `estimator`; `--trials` applies after `maxTrials`, pinned or not.
+
+  Neither `passK` nor `estimator` affects trial execution or cell fingerprints. When `estimator` is `'unbiased'` and planned `count` satisfies `1 < count < passK`, the plan emits a warning; see [Statistics](/reference/statistics).
 
   Unset at every level, an evaluation with `compare` variants runs 4 a cell, the fewest a side a lift verdict needs, and the plan notes `trials 4 (compare default)`. Anything else runs once. That includes an evaluation with two or more `cases` and a `compare`, whose lift pairs cases rather than trials, so more cases add power; the plan notes `trials 1 a case (compare with cases: the lift pairs cases)`.
 </Property>
@@ -1067,7 +1069,7 @@ export default defineEval({
 ```
 
 <Property name="cases" type="Case<T>[]" optional>
-  The inputs, each a JSON object with a `key`. `task` takes one as its second argument. The cases pool into one pass rate and, with `compare`, one lift paired by case. reeval refuses `trials: { bestOf }` beside it.
+  The inputs, each a JSON object with a `key`. `task` takes one as its second argument. The cases pool into one pass rate and, with `compare`, one lift paired by case.
 </Property>
 
 <Property name="cases[].key" type="string" required>

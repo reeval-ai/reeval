@@ -147,7 +147,8 @@ suite overrides (not `graders` or `gate`):
 | `env` | Merged by name |
 | `judge` | Merged by field |
 | `capture` | Shallow-merged camera defaults (`viewport`, `timeout`, `browser`, `model`, the vision model); `viewport` replaces the value, and the port is not an option |
-| `trials`, `minScore`, `egress`, `timeout`, `snapshot` | Replaced (`trials` unset everywhere: 4 for a compare with variants, else 1) |
+| `trials` | Replaced (`trials` unset everywhere: 4 for a compare with variants, else 1). `defineConfig`, `reeval.yaml`, and `defineSuite` also accept `{ count?, passK?, estimator? }` (suite overrides per-field; `passK` ≥ 2 default `3`, `estimator` `'unbiased'` or `'simple'`; `--trials` and `maxTrials` change `count` only) |
+| `minScore`, `egress`, `timeout`, `snapshot` | Replaced |
 | `gate` | Replaced from config to eval; a suite's `gate` appends (AND), or `false` disables gating |
 | `tags`, `pin` | Unioned |
 | `compare` | Evals only (`compare: false` on a suite strips variants) |

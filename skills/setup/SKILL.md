@@ -192,17 +192,19 @@ End with a short message, not a report:
 
 ```text
 · invoice-amounts            report-only
-  variant             pass rate   pass^3  pass@3  steps  tools  time     cost / pass  vs baseline
-  plain               0% (0/4)    0%      0%      –      (12)   (42.1s)  –
+  variant             pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  vs baseline
+  plain               0% (0/4)    33%        0%      0%      –            42.1s       –
     error  score 0.33 below 1: total-in-cents scored 0.00; currency scored 0.00 (4 trials)
-  with-billing-skill  100% (4/4)  100%    100%    –      6      18.4s    $0.04        +100 pts · helped
+  with-billing-skill  100% (4/4)  100%       100%    100%    –            18.4s       $0.04        +100 pts · helped
 
 1 eval · 1 report-only
 ```
 
-- Each row's `pass rate` shows passing trials out of counted trials (`0% (0/4)`, `100% (4/4)`),
-  alongside `pass^3` and `pass@3` (shown when at least one cell has 4+ counted trials; `–` on rows
-  with 3 or fewer), tools, time, cost per pass, and `vs baseline`. The variant's effect
+- Each row's `pass rate` shows passing trials out of valid trials (`0% (0/4)`, `100% (4/4)`),
+  alongside `avg score`, `pass^3` and `pass@3` (shown whenever any cell plans more than 1 trial;
+  `n/a` when valid trials drop below `k` under the default `unbiased` estimator or to 1 or fewer
+  under `simple`), all-trial `steps (med)` and `time (med)`, `cost / pass`, `gate` when gated, and
+  `vs baseline`. The variant's effect
   against the baseline is `helped`, `made it worse`, or `same`; on a small sample (below 4 trials a
   side, or a `same` at 2/4 against 2/4) a `too-few-trials` remark says it doesn't hold yet and
   names the `trials`. When both environments pass every trial, or both fail every trial, at 4
