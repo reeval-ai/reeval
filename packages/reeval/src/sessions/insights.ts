@@ -63,7 +63,10 @@ export type LongTurnItem = {
   turn: number
   startedAt: string | null
   activeMs: number
-  /** Time spent in the main agent's tool calls (subagent calls count as their spawning call). */
+  /**
+   * Wall time the main agent spent in tool calls, overlapping calls counted once. A subagent's
+   * time counts as its spawning call's.
+   */
   toolMs: number
   /** `activeMs - toolMs`: time the model spent generating between tool calls. */
   modelMs: number
@@ -114,7 +117,10 @@ export type TokenInsights = {
 export type SessionsInsights = {
   thresholds: {
     longTurnMs: number
-    /** `relative` when derived from this repo's turns, `fixed` when there were too few. */
+    /**
+     * `relative` when derived from the turns of the sessions in the report (so a `--since`
+     * window moves it), `fixed` when there were too few.
+     */
     longTurnBasis: 'relative' | 'fixed'
     turnsSampled: number
   }
@@ -171,11 +177,15 @@ function subcommandLimit(program: string, first: string | undefined): number {
   return MAX_SUBCOMMANDS
 }
 
+/** Interpreters whose first positional argument is the script, kept by its file name. */
+const INTERPRETERS = new Set(['bash', 'deno', 'node', 'python', 'python3', 'ruby', 'sh', 'tsx'])
+
 /**
  * Reduces a shell command line to a stable fingerprint: each segment's program, its subcommands
- * (`gh issue view`, `pnpm test`), and its flags, with every other argument as `<arg>`. `cd`
- * segments are dropped. Two runs of the same command with different paths, ids or patterns share
- * a fingerprint.
+ * (`gh issue view`, `pnpm --filter <arg> build`), an interpreter's script name, and its flags,
+ * with every other argument as `<arg>`. The word after a flag is taken as the flag's value.
+ * `cd` segments are dropped. Two runs of the same command with different paths, ids or patterns
+ * share a fingerprint.
  */
 export function fingerprintCommand(command: string): string {
   const parts: string[] = []
@@ -183,18 +193,32 @@ export function fingerprintCommand(command: string): string {
     if (!seg.program || seg.program === 'cd') continue
     const program = seg.program.split('/').pop() ?? seg.program
     const words = [program]
-    const limit = subcommandLimit(program, seg.args[0])
+    const interpreter = INTERPRETERS.has(program)
+    const firstWord = seg.args.find((a) => !a.startsWith('-'))
+    const limit = subcommandLimit(program, firstWord)
     let subcommands = 0
+    let script = false
+    let flagValue = false
+    const pushArg = () => {
+      if (words[words.length - 1] !== '<arg>') words.push('<arg>')
+    }
     for (const arg of seg.args) {
       if (arg.startsWith('-')) {
-        words.push(arg.split('=')[0] as string)
-        subcommands = limit
+        const flag = arg.split('=')[0] as string
+        words.push(/^-\d+$/.test(flag) ? '-<n>' : flag)
+        flagValue = !arg.includes('=') && !interpreter
+      } else if (interpreter && !script) {
+        words.push(arg.split('/').pop() ?? arg)
+        script = true
+      } else if (flagValue) {
+        pushArg()
+        flagValue = false
       } else if (subcommands < limit && SUBCOMMAND_RE.test(arg)) {
         words.push(arg)
         subcommands++
       } else {
         subcommands = limit
-        if (words[words.length - 1] !== '<arg>') words.push('<arg>')
+        pushArg()
       }
     }
     parts.push(words.join(' '))
@@ -203,8 +227,23 @@ export function fingerprintCommand(command: string): string {
   return out.length > 160 ? `${out.slice(0, 159)}…` : out || command.trim().slice(0, 160)
 }
 
-const isFailed = (e: NormalizedEvent): boolean =>
-  e.ok === false || (e.exitCode !== undefined && e.exitCode !== null && e.exitCode !== 0)
+/** Programs whose exit code 1 means "no match" or "differs", not an error. */
+const EXIT_ONE_IS_ANSWER = new Set(['cmp', 'diff', 'egrep', 'fgrep', 'grep', 'rg', 'test', '['])
+
+function lastProgram(command: string): string | undefined {
+  const segs = parseCommandLine(command)
+  const program = segs[segs.length - 1]?.program
+  return program?.split('/').pop()
+}
+
+/** A failed call; a search that found nothing or a diff that differed is not one. */
+export function isFailed(e: NormalizedEvent): boolean {
+  if (e.type === 'shell_exec' && e.exitCode === 1 && e.command) {
+    const program = lastProgram(e.command)
+    if (program && EXIT_ONE_IS_ANSWER.has(program)) return false
+  }
+  return e.ok === false || (e.exitCode !== undefined && e.exitCode !== null && e.exitCode !== 0)
+}
 
 const isMainAgent = (e: NormalizedEvent): boolean => e.agentId === undefined
 
@@ -344,13 +383,13 @@ function computeFriction(input: InsightsInput): FrictionItem[] {
 
 type ThrashHit = { kind: ThrashKind; target: string; repeats: number }
 
-/** Thrash found in one session's events, in the order it was found. */
-export function findSessionThrash(events: readonly NormalizedEvent[]): ThrashHit[] {
-  const hits: ThrashHit[] = []
-  const main = events.filter((e) => isMainAgent(e) && isToolEvent(e))
+const normalizeCommand = (command: string): string => command.replace(/\s+/g, ' ').trim()
 
+/** Thrash in one agent's events (the main agent or one subagent). */
+function findAgentThrash(events: readonly NormalizedEvent[], hits: ThrashHit[]): void {
+  const calls = events.filter(isToolEvent)
   const byTurn = new Map<number, NormalizedEvent[]>()
-  for (const e of main) {
+  for (const e of calls) {
     const turn = e.turn ?? 0
     const list = byTurn.get(turn) ?? []
     list.push(e)
@@ -358,30 +397,31 @@ export function findSessionThrash(events: readonly NormalizedEvent[]): ThrashHit
   }
 
   for (const turnEvents of byTurn.values()) {
-    // Retry loops: the same command fingerprint run repeatedly, failing at least once.
-    const runs = new Map<string, { count: number; failed: boolean }>()
+    // Retry loops: the exact same command run repeatedly in a turn, failing at least once.
+    const runs = new Map<string, { count: number; failed: boolean; fingerprint: string }>()
     for (const e of turnEvents) {
       if (e.type !== 'shell_exec' || !e.command) continue
-      const fp = fingerprintCommand(e.command)
-      const r = runs.get(fp) ?? { count: 0, failed: false }
+      const key = normalizeCommand(e.command)
+      const r = runs.get(key) ?? { count: 0, failed: false, fingerprint: fingerprintCommand(key) }
       r.count++
       r.failed ||= isFailed(e)
-      runs.set(fp, r)
+      runs.set(key, r)
     }
-    for (const [fp, r] of runs) {
+    for (const r of runs.values()) {
       if (r.count >= RETRY_LOOP_MIN_RUNS && r.failed) {
-        hits.push({ kind: 'retry_loop', target: fp, repeats: r.count })
+        hits.push({ kind: 'retry_loop', target: r.fingerprint, repeats: r.count })
       }
     }
 
-    // Edit/fail cycles: a file edited repeatedly with failing calls between its edits.
+    // Edit/fail cycles: a file edited repeatedly with failures (its own failed edits included)
+    // between its edits.
     const edits = new Map<string, { count: number; failsBetween: number; pending: boolean }>()
     for (const e of turnEvents) {
       if (e.type === 'file_edit' && e.path) {
         const st = edits.get(e.path) ?? { count: 0, failsBetween: 0, pending: false }
         if (st.pending) st.failsBetween++
         st.count++
-        st.pending = false
+        st.pending = isFailed(e)
         edits.set(e.path, st)
       } else if (isFailed(e)) {
         for (const st of edits.values()) st.pending = true
@@ -394,20 +434,38 @@ export function findSessionThrash(events: readonly NormalizedEvent[]): ThrashHit
     }
   }
 
-  // Unchanged re-reads across the whole session: reads of a file with no edit to it in between.
-  const reads = new Map<string, number>()
+  // Unchanged re-reads across the session: the same part of a file (path, offset and limit) read
+  // again with no edit to the file in between. Any edit counts, including ones only recorded by
+  // an edit hook, so `isToolEvent` doesn't filter them here.
+  const reads = new Map<string, Map<string, number>>()
   const flagged = new Map<string, number>()
-  for (const e of main) {
+  for (const e of events) {
     if (!e.path) continue
     if (e.type === 'file_edit') {
       reads.delete(e.path)
-    } else if (e.type === 'file_read') {
-      const n = (reads.get(e.path) ?? 0) + 1
-      reads.set(e.path, n)
+    } else if (e.type === 'file_read' && isToolEvent(e)) {
+      const parts = reads.get(e.path) ?? new Map<string, number>()
+      const range = `${e.lineOffset ?? ''}:${e.lineLimit ?? ''}`
+      const n = (parts.get(range) ?? 0) + 1
+      parts.set(range, n)
+      reads.set(e.path, parts)
       if (n >= REREAD_MIN_READS) flagged.set(e.path, Math.max(flagged.get(e.path) ?? 0, n))
     }
   }
   for (const [path, n] of flagged) hits.push({ kind: 'reread', target: path, repeats: n })
+}
+
+/** Thrash found in one session's events: the main agent's, then each subagent's. */
+export function findSessionThrash(events: readonly NormalizedEvent[]): ThrashHit[] {
+  const byAgent = new Map<string, NormalizedEvent[]>()
+  for (const e of events) {
+    const key = e.agentId ?? ''
+    const list = byAgent.get(key) ?? []
+    list.push(e)
+    byAgent.set(key, list)
+  }
+  const hits: ThrashHit[] = []
+  for (const agentEvents of byAgent.values()) findAgentThrash(agentEvents, hits)
   return hits
 }
 
@@ -467,6 +525,25 @@ function callLabel(e: NormalizedEvent): string {
   return e.tool ?? e.type
 }
 
+/** Wall time covered by calls that may overlap (parallel calls count once). */
+function coveredMs(intervals: Array<[number, number]>): number {
+  const sorted = intervals.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0])
+  let total = 0
+  let curStart = Number.NEGATIVE_INFINITY
+  let curEnd = Number.NEGATIVE_INFINITY
+  for (const [a, b] of sorted) {
+    if (a > curEnd) {
+      if (curEnd > curStart) total += curEnd - curStart
+      curStart = a
+      curEnd = b
+    } else {
+      curEnd = Math.max(curEnd, b)
+    }
+  }
+  if (curEnd > curStart) total += curEnd - curStart
+  return total
+}
+
 function computeLongTurns(input: InsightsInput): {
   thresholds: SessionsInsights['thresholds']
   longTurns: LongTurnItem[]
@@ -487,22 +564,22 @@ function computeLongTurns(input: InsightsInput): {
     const events = input.eventsBySession.get(s.sessionId) ?? []
     for (const t of input.turnsBySession.get(s.sessionId) ?? []) {
       if (t.activeMs === null || t.activeMs < longTurnMs) continue
-      let toolMs = 0
+      const intervals: Array<[number, number]> = []
       let toolCalls = 0
       let toolErrors = 0
       let slowest: LongTurnItem['slowest'] = null
       for (const e of events) {
-        if (e.turn !== t.turn || !isToolEvent(e)) continue
-        if (isFailed(e)) toolErrors++
-        if (!isMainAgent(e)) continue
+        if (e.turn !== t.turn || !isToolEvent(e) || !isMainAgent(e)) continue
         toolCalls++
+        if (isFailed(e)) toolErrors++
         const d = e.durationMs ?? 0
-        toolMs += d
+        const start = Date.parse(e.ts)
+        if (d > 0 && Number.isFinite(start)) intervals.push([start, start + d])
         if (d > 0 && (!slowest || d > slowest.durationMs)) {
           slowest = { label: callLabel(e), durationMs: d }
         }
       }
-      toolMs = Math.min(toolMs, t.activeMs)
+      const toolMs = Math.min(coveredMs(intervals), t.activeMs)
       items.push({
         sessionId: s.sessionId,
         title: s.title ?? null,

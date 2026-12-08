@@ -21,6 +21,7 @@ import {
   FALLBACK_LONG_TURN_MS,
   findSessionThrash,
   fingerprintCommand,
+  isFailed,
   MIN_LONG_TURN_MS,
 } from '../src/sessions/insights.ts'
 import { scrubErrorSignature } from '../src/sessions/paths.ts'
@@ -156,40 +157,80 @@ describe('scrubErrorSignature', () => {
     )
     assert.equal(
       scrubErrorSignature('Exit code 1\nfatal: ambiguous argument abc1234def99: unknown revision'),
-      'fatal: ambiguous argument <hex>: unknown revision',
+      'fatal: ambiguous argument <value>: unknown revision',
     )
     assert.equal(
       scrubErrorSignature('src/foo.ts(12,3): error TS2345: Argument of type "x" is wrong'),
       '<path>(<n>): error TS2345: Argument of type <str> is wrong',
     )
     assert.equal(
-      scrubErrorSignature('request id 0b9e3c1a-4f7e-4a8e-9a1d-2b1f6c3d4e5f failed with 503'),
-      'request id <id> failed with <n>',
+      scrubErrorSignature("TypeError: Cannot read properties of undefined (reading 'foo')"),
+      'TypeError: Cannot read properties of undefined (reading <str>)',
+    )
+    assert.equal(
+      scrubErrorSignature('npm ERR! code E404 for bob@example.com'),
+      'npm ERR! code E404 for <email>',
     )
   })
 
-  test('redacts urls, emails and secrets', () => {
-    const sig = scrubErrorSignature(
-      'Error: POST https://api.example.com/v1/x?key=abc failed for bob@example.com token=ghp_abcdefghijklmnopqrstuvwxyz0123456789',
-    )
-    assert.equal(sig, 'Error: POST <url> failed for <email> token=<secret>')
-    for (const leak of ['api.example.com', 'bob@', 'ghp_']) {
-      assert.equal(sig?.includes(leak), false, `leaked ${leak}`)
+  test('keeps only known error words, so names, hosts and secrets never survive', () => {
+    const cases: Array<[string, string | null, string[]]> = [
+      [
+        'Error: getaddrinfo ENOTFOUND internal-api.corp.acme.io',
+        'Error: <value> ENOTFOUND <value>',
+        ['acme', 'corp', 'internal-api'],
+      ],
+      [
+        'authentication failed for user acme_admin',
+        'authentication failed for user <value>',
+        ['acme_admin'],
+      ],
+      [
+        'AssertionError: expected Jane Doe to equal John Roe',
+        'AssertionError: expected <value> to equal <value>',
+        ['Jane', 'Roe'],
+      ],
+      ['Error: cannot open C:\\Users\\russell\\a.txt', 'Error: cannot open <path>', ['russell']],
+      [
+        'error: aws_secret_access_key = AKIAabcdefgh1234 invalid',
+        'error: <value> invalid',
+        ['AKIA', 'aws_secret'],
+      ],
+      ['client_secret=s3cr3tvalue rejected: invalid', '<value>: invalid', ['s3cr3t']],
+      ['mysql -pS3cret: access denied', '<value> -<value>: access denied', ['S3cret']],
+      ['Authorization: Basic dXNlcjpwYXNzd29yZA== failed', null, []],
+      ['connect failed postgres://u:pw@db.internal:5432/app', 'connect failed <url>', ['pw@']],
+      [
+        'cat: /Users/alice/My Projects/Merger Plan/a.ts: No such file or directory',
+        'cat: <path>: No such file or directory',
+        ['Merger', 'Projects'],
+      ],
+      [
+        'Error: POST https://api.example.com/v1/x?key=abc failed token=ghp_abcdefghijklmnop0123',
+        'Error: <value> <url> failed token=<value>',
+        ['api.example', 'ghp_'],
+      ],
+    ]
+    for (const [input, expected, leaks] of cases) {
+      const sig = scrubErrorSignature(input)
+      if (expected !== null) assert.equal(sig, expected, input)
+      for (const leak of leaks) assert.equal(sig?.includes(leak) ?? false, false, `${leak} leaked`)
     }
   })
 
-  test('prefers an error-looking line over noise, and returns null without one', () => {
+  test('returns null rather than keeping a line that is not an error', () => {
     assert.equal(
       scrubErrorSignature('Compiling 12 modules\nwarming cache\nError: Cannot find module foo'),
-      'Error: Cannot find module foo',
+      'Error: Cannot find module <value>',
     )
+    assert.equal(scrubErrorSignature('exit code 1\n\nsecret-value-1234'), null)
     assert.equal(scrubErrorSignature('Exit code 1'), null)
     assert.equal(scrubErrorSignature('   \n\n'), null)
     assert.equal(scrubErrorSignature('/a/b/c 42'), null)
   })
 
   test('clips long lines', () => {
-    const sig = scrubErrorSignature(`error: ${'word '.repeat(100)}`) ?? ''
+    const sig = scrubErrorSignature(`error: ${'file missing '.repeat(40)}`) ?? ''
     assert.ok(sig.length <= 160)
     assert.ok(sig.endsWith('…'))
   })
@@ -201,6 +242,7 @@ describe('fingerprintCommand', () => {
     const b = fingerprintCommand('gh issue view 12 --repo reeval-ai/reeval')
     assert.equal(a, 'gh issue view <arg> --repo <arg>')
     assert.equal(a, b)
+    assert.equal(fingerprintCommand('tail -50 a.log'), fingerprintCommand('tail -100 b.log'))
   })
 
   test('drops cd segments and env assignments, keeps each segment of a pipeline', () => {
@@ -216,10 +258,29 @@ describe('fingerprintCommand', () => {
     assert.equal(fingerprintCommand('npx frog list --cwd "$X"'), 'frog list --cwd <arg>')
   })
 
-  test('keeps one script name for package runners and git', () => {
+  test('keeps subcommands after flags with values, and an interpreter’s script', () => {
     assert.equal(fingerprintCommand('pnpm test foo'), 'pnpm test <arg>')
     assert.equal(fingerprintCommand('pnpm run lint fix'), 'pnpm run lint <arg>')
     assert.equal(fingerprintCommand('git checkout main'), 'git checkout <arg>')
+    assert.equal(fingerprintCommand('pnpm --filter reeval build'), 'pnpm --filter <arg> build')
+    assert.notEqual(
+      fingerprintCommand('pnpm --filter reeval build'),
+      fingerprintCommand('pnpm --filter reeval test'),
+    )
+    assert.equal(fingerprintCommand('git -C /tmp/x status'), 'git -C <arg> status')
+    assert.equal(fingerprintCommand('python3 scripts/a.py --x 1'), 'python3 a.py --x <arg>')
+    assert.notEqual(fingerprintCommand('python a.py'), fingerprintCommand('python b.py'))
+  })
+})
+
+describe('isFailed', () => {
+  test('a search that finds nothing or a diff that differs is not a failure', () => {
+    assert.equal(isFailed(shell('grep -r foo src', { ok: false })), false)
+    assert.equal(isFailed(shell('git log | grep foo', { ok: false })), false)
+    assert.equal(isFailed(shell('diff a b', { ok: false })), false)
+    assert.equal(isFailed({ ...shell('grep foo', { ok: false }), exitCode: 2 }), true)
+    assert.equal(isFailed(shell('grep foo | wc -l', { ok: false })), true)
+    assert.equal(isFailed(shell('pnpm test', { ok: false })), true)
   })
 })
 
@@ -386,11 +447,11 @@ describe('transcript per-turn capture and error signatures', () => {
 })
 
 describe('findSessionThrash', () => {
-  test('flags retry loops only when the repeated command failed', () => {
+  test('flags a retry loop only for the exact same command, failing at least once', () => {
     const hits = findSessionThrash([
       shell('pnpm test a.ts', { ok: false }),
-      shell('pnpm test b.ts', { ok: false }),
-      shell('pnpm test c.ts'),
+      shell('pnpm test a.ts', { ok: false }),
+      shell('pnpm test a.ts'),
       shell('git status'),
       shell('git status'),
       shell('git status'),
@@ -399,6 +460,18 @@ describe('findSessionThrash', () => {
       hits.filter((h) => h.kind === 'retry_loop'),
       [{ kind: 'retry_loop', target: 'pnpm test <arg>', repeats: 3 }],
     )
+  })
+
+  test('different arguments, or searches that found nothing, are not a retry loop', () => {
+    const hits = findSessionThrash([
+      shell('pnpm test a.ts', { ok: false }),
+      shell('pnpm test b.ts', { ok: false }),
+      shell('pnpm test c.ts', { ok: false }),
+      shell('grep -r foo src', { ok: false }),
+      shell('grep -r foo src', { ok: false }),
+      shell('grep -r foo src', { ok: false }),
+    ])
+    assert.deepEqual(hits, [])
   })
 
   test('does not join runs across turns', () => {
@@ -410,7 +483,7 @@ describe('findSessionThrash', () => {
     assert.equal(hits.length, 0)
   })
 
-  test('flags edit/fail cycles on one file', () => {
+  test('flags edit/fail cycles on one file, including repeated failed edits', () => {
     const hits = findSessionThrash([
       edit('src/a.ts'),
       shell('pnpm typecheck', { ok: false }),
@@ -420,8 +493,10 @@ describe('findSessionThrash', () => {
       edit('src/b.ts'),
       edit('src/b.ts'),
       edit('src/b.ts'),
+      ...Array.from({ length: 4 }, () => ({ ...edit('src/c.ts'), ok: false })),
     ])
     assert.ok(hits.some((h) => h.kind === 'edit_fail_cycle' && h.target === 'src/a.ts'))
+    assert.ok(hits.some((h) => h.kind === 'edit_fail_cycle' && h.target === 'src/c.ts'))
     assert.equal(
       hits.some((h) => h.target === 'src/b.ts'),
       false,
@@ -429,20 +504,36 @@ describe('findSessionThrash', () => {
     )
   })
 
-  test('counts unchanged re-reads, reset by an edit, and ignores subagent events', () => {
+  test('counts unchanged re-reads of the same part of a file, reset by any edit', () => {
+    const page = (offset: number): NormalizedEvent => ({
+      ...read('docs/long.md'),
+      lineOffset: offset,
+      lineLimit: 200,
+    })
     const hits = findSessionThrash([
       read('docs/big.md'),
       read('docs/big.md', 2),
       read('docs/big.md', 3),
+      page(1),
+      page(201),
+      page(401),
       read('src/a.ts'),
       read('src/a.ts'),
-      edit('src/a.ts'),
+      { ...edit('src/a.ts'), tool: 'afterFileEdit' },
       read('src/a.ts'),
-      { ...read('docs/other.md'), agentId: 'sub' },
-      { ...read('docs/other.md'), agentId: 'sub' },
-      { ...read('docs/other.md'), agentId: 'sub' },
     ])
     assert.deepEqual(hits, [{ kind: 'reread', target: 'docs/big.md', repeats: 3 }])
+  })
+
+  test('finds loops inside a subagent too', () => {
+    const sub = (e: NormalizedEvent): NormalizedEvent => ({ ...e, agentId: 'sub-1' })
+    const hits = findSessionThrash([
+      sub(shell('pnpm lint', { ok: false })),
+      sub(shell('pnpm lint', { ok: false })),
+      shell('pnpm lint', { ok: false }),
+      sub(shell('pnpm lint', { ok: false })),
+    ])
+    assert.deepEqual(hits, [{ kind: 'retry_loop', target: 'pnpm lint', repeats: 3 }])
   })
 })
 
@@ -493,14 +584,14 @@ describe('computeSessionsInsights', () => {
   test('aggregates thrash across sessions', () => {
     const loop = [
       shell('pnpm test x', { ok: false }),
-      shell('pnpm test y', { ok: false }),
-      shell('pnpm test z'),
+      shell('pnpm test x', { ok: false }),
+      shell('pnpm test x'),
     ]
     const insights = computeSessionsInsights({
       sessions: [session({ sessionId: 'a' }), session({ sessionId: 'b' })],
       eventsBySession: new Map([
         ['a', loop],
-        ['b', [...loop, shell('pnpm test w', { ok: false })]],
+        ['b', [...loop, shell('pnpm test x', { ok: false })]],
       ]),
       turnsBySession: new Map(),
     })
@@ -517,8 +608,11 @@ describe('computeSessionsInsights', () => {
           'a',
           [
             shell('xcodebuild build', { turn: 2, durationMs: 90_000 }),
-            shell('ls', { turn: 2, durationMs: 1_000, ok: false }),
-            { ...shell('pnpm test', { turn: 2, durationMs: 50_000 }), agentId: 'sub' },
+            shell('ls', { turn: 2, durationMs: 1_000, ok: false, ts: '2026-12-01T10:02:00Z' }),
+            {
+              ...shell('pnpm test', { turn: 2, durationMs: 50_000, ok: false }),
+              agentId: 'sub',
+            },
           ],
         ],
       ]),
@@ -532,9 +626,28 @@ describe('computeSessionsInsights', () => {
     assert.equal(t?.toolMs, 91_000, 'subagent calls are not added to main-agent tool time')
     assert.equal(t?.modelMs, 59_000)
     assert.equal(t?.toolCalls, 2)
-    assert.equal(t?.toolErrors, 1)
+    assert.equal(t?.toolErrors, 1, 'errors count the same calls as toolCalls')
     assert.deepEqual(t?.slowest, { label: 'xcodebuild', durationMs: 90_000 })
     assert.equal(t?.tokens, 42)
+  })
+
+  test('counts parallel calls once in tool time', () => {
+    const insights = computeSessionsInsights({
+      sessions: [session({ sessionId: 'a' })],
+      eventsBySession: new Map([
+        [
+          'a',
+          [
+            shell('pnpm build', { durationMs: 100_000, ts: '2026-12-01T10:00:00Z' }),
+            shell('pnpm lint', { durationMs: 60_000, ts: '2026-12-01T10:00:10Z' }),
+            shell('pnpm test', { durationMs: 20_000, ts: '2026-12-01T10:03:00Z' }),
+          ],
+        ],
+      ]),
+      turnsBySession: new Map([['a', [turnRow(1, 300_000)]]]),
+    })
+    assert.equal(insights.longTurns[0]?.toolMs, 120_000)
+    assert.equal(insights.longTurns[0]?.modelMs, 180_000)
   })
 
   test('switches to the repo’s own p90 once enough turns are recorded', () => {
@@ -712,6 +825,48 @@ describe('sessions db: turns and error signatures', () => {
   })
 })
 
+describe('Cursor per-turn stats', () => {
+  test('come from the spool’s turn markers and per-stop usage, subagents folded in', () => {
+    const repo = makeRepo()
+    const id = 'cursor-turns'
+    const send = (event: string, ts: string, extra: Record<string, unknown> = {}) =>
+      ingestHookPayload('cursor', { session_id: id, cwd: repo, timestamp: ts, ...extra }, event)
+    send('sessionStart', '2026-12-01T10:00:00Z')
+    send('beforeSubmitPrompt', '2026-12-01T10:00:00Z')
+    send('postToolUse', '2026-12-01T10:00:10Z', {
+      tool_name: 'run_terminal_cmd',
+      tool_input: { command: 'pnpm lint' },
+    })
+    send('subagentStart', '2026-12-01T10:00:20Z', {
+      subagent_id: 'task-1',
+      subagent_type: 'explore',
+    })
+    send('subagentStop', '2026-12-01T10:00:40Z', {
+      subagent_id: 'task-1',
+      input_tokens: 7,
+      output_tokens: 3,
+    })
+    send('stop', '2026-12-01T10:01:30Z', { usage: { input_tokens: 100, output_tokens: 20 } })
+    send('beforeSubmitPrompt', '2026-12-01T10:10:00Z')
+    send('stop', '2026-12-01T10:10:30Z', { usage: { input_tokens: 5, output_tokens: 50 } })
+    send('sessionEnd', '2026-12-01T10:11:00Z')
+
+    const db = openSessionsDb()
+    try {
+      const turns = listTurnsForSessions(db, [id]).get(id) ?? []
+      assert.deepEqual(
+        turns.map((t) => [t.turn, t.startedAt, t.activeMs, t.inputTokens, t.outputTokens]),
+        [
+          [1, '2026-12-01T10:00:00Z', 90_000, 107, 23],
+          [2, '2026-12-01T10:10:00Z', 30_000, 5, 50],
+        ],
+      )
+    } finally {
+      db.close()
+    }
+  })
+})
+
 describe('reeval sessions report insights', () => {
   test('a recorded Claude Code session surfaces friction, long turns and tokens in every format', () => {
     const repo = makeRepo()
@@ -795,7 +950,7 @@ describe('reeval sessions report insights', () => {
     assert.equal(friction[0]?.fingerprint, 'gh pr view <arg> --repo <arg>')
     assert.equal(
       friction[0]?.errorSig,
-      'GraphQL: Could not resolve to a PullRequest with the number of <n>.',
+      'GraphQL: Could not resolve to a <value> with the number of <n>',
     )
     assert.equal(friction[0]?.sessions, 2)
     assert.equal(longTurns.length, 2, 'both 190s turns pass the fixed 120s threshold')

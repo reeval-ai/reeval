@@ -592,39 +592,99 @@ export function sanitizeSessionTitle(raw: string): string | null {
 
 const MAX_ERROR_SIGNATURE_CHARS = 160
 const ERROR_LINE_RE =
-  /\b(?:error|err!|fail(?:ed|ure)?|fatal|exception|denied|not found|no such|cannot|can't|unable|invalid|unknown|missing|refused|timed? ?out|abort(?:ed)?|panic)\b/i
+  /error|exception|\berr!|\b(?:fail(?:s|ed)?|failure|fatal|denied|not found|no such|cannot|can't|could ?n[o']t|(?:does ?n[o']t|not) exist|unable|invalid|unknown|missing|refused|timed? ?out|abort(?:ed)?|panic)\b/i
 const FILE_NAME_RE =
   /\b[\w-]+\.(?:[cm]?[jt]sx?|json|ya?ml|mdx?|py|rb|go|rs|swift|kt|java|mm?|h|cc?|cpp|sh|toml|lock|txt|log|gradle|xml|plist)\b/gi
 const BARE_EXIT_LINE_RE = /^(?:exit(?:ed with)? code[: ]+\d+|command failed|error)[.:]?$/i
 
 /**
- * Reduces a failed tool result to a short, single-line error template with no literal values:
- * secrets, URLs, emails, paths, quoted strings, hashes, ids and numbers become placeholders such
- * as `<path>` or `<n>`. Returns null when nothing error-like is left. The template keeps only the
- * error's shape (e.g. `error: unknown option <str>`), so it groups the same failure across
- * sessions without persisting tool output.
+ * Words an error signature may keep. Every other word becomes `<value>`, so names, hosts,
+ * identifiers and secrets can't survive by not matching a known pattern.
+ */
+const ERROR_SIGNATURE_WORDS = new Set(
+  `a an the to of in on at for from with without by into onto via per is are was were be been
+  being not no nor and or but as it its this that these those has have had do does did done can
+  cannot could should would will shall must may might than then there here when where while
+  after before during until since out up down over under any all some none only more less too
+  very many much such same other another already yet still also again please try retry use
+  using used run running ran see check expected expect received got get found find unable
+  failed fail fails failure failing error errors err warning warn fatal panic exception abort
+  aborted denied permission permissions access refused connection connect connected timeout
+  timed invalid unknown missing required requires require unexpected unrecognized unsupported
+  exist exists existing file files directory directories dir folder path paths command commands
+  option options flag flags argument arguments arg args value values type types module modules
+  package packages dependency dependencies version versions resolve resolved resolving import
+  imported export exported property properties undefined null nil function method class object
+  string number boolean array assignable parameter parameters return returns syntax token tokens
+  end input output line lines column columns test tests passed pass suite assertion assert equal
+  deep strictly match matches matched mismatch compile compiled compilation build building
+  built lint format typecheck branch ref refs revision ambiguous merge conflict conflicts commit
+  commits remote repository repo pull push request requests response status code exit exited
+  signal killed terminated memory heap space disk network address port in use locked lock busy
+  read write open close create created delete deleted remove removed rename copy move edit old
+  new identical unique occurrence occurrences process server client http https api json yaml
+  toml parse parsing load loading loaded install installed installing auth authentication
+  authenticated authorization login logged unauthorized forbidden credential credentials key
+  keys rate limit limits exceeded large long big size maximum minimum max min empty blank
+  directory such does did isn't doesn't don't won't can't couldn't didn't wasn't aren't
+  shouldn't must've could've graphql query mutation schema field fields resource resources
+  issue issues pull request pr not supported deprecated deprecation duplicate duplicated
+  declaration declared defined define definition reference references referenced call called
+  callable constructor instance interface implements extends generic overload member members
+  variable variables scope global local environment env config configuration setting settings
+  permission sandbox network offline online available unavailable reachable unreachable host
+  hostname dns lookup certificate ssl tls handshake proxy unknown internal service
+  npm pnpm yarn bun node npx git gh docker python python3 pip cargo rustc go java gradle
+  xcodebuild pod swift tsc eslint biome jest vitest pytest sh bash zsh cat ls grep rg sed awk
+  find head tail cp mv rm mkdir curl make cmake user users reading writing wrong bad given
+  instead because`
+    .split(/\s+/)
+    .filter(Boolean),
+)
+
+const KEEP_CODE_RE = [
+  /^E[A-Z]{3,}$/, // ENOENT, EACCES
+  /^[A-Z]{1,5}\d{2,6}$/, // TS2345, E404, SC2086
+  /^[A-Z][A-Za-z]*(?:Error|Exception|Warning)$/, // TypeError, ModuleNotFoundError
+]
+
+const keepWord = (word: string): boolean =>
+  ERROR_SIGNATURE_WORDS.has(word.toLowerCase()) || KEEP_CODE_RE.some((re) => re.test(word))
+
+/**
+ * Reduces a failed tool result to a short, single-line error template with no literal values.
+ * Picks the first error-looking line (none: null), turns URLs, emails, quoted strings, paths
+ * and numbers into placeholders, and keeps only words from a fixed error vocabulary, error
+ * codes and error class names; every other word becomes `<value>`. The template groups the
+ * same failure across sessions without persisting tool output.
  */
 export function scrubErrorSignature(raw: string): string | null {
-  const lines = raw
+  const line = raw
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter((l) => l.length > 0 && !BARE_EXIT_LINE_RE.test(l))
-  const line = lines.find((l) => ERROR_LINE_RE.test(l)) ?? lines[0]
+    .find((l) => l.length > 0 && !BARE_EXIT_LINE_RE.test(l) && ERROR_LINE_RE.test(l))
   if (!line) return null
-  const scrubbed = redactSecrets(line.replace(INLINE_SECRET_RE, '$1<secret>'))
-    .replace(/\[REDACTED[^\]]*\]/g, '<secret>')
+  const withPlaceholders = line
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<url>')
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '<email>')
-    .replace(/(["'`])(?:(?!\1).){0,200}\1/g, '<str>')
-    .replace(/(?:~|\.{1,2}|[\w.@+-]+)?(?:\/[\w.@+-]+)+\/?/g, '<path>')
+    .replace(/(?<!\w)(["'`])(?:(?!\1).){0,200}\1(?!\w)/g, '<str>')
+    .replace(/\b[A-Za-z]:\\\S*/g, '<path>')
+    .replace(/\\\\\S+/g, '<path>')
+    .replace(/(?:~|\.{1,2}|[\w.@+-]+)?(?:[/\\][\w.@+-]+)+[/\\]?/g, '<path>')
     .replace(FILE_NAME_RE, '<path>')
-    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<id>')
-    .replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b/gi, '<hex>')
-    .replace(/\b\d+(?:[.:]\d+)*\b/g, '<n>')
-    .replace(/(<(?:path|str|n|hex|id|url|email|secret)>)(?:[\s,]*\1)+/g, '$1')
+    .replace(/\b\d[\w.:-]*/g, '<n>')
+  let kept = false
+  const scrubbed = withPlaceholders
+    .replace(/<(?:url|email|str|path|n)>|[A-Za-z_][\w'-]*/g, (word) => {
+      if (word.startsWith('<')) return word
+      if (!keepWord(word)) return '<value>'
+      if (/[a-z]{3}/i.test(word)) kept = true
+      return word
+    })
+    .replace(/(<(?:path|str|n|url|email|value)>)(?:[\s,.;:=]*\1)+/g, '$1')
     .replace(/\s+/g, ' ')
     .trim()
-  if (!scrubbed || !/[a-z]{3}/i.test(scrubbed.replace(/<\w+>/g, ''))) return null
+  if (!kept) return null
   return scrubbed.length > MAX_ERROR_SIGNATURE_CHARS
     ? `${scrubbed.slice(0, MAX_ERROR_SIGNATURE_CHARS - 1)}…`
     : scrubbed
