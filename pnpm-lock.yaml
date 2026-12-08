@@ -562,7 +562,7 @@ importers:
         specifier: workspace:0.1.17
         version: link:../harness-fx
       '@reeval/harness-goose':
-        specifier: workspace:0.1.18
+        specifier: workspace:0.1.19
         version: link:../harness-goose
       '@reeval/harness-grok-build':
         specifier: workspace:0.1.14
@@ -901,7 +901,7 @@ importers:
         specifier: workspace:0.1.17
         version: link:../harness-fx
       '@reeval/harness-goose':
-        specifier: workspace:0.1.18
+        specifier: workspace:0.1.19
         version: link:../harness-goose
       '@reeval/harness-grok-build':
         specifier: workspace:0.1.14
