@@ -83,17 +83,9 @@ export type StatusRow = {
   summary: string
   /** `allPass`, the gate the summary is judged against, painted dim after it. */
   target?: string
-  /** Its cases cost it its target or a task threw, so a list printed once shows its detail. */
-  missed?: boolean
   detail: DetailLine[]
-  /** It has remarks, under `Worth knowing:`, which a list printed once shows even on a pass. */
+  /** It has remarks, under `Worth knowing:`, which the interactive list opens on finish when nothing failed. */
   remarks: number
-  /** A compare, whose detail (the baseline and its variants) a list printed once always shows. */
-  compare: boolean
-  /** An eval whose target doesn't block, with answers (questions, `c.observe`), which a list printed once shows. */
-  answers?: boolean
-  /** An oracle-mode eval row: shows per-oracle pass/fail details even when all oracles pass. */
-  oracle?: boolean
 }
 
 export type StatusFile = { path: string; rows: StatusRow[] }
@@ -362,7 +354,6 @@ export function evalRow(
         summary: 'no oracle',
         detail,
         remarks: remarks.length,
-        compare: false,
       }
     }
     const oracleWarnings = [
@@ -404,15 +395,11 @@ export function evalRow(
       summary: oracleCells.length
         ? `${passedCount}/${plural(oracleCells.length, 'oracle')} as expected`
         : gateSummary(e),
-      ...(failedOracleCells.length ? { missed: true } : {}),
       detail,
       remarks: remarks.length + notes.length,
-      compare: false,
-      oracle: oracleCells.length > 0,
     }
   }
   const compare = cells.some((c) => c.baseline)
-  const multiCell = new Set(cells.map((c) => c.key)).size > 1
   const failedEval = iconOf(e) === 'fail'
   const rowsShown = interactive || expands(e, verbose) || notRunCases(e).length > 0
   const target = cells.filter((c) => e.scored.some((a) => a.cell === c.key))
@@ -463,11 +450,8 @@ export function evalRow(
     icon: iconOf(e),
     summary,
     ...(judged ? { target: gateLine } : {}),
-    ...(!compare && expands(e, false) ? { missed: true } : {}),
     detail,
     remarks: remarks.length + notes.length,
-    compare: compare || multiCell,
-    ...(ran && answers.length && !e.gated ? { answers: true } : {}),
   }
 }
 

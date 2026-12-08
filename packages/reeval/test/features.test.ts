@@ -5687,7 +5687,10 @@ export const features: Feature[] = [
     env: '-',
     canary: /second try\n\n1 !== 2/,
     record: ({ stdout }) => {
-      assert.equal(entryOf(stdout, 'lands').trim(), '✓ lands  100% (1/1)  gate: allPass() passed')
+      assert.match(
+        entryOf(stdout, 'lands').trim(),
+        /^✓ lands {2}100% \(1\/1\) {2}gate: allPass\(\) passed\n {2}agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\)\n {2}fake +100% \(1\/1\) +100% +– +\S+ +– +PASS$/,
+      )
       assert.match(
         entryOf(stdout, 'canary'),
         /^✗ canary {2}0% \(0\/1\) {2}gate: allPass\(\) failed\n {2}agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\)\n {2}fake +0% \(0\/1\) +0% +– +\S+ +– +FAIL\n {2}trial +score +result +what happened +steps +tools +time +cost\n {2}#1 +0% +Fail +second try 1 !== 2 +– +0 +\S+ +–\n {4}before the first turn\n {4}at task \(evals\/canary\.eval\.ts:7:12\)$/,
@@ -5870,7 +5873,10 @@ export const features: Feature[] = [
       },
     },
     record: ({ stdout }) => {
-      assert.match(stdout, /✓ lands {2}100% \(2\/2\) {2}gate: allPass\(\) passed\n\n/)
+      assert.match(
+        stdout,
+        /✓ lands {2}100% \(2\/2\) {2}gate: allPass\(\) passed\n +agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\)\n +fake +100% \(2\/2\) +100% +– +\S+ +– +PASS\n\n/,
+      )
       assert.match(
         stdout,
         /✗ canary {2}50% \(1\/2\) {2}gate: allPass\(\) failed\n +agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\)\n +fake +50% \(1\/2\) .*\n +trial +score +result +what happened .*\n +#red +100% +Pass .*\n +#green +0% +Fail +is red 'green' !== 'red' .*\n +before the first turn\n +at task \(evals\/canary\.eval\.ts:8:12\)/,

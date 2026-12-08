@@ -2768,7 +2768,7 @@ export const inventory: InventoryFeature[] = [
   {
     id: 'output.status-list',
     area: 'CLI and runner',
-    name: "`reeval run`'s per-eval status list: one line a passing eval, a line for each way one failed (harnesses, each failed check as `✗` with the runs or environments it failed on, errors, a family's cases), a compare's table of environments, `Worth knowing:` for its remarks in one short line each (`-v` the whole sentence), and on an interactive terminal an Ink list you browse with the arrow keys, → again for the full detail",
+    name: "`reeval run`'s per-eval status list: a per-cell summary table under every ran eval, a trial breakdown for each way one failed (harnesses, each failed check, errors, a family's cases), a compare's table of environments, `Worth knowing:` for its remarks in one short line each (`-v` the whole sentence), and on an interactive terminal an Ink list you browse with the arrow keys, → again for the full detail",
     unit: ['reeval/test/status.test.ts', 'reeval/test/ink-list.test.ts', 'reeval/test/ui.test.ts'],
   },
   {

@@ -1,7 +1,8 @@
 // The terminal's output while a run goes, append-only for CI, pipes and `| tee`: the run header
 // as the interactive list prints it, a progress line on a timer, then the status list once the
-// run ends, failures expanded. With `--output-logs`, each trial's logs in Turborepo's stream and
-// grouped log orders too, and on a TTY one status line under them that's rewritten in place.
+// run ends (per-cell summary table under every ran eval, plus trial breakdowns on failures).
+// With `--output-logs`, each trial's logs in Turborepo's stream and grouped log orders too, and
+// on a TTY one status line under them that's rewritten in place.
 import { plural } from '../text.ts'
 import type { SandboxWarning } from '../types.ts'
 import { suiteResult } from '../view/suite.ts'
