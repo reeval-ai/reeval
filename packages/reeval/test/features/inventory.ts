@@ -2942,6 +2942,12 @@ export const inventory: InventoryFeature[] = [
     unit: ['reeval/test/sessions-insights.test.ts'],
   },
   {
+    id: 'sessions.dashboard',
+    area: 'CLI and runner',
+    name: '`reeval sessions` TUI dashboard: summary boxes that open into full lists, and a per-project switcher',
+    unit: ['reeval/test/sessions-dashboard.test.ts'],
+  },
+  {
     id: 'sdk.python',
     area: 'CLI and runner',
     name: 'Python eval authoring SDK (conformance goldens and fake run)',

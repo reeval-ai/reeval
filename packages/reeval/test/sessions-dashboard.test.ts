@@ -1,0 +1,306 @@
+// Tests for the `reeval sessions` TUI dashboard: boxes, grid and list navigation, opening a
+// session from a box, and switching projects.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, test } from 'node:test'
+import { ingestHookPayload } from '../src/sessions/hook.ts'
+import {
+  buildDashboardBoxes,
+  DASHBOARD_BOX_ROWS,
+  type DashboardState,
+  initialDashboardState,
+  reduceDashboardKey,
+  renderDashboardLines,
+} from '../src/sessions/tui-dashboard.ts'
+import {
+  createInitialTuiState,
+  loadTuiSnapshot,
+  reduceTuiKey,
+  renderTuiFrame,
+  type TuiState,
+} from '../src/sessions/tui-model.ts'
+import { colors, stripAnsi } from '../src/ui/colors.ts'
+
+const dirs: string[] = []
+let savedDbEnv: string | undefined
+
+beforeEach(() => {
+  savedDbEnv = process.env.REEVAL_SESSIONS_DB
+  const dbDir = mkdtempSync(join(tmpdir(), 'reeval-dashboard-db-'))
+  dirs.push(dbDir)
+  process.env.REEVAL_SESSIONS_DB = join(dbDir, 'sessions.db')
+})
+
+afterEach(() => {
+  if (savedDbEnv === undefined) delete process.env.REEVAL_SESSIONS_DB
+  else process.env.REEVAL_SESSIONS_DB = savedDbEnv
+  while (dirs.length) rmSync(dirs.pop() as string, { recursive: true, force: true })
+})
+
+function makeRepo(): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'reeval-dashboard-repo-')))
+  dirs.push(dir)
+  writeFileSync(join(dir, 'AGENTS.md'), '# Agents\n')
+  execFileSync('git', ['init', '-b', 'main'], { cwd: dir, stdio: 'ignore' })
+  return dir
+}
+
+/** Records a Claude Code session with one failing `gh` call in a 190s turn. */
+function recordSession(repo: string, id: string, day: string): void {
+  const transcript = join(repo, `${id}.jsonl`)
+  const rows = [
+    {
+      type: 'user',
+      timestamp: `${day}T10:00:00Z`,
+      message: { role: 'user', content: `task ${id}` },
+    },
+    {
+      type: 'assistant',
+      requestId: `${id}-r1`,
+      timestamp: `${day}T10:00:05Z`,
+      message: {
+        role: 'assistant',
+        model: 'claude-opus-5-5',
+        usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 4000 },
+        content: [
+          {
+            type: 'tool_use',
+            id: `${id}-a`,
+            name: 'Bash',
+            input: { command: `gh pr view ${id.length} --repo acme/thing` },
+          },
+        ],
+      },
+    },
+    {
+      type: 'user',
+      timestamp: `${day}T10:03:00Z`,
+      message: {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: `${id}-a`,
+            is_error: true,
+            content: 'Exit code 1\nGraphQL: Could not resolve to a PullRequest',
+          },
+        ],
+      },
+    },
+    {
+      type: 'assistant',
+      requestId: `${id}-r2`,
+      timestamp: `${day}T10:03:10Z`,
+      message: { role: 'assistant', usage: { input_tokens: 10, output_tokens: 20 }, content: [] },
+    },
+  ]
+  writeFileSync(transcript, `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`)
+  ingestHookPayload(
+    'claude-code',
+    { session_id: id, cwd: repo, timestamp: `${day}T10:00:00Z` },
+    'SessionStart',
+  )
+  ingestHookPayload(
+    'claude-code',
+    { session_id: id, cwd: repo, transcript_path: transcript, timestamp: `${day}T10:05:00Z` },
+    'SessionEnd',
+  )
+}
+
+function recordedRepo(): string {
+  const repo = makeRepo()
+  recordSession(repo, 'sess-aaaa', '2026-12-01')
+  recordSession(repo, 'sess-bbbb', '2026-12-02')
+  return repo
+}
+
+const press = (st: TuiState, ...keys: Array<Parameters<typeof reduceTuiKey>[1]>): TuiState =>
+  keys.reduce((s, k) => reduceTuiKey(s, { columns: 140, ...k }), st)
+
+describe('dashboard boxes', () => {
+  test('summarize sessions, friction, long turns and tokens from the report', () => {
+    const snap = loadTuiSnapshot({ cwd: recordedRepo() })
+    const boxes = buildDashboardBoxes(snap.report)
+    assert.deepEqual(
+      boxes.map((b) => b.id),
+      ['sessions', 'friction', 'thrash', 'longTurns', 'tokens', 'context'],
+    )
+    const byId = Object.fromEntries(boxes.map((b) => [b.id, b]))
+
+    assert.deepEqual(
+      byId.sessions?.rows.map((r) => r.cells[0]),
+      ['2026-12-02', '2026-12-01'],
+    )
+    assert.equal(byId.sessions?.rows[0]?.sessionId, 'sess-bbbb')
+
+    const friction = byId.friction?.rows[0]
+    assert.equal(friction?.cells[2], 'gh pr view <arg> --repo <arg>')
+    assert.equal(friction?.cells[1], '2')
+    assert.equal(friction?.sessionId, 'sess-bbbb')
+    assert.ok(friction?.detail.some((d) => d.startsWith('Error: GraphQL')))
+
+    assert.equal(byId.longTurns?.rows.length, 2)
+    assert.match(byId.longTurns?.summary ?? '', /fixed until 20 turns/)
+    assert.equal(byId.tokens?.rows.length, 2)
+    assert.equal(byId.tokens?.rows[0]?.share, 1, 'the heaviest session gets a full bar')
+    assert.match(byId.tokens?.summary ?? '', /cache hit/)
+    assert.equal(byId.thrash?.rows.length, 0)
+  })
+
+  test('show an empty message when there is nothing to report', () => {
+    const snap = loadTuiSnapshot({ cwd: makeRepo() })
+    const lines = renderDashboardLines(
+      initialDashboardState(),
+      buildDashboardBoxes(snap.report),
+      140,
+      colors(false),
+    ).map((l) => l.text)
+    assert.ok(lines.some((l) => l.includes('No sessions recorded yet')))
+    assert.ok(lines.some((l) => l.includes('No failure has recurred.')))
+  })
+})
+
+describe('dashboard rendering', () => {
+  for (const width of [140, 80]) {
+    test(`grid lines fit a ${width}-column terminal`, () => {
+      const snap = loadTuiSnapshot({ cwd: recordedRepo() })
+      const boxes = buildDashboardBoxes(snap.report)
+      const lines = renderDashboardLines(initialDashboardState(), boxes, width, colors(false))
+      for (const l of lines) {
+        assert.ok(stripAnsi(l.text).length <= width, `too wide: ${l.text}`)
+      }
+      const perBox = DASHBOARD_BOX_ROWS + 4
+      const rowsOfBoxes = width >= 110 ? 3 : 6
+      assert.equal(lines.length, perBox * rowsOfBoxes)
+      assert.ok(lines[0]?.text.includes('1 Session log'))
+      // Colors on: same visible layout.
+      const colored = renderDashboardLines(initialDashboardState(), boxes, width, colors(true))
+      assert.deepEqual(
+        colored.map((l) => stripAnsi(l.text)),
+        lines.map((l) => l.text),
+      )
+    })
+  }
+
+  test('an opened box lists every row and expands details', () => {
+    const snap = loadTuiSnapshot({ cwd: recordedRepo() })
+    const boxes = buildDashboardBoxes(snap.report)
+    const state: DashboardState = {
+      box: 'friction',
+      open: 'friction',
+      row: 0,
+      expanded: new Set([0]),
+    }
+    const text = renderDashboardLines(state, boxes, 120, colors(false)).map((l) => l.text)
+    assert.ok(text[0]?.includes('Friction'))
+    assert.ok(text.some((l) => l.includes('❯') && l.includes('gh pr view <arg> --repo <arg>')))
+    assert.ok(text.some((l) => l.includes('Sessions: sess-bbb, sess-aaa')))
+  })
+})
+
+describe('reduceDashboardKey', () => {
+  const boxes = buildDashboardBoxes(loadTuiSnapshot({ cwd: makeRepo() }).report)
+  const step = (s: DashboardState, key: Parameters<typeof reduceDashboardKey>[2]) => {
+    const a = reduceDashboardKey(s, boxes, key)
+    assert.equal(a.kind, 'state')
+    return a.kind === 'state' ? a.state : s
+  }
+
+  test('moves around a two-column grid', () => {
+    let s = initialDashboardState()
+    s = step(s, { input: '', rightArrow: true, columns: 140 })
+    assert.equal(s.box, 'friction')
+    s = step(s, { input: '', rightArrow: true, columns: 140 })
+    assert.equal(s.box, 'friction', 'no wrap past the right edge')
+    s = step(s, { input: '', downArrow: true, columns: 140 })
+    assert.equal(s.box, 'longTurns')
+    s = step(s, { input: '', leftArrow: true, columns: 140 })
+    assert.equal(s.box, 'thrash')
+    s = step(s, { input: '', downArrow: true, columns: 140 })
+    s = step(s, { input: '', downArrow: true, columns: 140 })
+    assert.equal(s.box, 'tokens', 'stops at the last row')
+    s = step(s, { input: '2', columns: 140 })
+    assert.equal(s.box, 'friction')
+  })
+
+  test('moves one box at a time in a single column, where → opens', () => {
+    let s = initialDashboardState()
+    s = step(s, { input: '', downArrow: true, columns: 80 })
+    assert.equal(s.box, 'friction')
+    s = step(s, { input: '', rightArrow: true, columns: 80 })
+    assert.equal(s.open, 'friction')
+    s = step(s, { input: '', escape: true })
+    assert.equal(s.open, null)
+    assert.equal(s.box, 'friction')
+  })
+})
+
+describe('dashboard in the TUI', () => {
+  test('is the first tab and Tab cycles dashboard, threads, overview', () => {
+    let st = createInitialTuiState(loadTuiSnapshot({ cwd: makeRepo() }))
+    assert.equal(st.tab, 'dashboard')
+    st = press(st, { input: '', tab: true })
+    assert.equal(st.tab, 'threads')
+    st = press(st, { input: '', tab: true })
+    assert.equal(st.tab, 'overview')
+    st = press(st, { input: '', tab: true })
+    assert.equal(st.tab, 'dashboard')
+    const frame = renderTuiFrame(st, 140, colors(false))
+    assert.ok(frame.header.some((l) => l.includes('▸ Dashboard')))
+    assert.ok(frame.footer.some((l) => l.includes('p project')))
+  })
+
+  test('Enter on a row opens its session, and closing it returns to the dashboard', () => {
+    let st = createInitialTuiState(loadTuiSnapshot({ cwd: recordedRepo() }))
+    st = press(st, { input: '2' }, { input: '', return: true })
+    assert.equal(st.dashboard.open, 'friction')
+    st = press(st, { input: '', return: true })
+    assert.equal(st.tab, 'threads')
+    assert.equal(st.detailSessionId, 'sess-bbbb')
+    assert.equal(st.returnToDashboard, true)
+    st = press(st, { input: '', escape: true })
+    assert.equal(st.tab, 'dashboard')
+    assert.equal(st.dashboard.open, 'friction', 'the opened box stays open')
+    assert.equal(st.returnToDashboard, false)
+  })
+
+  test('a thread opened from the threads list does not jump to the dashboard', () => {
+    let st = createInitialTuiState(loadTuiSnapshot({ cwd: recordedRepo() }), 'threads')
+    st = press(st, { input: '', rightArrow: true }, { input: '', rightArrow: true })
+    assert.notEqual(st.detailSessionId, null)
+    st = press(st, { input: '', escape: true })
+    assert.equal(st.tab, 'threads')
+  })
+
+  test('p switches between projects with recorded sessions', () => {
+    const a = recordedRepo()
+    const b = makeRepo()
+    recordSession(b, 'sess-cccc', '2026-12-03')
+    let st = createInitialTuiState(loadTuiSnapshot({ cwd: a }))
+    assert.deepEqual(
+      st.snapshot.projects.map((p) => [p.repoRoot, p.sessions]),
+      [
+        [b, 1],
+        [a, 2],
+      ],
+    )
+    st = press(st, { input: 'p' })
+    assert.equal(st.projectPicker, 1, 'the cursor starts on the current project')
+    const picker = renderTuiFrame(st, 140, colors(false))
+    assert.ok(picker.body.some((l) => l.text.includes(a) && l.text.includes('● current')))
+    st = press(st, { input: '', return: true })
+    assert.equal(st.requestedRepoRoot, null, 'choosing the current project is a no-op')
+    st = press(st, { input: 'p' }, { input: '', upArrow: true }, { input: '', return: true })
+    assert.equal(st.projectPicker, null)
+    assert.equal(st.requestedRepoRoot, b)
+    st = press(st, { input: 'p' }, { input: '', escape: true })
+    assert.equal(st.projectPicker, null)
+
+    const switched = createInitialTuiState(loadTuiSnapshot({ cwd: b }))
+    assert.equal(switched.snapshot.repoRoot, b)
+    assert.equal(switched.snapshot.report.totalSessions, 1)
+  })
+})

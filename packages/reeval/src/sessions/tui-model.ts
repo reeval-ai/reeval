@@ -5,6 +5,7 @@ import { formatDuration, plural } from '../text.ts'
 import { type Colors, stripAnsi } from '../ui/colors.ts'
 import {
   listEventsForSessions,
+  listRepoRoots,
   listSessions,
   openSessionsDb,
   readLatestSnapshotHash,
@@ -21,6 +22,13 @@ import {
 import { buildSessionsReport, type SessionsReport } from './report.ts'
 import { snapshotContext } from './snapshot.ts'
 import { loadRepoSpecs, resolveSpec } from './spec.ts'
+import {
+  buildDashboardBoxes,
+  type DashboardState,
+  initialDashboardState,
+  reduceDashboardKey,
+  renderDashboardLines,
+} from './tui-dashboard.ts'
 import type {
   ContextFileSnapshot,
   NormalizedEvent,
@@ -121,8 +129,17 @@ export type TuiThread = {
   searchHaystack: string
 }
 
+/** A repository with recorded sessions, offered by the project switcher. */
+export type TuiProject = {
+  repoRoot: string
+  sessions: number
+  lastStartedAt: string
+}
+
 export type TuiSnapshot = {
   repoRoot: string
+  /** Every repository with recorded sessions that still exists on disk, most recent first. */
+  projects: TuiProject[]
   refreshedAt: string
   sinceLabel: string | null
   harnessFilter: SessionHarness | null
@@ -131,7 +148,9 @@ export type TuiSnapshot = {
   report: SessionsReport
 }
 
-export type TuiTab = 'threads' | 'overview'
+export type TuiTab = 'dashboard' | 'threads' | 'overview'
+
+const TAB_ORDER: readonly TuiTab[] = ['dashboard', 'threads', 'overview']
 export type OverviewSectionId = 'tools' | 'docs' | 'shell' | 'unread'
 export type OverviewToolsSort = 'calls' | 'errors' | 'duration'
 export type OverviewDocsSort = 'reads' | 'tokens' | 'sessions'
@@ -162,6 +181,13 @@ export type TuiState = {
   overviewExpandedKeys: Set<string>
   overviewSort: OverviewSortState
   overviewScroll: number
+  dashboard: DashboardState
+  /** Cursor in the open project switcher, or null when it is closed. */
+  projectPicker: number | null
+  /** A project chosen in the switcher, for the app to load; null once loaded. */
+  requestedRepoRoot: string | null
+  /** A thread opened from the dashboard returns there when closed. */
+  returnToDashboard: boolean
   quit: boolean
 }
 
@@ -181,6 +207,8 @@ export type TuiKeyEvent = {
   ctrl?: boolean
   /** Optional viewport page size for PageUp/PageDown scrolling. */
   pageSize?: number
+  /** Terminal width, so the dashboard grid knows how it wraps. */
+  columns?: number
 }
 
 export type TimelineEntry =
@@ -763,10 +791,12 @@ export function loadTuiSnapshot(options: {
   let eventsBySession = new Map<string, NormalizedEvent[]>()
   let snapshotFiles: ContextFileSnapshot[] = []
   let fallbackBranch: string | null = null
+  let projects: TuiProject[] = []
 
   if (existsSync(dbPath)) {
     const db = openSessionsDb(dbPath)
     try {
+      projects = listRepoRoots(db).filter((p) => p.repoRoot === repoRoot || existsSync(p.repoRoot))
       sessions = listSessions(db, repoRoot, {
         ...(options.sinceIso ? { sinceIso: options.sinceIso } : {}),
         ...(options.harness ? { harness: options.harness } : {}),
@@ -822,8 +852,13 @@ export function loadTuiSnapshot(options: {
   active.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   historic.sort((a, b) => b.startedAt.localeCompare(a.startedAt))
 
+  if (!projects.some((p) => p.repoRoot === repoRoot)) {
+    projects.unshift({ repoRoot, sessions: 0, lastStartedAt: '' })
+  }
+
   return {
     repoRoot,
+    projects,
     refreshedAt: new Date(nowMs).toISOString(),
     sinceLabel: options.sinceLabel ?? null,
     harnessFilter: options.harness ?? null,
@@ -1149,13 +1184,13 @@ function findThreadById(snapshot: TuiSnapshot, sessionId: string | null): TuiThr
   )
 }
 
-export function createInitialTuiState(snapshot: TuiSnapshot): TuiState {
+export function createInitialTuiState(snapshot: TuiSnapshot, tab: TuiTab = 'dashboard'): TuiState {
   const first = snapshot.active[0] ?? snapshot.historic[0] ?? null
   const tables = buildOverviewTables(snapshot, DEFAULT_OVERVIEW_SORT)
   const firstOverview = overviewRowOrder(tables)[0]?.key ?? null
   return {
     snapshot,
-    tab: 'threads',
+    tab,
     selectedId: first?.sessionId ?? null,
     expandedIds: new Set<string>(),
     detailSessionId: null,
@@ -1168,6 +1203,10 @@ export function createInitialTuiState(snapshot: TuiSnapshot): TuiState {
     overviewExpandedKeys: new Set<string>(),
     overviewSort: { ...DEFAULT_OVERVIEW_SORT },
     overviewScroll: 0,
+    dashboard: initialDashboardState(),
+    projectPicker: null,
+    requestedRepoRoot: null,
+    returnToDashboard: false,
     quit: false,
   }
 }
@@ -1226,12 +1265,55 @@ function cycleOverviewSort(sort: OverviewSortState, section: OverviewSectionId):
   return { ...sort, unread: next }
 }
 
+function reduceProjectPicker(state: TuiState, cursor: number, key: TuiKeyEvent): TuiState {
+  const projects = state.snapshot.projects
+  const last = Math.max(0, projects.length - 1)
+  if (key.escape || key.input === 'p' || key.leftArrow) return { ...state, projectPicker: null }
+  if (key.input === 'q') return { ...state, quit: true }
+  if (key.downArrow || key.input === 'j') {
+    return { ...state, projectPicker: Math.min(last, cursor + 1) }
+  }
+  if (key.upArrow || key.input === 'k') return { ...state, projectPicker: Math.max(0, cursor - 1) }
+  if (key.return || key.rightArrow) {
+    const chosen = projects[Math.min(cursor, last)]
+    return {
+      ...state,
+      projectPicker: null,
+      requestedRepoRoot:
+        chosen && chosen.repoRoot !== state.snapshot.repoRoot ? chosen.repoRoot : null,
+    }
+  }
+  return state
+}
+
 /** Pure keyboard state reducer for the live TUI (aligned with `reeval run` arrow conventions). */
 export function reduceTuiKey(state: TuiState, key: TuiKeyEvent): TuiState {
   if (key.ctrl && key.input.toLowerCase() === 'c') {
     return { ...state, quit: true }
   }
+  if (state.projectPicker !== null) return reduceProjectPicker(state, state.projectPicker, key)
+  if (!state.searchActive && key.input === 'p') {
+    const current = state.snapshot.projects.findIndex((p) => p.repoRoot === state.snapshot.repoRoot)
+    return { ...state, projectPicker: Math.max(0, current) }
+  }
+  const next = reduceTuiKeyInner(state, key)
+  // A thread opened from the dashboard goes back there once its detail view closes.
+  if (
+    state.returnToDashboard &&
+    state.tab === 'threads' &&
+    state.detailSessionId !== null &&
+    next.tab === 'threads' &&
+    next.detailSessionId === null
+  ) {
+    return { ...next, tab: 'dashboard', returnToDashboard: false }
+  }
+  if (next.tab !== 'threads' || next.detailSessionId === null) {
+    return next.returnToDashboard ? { ...next, returnToDashboard: false } : next
+  }
+  return next
+}
 
+function reduceTuiKeyInner(state: TuiState, key: TuiKeyEvent): TuiState {
   if (state.searchActive) {
     if (key.escape) {
       const cleared: TuiState = { ...state, searchActive: false, searchQuery: '' }
@@ -1267,7 +1349,7 @@ export function reduceTuiKey(state: TuiState, key: TuiKeyEvent): TuiState {
     return { ...state, quit: true }
   }
   if (key.tab) {
-    const nextTab: TuiTab = state.tab === 'threads' ? 'overview' : 'threads'
+    const nextTab = TAB_ORDER[(TAB_ORDER.indexOf(state.tab) + 1) % TAB_ORDER.length] as TuiTab
     if (nextTab === 'overview' && !state.overviewSelectedKey) {
       const tables = buildOverviewTables(state.snapshot, state.overviewSort)
       const first = overviewRowOrder(tables)[0]?.key ?? null
@@ -1277,6 +1359,28 @@ export function reduceTuiKey(state: TuiState, key: TuiKeyEvent): TuiState {
   }
   if (key.input === '/') {
     return { ...state, tab: 'threads', detailSessionId: null, searchActive: true }
+  }
+
+  if (state.tab === 'dashboard') {
+    const action = reduceDashboardKey(
+      state.dashboard,
+      buildDashboardBoxes(state.snapshot.report),
+      key,
+    )
+    if (action.kind === 'openSession') {
+      if (!findThreadById(state.snapshot, action.sessionId)) return state
+      return {
+        ...state,
+        tab: 'threads',
+        selectedId: action.sessionId,
+        detailSessionId: action.sessionId,
+        timelineCursor: 0,
+        timelineScroll: 0,
+        timelineExpandedIndices: new Set<number>(),
+        returnToDashboard: true,
+      }
+    }
+    return action.state === state.dashboard ? state : { ...state, dashboard: action.state }
   }
 
   // Interactive Overview tab controls.
@@ -1625,10 +1729,14 @@ export function renderTuiFrame(
     state.tab === 'overview'
       ? `${c.brand('▸')} ${c.bold(c.brand('Overview'))}`
       : c.muted('  Overview')
+  const dashboardTab =
+    state.tab === 'dashboard'
+      ? `${c.brand('▸')} ${c.bold(c.brand('Dashboard'))}`
+      : c.muted('  Dashboard')
   const breadcrumb = detailThread
     ? `   ${c.dim('›')} ${c.bold(clip(detailThread.title, Math.max(18, width - 40)))}`
     : ''
-  const tabLine = `  ${threadsTab}    ${overviewTab}${breadcrumb}`
+  const tabLine = `  ${dashboardTab}    ${threadsTab}    ${overviewTab}${breadcrumb}`
 
   // Line 3: De-squashed crisp summary metrics with clear label vs value contrast.
   // Unread count is strictly neutral/informational (progressive disclosure means 0 reads is normal).
@@ -1663,10 +1771,19 @@ export function renderTuiFrame(
   let body: RenderedLine[]
   let footerHint: string
 
-  if (state.tab === 'overview') {
+  if (state.projectPicker !== null) {
+    body = renderProjectPicker(state, state.projectPicker, width, c)
+    footerHint = '↑↓ move  ·  Enter switch  ·  Esc close  ·  q quit'
+  } else if (state.tab === 'dashboard') {
+    body = renderDashboardLines(state.dashboard, buildDashboardBoxes(r), width, c)
+    footerHint =
+      state.dashboard.open === null
+        ? '↑↓←→ move  ·  Enter open  ·  1-6 box  ·  p project  ·  Tab threads  ·  r refresh  ·  q quit'
+        : '↑↓ move  ·  → details  ·  Enter open session  ·  ← back  ·  p project  ·  q quit'
+  } else if (state.tab === 'overview') {
     body = renderOverviewLines(state, width, c)
     footerHint =
-      '↑↓ move  ·  → open  ·  ← close  ·  s sort  ·  1-4 section  ·  Tab threads  ·  r refresh  ·  q quit'
+      '↑↓ move  ·  → open  ·  ← close  ·  s sort  ·  1-4 section  ·  Tab dashboard  ·  r refresh  ·  q quit'
   } else if (detailThread) {
     body = renderThreadDetailView(detailThread, state, width, bodyHeight, c)
     const entries = buildTimelineEntries(detailThread)
@@ -2437,6 +2554,32 @@ function renderOverviewLines(state: TuiState, width: number, c: Colors): Rendere
     }
   }
 
+  return lines
+}
+
+function renderProjectPicker(
+  state: TuiState,
+  cursor: number,
+  width: number,
+  c: Colors,
+): RenderedLine[] {
+  const lines: RenderedLine[] = [
+    { text: `  ${c.bold(c.brand('Projects'))}  ${c.dim('repositories with recorded sessions')}` },
+    { text: '' },
+  ]
+  state.snapshot.projects.forEach((p, i) => {
+    const sel = i === cursor
+    const current = p.repoRoot === state.snapshot.repoRoot
+    const ptr = sel ? c.blue('❯') : ' '
+    const label = clip(p.repoRoot, Math.max(20, width - 40))
+    const meta = c.dim(
+      `${plural(p.sessions, 'session')}${p.lastStartedAt ? `, last ${p.lastStartedAt.slice(0, 10)}` : ''}`,
+    )
+    lines.push({
+      text: `  ${ptr} ${sel ? c.bold(label) : label}  ${meta}${current ? `  ${c.teal('● current')}` : ''}`,
+      itemId: `project:${i}`,
+    })
+  })
   return lines
 }
 

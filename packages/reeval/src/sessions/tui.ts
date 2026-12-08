@@ -52,29 +52,42 @@ function masking(stdout: NodeJS.WriteStream): NodeJS.WriteStream {
 
 type AppProps = {
   initial: TuiSnapshot
-  refresh: () => TuiSnapshot
-  repoRoot: string
+  load: (repoRoot: string) => TuiSnapshot
   dbPath: string
 }
 
-function SessionsTuiApp({ initial, refresh, repoRoot, dbPath }: AppProps) {
+function SessionsTuiApp({ initial, load, dbPath }: AppProps) {
   const { exit } = useApp()
   const { stdout } = useStdout()
   const [state, setState] = useState<TuiState>(() => createInitialTuiState(initial))
   const [pulse, setPulse] = useState(0)
+  const [repoRoot, setRepoRoot] = useState(initial.repoRoot)
 
   const doRefresh = useCallback(() => {
     try {
-      const next = refresh()
+      const next = load(repoRoot)
       setState((prev) => applyTuiSnapshot(prev, next))
     } catch {
       // Keep previous snapshot on transient read contention.
     }
-  }, [refresh])
+  }, [load, repoRoot])
 
   useEffect(() => {
     if (state.quit) exit()
   }, [state.quit, exit])
+
+  // Switch project: load the chosen repository and start over on its dashboard.
+  useEffect(() => {
+    const target = state.requestedRepoRoot
+    if (!target) return
+    try {
+      const next = load(target)
+      setRepoRoot(next.repoRoot)
+      setState(createInitialTuiState(next))
+    } catch {
+      setState((prev) => ({ ...prev, requestedRepoRoot: null }))
+    }
+  }, [state.requestedRepoRoot, load])
 
   // Watch the repo's spool dir and the global sessions DB dir for live updates + poll fallback.
   useEffect(() => {
@@ -143,6 +156,7 @@ function SessionsTuiApp({ initial, refresh, repoRoot, dbPath }: AppProps) {
         tab: key.tab,
         ctrl: key.ctrl,
         pageSize: bodyHeight,
+        columns,
       }),
     )
   })
@@ -154,13 +168,19 @@ function SessionsTuiApp({ initial, refresh, repoRoot, dbPath }: AppProps) {
   const { header, body, footer } = renderTuiFrame(state, columns, c, pulse, bodyHeight)
   const actualBodyHeight = Math.max(4, rows - header.length - footer.length - 1)
   const focusId =
-    state.tab === 'overview'
-      ? state.overviewSelectedKey
-      : state.detailSessionId !== null
-        ? null
-        : state.selectedId
+    state.projectPicker !== null
+      ? `project:${state.projectPicker}`
+      : state.tab === 'dashboard'
+        ? state.dashboard.open !== null
+          ? `row:${state.dashboard.row}`
+          : `box:${state.dashboard.box}`
+        : state.tab === 'overview'
+          ? state.overviewSelectedKey
+          : state.detailSessionId !== null
+            ? null
+            : state.selectedId
   const visible =
-    state.tab === 'threads' && state.detailSessionId !== null
+    state.projectPicker === null && state.tab === 'threads' && state.detailSessionId !== null
       ? body.slice(0, actualBodyHeight)
       : sliceViewport(
           body,
@@ -185,9 +205,9 @@ export async function runSessionsTui(options: SessionsTuiOptions): Promise<numbe
   const repoRoot = resolveRepoRoot(options.cwd)
   const dbPath = options.dbPath ?? sessionsDbPath()
 
-  const refresh = () =>
+  const load = (root: string) =>
     loadTuiSnapshot({
-      cwd: repoRoot,
+      cwd: root,
       dbPath,
       ...(options.sinceIso ? { sinceIso: options.sinceIso } : {}),
       ...(options.sinceLabel ? { sinceLabel: options.sinceLabel } : {}),
@@ -195,7 +215,7 @@ export async function runSessionsTui(options: SessionsTuiOptions): Promise<numbe
       ...(options.specRef ? { specRef: options.specRef } : {}),
     })
 
-  const initial = refresh()
+  const initial = load(repoRoot)
   let altScreenEntered = false
   const leaveAltScreen = () => {
     if (!altScreenEntered) return
@@ -209,7 +229,7 @@ export async function runSessionsTui(options: SessionsTuiOptions): Promise<numbe
     stdout.write('\x1b[?1049h\x1b[H\x1b[?25l')
     altScreenEntered = true
 
-    const app = render(h(SessionsTuiApp, { initial, refresh, repoRoot, dbPath }), {
+    const app = render(h(SessionsTuiApp, { initial, load, dbPath }), {
       interactive: true,
       stdout: masking(stdout),
       stdin,
