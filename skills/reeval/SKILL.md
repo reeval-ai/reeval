@@ -140,10 +140,13 @@ export default defineConfig({
   from suite overrides (not `graders` or `gate`). Options are plain objects, never functions. Unknown
   keys are errors with a hint (`repeat` → "Did you mean trials?"), and type errors in a
   `defineConfig` object.
-- `trials: { bestOf: 5 }` (odd, 3 or more) stops each cell once trials that reach `minScore`,
-  or those that don't, have a majority (3 to 5 trials) and gates on it. Use it to settle a flaky pass/fail for less than a
-  fixed count; not on an eval with `compare` (refused: lift needs equal trials), and a cell
-  only reaches `flaky_cells`' 6-trial `flaky` in one run from `bestOf: 7`.
+- `defineConfig` / `reeval.yaml` and `defineSuite` also accept
+  `trials: { count?, passK?, estimator? }` (`count >= 1`, `passK >= 2` default `3`, `estimator`
+  `'unbiased'` default or `'simple'`). Suite fields override config; evals take a plain integer
+  `trials: n`, and `--trials` / `maxTrials` change `count` only. Under `'unbiased'`, `pass^k` and
+  `pass@k` need `n >= k` valid trials (`1 < count < passK` warns before the run and prints `n/a`);
+  under `'simple'`, headers append `(simple)` and rows need `n > 1`. Both columns hide only when
+  every cell plans 1 trial.
 - An eval's fingerprint reads its own body, options, case and `revision`, not
   helpers, constants outside the body or fixtures. After changing one of those in a way that
   changes what the eval measures, bump `revision` (`{ revision: 2 }` on the eval)

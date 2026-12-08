@@ -18,7 +18,7 @@
   each case's). Prefer it to separate evals when the cases are one population: six cases at
   `trials: 1` can reach a lift verdict where each case alone is within noise. Fewer than six
   discordant cases shows only a direction (`insufficient` in `reeval query case_lift`), so
-  aim for six cases or more; the plan hints when there are fewer. No `trials: { bestOf }` beside it.
+  aim for six cases or more; the plan hints when there are fewer.
   A failing case fails the eval, and the result prints the mean over the cases; under
   `gate: allPass()` it fails the run too. It is one eval: one row in `--dry-run` and the run output (a
   case table under it when it fails, or with `-v`), one entry in the record with its cases

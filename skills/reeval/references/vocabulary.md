@@ -13,7 +13,7 @@ reeval's word in code and messages.
 | baseline, variant | baseline, treatment |
 | lift (variant mean score − baseline mean score, 95% interval) | treatment effect, delta, uplift |
 | gate (how a cell's trials decide whether the run fails) | `allPass()` (all `n` counted trials pass), `anyPass()` (at least one passes), `passRate(r)`, `minLift(m)`, unset is report-only; epoch reducer (Inspect), quality gate |
-| pass rate / pass@1 (passes over counted trials `n`; `pass_rate` in `reeval query`; unbiased `pass@k` and `pass^k` maps on `cells`) | success rate, resolve rate (SWE-bench) |
+| pass rate / pass@1 (passes over valid trials `n`; `pass_rate` in `reeval query`; `pass@k` and `pass^k` maps on `cells` using `unbiased` or `simple` estimator at window `passK`) | success rate, resolve rate (SWE-bench) |
 | graders, judge (`defineGrader`, `reeval/graders`, `judge()`) | verifier, scorer, evaluator, check |
 | trajectory (`trajectory.jsonl`) | transcript, trace |
 | effort (measured tool calls, agent time, tokens, cost) | efficiency |

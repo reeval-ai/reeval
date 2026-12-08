@@ -150,10 +150,10 @@ The run prints a block like this one:
 
 ```text
 └─ · brand  100% (4/4)  report-only
-     variant           pass rate   pass^3  pass@3  steps  tools  time   cost / pass  vs baseline
-     page              0% (0/4)    0%      0%      –      (8)    (24s)  –
+     variant           pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  vs baseline
+     page              0% (0/4)    33%        0%      0%      –            24s         –
        error  score 0.33 below 1: brand-orange scored 0.00; brand-fonts scored 0.00 (4 trials)
-     brand-guidelines  100% (4/4)  100%    100%    –      6      18s    $0.04        +100 pts · helped
+     brand-guidelines  100% (4/4)  100%       100%    100%    –            18s         $0.04        +100 pts · helped
 ```
 
 The variant passed in 4 of 4 trials and the baseline in 0 of 4, where both brand graders scored 0, so the effect reads `helped`. The counts can differ.

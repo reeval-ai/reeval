@@ -175,7 +175,7 @@ reeval run --retry-errors 20261022T172927Z
 | The run didn't finish | 2 | `run … didn't finish. reeval run --resume … runs the rest and retries its infra errors.` |
 | Filters, `--tag`, `--trait` or `--resume` beside it | 2 | Leave them out: a retry runs every errored trial of the run |
 
-Each retried trial keeps the errors it ended with before in its record's [`retries`](/reference/run-record), as `{ error, at }`. A run already recorded into the history folder is recorded again with the new outcomes, also when a `--resume` finishes an interrupted retry. A retry runs only the infra errors: a trial the run skipped, such as one a best-of cell didn't need, stays skipped.
+Each retried trial keeps the errors it ended with before in its record's [`retries`](/reference/run-record), as `{ error, at }`. A run already recorded into the history folder is recorded again with the new outcomes, also when a `--resume` finishes an interrupted retry. A retry runs only the infra errors: a trial the run skipped stays skipped.
 
 The record keeps the run's `plan`, `git`, `dependencies` and `stack`, and its `durationMs` is the run's plus the retry's own. In the retry line, a trial a Ctrl-C stopped or aborted counts under `didn't finish`, and the run is then `interrupted`. `reeval run --resume` finishes it as the retry would: with the same refusals, the run's record kept, and no filters, `--tag` or `--trait`. It does so after a kill too, when the retry wrote no record, and keeps the trials that finished before the kill. The record's [`retriedAt`](/reference/run-record) lists when each retry started.
 

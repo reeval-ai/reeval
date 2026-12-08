@@ -23,7 +23,7 @@ export default defineConfig({
   A plain object, or a callback that receives the config helpers and returns the object. The `defineConfig()` function returns its argument unchanged.
 </Property>
 
-Every key is optional. The callback runs once, when the config loads, and returns synchronously. reeval refuses a callback that returns a `Promise` with exit code 2. reeval refuses a config file without a default export, or whose default export is neither an object nor a callback, with exit code 2.
+Every key is optional. `reeval.yaml` and `reeval.yml` accept the same plain-data keys as `defineConfig()`, including `trials: { count, passK, estimator }` on the root config and on entries in `suites`. The callback runs once, when the config loads, and returns synchronously. reeval refuses a callback that returns a `Promise` with exit code 2. reeval refuses a config file without a default export, or whose default export is neither an object nor a callback, with exit code 2.
 
 For more information about each key, its default, and where it is accepted, see [Options](/reference/options).
 

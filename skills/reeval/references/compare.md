@@ -42,8 +42,11 @@ does not layer, inherit or extend. Share setup first (the example is in SKILL.md
 - With `trials > 1` and `gate: allPass()`, a cell passes only if every counted trial (`n`)
   passes; `anyPass()` passes when at least one counted trial passes, `passRate(r)` when the pass
   rate reaches `r`, and unset `gate` only reports. Infra errors don't count; a cell is `infra_error`
-  only when nothing counted. Tables show unbiased `pass^3` and `pass@3` columns when at least one
-  cell has `n >= 4` (and `–` / `n/a` on rows with `n <= 3`).
+  only when nothing counted. Headline tables show `pass rate`, `avg score`, `pass^<k>` and
+  `pass@<k>` (whenever any cell plans more than 1 trial; hidden only when every cell plans 1),
+  all-trial `steps (med)` and `time (med)`, `cost / pass`, `gate` when gated, and `vs baseline`.
+  Under the default `'unbiased'` estimator, rows need `n >= k` valid trials (else `n/a` with a
+  diagnostic note); under `'simple'`, headers append `(simple)` and rows need `n > 1`.
 - **Lift** is the variant's mean score minus the baseline's, with a 95% interval. The result block
   prints it as an effect word after the variant's count: `helped`, `made it worse`, or `can't
   tell yet` below four trials a side or when the interval crosses 0; `-v` adds the difference

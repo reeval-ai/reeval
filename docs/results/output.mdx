@@ -10,16 +10,16 @@ description: "Read the outcomes, the tally, and the remarks that reeval run and 
 ```text
 with-reeval-mcp.eval.ts
 └─ ✗ with-reeval-mcp  0% (0/1)  gate: allPass() failed
-     agent          pass rate  steps  tools  time    cost / pass
-     claude-code:…  0% (0/1)   –      (4)    (1.8s)  –
-     trial  result                       what happened                    steps  tools  time  cost
-     #1     Fail: succeeded:node --test  succeeded:node --test scored 0%  –      4      1.8s  –
+     agent          pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)
+     claude-code:…  0% (0/1)   0%         –            1.8s        –            FAIL
+     trial  score  result                       what happened                    steps  tools  time  cost
+     #1     0%     Fail: succeeded:node --test  succeeded:node --test scored 0%  –      4      1.8s  –
 
 Done in 2s · 1 eval · 0 passed · 1 failed gate (allPass)
 Browse it: reeval studio · summary .reeval/runs/…/summary.md
 ```
 
-Each line is an icon, the evaluation's name, its pass summary, and its [`gate`](/reference/options#gate): `✓` passed and `✗` failed for a blocking gate, `·` for report-only (the default) or an infra error, `–` skipped or todo, and `○` canceled. A miss, throw, comparison, or remark adds a cell rollup table (`pass^3` and `pass@3` from 4+ trials), failing trials or [cases](/evaluations/task/cases), graders, and failed [assertions](/reference/glossary#assertion).
+Each line is an icon, the evaluation's name, its pass summary, and its [`gate`](/reference/options#gate): `✓` passed and `✗` failed for a blocking gate, `·` for report-only (the default) or an infra error, `–` skipped or todo, and `○` canceled. Each ran evaluation prints a cell rollup table (`pass^k` and `pass@k` whenever any cell plans more than 1 trial, all-trial medians, and `gate` when gated), failing trials or [cases](/evaluations/task/cases), graders, and failed [assertions](/reference/glossary#assertion).
 
 `-v` prints them under every evaluation, with each full message, file excerpt, snapshot, interval and remark. `--ui agent` always adds the rest of each failure's message and its snapshot.
 
@@ -39,9 +39,9 @@ A remark looks like this:
 
 ```text
 └─ ✓ with-rules-ab  100% (1/1)  gate: allPass() passed
-     variant         pass rate   steps  tools  time     cost / pass  vs baseline
-     short-rules     0% (0/1)    –      (6)    (14.2s)  –
-     detailed-rules  100% (1/1)  –      5      12.1s    $0.03        +100 pts · helped
+     variant         pass rate   avg score  steps (med)  time (med)  cost / pass  gate (allPass)  vs baseline
+     short-rules     0% (0/1)    50%        –            14.2s       –            n/a
+     detailed-rules  100% (1/1)  100%       –            12.1s       $0.03        PASS            +100 pts · helped
      grader           short-rules  detailed-rules
      changelog entry  0 of 1       1 of 1
        expected CHANGELOG.md to match /## Unreleased\s+- feat: /
@@ -63,7 +63,7 @@ The baseline isn't gated, so its failed check doesn't fail the evaluation. With 
 npx reeval show
 ```
 
-Pass a run id for one run, `--md` for its `summary.md` file, or `--json` for the record:
+Pass a run id for one run, `--md` for its `summary.md` file (cell rollup, multi-trial summary, and per-trial check tables), or `--json` for the record:
 
 ```bash
 npx reeval show <run-id>

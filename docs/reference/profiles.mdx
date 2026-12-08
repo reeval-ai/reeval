@@ -56,8 +56,8 @@ For more information about `pin`, see [Options reference](/reference/options#pin
 
 ### `trials`
 
-<Property name="trials" type="number" optional>
-  Default trial count for evaluations that omit `trials`. `maxTrials` is a whole number of at least 1 that lowers `trials` only when the resolved value is higher, and turns a `{ bestOf: n }` with `n` above it into this fixed count. `--trials` replaces `trials` after the cap, including when `pin` lists `trials`.
+<Property name="trials" type="number | { count?: number; passK?: number; estimator?: 'unbiased' | 'simple' }" optional>
+  Default trial count for evaluations that omit `trials`, and optional per-field overrides for `passK` (integer `>= 2`, default `3`) and `estimator` (`'unbiased'` or `'simple'`, default `'unbiased'`) over the project config. `maxTrials` is a whole number of at least 1 that lowers the resolved trial count only when it is higher, preserving `passK` and `estimator`. `--trials` replaces the trial count after the cap, including when `pin` lists `trials`, while preserving `passK` and `estimator`.
 </Property>
 
 ### `compare`

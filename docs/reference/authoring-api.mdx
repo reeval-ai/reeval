@@ -72,7 +72,7 @@ export default defineEval({
   The body, `(c: TrialContext, item: Case<T>) => Promise<void>`, called once per trial with its case.
 </Property>
 
-Results print the evaluation's id as a heading and a row per case key. reeval refuses, with exit code 2, a `cases` value that is not a non-empty list, a case that is not an object with a valid `key`, two cases with one key, including two whose keys differ only in a masked secret, `where` without `cases`, and `trials: { bestOf }` beside `cases`. `cases` and `where` are options of `defineEval()` only, not of the config.
+Results print the evaluation's id as a heading and a row per case key. reeval refuses, with exit code 2, a `cases` value that is not a non-empty list, a case that is not an object with a valid `key`, two cases with one key, including two whose keys differ only in a masked secret, and `where` without `cases`. `cases` and `where` are options of `defineEval()` only, not of the config.
 
 For more information about the `all cases` row, see [`compare`](/reference/options#compare).
 
