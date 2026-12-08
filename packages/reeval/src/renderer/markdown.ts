@@ -283,7 +283,7 @@ function cellsMarkdown(section: EvalSection, blockLevel: number): string[] {
   const showK = section.cells.some(
     (c) =>
       c.passed + c.failed > k &&
-      (c.metrics.passHatK[kKey] !== undefined || c.metrics.passAtK[kKey] !== undefined),
+      (c.metrics.passHatK[kKey]?.value != null || c.metrics.passAtK[kKey]?.value != null),
   )
   const headers = [
     hasVariant ? 'Variant' : 'Agent',
@@ -301,10 +301,10 @@ function cellsMarkdown(section: EvalSection, blockLevel: number): string[] {
       counted > 0 && c.metrics.passRate.value !== null
         ? `${c.metrics.passRate.text} (${c.passed}/${counted})`
         : 'n/a'
-    const passHat =
-      showK && counted > k && c.metrics.passHatK[kKey] ? c.metrics.passHatK[kKey]!.text : 'n/a'
-    const passAt =
-      showK && counted > k && c.metrics.passAtK[kKey] ? c.metrics.passAtK[kKey]!.text : 'n/a'
+    const passHatFig = showK && counted > k ? c.metrics.passHatK[kKey] : undefined
+    const passHat = passHatFig && passHatFig.value !== null ? passHatFig.text : 'n/a'
+    const passAtFig = showK && counted > k ? c.metrics.passAtK[kKey] : undefined
+    const passAt = passAtFig && passAtFig.value !== null ? passAtFig.text : 'n/a'
     const costPerPass =
       hasPass && c.metrics.costPerSuccess.value !== null ? c.metrics.costPerSuccess.text : 'n/a'
     return [

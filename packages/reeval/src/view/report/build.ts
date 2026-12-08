@@ -372,9 +372,47 @@ function reportCellMetrics(m: CellMetrics): ReportCellMetrics {
   }
 }
 
+function minCaseCounted(
+  cases: NonNullable<EvalEntry['cases']>,
+  cellKey: string,
+  ran: readonly TrialRecord[],
+): number {
+  const counts: number[] = []
+  for (const k of cases) {
+    const caseCell = k.cells.find((c) => c.key === cellKey)
+    if (!caseCell) continue
+    const mine = ran.filter((a) => a.case === k.key)
+    const counted = mine.length
+      ? mine.filter(
+          (a) => (a.outcome === 'pass' || a.outcome === 'fail') && a.error?.kind !== 'aborted',
+        ).length
+      : caseCell.pass + caseCell.fail
+    counts.push(counted)
+  }
+  return counts.length ? Math.min(...counts) : 0
+}
+
+/**
+ * On multi-case report cells, `passed + failed` sums across cases rather than one case's `n`, so
+ * keep only `k === 1` and strictly non-degenerate `k < minCaseCounted` in `ReportCellMetrics`.
+ */
+function stripDegeneratePassK(m: CellMetrics, minN: number): CellMetrics {
+  const keep = (map: Record<string, number>) => {
+    if (minN <= 0) return {}
+    const out: Record<string, number> = {}
+    for (const [k, v] of Object.entries(map)) {
+      const n = Number(k)
+      if (n === 1 || n < minN) out[k] = v
+    }
+    return out
+  }
+  return { ...m, passAtK: keep(m.passAtK), passHatK: keep(m.passHatK) }
+}
+
 function buildReportCells(e: EvalEntry): ReportCell[] {
   const multiHarness = new Set(e.cells.map((c) => c.harness)).size > 1
   const multiEnv = new Set(e.cells.map((c) => c.environment)).size > 1
+  const multiCase = (e.cases?.length ?? 0) > 1
   return e.cells.map((cell) => {
     const ran = e.trials.filter((a) => a.cell === cell.key)
     const aborted = ran.filter((a) => a.outcome === 'fail' && a.error?.kind === 'aborted').length
@@ -385,6 +423,10 @@ function buildReportCells(e: EvalEntry): ReportCell[] {
         : multiEnv
           ? envLabel
           : cell.harness
+    const rawMetrics = evalCellMetrics(e, cell, ran)
+    const metrics = multiCase
+      ? stripDegeneratePassK(rawMetrics, minCaseCounted(e.cases!, cell.key, ran))
+      : rawMetrics
     return {
       key: cell.key,
       label,
@@ -399,7 +441,7 @@ function buildReportCells(e: EvalEntry): ReportCell[] {
       failed: Math.max(0, cell.fail - aborted),
       infraError: cell.infraError,
       skipped: cell.skipped,
-      metrics: reportCellMetrics(evalCellMetrics(e, cell, ran)),
+      metrics: reportCellMetrics(metrics),
     }
   })
 }

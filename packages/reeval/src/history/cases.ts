@@ -115,19 +115,20 @@ function mergeCell(
   if (liftFailed && outcome === 'pass') outcome = 'fail'
   const { cell: _cell, ...cellRate } = rate ?? ({} as FamilyRate)
   const cellTrials = trials.filter((a) => a.cell === key)
-  const caseMetrics = pairs.map(
-    ([, c, m]) =>
-      c.metrics ??
-      cellMetrics(
-        m.trials.filter((a) => a.cell === key),
-        c.cost,
-      ),
-  )
+  const caseMetrics = pairs.map(([, c, m]) => {
+    const mine = m.trials.filter((a) => a.cell === key)
+    const weight = mine.length
+      ? mine.filter(
+          (a) => (a.outcome === 'pass' || a.outcome === 'fail') && a.error?.kind !== 'aborted',
+        ).length
+      : c.pass + c.fail
+    return { metrics: c.metrics ?? cellMetrics(mine, c.cost), weight }
+  })
   const pooledMetrics = cellMetrics(cellTrials)
   const metrics = {
     ...pooledMetrics,
-    passAtK: meanPassMap(caseMetrics.map((m) => m.passAtK)),
-    passHatK: meanPassMap(caseMetrics.map((m) => m.passHatK)),
+    passAtK: meanPassMap(caseMetrics.map((m) => ({ map: m.metrics.passAtK, weight: m.weight }))),
+    passHatK: meanPassMap(caseMetrics.map((m) => ({ map: m.metrics.passHatK, weight: m.weight }))),
   }
   return {
     ...first,

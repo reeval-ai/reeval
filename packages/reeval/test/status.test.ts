@@ -422,7 +422,7 @@ const NEAR_LIST = `evals/capability.eval.ts
      #b · #2  Fail: near  near scored 79%  –  0  <t>  –
 
 evals/floor.eval.ts
-└─ ✗ floor  mean 0% · 0/1 trial ≥ 0%  gate: allPass() failed
+└─ ✗ floor  mean 0% · 0/1 trial ≥ 1%  gate: allPass() failed
      agent  pass rate  steps  tools  time  cost / pass
      fake  0% (0/1)  –  (0)  (<t>)  –
      trial  result  what happened  steps  tools  time  cost

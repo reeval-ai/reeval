@@ -833,10 +833,10 @@ function snapshotTooLarge(e: EvalResult, entries: EvalEntry[], ctx: RemarkContex
 }
 
 /**
- * observe-throws: an eval whose target only reports (`capability()`) whose body threw in more than
- * half its counted trials. Graders run only after a body that returned, so a
- * graded trial's failure is its score, not a throw. Such an eval fails the run only on run and infra errors, so those
- * trials record the eval's error, not what the agent did. One per eval.
+ * observe-throws: a report-only eval (no `gate`) whose body threw in more than half its counted
+ * trials. Graders run only after a body that returned, so a graded trial's failure is its score,
+ * not a throw. Such an eval fails the run only on run and infra errors, so those trials record the
+ * eval's error, not what the agent did. One per eval.
  */
 function observeThrows(e: EvalResult, entries: EvalEntry[], ctx: RemarkContext): Candidate[] {
   if (entries.some((entry) => entry.gated)) return []

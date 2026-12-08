@@ -35,12 +35,14 @@ export function countFigure(value: number | null | undefined, missing = 'not rep
 }
 
 /**
- * A score from 0 to 1 as a whole percent, rounded (`67%` for 2/3), but under `threshold` and
- * under 100% it stays below them: `79%` for 0.796 against 0.8, `99%` for 0.996. Never below `0%`,
- * even against a threshold under 0.5%.
+ * A score from 0 to 1 as a whole percent, rounded (`67%` for 2/3), staying inside `1%`–`99%`
+ * for values strictly between 0 and 1, and below `threshold` when `x < threshold`: `79%` for
+ * 0.796 against 0.8, `99%` for 0.996, `1%` for 0.001. Never below `0%`, even against a threshold
+ * under 0.5%.
  */
 export function scorePercent(x: number, threshold?: number): string {
   let n = Math.round(x * 100)
+  if (x > 0 && n === 0) n = 1
   for (const t of [1, threshold]) {
     if (t !== undefined && x < t) n = Math.min(n, Math.round(t * 100) - 1)
   }

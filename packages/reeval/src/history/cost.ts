@@ -119,13 +119,30 @@ export function priceRecord(record: RunRecord, pricer: Pricer | null): RunRecord
       const mine = priced.filter((a) => a.cell === c.key)
       const cost = totals(mine)
       const base = cellMetrics(mine, cost)
-      const caseCells = cases?.flatMap((k) => k.cells.filter((kc) => kc.key === c.key))
+      const caseEntries = cases?.flatMap((k) =>
+        k.cells
+          .filter((kc) => kc.key === c.key)
+          .map((kc) => {
+            const caseMine = mine.filter((a) => a.case === k.key)
+            const weight = caseMine.length
+              ? caseMine.filter(
+                  (a) =>
+                    (a.outcome === 'pass' || a.outcome === 'fail') && a.error?.kind !== 'aborted',
+                ).length
+              : kc.pass + kc.fail
+            return { metrics: kc.metrics, weight }
+          }),
+      )
       const metrics =
-        caseCells && caseCells.length > 1
+        caseEntries && caseEntries.length > 1
           ? {
               ...base,
-              passAtK: meanPassMap(caseCells.map((kc) => kc.metrics?.passAtK)),
-              passHatK: meanPassMap(caseCells.map((kc) => kc.metrics?.passHatK)),
+              passAtK: meanPassMap(
+                caseEntries.map((kc) => ({ map: kc.metrics?.passAtK, weight: kc.weight })),
+              ),
+              passHatK: meanPassMap(
+                caseEntries.map((kc) => ({ map: kc.metrics?.passHatK, weight: kc.weight })),
+              ),
             }
           : base
       return { ...c, ...(cost ? { cost } : {}), metrics }

@@ -447,22 +447,14 @@ export class LocalEvalQuerySource implements EvalQuerySource {
     ]
     const agents = [...new Set(e.cells.map((c) => agentName(c)))]
     const cells: EvalQuestionCellMetrics[] = e.cells.map((c) => {
-      const passAtK: Record<number, number> = {}
-      for (const [k, v] of Object.entries(c.metrics?.passAtK ?? {})) {
-        passAtK[Number(k)] = v
-      }
-      const passHatK: Record<number, number> = {}
-      for (const [k, v] of Object.entries(c.metrics?.passHatK ?? {})) {
-        passHatK[Number(k)] = v
-      }
       return {
         cellKey: c.key,
         agent: agentName(c),
         variant: variantName(c),
         role: c.role,
         passRate: c.metrics?.passRate ?? c.passRate,
-        passAtK,
-        passHatK,
+        passAtK: { ...c.metrics?.passAtK },
+        passHatK: { ...c.metrics?.passHatK },
         steps: c.metrics?.steps ?? null,
         passingSteps: c.metrics?.passingSteps ?? null,
         toolCalls: c.metrics?.toolCalls ?? null,
