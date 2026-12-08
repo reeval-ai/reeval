@@ -73,14 +73,17 @@ export function trialCostUsd(t: TrialRecord): number | null {
   return agent + judge
 }
 
+const countedTrials = (trials: readonly TrialRecord[]) =>
+  trials.filter(
+    (t) => (t.outcome === 'pass' || t.outcome === 'fail') && t.error?.kind !== 'aborted',
+  )
+
 /** Per-cell pass, unbiased pass@k, pass^k, and passing/all-trial effort & cost metrics. */
 export function cellMetrics(
   trials: readonly TrialRecord[],
   cellCost?: CellRecord['cost'],
 ): CellMetrics {
-  const counted = trials.filter(
-    (t) => (t.outcome === 'pass' || t.outcome === 'fail') && t.error?.kind !== 'aborted',
-  )
+  const counted = countedTrials(trials)
   const passing = counted.filter((t) => t.outcome === 'pass')
   const n = counted.length
   const c = passing.length
@@ -127,18 +130,24 @@ export function cellMetrics(
  * multi-case evals instead of pooling heterogeneous cases.
  */
 export function evalCellMetrics(
-  e: { cases?: ReadonlyArray<{ key: string }> },
-  cell: Pick<CellRecord, 'metrics' | 'cost'>,
+  e: { cases?: ReadonlyArray<{ key: string; cells?: ReadonlyArray<{ key: string }> }> },
+  cell: Pick<CellRecord, 'metrics' | 'cost'> & { key?: string },
   ran: readonly TrialRecord[],
 ): CellMetrics {
   if (!ran.some((a) => a.error?.kind === 'aborted') && cell.metrics) return cell.metrics
   const base = cellMetrics(ran, cell.cost)
   if (!e.cases || e.cases.length <= 1) return base
-  const perCase = e.cases.map((k) => cellMetrics(ran.filter((a) => a.case === k.key)))
+  const participating = e.cases.filter(
+    (k) => !k.cells || !cell.key || k.cells.some((c) => c.key === cell.key),
+  )
+  const perCase = participating.map((k) => {
+    const mine = ran.filter((a) => a.case === k.key)
+    return { metrics: cellMetrics(mine), weight: countedTrials(mine).length }
+  })
   return {
     ...base,
-    passAtK: meanPassMap(perCase.map((m) => m.passAtK)),
-    passHatK: meanPassMap(perCase.map((m) => m.passHatK)),
+    passAtK: meanPassMap(perCase.map((p) => ({ map: p.metrics.passAtK, weight: p.weight }))),
+    passHatK: meanPassMap(perCase.map((p) => ({ map: p.metrics.passHatK, weight: p.weight }))),
   }
 }
 

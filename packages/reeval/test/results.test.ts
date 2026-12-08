@@ -18,10 +18,12 @@ import {
 } from '../src/eval-source.ts'
 import { allPass, anyPass, minLift, passRate, resolveEvalGates } from '../src/gate.ts'
 import { fingerprintOf, judgmentKey, rerollRecord } from '../src/history/assemble.ts'
+import { foldCases } from '../src/history/cases.ts'
+import { priceRecord } from '../src/history/cost.ts'
 import { familiesOf } from '../src/history/families.ts'
 import { mergeOutcome } from '../src/history/outcome.ts'
 import { runnerInfo } from '../src/history/provenance.ts'
-import type { EvalEntry, FamilyLift, FingerprintParts } from '../src/history/types.ts'
+import type { EvalEntry, FamilyLift, FingerprintParts, RunRecord } from '../src/history/types.ts'
 import { sha256 } from '../src/ids.ts'
 import { patchForJudge } from '../src/judge/patch.ts'
 import {
@@ -46,8 +48,18 @@ import {
 import { reclassifyTimeout, recordFailure } from '../src/trial/record.ts'
 import type { Trial } from '../src/trial/state.ts'
 import type { BlindPair, EvalRecord, FakeExplainModel, FakeVote, Outcome } from '../src/types.ts'
+import { colors } from '../src/ui/colors.ts'
+import { evalBlock } from '../src/ui/layout.ts'
 import { EFFORT_MIN_TRIALS, effortVerdict } from '../src/view/effort.ts'
-import { cellMetrics, cellOutcome, evaluateGates, scoresOf } from '../src/view/gate.ts'
+import {
+  cellMetrics,
+  cellOutcome,
+  evalCellMetrics,
+  evaluateGates,
+  scoresOf,
+} from '../src/view/gate.ts'
+import { scorePercent } from '../src/view/report/format.ts'
+import type { CaseResult, CellResult, EvalResult } from '../src/view/suite.ts'
 
 const near = (actual: number, expected: number, what: string) =>
   assert.ok(Math.abs(actual - expected) < 5e-4, `${what}: ${actual} is not ${expected}`)
@@ -768,8 +780,12 @@ describe('gates', () => {
     assert.equal(unbiasedPassHatK(0, 0, 1), undefined)
     assert.equal(unbiasedPassHatK(3, 2, 0), undefined)
     assert.equal(unbiasedPassHatK(3, 2, 4), undefined)
+    assert.equal(unbiasedPassHatK(3, -1, 1), undefined)
+    assert.equal(unbiasedPassHatK(3, 4, 1), undefined)
     assert.equal(unbiasedPassHatK(Number.NaN, 2, 1), undefined)
     assert.equal(unbiasedPassHatK(3.5, 2, 1), undefined)
+    assert.equal(unbiasedPassAtK(3, -1, 1), undefined)
+    assert.equal(unbiasedPassAtK(3, 4, 1), undefined)
     assert.equal(unbiasedPassAtK(Number.NaN, 2, 1), undefined)
     assert.equal(unbiasedPassAtK(3, 1.5, 1), undefined)
     assert.equal(unbiasedPassHatK(10, 2, 3), 0)
@@ -780,6 +796,23 @@ describe('gates', () => {
     near(unbiasedPassAtK(10, 9, 3) ?? -1, 1, '9/10 pass@3')
     near(unbiasedPassHatK(4, 3, 3) ?? -1, 0.25, '3/4 pass^3')
     assert.equal(unbiasedPassHatK(4, 2, 3), 0)
+
+    // k === 1 short-circuits so pass^1 === pass@1 identically (no 1 - (n - 1)/n float drift)
+    assert.equal(unbiasedPassAtK(80, 1, 1), unbiasedPassHatK(80, 1, 1))
+    assert.equal(passAtKMap(80, 1)['1'], passHatKMap(80, 1)['1'])
+    assert.equal(passAtKMap(80, 1)['1'], 0.013)
+
+    // Interior probabilities stay strictly inside (0, 1) so scorePercent renders 1%..99%, not 0%/100%
+    const highAt = passAtKMap(100, 95)
+    assert.equal(highAt['3'], 0.999)
+    assert.equal(scorePercent(highAt['3']!), '99%')
+    const lowHat = passHatKMap(100, 5)
+    assert.equal(lowHat['3'], 0.001)
+    assert.equal(scorePercent(lowHat['3']!), '1%')
+    assert.equal(passHatKMap(5, 2)['3'], 0)
+    assert.equal(scorePercent(0), '0%')
+    assert.equal(passAtKMap(5, 3)['3'], 1)
+    assert.equal(scorePercent(1), '100%')
 
     assert.deepEqual(passHatKMap(0, 0), {})
     assert.deepEqual(passHatKMap(10, 4), { '1': 0.4, '3': 0.033, '5': 0, '10': 0 })
@@ -794,11 +827,272 @@ describe('gates', () => {
     const degradedHat = meanPassMap([...Array(9).fill(passHatKMap(2, 0)), passHatKMap(4, 4)])
     assert.deepEqual(degradedAt, { '1': 0.1 })
     assert.deepEqual(degradedHat, { '1': 0.1 })
-    // Empty (0-counted-trial) cases are excluded, while matched standard k <= min(n_i) are averaged
-    assert.deepEqual(meanPassMap([passHatKMap(5, 4), passHatKMap(4, 2), passHatKMap(0, 0)]), {
-      '1': 0.65,
-      '3': 0.2,
+    // Any empty (0-counted-trial) case yields {} so surviving cases never fabricate suite pass^k/pass@k
+    assert.deepEqual(meanPassMap([passHatKMap(5, 4), passHatKMap(4, 2), passHatKMap(0, 0)]), {})
+    assert.deepEqual(
+      meanPassMap([
+        { map: passAtKMap(5, 4), weight: 5 },
+        { map: passAtKMap(0, 0), weight: 0 },
+      ]),
+      {},
+    )
+    // Unequal-n trial weighting preserves pass^k <= passRate <= pass@k and pass^1 === pass@1
+    const unequalCases: Array<[number, number, number, number]> = [
+      [10, 0, 4, 4],
+      [10, 10, 4, 0],
+      [10, 2, 4, 3],
+    ]
+    for (const [n1, c1, n2, c2] of unequalCases) {
+      const rate = (c1 + c2) / (n1 + n2)
+      const at = meanPassMap([
+        { map: passAtKMap(n1, c1), weight: n1 },
+        { map: passAtKMap(n2, c2), weight: n2 },
+      ])
+      const hat = meanPassMap([
+        { map: passHatKMap(n1, c1), weight: n1 },
+        { map: passHatKMap(n2, c2), weight: n2 },
+      ])
+      assert.equal(hat['1'], at['1'])
+      assert.ok((hat['3'] ?? 0) <= rate + 1e-3, `pass^3 ${hat['3']} <= passRate ${rate}`)
+      assert.ok(rate - 1e-3 <= (at['3'] ?? 0), `passRate ${rate} <= pass@3 ${at['3']}`)
+    }
+  })
+
+  test('foldCases, priceRecord, and evalCellMetrics keep pass^3 <= passRate <= pass@3 across unequal-n cases and empty cases', () => {
+    const makeMember = (
+      caseIndex: number,
+      caseKey: string,
+      passed: number,
+      failed: number,
+      infra = 0,
+    ): EvalEntry => {
+      const trials = [
+        ...Array.from({ length: passed }, (_, i) => ({
+          id: `${caseKey}-p-${i}`,
+          seq: i + 1,
+          cell: 'a',
+          n: i + 1,
+          case: caseKey,
+          outcome: 'pass' as const,
+          durationMs: 100,
+          activity: { tools: 1, fileEdits: 0, llmCalls: 1 },
+          turns: [],
+          assertions: [],
+          grades: [],
+          judgements: [],
+          observations: [],
+        })),
+        ...Array.from({ length: failed }, (_, i) => ({
+          id: `${caseKey}-f-${i}`,
+          seq: passed + i + 1,
+          cell: 'a',
+          n: passed + i + 1,
+          case: caseKey,
+          outcome: 'fail' as const,
+          durationMs: 100,
+          activity: { tools: 1, fileEdits: 0, llmCalls: 1 },
+          turns: [],
+          assertions: [],
+          grades: [],
+          judgements: [],
+          observations: [],
+        })),
+        ...Array.from({ length: infra }, (_, i) => ({
+          id: `${caseKey}-i-${i}`,
+          seq: passed + failed + i + 1,
+          cell: 'a',
+          n: passed + failed + i + 1,
+          case: caseKey,
+          outcome: 'infra_error' as const,
+          durationMs: 100,
+          activity: { tools: 0, fileEdits: 0, llmCalls: 0 },
+          turns: [],
+          assertions: [],
+          grades: [],
+          judgements: [],
+          observations: [],
+        })),
+      ]
+      const counted = passed + failed
+      return {
+        key: `e.eval.ts::${caseKey}`,
+        id: `suite::${caseKey}`,
+        name: `suite [${caseKey}]`,
+        file: 'e.eval.ts',
+        group: [],
+        order: caseIndex,
+        family: { id: 'suite', name: 'suite', case: caseIndex, cases: 2 },
+        gated: false,
+        gates: [],
+        outcome: counted > 0 && failed === 0 ? 'pass' : 'fail',
+        compare: false,
+        graders: [],
+        cells: [
+          {
+            key: 'a',
+            harness: 'fake',
+            agent: 'fake',
+            environment: '-',
+            sandbox: 'local',
+            role: 'single',
+            trials: trials.length,
+            pass: passed,
+            fail: failed,
+            infraError: infra,
+            skipped: 0,
+            passRate: counted ? passed / counted : null,
+            outcome: counted > 0 && failed === 0 ? 'pass' : 'fail',
+            fingerprintParts: {},
+            metrics: cellMetrics(trials),
+          },
+        ],
+        trials,
+      } as unknown as EvalEntry
+    }
+
+    const foldPair = (a: EvalEntry, b: EvalEntry): EvalEntry =>
+      foldCases({
+        evals: [a, b],
+        summary: { evals: 2 },
+      } as unknown as RunRecord).evals[0]!
+
+    // Unequal-n cases: case 1 = 0/10, case 2 = 4/4 -> pooled passRate = 4/14 (~0.286).
+    // Trial-weighted pass^3 = pass@3 = 4/14 (~0.286) instead of unweighted 0.5 > passRate.
+    const merged = foldPair(makeMember(0, 'c1', 0, 10), makeMember(1, 'c2', 4, 0))
+    const m = merged.cells[0]!.metrics!
+    assert.ok(m.passRate !== null)
+    assert.ok((m.passHatK['3'] ?? 0) <= m.passRate + 1e-3)
+    assert.ok(m.passRate - 1e-3 <= (m.passAtK['3'] ?? 0))
+    assert.equal(m.passHatK['1'], m.passAtK['1'])
+
+    // Same invariant through priceRecord and evalCellMetrics (fallback recomputation path).
+    const priced = priceRecord(
+      { evals: [structuredClone(merged)] } as unknown as RunRecord,
+      { pricing: {} } as never,
+    )
+    const pm = priced.evals[0]!.cells[0]!.metrics!
+    assert.deepEqual(pm.passAtK, m.passAtK)
+    assert.deepEqual(pm.passHatK, m.passHatK)
+
+    const recomputed = evalCellMetrics(merged, { key: 'a', metrics: undefined }, merged.trials)
+    assert.deepEqual(recomputed.passAtK, m.passAtK)
+    assert.deepEqual(recomputed.passHatK, m.passHatK)
+
+    // All-infra empty case (0 counted) yields empty passAtK / passHatK on the merged cell.
+    const withEmpty = foldPair(makeMember(0, 'c1', 4, 1), makeMember(1, 'c2', 0, 0, 5))
+    assert.deepEqual(withEmpty.cells[0]!.metrics!.passAtK, {})
+    assert.deepEqual(withEmpty.cells[0]!.metrics!.passHatK, {})
+    const withEmptyPriced = priceRecord(
+      { evals: [structuredClone(withEmpty)] } as unknown as RunRecord,
+      { pricing: {} } as never,
+    )
+    assert.deepEqual(withEmptyPriced.evals[0]!.cells[0]!.metrics!.passAtK, {})
+    assert.deepEqual(withEmptyPriced.evals[0]!.cells[0]!.metrics!.passHatK, {})
+    const withEmptyRecomputed = evalCellMetrics(
+      withEmpty,
+      { key: 'a', metrics: undefined },
+      withEmpty.trials,
+    )
+    assert.deepEqual(withEmptyRecomputed.passAtK, {})
+    assert.deepEqual(withEmptyRecomputed.passHatK, {})
+  })
+
+  test('pooledBody dashes pass^3 | pass@3 for a degraded multi-case cell whose minCaseCounted <= 3', () => {
+    const mkCell = (
+      key: string,
+      env: string,
+      passed: number,
+      failed: number,
+      infraError = 0,
+    ): CellResult => ({
+      key,
+      path: key,
+      harness: 'fake',
+      agent: 'fake',
+      environment: env,
+      sandbox: 'local',
+      baseline: env === 'base',
+      vs: env === 'base' ? null : 'base',
+      gated: env !== 'base',
+      trials: passed + failed + infraError,
+      passed,
+      failed,
+      infraError,
+      skipped: 0,
+      outcome: failed === 0 && infraError === 0 ? 'pass' : 'fail',
+      effect: null,
+      interval: null,
+      minLift: null,
+      measures: null,
+      checks: [],
+      errors: [],
+      trialRows: [],
+      metrics: {
+        passRate: passed + failed ? passed / (passed + failed) : null,
+        passAtK: passAtKMap(passed + failed, passed),
+        passHatK: passHatKMap(passed + failed, passed),
+        steps: null,
+        passingSteps: null,
+        toolCalls: null,
+        passingToolCalls: null,
+        durationMs: null,
+        passingDurationMs: null,
+        costUsd: null,
+        costPerSuccess: null,
+      },
     })
+    const mkCase = (key: string, cells: CellResult[]): CaseResult => ({
+      key,
+      path: key,
+      label: key,
+      order: 0,
+      outcome: 'pass',
+      cells,
+    })
+    const evalResult = {
+      id: 'suite',
+      path: 'suite',
+      group: [],
+      name: 'suite',
+      template: 'suite',
+      order: 0,
+      across: 'change',
+      family: true,
+      gated: false,
+      gates: [],
+      minScore: 1,
+      meanScore: null,
+      outcome: 'pass',
+      cells: null,
+      cases: [
+        mkCase('a', [mkCell('base', 'base', 4, 1), mkCell('var', 'var', 4, 1)]),
+        mkCase('b', [mkCell('base', 'base', 4, 1), mkCell('var', 'var', 2, 1, 2)]),
+      ],
+      pooled: [
+        {
+          key: 'var',
+          path: 'var',
+          harness: 'fake',
+          environment: 'var',
+          sandbox: 'local',
+          pairs: 2,
+          effect: 'insufficient',
+          interval: { low: -0.2, high: 0.2 },
+          minLift: null,
+          measures: null,
+        },
+      ],
+      rates: null,
+      scored: [],
+      questions: [],
+      observations: [],
+      todo: false,
+      notRun: false,
+    } as unknown as EvalResult
+    const block = evalBlock(colors(false), evalResult).join('\n')
+    assert.match(block, /variant +pass rate +pass\^3 +pass@3 +steps +tools +time +cost \/ pass/)
+    assert.match(block, /base +80% \(8\/10\) +40% +100%/)
+    assert.match(block, /var +75% \(6\/8\) · 2 infra errors +– +–/)
   })
 
   test('scores: mean score over the counted trials', () => {

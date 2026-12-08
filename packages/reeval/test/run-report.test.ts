@@ -425,6 +425,152 @@ describe('buildRunReport', () => {
     assert.doesNotMatch(JSON.stringify(report), /"A\?"/)
     assert.doesNotMatch(runReportMarkdown(report), /\]\(#\)/)
   })
+
+  test('multi-case RunReport strips degenerate pass^k/pass@k keys and Markdown honors value !== null', () => {
+    const makeMultiCaseRecord = (
+      caseSpecs: Array<{ key: string; pass: number; fail: number; infra?: number }>,
+    ) => {
+      const record = cloneRecord('with-layouts')
+      const base = record.evals.find((ev) => (ev.cases?.length ?? 0) > 1)
+      assert.ok(base)
+      const cellTemplate = base.cells[0]!
+      const trialTemplate = base.trials[0]!
+      const trials: RunRecord['evals'][number]['trials'] = []
+      const cases: NonNullable<RunRecord['evals'][number]['cases']> = []
+      let seq = 1
+      for (const spec of caseSpecs) {
+        const infra = spec.infra ?? 0
+        const caseTrials: RunRecord['evals'][number]['trials'] = []
+        for (let i = 0; i < spec.pass; i++) {
+          caseTrials.push({
+            ...trialTemplate,
+            id: `${spec.key}-p-${i}`,
+            seq: seq++,
+            cell: cellTemplate.key,
+            n: i + 1,
+            case: spec.key,
+            outcome: 'pass',
+            error: undefined,
+          })
+        }
+        for (let i = 0; i < spec.fail; i++) {
+          caseTrials.push({
+            ...trialTemplate,
+            id: `${spec.key}-f-${i}`,
+            seq: seq++,
+            cell: cellTemplate.key,
+            n: spec.pass + i + 1,
+            case: spec.key,
+            outcome: 'fail',
+            error: undefined,
+          })
+        }
+        for (let i = 0; i < infra; i++) {
+          caseTrials.push({
+            ...trialTemplate,
+            id: `${spec.key}-i-${i}`,
+            seq: seq++,
+            cell: cellTemplate.key,
+            n: spec.pass + spec.fail + i + 1,
+            case: spec.key,
+            outcome: 'infra_error',
+            error: { kind: 'infra', message: 'boom' },
+          })
+        }
+        trials.push(...caseTrials)
+        const counted = spec.pass + spec.fail
+        cases.push({
+          key: spec.key,
+          outcome: counted > 0 && spec.fail === 0 ? 'pass' : 'fail',
+          cells: [
+            {
+              ...cellTemplate,
+              trials: caseTrials.length,
+              pass: spec.pass,
+              fail: spec.fail,
+              infraError: infra,
+              skipped: 0,
+              passRate: counted ? spec.pass / counted : null,
+              outcome: counted > 0 && spec.fail === 0 ? 'pass' : 'fail',
+              metrics: undefined,
+            },
+          ],
+        })
+      }
+      const totalPass = caseSpecs.reduce((s, c) => s + c.pass, 0)
+      const totalFail = caseSpecs.reduce((s, c) => s + c.fail, 0)
+      const totalInfra = caseSpecs.reduce((s, c) => s + (c.infra ?? 0), 0)
+      const totalCounted = totalPass + totalFail
+      base.cases = cases
+      base.trials = trials
+      base.cells = [
+        {
+          ...cellTemplate,
+          trials: trials.length,
+          pass: totalPass,
+          fail: totalFail,
+          infraError: totalInfra,
+          skipped: 0,
+          passRate: totalCounted ? totalPass / totalCounted : null,
+          outcome: totalCounted > 0 && totalFail === 0 ? 'pass' : 'fail',
+          metrics: undefined,
+        },
+      ]
+      return { record, key: base.key }
+    }
+
+    // 3 cases x 3 trials: pooled n=9 > 3, but per-case n=3 makes k=3 degenerate -> stripped in ReportCell
+    const deg = makeMultiCaseRecord([
+      { key: 'a', pass: 2, fail: 1 },
+      { key: 'b', pass: 3, fail: 0 },
+      { key: 'c', pass: 1, fail: 2 },
+    ])
+    const degReport = buildRunReport(deg.record, { evals: [deg.key], links: { base: './' } })
+    assert.equal(degReport.reportVersion, REPORT_VERSION)
+    const degCell = degReport.evals[0]!.cells[0]!
+    assert.equal(degCell.passed + degCell.failed, 9)
+    assert.equal(degCell.metrics.passAtK['3'], undefined)
+    assert.equal(degCell.metrics.passHatK['3'], undefined)
+    assert.ok(degCell.metrics.passAtK['1'] !== undefined)
+    const degMd = runReportMarkdown(degReport)
+    assert.doesNotMatch(degMd, /\| pass\^3 \| pass@3 \|/)
+
+    // 2 cases x 5 trials: per-case n=5 > 3 -> '3' is kept, '5' (degenerate) is stripped
+    const nonDeg = makeMultiCaseRecord([
+      { key: 'a', pass: 4, fail: 1 },
+      { key: 'b', pass: 3, fail: 2 },
+    ])
+    const nonDegReport = buildRunReport(nonDeg.record, {
+      evals: [nonDeg.key],
+      links: { base: './' },
+    })
+    const nonDegCell = nonDegReport.evals[0]!.cells[0]!
+    assert.ok(nonDegCell.metrics.passAtK['3']?.value != null)
+    assert.ok(nonDegCell.metrics.passHatK['3']?.value != null)
+    assert.equal(nonDegCell.metrics.passAtK['5'], undefined)
+    assert.equal(nonDegCell.metrics.passHatK['5'], undefined)
+    const nonDegMd = runReportMarkdown(nonDegReport)
+    assert.match(nonDegMd, /\| pass\^3 \| pass@3 \|/)
+
+    // All-infra case: passAtK / passHatK are empty and Markdown suppresses pass^3 | pass@3
+    const withEmpty = makeMultiCaseRecord([
+      { key: 'a', pass: 4, fail: 1 },
+      { key: 'b', pass: 0, fail: 0, infra: 5 },
+    ])
+    const emptyReport = buildRunReport(withEmpty.record, {
+      evals: [withEmpty.key],
+      links: { base: './' },
+    })
+    assert.deepEqual(emptyReport.evals[0]!.cells[0]!.metrics.passAtK, {})
+    assert.deepEqual(emptyReport.evals[0]!.cells[0]!.metrics.passHatK, {})
+    assert.doesNotMatch(runReportMarkdown(emptyReport), /\| pass\^3 \| pass@3 \|/)
+
+    // Markdown ignores { value: null } figures when deciding whether to render pass^3 | pass@3
+    const nullFigReport = structuredClone(nonDegReport)
+    nullFigReport.evals[0]!.cells[0]!.metrics.passAtK['3'] = { value: null, text: 'n/a' }
+    nullFigReport.evals[0]!.cells[0]!.metrics.passHatK['3'] = { value: null, text: 'n/a' }
+    assert.doesNotMatch(runReportMarkdown(nullFigReport), /\| pass\^3 \| pass@3 \|/)
+  })
 })
 
 describe('readableRunReport', () => {

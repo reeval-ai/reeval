@@ -46,6 +46,14 @@ export const containsZero = (low: number, high: number) => low <= 0 && high >= 0
 /** Rounded to three places, as the record stores rates and points. */
 export const round3 = (x: number) => Math.round(x * 1000) / 1000
 
+/** Rounded to three places without collapsing strictly interior rates (`0 < x < 1`) to 0 or 1. */
+const roundRate = (x: number) => {
+  const r = round3(x)
+  if (x > 0 && r === 0) return 0.001
+  if (x < 1 && r === 1) return 0.999
+  return r
+}
+
 /** Linear-interpolated quantile (`q` from 0 to 1) of unsorted numbers; null for none. */
 export function quantile(values: readonly number[], q: number): number | null {
   if (values.length === 0) return null
@@ -358,7 +366,7 @@ export const STANDARD_PASS_K = [1, 3, 5, 10] as const
 
 /**
  * Unbiased estimator of pass@k: `1 - C(n - c, k) / C(n, k)` for `c` passing trials out of `n`.
- * Undefined when inputs are non-integer or `n <= 0`, `k <= 0`, or `k > n`.
+ * Undefined when inputs are non-integer or `n <= 0`, `c < 0`, `c > n`, `k <= 0`, or `k > n`.
  */
 export function unbiasedPassAtK(n: number, c: number, k: number): number | undefined {
   if (
@@ -366,11 +374,14 @@ export function unbiasedPassAtK(n: number, c: number, k: number): number | undef
     !Number.isInteger(c) ||
     !Number.isInteger(k) ||
     n <= 0 ||
+    c < 0 ||
+    c > n ||
     k <= 0 ||
     k > n
   )
     return undefined
-  if (c <= 0) return 0
+  if (c === 0) return 0
+  if (k === 1) return c / n
   if (n - c < k) return 1
   let prod = 1
   for (let i = 0; i < k; i++) prod *= (n - c - i) / (n - i)
@@ -379,7 +390,7 @@ export function unbiasedPassAtK(n: number, c: number, k: number): number | undef
 
 /**
  * Unbiased estimator of pass^k: `C(c, k) / C(n, k)` for `c` passing trials out of `n`.
- * Undefined when inputs are non-integer or `n <= 0`, `k <= 0`, or `k > n`.
+ * Undefined when inputs are non-integer or `n <= 0`, `c < 0`, `c > n`, `k <= 0`, or `k > n`.
  */
 export function unbiasedPassHatK(n: number, c: number, k: number): number | undefined {
   if (
@@ -387,12 +398,14 @@ export function unbiasedPassHatK(n: number, c: number, k: number): number | unde
     !Number.isInteger(c) ||
     !Number.isInteger(k) ||
     n <= 0 ||
+    c < 0 ||
+    c > n ||
     k <= 0 ||
     k > n
   )
     return undefined
   if (c < k) return 0
-  if (c >= n) return 1
+  if (c === n) return 1
   let prod = 1
   for (let i = 0; i < k; i++) prod *= (c - i) / (n - i)
   return prod
@@ -408,7 +421,7 @@ function passKMap(
   const out: Record<string, number> = {}
   for (const k of ks) {
     const v = fn(n, c, k)
-    if (v !== undefined) out[String(k)] = round3(v)
+    if (v !== undefined) out[String(k)] = roundRate(v)
   }
   return out
 }
@@ -427,21 +440,46 @@ export const passAtKMap = (n: number, c: number): Record<string, number> =>
 export const passHatKMap = (n: number, c: number): Record<string, number> =>
   passKMap(n, c, unbiasedPassHatK)
 
+export type WeightedPassMap = {
+  map: Record<string, number> | undefined
+  weight: number
+}
+
+const isWeightedPassMap = (
+  e: WeightedPassMap | Record<string, number> | undefined,
+): e is WeightedPassMap =>
+  e !== undefined &&
+  typeof e === 'object' &&
+  'weight' in e &&
+  typeof e.weight === 'number' &&
+  'map' in e &&
+  (e.map === undefined || typeof e.map === 'object')
+
 /**
- * Mean per-k value across counted cases, keeping only `k` keys present in every non-empty case map
- * so every reported `k` averages the same case population and preserves `pass^k <= pass@1 <= pass@k`.
+ * Trial-weighted mean per-k value across cases, keeping only `k` keys present in every case.
+ * Weighting each case by its counted trials `n_i` keeps `pass^k <= passRate <= pass@k` and
+ * `pass^1 == pass@1 == passRate` when `passRate` is pooled (`sum(c_i) / sum(n_i)`), while equal
+ * `n_i` reduces to the unweighted case mean. Any case with `weight <= 0` or an empty map yields
+ * `{}` so an empty (`n = 0`) case never fabricates suite-wide window metrics from surviving cases.
  */
 export function meanPassMap(
-  maps: ReadonlyArray<Record<string, number> | undefined>,
+  entries: ReadonlyArray<WeightedPassMap | Record<string, number> | undefined>,
 ): Record<string, number> {
-  const nonEmpty = maps.filter((m): m is Record<string, number> => !!m && Object.keys(m).length > 0)
-  if (!nonEmpty.length) return {}
-  const keys = Object.keys(nonEmpty[0]!)
-    .filter((k) => nonEmpty.every((m) => m[k] !== undefined))
+  if (!entries.length) return {}
+  const normalized: WeightedPassMap[] = entries.map((e) =>
+    isWeightedPassMap(e) ? { map: e.map, weight: e.weight } : { map: e, weight: 1 },
+  )
+  if (normalized.some((e) => !e.map || e.weight <= 0 || Object.keys(e.map).length === 0)) {
+    return {}
+  }
+  const keys = Object.keys(normalized[0]!.map!)
+    .filter((k) => normalized.every((e) => e.map![k] !== undefined))
     .sort((a, b) => Number(a) - Number(b))
+  const totalWeight = normalized.reduce((s, e) => s + e.weight, 0)
+  if (totalWeight <= 0) return {}
   const out: Record<string, number> = {}
   for (const k of keys) {
-    out[k] = round3(nonEmpty.reduce((s, m) => s + m[k]!, 0) / nonEmpty.length)
+    out[k] = roundRate(normalized.reduce((s, e) => s + e.map![k]! * e.weight, 0) / totalWeight)
   }
   return out
 }

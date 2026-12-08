@@ -81,7 +81,7 @@ export type StatusRow = {
   icon: StatusIcon
   /** `86% ≥ 80%`, `4/5 trials at 100%, worst 70%`, `2 of 4 trials done`, `skipped`. */
   summary: string
-  /** `regression(1)`, the target the summary is judged against, painted dim after it. */
+  /** `allPass`, the gate the summary is judged against, painted dim after it. */
   target?: string
   /** Its cases cost it its target or a task threw, so a list printed once shows its detail. */
   missed?: boolean

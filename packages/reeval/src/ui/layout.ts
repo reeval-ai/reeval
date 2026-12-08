@@ -5,7 +5,7 @@
 
 import stringWidth from 'string-width'
 import type { Interval } from '../stats.ts'
-import { DEFAULT_PASS_K, median } from '../stats.ts'
+import { DEFAULT_PASS_K, meanPassMap, median } from '../stats.ts'
 import { clip, formatDuration, plural } from '../text.ts'
 import { formatUsd } from '../view/cost.ts'
 import { formatCount } from '../view/effort.ts'
@@ -500,12 +500,25 @@ function observedLines(
 function pooledMetrics(cases: CaseResult[], key: string) {
   let passed = 0
   let counted = 0
+  let infraError = 0
+  let canceled = 0
+  let skipped = 0
+  let minCaseCounted = Infinity
+  const passAtEntries: Array<{ map: Record<string, number>; weight: number }> = []
+  const passHatEntries: Array<{ map: Record<string, number>; weight: number }> = []
   const trials: CellResult['trialRows'] = []
   for (const k of cases) {
     const cell = k.cells.find((x) => x.key === key)
     if (!cell) continue
+    const n = countedOf(cell)
     passed += cell.passed
-    counted += countedOf(cell)
+    counted += n
+    infraError += cell.infraError
+    canceled += canceledOf(cell)
+    skipped += cell.skipped - (cell.notNeeded ?? 0)
+    minCaseCounted = Math.min(minCaseCounted, n)
+    passAtEntries.push({ map: cell.metrics.passAtK, weight: n })
+    passHatEntries.push({ map: cell.metrics.passHatK, weight: n })
     trials.push(...cell.trialRows.filter((tr) => tr.outcome === 'pass' || tr.outcome === 'fail'))
   }
   const passing = trials.filter((tr) => tr.outcome === 'pass')
@@ -516,7 +529,13 @@ function pooledMetrics(cases: CaseResult[], key: string) {
   return {
     passed,
     counted,
+    infraError,
+    canceled,
+    skipped,
+    minCaseCounted: Number.isFinite(minCaseCounted) ? minCaseCounted : 0,
     passRate: counted ? passed / counted : null,
+    passAtK: meanPassMap(passAtEntries),
+    passHatK: meanPassMap(passHatEntries),
     steps: stepsOf(trials),
     passingSteps: stepsOf(passing),
     toolCalls: median(trials.map((tr) => tr.toolCalls)),
@@ -560,20 +579,32 @@ function pooledBody(
 ): string[] {
   const cases = e.cases ?? []
   const pooled = e.pooled ?? []
-  if (!pooled.length) return []
+  if (!cases.length) return []
   const columns = [
     ...new Map(cases.flatMap((k) => k.cells).map((cell) => [cell.key, cell])).values(),
   ]
-  const label = labeler(columns, ['harness', 'environment', 'sandbox'])
   const byKey = new Map(pooled.map((p) => [p.key, p]))
   const metricsByKey = new Map(columns.map((col) => [col.key, pooledMetrics(cases, col.key)]))
+  const k = DEFAULT_PASS_K
+  const kKey = String(k)
+  const showK = columns.some((col) => {
+    const m = metricsByKey.get(col.key)
+    return (
+      m !== undefined &&
+      m.minCaseCounted > k &&
+      (m.passHatK[kKey] !== undefined || m.passAtK[kKey] !== undefined)
+    )
+  })
+  if (!pooled.length && !showK) return []
+  const label = labeler(columns, ['harness', 'environment', 'sandbox'])
   const hasVs = columns.some((col) => byKey.has(col.key))
   const items: Item[] = [
     {
       indent,
       cells: [
-        kind === 'agents' ? 'agent' : 'variant',
+        hasVs || kind === 'measure' || kind === 'both' ? 'variant' : 'agent',
         t('pass rate', c.dim),
+        ...(showK ? [t(`pass^${k}`, c.dim), t(`pass@${k}`, c.dim)] : []),
         t('steps', c.dim),
         t('tools', c.dim),
         t('time', c.dim),
@@ -587,10 +618,21 @@ function pooledBody(
     const m = metricsByKey.get(col.key)
     if (!m) continue
     const hasPass = m.passed > 0
-    const passText =
+    const passHead =
       m.counted > 0 && m.passRate !== null
         ? `${scorePercent(m.passRate)} (${m.passed}/${m.counted})`
-        : 'not run'
+        : ''
+    const passParts = [
+      passHead,
+      m.infraError ? plural(m.infraError, 'infra error') : '',
+      m.canceled ? `${m.canceled} canceled` : '',
+      m.skipped ? `${m.skipped} skipped` : '',
+    ].filter(Boolean)
+    const passText = passParts.length ? passParts.join(' · ') : 'not run'
+    const passHatVal = showK && m.minCaseCounted > k ? m.passHatK[kKey] : undefined
+    const passHat = passHatVal !== undefined ? scorePercent(passHatVal) : t('–', c.dim)
+    const passAtVal = showK && m.minCaseCounted > k ? m.passAtK[kKey] : undefined
+    const passAt = passAtVal !== undefined ? scorePercent(passAtVal) : t('–', c.dim)
     const base = col.vs ? metricsByKey.get(col.vs) : undefined
     let vs: Text = t('')
     if (p) {
@@ -609,6 +651,7 @@ function pooledBody(
       cells: [
         label(col),
         passText,
+        ...(showK ? [passHat, passAt] : []),
         effortCell(c, m.passingSteps, m.steps, hasPass, formatCount),
         effortCell(c, m.passingToolCalls, m.toolCalls, hasPass, formatCount),
         effortCell(c, m.passingDurationMs, m.durationMs, hasPass, formatDuration),
