@@ -609,7 +609,10 @@ export default defineEval({
     ])
     assert.equal(r.code, 0, r.stderr)
     assert.doesNotMatch(r.stdout, /…/)
-    assert.match(r.stdout, /CREATE TABLE runs \([\s\S]*oracle INTEGER NOT NULL DEFAULT 0\n\)/)
+    assert.match(
+      r.stdout,
+      /CREATE TABLE runs \([\s\S]*oracle INTEGER NOT NULL DEFAULT 0,\n {2}pass_k INTEGER, estimator TEXT\n\)/,
+    )
     const long = await runCli(p.dir, ['query', `SELECT '${'x'.repeat(80)}' AS other`])
     assert.match(long.stdout, /x…$/m)
   })

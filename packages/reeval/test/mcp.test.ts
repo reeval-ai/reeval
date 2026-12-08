@@ -239,7 +239,7 @@ describe('reeval mcp', () => {
   test('show, compare and history answer what their --json does', async () => {
     const shown = await json(modern, 'show')
     assert.deepEqual(shown, await cliJson(dir, ['show']))
-    assert.equal(shown.schemaVersion, 5)
+    assert.equal(shown.schemaVersion, 6)
     const firstCell = ((shown.evals as Array<{ cells: Json[] }>)[0]?.cells[0] ?? {}) as {
       metrics?: { passAtK?: Json; passHatK?: Json }
       scores?: Json
