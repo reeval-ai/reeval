@@ -202,8 +202,8 @@ End with a short message, not a report:
 
 - Each row's `pass rate` shows passing trials out of valid trials (`0% (0/4)`, `100% (4/4)`),
   alongside `avg score`, `pass^3` and `pass@3` (shown whenever any cell plans more than 1 trial;
-  `n/a` when valid trials drop below `k` under the default `unbiased` estimator or to 1 under
-  `simple`), all-trial `steps (med)` and `time (med)`, `cost / pass`, `gate` when gated, and
+  `n/a` when valid trials drop below `k` under the default `unbiased` estimator or to 1 or fewer
+  under `simple`), all-trial `steps (med)` and `time (med)`, `cost / pass`, `gate` when gated, and
   `vs baseline`. The variant's effect
   against the baseline is `helped`, `made it worse`, or `same`; on a small sample (below 4 trials a
   side, or a `same` at 2/4 against 2/4) a `too-few-trials` remark says it doesn't hold yet and

@@ -28,7 +28,7 @@ export default defineConfig({
   Named suite objects created with `defineSuite(name, spec)`.
 </Property>
 
-reeval applies the `reeval.config.ts` file, then suite defaults, then each eval, then suite caps (`maxTrials`, `compare`, `maxVariants`, `agents`, `traits`). `--trials` then replaces `trials`.
+reeval applies the `reeval.config.ts` file, then suite defaults, then each eval, then suite caps (`maxTrials`, `compare`, `maxVariants`, `agents`, `traits`). `--trials` then replaces the trial count while preserving `passK` and `estimator`.
 
 For more information about the per-key cascade, see [The cascade](/reference/options#the-cascade).
 

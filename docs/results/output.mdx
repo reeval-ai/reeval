@@ -19,7 +19,7 @@ Done in 2s · 1 eval · 0 passed · 1 failed gate (allPass)
 Browse it: reeval studio · summary .reeval/runs/…/summary.md
 ```
 
-Each line is an icon, the evaluation's name, its pass summary, and its [`gate`](/reference/options#gate): `✓` passed and `✗` failed for a blocking gate, `·` for report-only (the default) or an infra error, `–` skipped or todo, and `○` canceled. Each ran evaluation prints a cell rollup table (`pass^k` and `pass@k` whenever any cell plans more than 1 trial, all-trial medians, and `gate` when gated), failing trials or [cases](/evaluations/task/cases), graders, and failed [assertions](/reference/glossary#assertion).
+Each line is an icon, the evaluation's name, its pass summary, and its [`gate`](/reference/options#gate): `✓` passed and `✗` failed for a blocking gate, `·` for report-only (the default) or an infra error, `–` skipped or todo, and `○` canceled. A miss, throw, comparison, or remark expands the cell rollup table (`pass^k` and `pass@k` when any cell plans >1 trial, all-trial medians, and `gate` when gated), failing trials or [cases](/evaluations/task/cases), graders, and failed [assertions](/reference/glossary#assertion).
 
 `-v` prints them under every evaluation, with each full message, file excerpt, snapshot, interval and remark. `--ui agent` always adds the rest of each failure's message and its snapshot.
 
@@ -57,7 +57,7 @@ The baseline isn't gated, so its failed check doesn't fail the evaluation. With 
 
 ## Show one run
 
-`reeval show` prints the most recent run as result blocks, with each environment's pass counts and a table of assertions per cell:
+`reeval show` prints the most recent run as result blocks, with each ran evaluation's cell rollup table and assertion counts:
 
 ```bash
 npx reeval show
