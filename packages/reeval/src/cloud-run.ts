@@ -173,11 +173,8 @@ export async function cloudLine(
   lead = 'Running in the cloud',
 ): Promise<string> {
   const { formatUsdRange } = await import('./cost.ts')
-  const totals = plan.totals ?? { trials: 0, fewest: 0 }
-  const trials =
-    totals.fewest < totals.trials
-      ? `${totals.fewest}–${totals.trials} trials`
-      : plural(totals.trials, 'trial')
+  const totals = plan.totals ?? { trials: 0 }
+  const trials = plural(totals.trials, 'trial')
   const { cost } = plan
   const priced =
     cost?.usd && cost.usd.high > 0 && !('why' in cost.prices) && cost.unpricedTokens.high === 0

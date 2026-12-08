@@ -353,11 +353,6 @@ def _register_cases(name: str, mode: Mode, opts: dict[str, Any], fn: Callable[..
     cases = cast(Sequence[Any], cases)
     if not cases:
         raise ValueError(f"cases in {where} is an empty list. Give at least one case.")
-    if isinstance(opts.get("trials"), dict):
-        raise ValueError(
-            f"{where} has cases, so it can't take trials={{'best_of': …}}: best-of stops each cell "
-            "on its own, and the cases pool over the trials. Set a fixed count, e.g. trials=3."
-        )
     _refuse_generator(fn, where)
     try:
         inspect.signature(fn).bind(None, None)

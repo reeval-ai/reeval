@@ -14,7 +14,7 @@ import {
 import { evalSlug, recordFileName, sha256, trialId, trialKey } from '../ids.ts'
 import { DEFAULT_THRESHOLD, judgeModelName } from '../judge/index.ts'
 import { collapseDependencies, patchForJudge } from '../judge/patch.ts'
-import { majorityOf, plannedSandboxes, trialsOf } from '../options.ts'
+import { plannedSandboxes } from '../options.ts'
 import type { RunPlan } from '../plan.ts'
 import type { SandboxVersions } from '../preflight.ts'
 import { redactJsonText, redactSecrets, redactSplitSecrets } from '../redact.ts'
@@ -25,7 +25,7 @@ import {
   previousTrial,
   readRetries,
 } from '../resume.ts'
-import { containsZero, liftInterval, round3 } from '../stats.ts'
+import { containsZero, liftInterval, type PassKMapOptions, round3 } from '../stats.ts'
 import { formatDuration } from '../text.ts'
 import type {
   Agent,
@@ -801,7 +801,6 @@ function cellOf(
   cell: Cell,
   agent: Agent | undefined,
   gateway?: ResolvedGateway,
-  bestOf?: number,
   oracle?: import('../oracle/types.ts').OracleCellMeta,
 ): CellRecord {
   let found = entry.cells.find((c) => c.key === cell.key)
@@ -809,7 +808,6 @@ function cellOf(
     found = {
       ...cell,
       ...(gateway ? { gateway: gateway.name } : {}),
-      ...(bestOf !== undefined ? { bestOf } : {}),
       ...(oracle ? { oracle } : {}),
       fingerprint: '',
       fingerprintParts: EMPTY_PARTS,
@@ -914,7 +912,6 @@ async function addPreviousTrial(
     cell,
     e.trial?.agent,
     e.trial?.gateway,
-    e.trial ? e.trial.bestOf : beforeCell?.bestOf,
     e.trial?.oracle ?? beforeCell?.oracle,
   )
   if (created && beforeCell && !e.trial) {
@@ -1063,14 +1060,7 @@ async function addTrial(
   const entry = seen.entry(e, sources, { source, revision })
   // A trial that ran now saw the files as they are; a kept one may have created the entry.
   if (record) entry.sources = sources
-  const cellRecord = cellOf(
-    entry,
-    cell,
-    e.trial?.agent,
-    e.trial?.gateway,
-    e.trial?.bestOf,
-    e.trial?.oracle,
-  )
+  const cellRecord = cellOf(entry, cell, e.trial?.agent, e.trial?.gateway, e.trial?.oracle)
   if (record?.environment?.overrides.length && cellRecord.overrides.length === 0) {
     cellRecord.overrides = [...record.environment.overrides]
   }
@@ -1392,36 +1382,16 @@ function liftOf(
   }
 }
 
-/**
- * Marks a best-of cell's trials past its majority's first: `added` for one that ran, `skipped`
- * for one the majority before it left unrun.
- */
-function markBestOf(cell: CellRecord, trials: TrialRecord[]): void {
-  if (cell.bestOf === undefined) return
-  const majority = majorityOf(cell.bestOf)
-  let pass = 0
-  let fail = 0
-  for (const a of trials.filter((x) => x.cell === cell.key).sort((x, y) => x.n - y.n)) {
-    if (a.n > majority) {
-      if (a.outcome !== 'skipped') a.bestOf = 'added'
-      else if (pass >= majority || fail >= majority) a.bestOf = 'skipped'
-    }
-    if (a.outcome === 'pass') pass++
-    if (a.outcome === 'fail') fail++
-  }
-}
-
 /** A case of an eval with several cases, which pools its gates over them. */
 const pooled = (entry: EvalEntry) => (entry.family?.cases ?? 0) >= 2
 
 /** Per-cell and per-eval counts, pass rates, lift, outcomes and fingerprints, once every trial is in. */
-function rollUp(evals: EvalEntry[]): void {
+function rollUp(evals: EvalEntry[], passOpts?: PassKMapOptions): void {
   for (const entry of evals) {
     const resolvedGates: ResolvedGate[] = entry.gates.map(({ outcome: _o, actual: _a, ...g }) => g)
     const hasVariants = entry.cells.some((c) => c.role === 'variant')
     const minLift = pooled(entry) ? undefined : pooledMinLift(resolvedGates)
     for (const c of entry.cells) {
-      markBestOf(c, entry.trials)
       const trials = entry.trials.filter((a) => a.cell === c.key)
       const outcomes = trials.map((a) => a.outcome)
       c.trials = outcomes.length
@@ -1431,11 +1401,10 @@ function rollUp(evals: EvalEntry[]): void {
       c.skipped = outcomes.filter((o) => o === 'skipped').length
       c.passRate = passRateOf(outcomes)
       c.scores = scoresOf(trials)
-      c.metrics = cellMetrics(trials, c.cost)
+      c.metrics = cellMetrics(trials, c.cost, passOpts)
       c.outcome = cellOutcome(outcomes, resolvedGates, {
         role: c.role,
         hasVariants,
-        bestOf: c.bestOf,
       })
     }
     checkTallies(entry)
@@ -1531,7 +1500,7 @@ function summaryOf(evals: EvalEntry[]): RunSummary {
 export function rerollRecord(record: RunRecord): RunRecord {
   const unfolded = unfoldCases(record)
   const { evals } = unfolded
-  rollUp(evals)
+  rollUp(evals, { passK: record.config?.passK, estimator: record.config?.estimator })
   const families = familiesOf(evals, (id) => unfolded.families?.find((f) => f.id === id)?.excluded)
   const { families: _families, ...rest } = unfolded
   return foldCases({
@@ -1743,7 +1712,9 @@ export async function assembleRun(input: AssembleInput): Promise<AssembledRun> {
     const before = input.previous?.evals.find((p) => p.id === entry.id)?.family
     if (!entry.family && before) entry.family = before
   }
-  rollUp(evals)
+  const passK = suite?.passK ?? config.passK
+  const estimator = suite?.estimator ?? config.estimator
+  rollUp(evals, { passK, estimator })
   const families = familiesOf(
     evals,
     (id) =>
@@ -1820,7 +1791,9 @@ export async function assembleRun(input: AssembleInput): Promise<AssembledRun> {
     config: {
       sandbox: plannedSandboxes(input.plan.sandboxes, config.sandbox),
       environment: config.environment.map((e) => e.name).join(', ') || null,
-      ...(config.trials !== undefined ? trialsOf(config.trials) : { trials: 1 }),
+      trials: config.trials ?? 1,
+      passK,
+      estimator,
       judgeModel,
       threshold: DEFAULT_THRESHOLD,
       timeoutMs: config.timeoutMs,

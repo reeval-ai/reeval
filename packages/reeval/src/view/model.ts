@@ -309,7 +309,7 @@ export type CellRow = {
   overrides: string[]
   /** The reasoning effort the harness factory asked for; null when it left it unset. */
   reasoningEffort: string | null
-  /** Trials the cell planned; with `bestOf`, the most it runs. */
+  /** Trials the cell planned. */
   trialCount: number
   pass: number
   fail: number

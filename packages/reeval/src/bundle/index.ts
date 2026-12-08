@@ -148,7 +148,7 @@ export type PlanDoc = Record<string, unknown> & {
   secrets?: string[]
   secretChoices?: string[][]
   cloudSets?: string[]
-  totals?: { trials: number; fewest: number }
+  totals?: { trials: number }
   cost?: import('../cost.ts').PlanCost
   notCloud?: string[]
 }

@@ -144,7 +144,6 @@ function historyCell(trials: readonly TrialRecord[], c: CellRecord): HistoryCell
     metrics: c.metrics,
     ...(c.scores ? { scores: c.scores } : {}),
     outcome: c.outcome,
-    ...(c.bestOf !== undefined ? { bestOf: c.bestOf } : {}),
     ...(c.oracle ? { oracle: c.oracle } : {}),
     effort: cellEffort({ trials: [...trials] }, c.key),
     ...canceledIn(trials, c.key),

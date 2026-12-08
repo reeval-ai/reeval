@@ -7,7 +7,14 @@ import type {
   RunRecord,
   TrialRecord,
 } from '../../history/types.ts'
-import { COMPARE_TRIALS, containsZero, liftInterval } from '../../stats.ts'
+import {
+  COMPARE_TRIALS,
+  containsZero,
+  DEFAULT_PASS_ESTIMATOR,
+  DEFAULT_PASS_K,
+  liftInterval,
+  type PassKMapOptions,
+} from '../../stats.ts'
 import type { CapturePageFile, GateResult, GradeRecord, TrialFailure } from '../../types.ts'
 import { totalTokens } from '../../usage.ts'
 import type { TrialFacts } from '../classify.ts'
@@ -50,6 +57,7 @@ import type {
   CaptureGallery,
   ChangeRow,
   CheckCell,
+  CheckSummaryRow,
   ChoiceBreakdown,
   CompareEnvironment,
   ContrastRow,
@@ -348,7 +356,7 @@ function reportGate(g: GateResult): ReportGate {
   }
 }
 
-function reportCellMetrics(m: CellMetrics): ReportCellMetrics {
+function reportCellMetrics(m: CellMetrics, minScore: number): ReportCellMetrics {
   const passAtK: Record<string, Figure> = {}
   for (const [k, v] of Object.entries(m.passAtK)) {
     passAtK[k] = shareFigure(v)
@@ -359,6 +367,7 @@ function reportCellMetrics(m: CellMetrics): ReportCellMetrics {
   }
   return {
     passRate: shareFigure(m.passRate),
+    avgScore: shareFigure(m.meanScore, minScore),
     passAtK,
     passHatK,
     steps: countFigure(m.steps),
@@ -392,24 +401,15 @@ function minCaseCounted(
   return counts.length ? Math.min(...counts) : 0
 }
 
-/**
- * On multi-case report cells, `passed + failed` sums across cases rather than one case's `n`, so
- * keep only `k === 1` and strictly non-degenerate `k < minCaseCounted` in `ReportCellMetrics`.
- */
-function stripDegeneratePassK(m: CellMetrics, minN: number): CellMetrics {
-  const keep = (map: Record<string, number>) => {
-    if (minN <= 0) return {}
-    const out: Record<string, number> = {}
-    for (const [k, v] of Object.entries(map)) {
-      const n = Number(k)
-      if (n === 1 || n < minN) out[k] = v
-    }
-    return out
-  }
-  return { ...m, passAtK: keep(m.passAtK), passHatK: keep(m.passHatK) }
+function perCasePlanned(cases: NonNullable<EvalEntry['cases']>, cell: CellRecord): number {
+  const planned = cases
+    .map((k) => k.cells.find((c) => c.key === cell.key)?.trials)
+    .filter((n): n is number => n !== undefined)
+  if (planned.length) return Math.max(...planned)
+  return Math.max(1, Math.round(cell.trials / cases.length))
 }
 
-function buildReportCells(e: EvalEntry): ReportCell[] {
+function buildReportCells(e: EvalEntry, passOpts: PassKMapOptions): ReportCell[] {
   const multiHarness = new Set(e.cells.map((c) => c.harness)).size > 1
   const multiEnv = new Set(e.cells.map((c) => c.environment)).size > 1
   const multiCase = (e.cases?.length ?? 0) > 1
@@ -423,10 +423,11 @@ function buildReportCells(e: EvalEntry): ReportCell[] {
         : multiEnv
           ? envLabel
           : cell.harness
-    const rawMetrics = evalCellMetrics(e, cell, ran)
-    const metrics = multiCase
-      ? stripDegeneratePassK(rawMetrics, minCaseCounted(e.cases!, cell.key, ran))
-      : rawMetrics
+    const metrics = evalCellMetrics(e, cell, ran, passOpts)
+    const passed = cell.pass
+    const failed = Math.max(0, cell.fail - aborted)
+    const planned = multiCase ? perCasePlanned(e.cases!, cell) : cell.trials
+    const sampleN = multiCase ? minCaseCounted(e.cases!, cell.key, ran) : passed + failed
     return {
       key: cell.key,
       label,
@@ -437,13 +438,55 @@ function buildReportCells(e: EvalEntry): ReportCell[] {
       outcome: cell.outcome,
       gated: cellIsGated(e.cells, cell, e.gated),
       trials: cell.trials,
-      passed: cell.pass,
-      failed: Math.max(0, cell.fail - aborted),
+      planned,
+      sampleN,
+      passed,
+      failed,
       infraError: cell.infraError,
       skipped: cell.skipped,
-      metrics: reportCellMetrics(metrics),
+      metrics: reportCellMetrics(metrics, e.minScore),
     }
   })
+}
+
+function buildCheckSummary(e: EvalEntry): CheckSummaryRow[] {
+  const counted = e.trials.filter((a) => countedOutcome(a.outcome) && a.error?.kind !== 'aborted')
+  if (!counted.length) return []
+  const hasGrades = counted.some((a) => (a.grades?.length ?? 0) > 0)
+  if (hasGrades) {
+    const stats = new Map<string, { passed: number; total: number }>()
+    for (const a of counted) {
+      for (const g of a.grades ?? []) {
+        if (g.error === undefined && g.score === null) continue
+        const row = stats.get(g.grader) ?? { passed: 0, total: 0 }
+        row.total++
+        if (g.error === undefined && g.score !== null && g.score >= 1) row.passed++
+        stats.set(g.grader, row)
+      }
+    }
+    return [...stats].map(([label, { passed, total }]) => ({
+      label,
+      passed,
+      total,
+      passRate: shareFigure(total > 0 ? passed / total : null),
+    }))
+  }
+  const stats = new Map<string, { passed: number; total: number }>()
+  for (const a of counted) {
+    for (const x of a.assertions ?? []) {
+      if (x.status === 'not_applicable') continue
+      const row = stats.get(x.label) ?? { passed: 0, total: 0 }
+      row.total++
+      if (x.status === 'pass') row.passed++
+      stats.set(x.label, row)
+    }
+  }
+  return [...stats].map(([label, { passed, total }]) => ({
+    label,
+    passed,
+    total,
+    passRate: shareFigure(total > 0 ? passed / total : null),
+  }))
 }
 
 function deriveTally(evals: EvalEntry[]): RunTally {
@@ -1804,6 +1847,9 @@ function buildEvalSection(ctx: Ctx, e: EvalEntry, displayName: string): EvalSect
     }
   }
 
+  const passK = ctx.record.config.passK ?? DEFAULT_PASS_K
+  const estimator = ctx.record.config.estimator ?? DEFAULT_PASS_ESTIMATOR
+
   return {
     id: e.key,
     anchor: gfmAnchor(displayName),
@@ -1821,9 +1867,12 @@ function buildEvalSection(ctx: Ctx, e: EvalEntry, displayName: string): EvalSect
     captures: buildCaptures(e, ctx.ids, ctx.linkBase, ctx.hrefs, ctx.hrefByKey, ctx.pages),
     failures: buildFailures(e, ctx.ids, ctx.linkBase, ctx.hrefs, ctx.hrefByKey, ctx.remarks),
     minScore: e.minScore,
+    passK,
+    estimator,
     gated: e.gated,
     gates: e.gates.map(reportGate),
-    cells: buildReportCells(e),
+    cells: buildReportCells(e, { passK, estimator }),
+    checks: buildCheckSummary(e),
   }
 }
 
@@ -2078,6 +2127,21 @@ function reportFailure(f: TrialFailure): ReportFailure {
   }
 }
 
+function gradeSummary(g: GradeRecord): string | null {
+  if (g.error?.trim()) return messageLine(g.error)
+  if (g.grade && typeof g.grade === 'object' && !Array.isArray(g.grade)) {
+    const obj = g.grade as Record<string, unknown>
+    for (const key of ['reason', 'summary', 'message']) {
+      const v = obj[key]
+      if (typeof v === 'string' && v.trim()) return messageLine(v)
+    }
+  }
+  if (g.kind === 'judge' && typeof g.grade === 'string' && g.grade.trim()) {
+    return messageLine(g.grade)
+  }
+  return null
+}
+
 function gradeRow(g: GradeRecord): GradeRow {
   const json = g.grade === undefined ? null : JSON.stringify(g.grade)
   return {
@@ -2086,6 +2150,8 @@ function gradeRow(g: GradeRecord): GradeRow {
     score: g.score,
     weight: g.weight,
     required: g.required,
+    passed: g.error !== undefined ? false : g.score === null ? null : g.score >= 1,
+    summary: gradeSummary(g),
     grade: json === null ? null : json.length > 200 ? `${json.slice(0, 199)}…` : json,
     error: g.error ?? null,
   }
@@ -2109,10 +2175,35 @@ function buildTrialIndex(ctx: Ctx): TrialIndexRow[] {
             a.turns.some((t) => t.status === 'error')))
       const canceled =
         a.outcome === 'fail' && a.error?.kind === 'aborted' && record.status === 'interrupted'
+      const grades: GradeRow[] | undefined = a.grades?.length
+        ? a.grades.map(gradeRow)
+        : a.assertions?.length
+          ? a.assertions
+              .filter((x) => x.status !== 'not_applicable')
+              .map(
+                (x): GradeRow => ({
+                  grader: x.label,
+                  kind: 'builtin',
+                  score: x.status === 'pass' ? 1 : 0,
+                  weight: 1,
+                  required: false,
+                  passed: x.status === 'pass',
+                  summary: x.message
+                    ? messageLine(x.message)
+                    : x.reason
+                      ? messageLine(x.reason)
+                      : null,
+                  grade: null,
+                  error: x.status === 'error' ? (x.message ?? 'error') : null,
+                }),
+              )
+          : undefined
       rows.push({
         id,
         key: a.key,
         evalId: e.key,
+        cell: a.cell,
+        n: a.n,
         agent: cell?.agent ?? { id: a.cell, harness: a.cell, model: null },
         harness: cell?.harness ?? a.cell,
         environment: cell?.environment ?? null,
@@ -2130,7 +2221,7 @@ function buildTrialIndex(ctx: Ctx): TrialIndexRow[] {
         costUsd: usdFigure(trialCostUsd(a)),
         ...(ctx.facts?.has(a.key) ? { facts: ctx.facts.get(a.key) } : {}),
         ...(a.score !== undefined ? { score: a.score } : {}),
-        ...(a.grades?.length ? { grades: a.grades.map(gradeRow) } : {}),
+        ...(grades?.length ? { grades } : {}),
         finalState: {
           diff:
             diffStats.files === 0 && diffStats.added === null
@@ -2202,7 +2293,7 @@ export function buildRunReport(record: RunRecord, options: RunReportOptions = {}
   const roster = buildRoster(evals, record)
 
   return {
-    reportVersion: 7,
+    reportVersion: 8,
     runId: record.runId,
     single,
     header,

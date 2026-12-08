@@ -5682,54 +5682,6 @@ export const features: Feature[] = [
     },
   },
   {
-    dir: 'run/best-of',
-    tiers: ['fake'],
-    env: 'best-of',
-    canary: zeroBy('observed:word'),
-    canarySaw: { word: 'ahoy' },
-    evals: {
-      lands: {
-        outcome: 'pass',
-        trials: ['fake/best-of/fake#1', 'fake/best-of/fake#2', 'fake/best-of/fake#3'],
-        error: { kind: 'assertion', message: zeroBy('observed:word') },
-        clean: ['fake/best-of/fake#1', 'fake/best-of/fake#3'],
-      },
-      canary: {
-        outcome: 'fail',
-        trials: ['fake/best-of/fake#1', 'fake/best-of/fake#2', 'fake/best-of/fake#3'],
-        error: { kind: 'assertion', message: zeroBy('observed:word') },
-        clean: ['fake/best-of/fake#3'],
-      },
-    },
-    record: ({ run, stdout }) => {
-      const marks = (name: string) =>
-        run.evals
-          .find((e) => e.name === name)
-          ?.trials.map((a) => [a.n, a.outcome, a.bestOf ?? null])
-      assert.deepEqual(marks('lands'), [
-        [1, 'pass', null],
-        [2, 'fail', null],
-        [3, 'pass', 'added'],
-      ])
-      assert.deepEqual(marks('canary'), [
-        [1, 'fail', null],
-        [2, 'fail', null],
-        [3, 'skipped', 'skipped'],
-      ])
-      for (const cell of run.evals.flatMap((e) => e.cells)) {
-        assert.equal(cell.bestOf, 3)
-      }
-      assert.match(
-        entryOf(stdout, 'canary'),
-        /✗ canary {2}0% \(0\/2\) {2}gate: allPass\(\) failed/m,
-      )
-      assert.match(
-        entryOf(stdout, 'lands'),
-        /✓ lands {2}\d+% \(2\/3\) {2}gate: allPass\(\) passed/m,
-      )
-    },
-  },
-  {
     dir: 'output/none',
     tiers: ['fake'],
     env: '-',

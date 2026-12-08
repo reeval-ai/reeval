@@ -94,26 +94,6 @@ export const inventory: InventoryFeature[] = [
     unit: ['reeval/test/unit.test.ts', 'reeval/test/options.test.ts'],
   },
   {
-    id: 'runs.best-of',
-    area: 'Config and selection',
-    name: '`trials: { bestOf }`: each cell stops once a majority of its trials agree, gates on that majority and marks the trials it added or skipped; refused on a compare and when not odd and 3 or more',
-    plan: [
-      'best-of/default',
-      'best-of/trials-override',
-      'best-of/limited',
-      'best-of/profile-defaults',
-      'best-of/yaml',
-      'best-of/yaml-limited',
-    ],
-    fixtures: ['run/best-of'],
-    unit: [
-      'reeval/test/best-of.test.ts',
-      'reeval/test/engine-run.test.ts',
-      'reeval/test/refusals.test.ts',
-      'reeval/test/conformance.test.ts',
-    ],
-  },
-  {
     id: 'matrix.cascade',
     area: 'Config and selection',
     name: 'Option cascade through config, profiles and evals; agent edits (`{ add }`, `{ only }`, functions)',
@@ -243,7 +223,7 @@ export const inventory: InventoryFeature[] = [
     id: 'target',
     area: 'Config and selection',
     name: "`target`: `regression(threshold)` over every trial (pass^k), `capability(threshold, { blocking })` over any (pass@k); a trial passes at the threshold, a compare's baseline only reports, and each eval records its target and prints and records its mean score, pass@k and pass^k",
-    plan: ['targets/targets', 'best-of/default'],
+    plan: ['targets/targets'],
     fixtures: ['run/target-regression', 'run/target-capability'],
     unit: [
       'reeval/test/results.test.ts',

@@ -10,8 +10,10 @@ import type { ExecLine, RegradeRecord, RunRecord, WorkspaceManifest } from '../h
 import { SCHEMA_VERSION } from '../history/types.ts'
 import type { CredentialsFile } from '../login/types.ts'
 import type { CliInvocation } from '../report/types.ts'
+import { DEFAULT_PASS_ESTIMATOR, DEFAULT_PASS_K } from '../stats.ts'
 import type { CapturePageFile, DecisionRecord } from '../types.ts'
 import type { Explanation } from './explain.ts'
+import { scoresOf } from './gate.ts'
 import type { TrajectoryLine } from './model.ts'
 import type { RunRemarks } from './remarks.ts'
 
@@ -68,11 +70,141 @@ export const READ_DEFAULTS: Record<ShapeName, ReadDefault[]> = {
   regrade: [],
 }
 
+function migrateCellMetrics5(cell: Obj, trials: readonly Obj[]): void {
+  delete cell.bestOf
+  if (!isObject(cell.metrics)) return
+  if (cell.metrics.meanScore === undefined) {
+    const fromScores = isObject(cell.scores) ? cell.scores.meanScore : undefined
+    cell.metrics.meanScore =
+      fromScores !== undefined
+        ? fromScores
+        : scoresOf(trials as Parameters<typeof scoresOf>[0]).meanScore
+  }
+}
+
+function migrateRunRecord5(value: unknown): unknown {
+  if (!isObject(value) || value.schemaVersion !== 5) return value
+  value.schemaVersion = 6
+  if (isObject(value.config)) {
+    delete value.config.bestOf
+    if (value.config.passK === undefined) value.config.passK = DEFAULT_PASS_K
+    if (value.config.estimator === undefined) value.config.estimator = DEFAULT_PASS_ESTIMATOR
+  }
+  if (Array.isArray(value.evals)) {
+    for (const e of value.evals) {
+      if (!isObject(e)) continue
+      const trials = Array.isArray(e.trials) ? e.trials.filter(isObject) : []
+      for (const t of trials) delete t.bestOf
+      if (Array.isArray(e.cells)) {
+        for (const c of e.cells) {
+          if (!isObject(c)) continue
+          const mine = trials.filter((t) => t.cell === c.key)
+          migrateCellMetrics5(c, mine)
+        }
+      }
+      if (Array.isArray(e.cases)) {
+        for (const k of e.cases) {
+          if (!isObject(k) || !Array.isArray(k.cells)) continue
+          for (const c of k.cells) {
+            if (!isObject(c)) continue
+            const mine = trials.filter((t) => t.cell === c.key && t.case === k.key)
+            migrateCellMetrics5(c, mine)
+          }
+        }
+      }
+    }
+  }
+  return value
+}
+
+function migrateEventTrial5(trial: unknown): void {
+  if (!isObject(trial)) return
+  delete trial.bestOf
+  if (isObject(trial.plan)) {
+    delete trial.plan.bestOf
+    if (trial.plan.passK === undefined) trial.plan.passK = DEFAULT_PASS_K
+    if (trial.plan.estimator === undefined) trial.plan.estimator = DEFAULT_PASS_ESTIMATOR
+  }
+}
+
+function migrateEventLine5(value: unknown): unknown {
+  if (!isObject(value)) return value
+  if (value.type === 'header' && value.schemaVersion === 5) {
+    value.schemaVersion = 6
+  }
+  if (isObject(value.header)) {
+    delete value.header.fewest
+  }
+  migrateEventTrial5(value.trial)
+  if (isObject(value.result)) migrateEventTrial5(value.result.trial)
+  if (Array.isArray(value.results)) {
+    for (const r of value.results) if (isObject(r)) migrateEventTrial5(r.trial)
+  }
+  if (Array.isArray(value.evals)) {
+    for (const e of value.evals) if (isObject(e)) migrateEventTrial5(e.trial)
+  }
+  if (value.type === 'run-end' && isObject(value.record)) {
+    migrateRunRecord5(value.record)
+  }
+  return value
+}
+
+function migrateRunReport7(value: unknown): unknown {
+  if (!isObject(value) || value.reportVersion !== 7) return value
+  value.reportVersion = 8
+  if (Array.isArray(value.evals)) {
+    for (const section of value.evals) {
+      if (!isObject(section)) continue
+      if (section.passK === undefined) section.passK = DEFAULT_PASS_K
+      if (section.estimator === undefined) section.estimator = DEFAULT_PASS_ESTIMATOR
+      if (section.checks === undefined) section.checks = []
+      if (Array.isArray(section.cells)) {
+        for (const cell of section.cells) {
+          if (!isObject(cell)) continue
+          if (cell.planned === undefined)
+            cell.planned = typeof cell.trials === 'number' ? cell.trials : 0
+          if (cell.sampleN === undefined) {
+            const passed = typeof cell.passed === 'number' ? cell.passed : 0
+            const failed = typeof cell.failed === 'number' ? cell.failed : 0
+            cell.sampleN = passed + failed
+          }
+          if (isObject(cell.metrics) && cell.metrics.avgScore === undefined) {
+            cell.metrics.avgScore = { value: null, text: 'n/a' }
+          }
+        }
+      }
+    }
+  }
+  if (Array.isArray(value.trials)) {
+    for (const t of value.trials) {
+      if (!isObject(t)) continue
+      if (t.cell === undefined) t.cell = typeof t.harness === 'string' ? t.harness : ''
+      if (t.n === undefined) t.n = 1
+      if (Array.isArray(t.grades)) {
+        for (const g of t.grades) {
+          if (!isObject(g)) continue
+          if (g.passed === undefined) {
+            g.passed = g.error ? false : typeof g.score === 'number' ? g.score >= 1 : null
+          }
+          if (g.summary === undefined) {
+            g.summary = typeof g.error === 'string' ? g.error : null
+          }
+        }
+      }
+    }
+  }
+  return value
+}
+
 /**
  * Turns a file at schemaVersion `n` into one at `n + 1`, keyed by `n`. A change that can't be a new
  * optional field or a read default bumps the shape's schemaVersion and adds one here.
  */
-export const MIGRATIONS: Partial<Record<ShapeName, Record<number, (value: never) => unknown>>> = {}
+export const MIGRATIONS: Partial<Record<ShapeName, Record<number, (value: never) => unknown>>> = {
+  'run-record': { 5: migrateRunRecord5 },
+  'run-events': { 5: migrateEventLine5 },
+  'run-report': { 7: migrateRunReport7 },
+}
 
 /** The newest schemaVersion of each versioned shape this reeval reads. */
 export const SCHEMA_VERSIONS = {
@@ -82,7 +214,7 @@ export const SCHEMA_VERSIONS = {
   remarks: 2,
   'live-progress': 3,
   'capture-page': 1,
-  'run-events': 5,
+  'run-events': 6,
   'bundle-manifest': 3,
   'archive-manifest': 1,
   credentials: 1,

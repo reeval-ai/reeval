@@ -80,7 +80,7 @@ export function gateSummary(e: EvalResult): string {
   const hits = runs.filter((a) => a.outcome === 'pass').length
   if (e.minScore < 1) {
     const meanScore = e.meanScore ?? runs.reduce((s, a) => s + (a.score ?? 0), 0) / runs.length
-    return `mean ${percent(meanScore, e.minScore)} · ${hits}/${plural(runs.length, 'trial')} ≥ ${percent(e.minScore)}${more}`
+    return `mean ${percent(meanScore, e.minScore)} · ${hits}/${plural(runs.length, 'trial')} ≥ ${percent(e.minScore, e.minScore)}${more}`
   }
   return `${percent(hits / runs.length)} (${hits}/${runs.length})${more}`
 }

@@ -1,6 +1,16 @@
 // The report's zod-free surface: `reeval/view` re-exports this, and `reeval/view/report` adds the
 // schema (`./schema.ts`, the one module here that imports zod).
 
+export {
+  allTrialsCrashedNote,
+  type CellDiagnosticInput,
+  cellDiagnosticNotes,
+  DEFAULT_PASS_ESTIMATOR,
+  DEFAULT_PASS_K,
+  partialCrashNote,
+  SINGLE_VALID_TRIAL_NOTE,
+  unbiasedPassKWarning,
+} from '../../stats.ts'
 export { buildRunReport, type ReportLinks, type RunReportOptions } from './build.ts'
 export {
   countFigure,
@@ -8,12 +18,15 @@ export {
   diffLinesText,
   durationFigure,
   figure,
+  gateColumnHeader,
   judgeScoreText,
   medianWithDelta,
   pctDelta,
   ptsDelta,
   ptsInterval,
   rateOf,
+  scorePercent,
+  shareFigure,
   spreadOf,
   tokensFigure,
   tokensText,

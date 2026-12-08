@@ -1,3 +1,4 @@
 no suite · 1 evals · 1 cells · 2 trials
+warning: pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
 shared  fake/-/docker  baseline  ungated  ×2  sandbox: docker on daytona({ size: 'small', reuse: true, trialsPerMachine: 2 }) · egress "allow-all"
 excluded: —

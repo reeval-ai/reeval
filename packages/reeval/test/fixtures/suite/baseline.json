@@ -15,6 +15,8 @@
       "skipped": 2,
       "failedGates": ["minLift"]
     },
+    "passK": 3,
+    "estimator": "unbiased",
     "files": [
       {
         "path": "evals/cases.eval.ts",
@@ -60,6 +62,8 @@
                     "gated": false,
                     "outcome": "fail",
                     "trials": 1,
+                    "planned": 1,
+                    "sampleN": 1,
                     "passed": 0,
                     "failed": 1,
                     "infraError": 0,
@@ -79,7 +83,8 @@
                       "durationMs": 3537,
                       "passingDurationMs": null,
                       "costUsd": null,
-                      "costPerSuccess": null
+                      "costPerSuccess": null,
+                      "meanScore": 0
                     },
                     "trialRows": [
                       {
@@ -136,6 +141,8 @@
                     "gated": true,
                     "outcome": "pass",
                     "trials": 1,
+                    "planned": 1,
+                    "sampleN": 1,
                     "passed": 1,
                     "failed": 0,
                     "infraError": 0,
@@ -155,7 +162,8 @@
                       "durationMs": 3187,
                       "passingDurationMs": 3187,
                       "costUsd": null,
-                      "costPerSuccess": null
+                      "costPerSuccess": null,
+                      "meanScore": 1
                     },
                     "trialRows": [
                       {
@@ -272,6 +280,8 @@
                     "gated": false,
                     "outcome": "fail",
                     "trials": 1,
+                    "planned": 1,
+                    "sampleN": 1,
                     "passed": 0,
                     "failed": 1,
                     "infraError": 0,
@@ -291,7 +301,8 @@
                       "durationMs": 3545,
                       "passingDurationMs": null,
                       "costUsd": null,
-                      "costPerSuccess": null
+                      "costPerSuccess": null,
+                      "meanScore": 0
                     },
                     "trialRows": [
                       {
@@ -348,6 +359,8 @@
                     "gated": true,
                     "outcome": "pass",
                     "trials": 1,
+                    "planned": 1,
+                    "sampleN": 1,
                     "passed": 1,
                     "failed": 0,
                     "infraError": 0,
@@ -367,7 +380,8 @@
                       "durationMs": 3215,
                       "passingDurationMs": 3215,
                       "costUsd": null,
-                      "costPerSuccess": null
+                      "costPerSuccess": null,
+                      "meanScore": 1
                     },
                     "trialRows": [
                       {
@@ -530,6 +544,12 @@
             "rates": [],
             "questions": [],
             "observations": [],
+            "passK": 3,
+            "estimator": "unbiased",
+            "cellOutcomes": {
+              "fake/plain/docker": "fail",
+              "fake/with-house-greeting/docker": "fail"
+            },
             "minScore": 1,
             "gates": [
               {
@@ -621,6 +641,8 @@
                 "gated": false,
                 "outcome": "fail",
                 "trials": 1,
+                "planned": 1,
+                "sampleN": 1,
                 "passed": 0,
                 "failed": 1,
                 "infraError": 0,
@@ -640,7 +662,8 @@
                   "durationMs": 159,
                   "passingDurationMs": null,
                   "costUsd": null,
-                  "costPerSuccess": null
+                  "costPerSuccess": null,
+                  "meanScore": 0.5
                 },
                 "trialRows": [
                   {
@@ -685,6 +708,8 @@
             "rates": null,
             "questions": [],
             "observations": [],
+            "passK": 3,
+            "estimator": "unbiased",
             "minScore": 1,
             "gates": [],
             "gated": false,
@@ -756,6 +781,8 @@
                 "gated": false,
                 "outcome": "skipped",
                 "trials": 1,
+                "planned": 1,
+                "sampleN": 0,
                 "passed": 0,
                 "failed": 0,
                 "infraError": 0,
@@ -771,7 +798,8 @@
                   "durationMs": null,
                   "passingDurationMs": null,
                   "costUsd": null,
-                  "costPerSuccess": null
+                  "costPerSuccess": null,
+                  "meanScore": null
                 },
                 "trialRows": [],
                 "fingerprint": "8d05b92241666a0c9a34dc41d1017cdc781bfbb1cb235a9b3cbb6d8011f6c037",
@@ -792,6 +820,8 @@
             "rates": null,
             "questions": [],
             "observations": [],
+            "passK": 3,
+            "estimator": "unbiased",
             "minScore": 1,
             "gates": [],
             "gated": false,
@@ -834,6 +864,8 @@
                 "gated": false,
                 "outcome": "skipped",
                 "trials": 1,
+                "planned": 1,
+                "sampleN": 0,
                 "passed": 0,
                 "failed": 0,
                 "infraError": 0,
@@ -849,7 +881,8 @@
                   "durationMs": null,
                   "passingDurationMs": null,
                   "costUsd": null,
-                  "costPerSuccess": null
+                  "costPerSuccess": null,
+                  "meanScore": null
                 },
                 "trialRows": [],
                 "fingerprint": "51f0e8796c251c735a969575f491516c512433c947f060b0824a4342ba1a7a50",
@@ -870,6 +903,8 @@
             "rates": null,
             "questions": [],
             "observations": [],
+            "passK": 3,
+            "estimator": "unbiased",
             "minScore": 1,
             "gates": [],
             "gated": false,
@@ -912,6 +947,8 @@
                 "gated": false,
                 "outcome": "infra_error",
                 "trials": 1,
+                "planned": 1,
+                "sampleN": 0,
                 "passed": 0,
                 "failed": 0,
                 "infraError": 1,
@@ -927,7 +964,8 @@
                   "durationMs": null,
                   "passingDurationMs": null,
                   "costUsd": null,
-                  "costPerSuccess": null
+                  "costPerSuccess": null,
+                  "meanScore": null
                 },
                 "trialRows": [
                   {
@@ -972,6 +1010,8 @@
             "rates": null,
             "questions": [],
             "observations": [],
+            "passK": 3,
+            "estimator": "unbiased",
             "minScore": 1,
             "gates": [],
             "gated": false,
@@ -1035,6 +1075,8 @@
                 "gated": false,
                 "outcome": "pass",
                 "trials": 4,
+                "planned": 4,
+                "sampleN": 4,
                 "passed": 4,
                 "failed": 0,
                 "infraError": 0,
@@ -1058,7 +1100,8 @@
                   "durationMs": 3036.5,
                   "passingDurationMs": 3036.5,
                   "costUsd": null,
-                  "costPerSuccess": null
+                  "costPerSuccess": null,
+                  "meanScore": 1
                 },
                 "trialRows": [
                   {
@@ -1153,6 +1196,8 @@
                 "gated": false,
                 "outcome": "pass",
                 "trials": 4,
+                "planned": 4,
+                "sampleN": 4,
                 "passed": 4,
                 "failed": 0,
                 "infraError": 0,
@@ -1176,7 +1221,8 @@
                   "durationMs": 2917,
                   "passingDurationMs": 2917,
                   "costUsd": null,
-                  "costPerSuccess": null
+                  "costPerSuccess": null,
+                  "meanScore": 1
                 },
                 "trialRows": [
                   {
@@ -1526,6 +1572,8 @@
                 "others": 0
               }
             ],
+            "passK": 3,
+            "estimator": "unbiased",
             "minScore": 1,
             "gates": [],
             "gated": false,
@@ -1637,6 +1685,8 @@
                 "gated": false,
                 "outcome": "pass",
                 "trials": 1,
+                "planned": 1,
+                "sampleN": 1,
                 "passed": 1,
                 "failed": 0,
                 "infraError": 0,
@@ -1656,7 +1706,8 @@
                   "durationMs": 128,
                   "passingDurationMs": 128,
                   "costUsd": null,
-                  "costPerSuccess": null
+                  "costPerSuccess": null,
+                  "meanScore": 1
                 },
                 "trialRows": [
                   {
@@ -1692,6 +1743,8 @@
             "rates": null,
             "questions": [],
             "observations": [],
+            "passK": 3,
+            "estimator": "unbiased",
             "minScore": 1,
             "gates": [],
             "gated": false,

@@ -1,5 +1,4 @@
 import { dirname } from 'node:path'
-import { bestOfCell } from './best-of.ts'
 import { caseEvalName, caseKeys } from './cases.ts'
 import { declarationProblem } from './contract/declaration.ts'
 import type {
@@ -147,8 +146,8 @@ function splitArgs<F extends (...args: never[]) => unknown>(
 }
 
 type GroupFn = {
-  <N extends number = number>(name: string, fn: () => void, options?: GroupOptions<N>): void
-  <N extends number = number>(name: string, options: GroupOptions<N>, fn: () => void): void
+  (name: string, fn: () => void, options?: GroupOptions): void
+  (name: string, options: GroupOptions, fn: () => void): void
 }
 
 /** `evaluate.only` / `group.only` — used only on the Python and conformance declaration-tree path. */
@@ -256,22 +255,13 @@ function registerTodo(given: string) {
 }
 
 /**
- * `N` is `trials.bestOf` as written, so an even or fractional literal is a type error. With
- * `cases`, the body takes the trial and its case, typed from the list.
+ * With `cases`, the body takes the trial and its case, typed from the list.
  */
 type EvaluateFn = {
-  <const T, N extends number = number>(
-    name: string,
-    options: EvalOptions<N> & CaseOptions<T>,
-    fn: CaseFn<T>,
-  ): void
-  <const T, N extends number = number>(
-    name: string,
-    fn: CaseFn<T>,
-    options: EvalOptions<N> & CaseOptions<T>,
-  ): void
-  <N extends number = number>(name: string, fn: EvalFn, options?: EvalOptions<N>): void
-  <N extends number = number>(name: string, options: EvalOptions<N>, fn: EvalFn): void
+  <const T>(name: string, options: EvalOptions & CaseOptions<T>, fn: CaseFn<T>): void
+  <const T>(name: string, fn: CaseFn<T>, options: EvalOptions & CaseOptions<T>): void
+  (name: string, fn: EvalFn, options?: EvalOptions): void
+  (name: string, options: EvalOptions, fn: EvalFn): void
 }
 
 /**
@@ -513,22 +503,13 @@ function prepare(
   const commit = () => {
     declarePlanned(planned.harnesses, planned.traits)
     if (!planned.tests) return
-    const bestOfCells = new Map<string, ReturnType<typeof bestOfCell>>()
     const graderSandboxes = [...new Set(graded?.graders.map((g) => g.run))].flatMap((run) =>
       run.kind === 'code' && run.env
         ? [{ grader: run.names[0] as string, sandbox: run.env.sandbox }]
         : [],
     )
     for (const { name: testName, spec, ...options } of planned.tests) {
-      const { cell, n, bestOf } = options.trial
-      let hooks: Pick<TestOptions, 'ready' | 'settled'> = {}
-      // A resumed run's completed trials are skipped, but still settle their place in the cell.
-      if (bestOf !== undefined) {
-        const of = bestOfCells.get(cell.key) ?? bestOfCell(bestOf)
-        bestOfCells.set(cell.key, of)
-        hooks = of(n)
-      }
-      const test: TestOptions = { ...options, ...hooks }
+      const test: TestOptions = { ...options }
       if (spec && getRunContext().inputs) {
         const { root } = getRunContext().config
         const found = environmentInputs(spec.environment.layers, spec.sandbox, root)
@@ -652,11 +633,6 @@ function registerCases(
       `where in ${where} must be a function from a case and an environment to true or false, e.g. where: ({ case: item, environment }) => item.stacks.includes(environment.traits.stack).`,
     )
   }
-  if (isObjectLike(rest.trials) && 'bestOf' in rest.trials) {
-    throw new UsageError(
-      `${where} has cases, so it can't take trials: { bestOf }: best-of stops each cell on its own, and the cases pool over the runs. Set a fixed count, e.g. trials: 3.`,
-    )
-  }
   const keys = caseKeys(cases, where)
   // Keys as they're shown and recorded: in the plan's notes and the pairs `where` leaves out.
   const shownKeys = keys.map((k) => redactSecrets(k))
@@ -754,10 +730,8 @@ type SpecOnly = {
  * One eval: an eval file's default export. Its id is the file's path from the evals root without
  * `.eval.ts`. With `cases`, the task takes the trial and its case, typed from the list.
  */
-export function defineEval<const T, N extends number = number>(
-  spec: CaseEvalSpec<T, N>,
-): CaseEvalSpec<T, N>
-export function defineEval<N extends number = number>(spec: EvalSpec<N>): EvalSpec<N>
+export function defineEval<const T>(spec: CaseEvalSpec<T>): CaseEvalSpec<T>
+export function defineEval(spec: EvalSpec): EvalSpec
 export function defineEval(spec: object): object {
   if (!isObjectLike(spec) || Array.isArray(spec)) {
     throw new UsageError(

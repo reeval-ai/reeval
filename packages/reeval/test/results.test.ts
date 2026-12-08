@@ -27,6 +27,8 @@ import type { EvalEntry, FamilyLift, FingerprintParts, RunRecord } from '../src/
 import { sha256 } from '../src/ids.ts'
 import { patchForJudge } from '../src/judge/patch.ts'
 import {
+  allTrialsCrashedNote,
+  cellDiagnosticNotes,
   containsZero,
   familySmallSample,
   liftInterval,
@@ -35,14 +37,19 @@ import {
   meanPassMap,
   PAIRED_MIN,
   pairedLiftInterval,
+  partialCrashNote,
   passAtKMap,
   passHatKMap,
   runsToSettle,
+  SINGLE_VALID_TRIAL_NOTE,
   signedRank,
+  simplePassAtK,
+  simplePassHatK,
   smallSample,
   t975,
   unbiasedPassAtK,
   unbiasedPassHatK,
+  unbiasedPassKWarning,
   wilson,
 } from '../src/stats.ts'
 import { reclassifyTimeout, recordFailure } from '../src/trial/record.ts'
@@ -58,7 +65,7 @@ import {
   evaluateGates,
   scoresOf,
 } from '../src/view/gate.ts'
-import { scorePercent } from '../src/view/report/format.ts'
+import { gateColumnHeader, scorePercent } from '../src/view/report/format.ts'
 import type { CaseResult, CellResult, EvalResult } from '../src/view/suite.ts'
 
 const near = (actual: number, expected: number, what: string) =>
@@ -802,13 +809,13 @@ describe('gates', () => {
     assert.equal(passAtKMap(80, 1)['1'], passHatKMap(80, 1)['1'])
     assert.equal(passAtKMap(80, 1)['1'], 0.013)
 
-    // Interior probabilities stay strictly inside (0, 1) so scorePercent renders 1%..99%, not 0%/100%
+    // Interior probabilities near 0 and 1 format as <1% and >99% when unthresholded
     const highAt = passAtKMap(100, 95)
     assert.equal(highAt['3'], 0.999)
-    assert.equal(scorePercent(highAt['3']!), '99%')
+    assert.equal(scorePercent(highAt['3']!), '>99%')
     const lowHat = passHatKMap(100, 5)
     assert.equal(lowHat['3'], 0.001)
-    assert.equal(scorePercent(lowHat['3']!), '1%')
+    assert.equal(scorePercent(lowHat['3']!), '<1%')
     assert.equal(passHatKMap(5, 2)['3'], 0)
     assert.equal(scorePercent(0), '0%')
     assert.equal(passAtKMap(5, 3)['3'], 1)
@@ -1015,6 +1022,8 @@ describe('gates', () => {
       vs: env === 'base' ? null : 'base',
       gated: env !== 'base',
       trials: passed + failed + infraError,
+      planned: passed + failed + infraError,
+      sampleN: passed + failed,
       passed,
       failed,
       infraError,
@@ -1029,6 +1038,7 @@ describe('gates', () => {
       trialRows: [],
       metrics: {
         passRate: passed + failed ? passed / (passed + failed) : null,
+        meanScore: passed + failed ? passed / (passed + failed) : null,
         passAtK: passAtKMap(passed + failed, passed),
         passHatK: passHatKMap(passed + failed, passed),
         steps: null,
@@ -1061,12 +1071,14 @@ describe('gates', () => {
       gated: false,
       gates: [],
       minScore: 1,
+      passK: 3,
+      estimator: 'unbiased',
       meanScore: null,
       outcome: 'pass',
       cells: null,
       cases: [
         mkCase('a', [mkCell('base', 'base', 4, 1), mkCell('var', 'var', 4, 1)]),
-        mkCase('b', [mkCell('base', 'base', 4, 1), mkCell('var', 'var', 2, 1, 2)]),
+        mkCase('b', [mkCell('base', 'base', 4, 1), mkCell('var', 'var', 2, 0, 3)]),
       ],
       pooled: [
         {
@@ -1090,9 +1102,13 @@ describe('gates', () => {
       notRun: false,
     } as unknown as EvalResult
     const block = evalBlock(colors(false), evalResult).join('\n')
-    assert.match(block, /variant +pass rate +pass\^3 +pass@3 +steps +tools +time +cost \/ pass/)
-    assert.match(block, /base +80% \(8\/10\) +40% +100%/)
-    assert.match(block, /var +75% \(6\/8\) · 2 infra errors +– +–/)
+    assert.match(
+      block,
+      /variant +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +cost \/ pass +vs baseline/,
+    )
+    assert.match(block, /base +80% \(8\/10\) +– +40% +100%/)
+    assert.match(block, /var +86% \(6\/7\) · 3 infra errors +– +n\/a +n\/a/)
+    assert.match(block, /These metrics require either the simple estimator/)
   })
 
   test('scores: mean score over the counted trials', () => {
@@ -1289,5 +1305,119 @@ describe('CI pull request provenance', () => {
       CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'develop',
     })
     assert.deepEqual(gl.kind === 'ci' ? gl.pr : null, { number: 7, baseRef: 'develop' })
+  })
+})
+
+describe('pass@k / pass^k estimators, formatting, and gate headers', () => {
+  test('unbiased and simple worked examples match 2/5 and 4/5 at k=3', () => {
+    // 2/5 at k=3
+    assert.equal(unbiasedPassHatK(5, 2, 3), 0)
+    assert.equal(Math.round(unbiasedPassAtK(5, 2, 3) * 100), 90)
+    assert.equal(Math.round(simplePassHatK(5, 2, 3) * 100), 6)
+    assert.equal(Math.round(simplePassAtK(5, 2, 3) * 100), 78)
+
+    // 4/5 at k=3: unbiased pass^3 = 40%, pass@3 = 100%; simple pass^3 = 51%, pass@3 = 99.2% -> >99%
+    assert.equal(Math.round(unbiasedPassHatK(5, 4, 3) * 100), 40)
+    assert.equal(unbiasedPassAtK(5, 4, 3), 1)
+    assert.equal(Math.round(simplePassHatK(5, 4, 3) * 100), 51)
+    const simpleAt = simplePassAtK(5, 4, 3)
+    assert.ok(Math.abs(simpleAt - 0.992) < 1e-12)
+    assert.equal(scorePercent(simpleAt), '>99%')
+  })
+
+  test('passAtKMap and passHatKMap support arbitrary passK and estimator modes', () => {
+    // Unbiased retains n === k and omits k > n
+    const unbiased = passAtKMap(3, 2, { passK: 3, estimator: 'unbiased' })
+    assert.equal(unbiased['3'], 1)
+    assert.equal(unbiased['5'], undefined)
+
+    // Unbiased with n < passK omits passK
+    const under = passAtKMap(2, 1, { passK: 3, estimator: 'unbiased' })
+    assert.equal(under['3'], undefined)
+    assert.equal(under['2'], 1)
+
+    // Simple computes arbitrary k > n (e.g. passK: 7 with n = 5), rounded to 3 places without hitting 1
+    const simpleAt = passAtKMap(5, 4, { passK: 7, estimator: 'simple' })
+    const simpleHat = passHatKMap(5, 4, { passK: 7, estimator: 'simple' })
+    assert.equal(simpleAt['7'], 0.999)
+    assert.ok(Math.abs((simpleHat['7'] ?? 0) - simplePassHatK(5, 4, 7)!) < 1e-3)
+
+    // Zero valid trials yields empty maps for both estimators
+    assert.deepEqual(passAtKMap(0, 0, { passK: 3, estimator: 'simple' }), {})
+    assert.deepEqual(passHatKMap(0, 0, { passK: 3, estimator: 'unbiased' }), {})
+  })
+
+  test('scorePercent formats extremes cleanly with and without a threshold', () => {
+    assert.equal(scorePercent(0), '0%')
+    assert.equal(scorePercent(0.004), '<1%')
+    assert.equal(scorePercent(0.01), '1%')
+    assert.equal(scorePercent(0.992), '>99%')
+    assert.equal(scorePercent(1), '100%')
+    assert.equal(scorePercent(0.796, 0.8), '79%')
+    assert.equal(scorePercent(0.8, 0.8), '80%')
+  })
+
+  test('gateColumnHeader renders title and lower styles', () => {
+    assert.equal(gateColumnHeader([]), null)
+    assert.equal(gateColumnHeader([allPass()]), 'Gate (allPass)')
+    assert.equal(gateColumnHeader([anyPass()], 'lower'), 'gate (anyPass)')
+    assert.equal(gateColumnHeader([passRate(0.8)]), 'Gate (>= 80%)')
+    assert.equal(gateColumnHeader([minLift(0.15)], 'lower'), 'gate (minLift +15 pts)')
+    assert.equal(gateColumnHeader([passRate(0.8), minLift(0.1)]), 'Gate')
+  })
+
+  test('unbiasedPassKWarning and cellDiagnosticNotes follow the spec control flow', () => {
+    assert.equal(
+      unbiasedPassKWarning(3),
+      'pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.',
+    )
+
+    // All trials crashed -> stops for that cell, no n<k note
+    assert.deepEqual(
+      cellDiagnosticNotes([{ planned: 5, valid: 0, crashed: 5, sampleN: 0 }], 3, 'unbiased'),
+      [allTrialsCrashedNote(5)],
+    )
+
+    // Partial crash leaving valid === 1 -> partial crash note + single valid trial note, no n<k note
+    assert.deepEqual(
+      cellDiagnosticNotes([{ planned: 5, valid: 1, crashed: 4, sampleN: 1 }], 3, 'unbiased'),
+      [partialCrashNote(4, 5, 1), SINGLE_VALID_TRIAL_NOTE],
+    )
+    assert.deepEqual(
+      cellDiagnosticNotes([{ planned: 5, valid: 1, crashed: 4, sampleN: 1 }], 3, 'simple'),
+      [partialCrashNote(4, 5, 1), SINGLE_VALID_TRIAL_NOTE],
+    )
+
+    // Partial crash leaving 1 < valid < k under unbiased -> partial crash + n<k note
+    assert.deepEqual(
+      cellDiagnosticNotes([{ planned: 5, valid: 2, crashed: 3, sampleN: 2 }], 3, 'unbiased'),
+      [partialCrashNote(3, 5, 2), unbiasedPassKWarning(3)],
+    )
+
+    // Partial crash leaving valid >= 2 under simple -> partial crash note only
+    assert.deepEqual(
+      cellDiagnosticNotes([{ planned: 5, valid: 2, crashed: 3, sampleN: 2 }], 3, 'simple'),
+      [partialCrashNote(3, 5, 2)],
+    )
+
+    // Deliberate 1-trial run -> no pass^k / pass@k notes
+    assert.deepEqual(
+      cellDiagnosticNotes([{ planned: 1, valid: 1, crashed: 0, sampleN: 1 }], 3, 'unbiased'),
+      [],
+    )
+  })
+
+  test('evaluateGates marks gates failed when all target trials crashed', () => {
+    const crashedCell = {
+      role: 'single' as const,
+      pass: 0,
+      fail: 0,
+      passRate: null,
+      outcome: 'infra_error' as const,
+    }
+    const evaluated = evaluateGates([{ kind: 'all-pass', source: 'eval' }], [crashedCell])
+    assert.equal(evaluated.gated, true)
+    assert.equal(evaluated.outcome, 'infra_error')
+    assert.equal(evaluated.results[0]?.outcome, 'fail')
   })
 })

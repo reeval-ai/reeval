@@ -29,10 +29,7 @@ export type TestOptions = {
   trial?: TrialMeta
   /** The leases the trial waits for when it's ready to start; none for placeholders. */
   gate?: Gate
-  /**
-   * Awaited before the trial asks for its leases: `false` skips it unrun. A best-of cell's
-   * later trials wait here for the earlier ones, so they hold no lease while they wait.
-   */
+  /** Awaited before the trial asks for its leases: `false` skips it unrun. */
   ready?: () => Promise<boolean>
   /** Called once the test is done with, run or not: after its body settles, when it had one. */
   settled?: (settled: Settled) => void

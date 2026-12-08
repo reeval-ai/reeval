@@ -98,7 +98,7 @@ For more information about the keys on `stack.judge.state`, see [Judgments](/eva
 
 <Property name="budget" type="{trials?: number; duration?: string | number} | null"></Property>
 
-<Property name="config" type="{sandbox: string; environment: string | null; trials: number; bestOf?: number; judgeModel: string | null; threshold: number; timeoutMs: number; concurrency: number; configHash: string}">
+<Property name="config" type="{sandbox: string; environment: string | null; trials: number; passK: number; estimator: PassEstimator; judgeModel: string | null; threshold: number; timeoutMs: number; concurrency: number; configHash: string}">
   The run's settings. `sandbox` is the id of each sandbox the planned trials ran on, after the profile's defaults, joined with `, `.
 </Property>
 
@@ -448,10 +448,6 @@ Also has every field of `Cell`.
   Environment keys the variant replaced on the baseline's (or a child on its parent's).
 </Property>
 
-<Property name="bestOf" type="number" optional>
-  Set by `trials: { bestOf }`: the cell stopped once a majority of this many trials agreed, and gates on that majority. `trials` still counts every planned trial, the skipped ones included.
-</Property>
-
 <Property name="cost" type="{agent?: CostTotal; judge?: CostTotal}" optional>
   The cell's trials' agent and judge costs added up; unset where none has one.
 </Property>
@@ -506,12 +502,16 @@ Per-cell pass and effort metrics, separating passing trials from all counted tri
   pass / (pass + fail); null when nothing counted.
 </Property>
 
+<Property name="meanScore" type="number | null">
+  Mean trial score across counted trials; null when nothing counted.
+</Property>
+
 <Property name="passAtK" type="Record<string, number>">
-  Unbiased pass@k for standard k values (`1`, `3`, `5`, `10`) plus `n` where `k <= counted`.
+  pass@k for standard k values (`1`, `3`, `5`, `10`), configured `passK`, and `n`.
 </Property>
 
 <Property name="passHatK" type="Record<string, number>">
-  Unbiased pass^k for standard k values (`1`, `3`, `5`, `10`) plus `n` where `k <= counted`.
+  pass^k for standard k values (`1`, `3`, `5`, `10`), configured `passK`, and `n`.
 </Property>
 
 <Property name="steps" type="number | null">
@@ -814,10 +814,6 @@ Each input of a cell fingerprint, hashed on its own, so a change can be named.
 
 <Property name="n" type="number">
   Run number within the cell, from 1.
-</Property>
-
-<Property name="bestOf" type="'added' | 'skipped'" optional>
-  In a `trials: { bestOf }` cell: `added` when it ran past the majority's first trials (the earlier ones split, or an infra error left them short), `skipped` when it didn't run because the earlier ones already had a majority. Unset on the trials that always run.
 </Property>
 
 <Property name="seq" type="number | null">

@@ -88,7 +88,7 @@ import { changedFilesForJudge, judgeDiff, patchForJudge } from '../src/judge/pat
 import { backoffMs, isApiError, isTransient } from '../src/judge/retry.ts'
 import { overTokenLimit, withInputSize } from '../src/judge/size.ts'
 import { fakeJudge } from '../src/judge.ts'
-import { cascade, checkOptions, expand, type Resolved } from '../src/options.ts'
+import { cascade, checkOptions, evalPlan, expand, type Resolved } from '../src/options.ts'
 import { createBoat } from '../src/provider-boat.ts'
 import { createDaytona } from '../src/provider-daytona.ts'
 import { createVercel } from '../src/provider-vercel.ts'
@@ -96,6 +96,7 @@ import { redactSecrets, registerSecret } from '../src/redact.ts'
 import { createFakeSandbox, posixShell } from '../src/sandbox/fake.ts'
 import { InfraError, type Sandbox } from '../src/sandbox/types.ts'
 import { fakeSandbox } from '../src/sandbox.ts'
+import { unbiasedPassKWarning } from '../src/stats.ts'
 import { defineSuite } from '../src/suite.ts'
 import { clip } from '../src/text.ts'
 import { createChecks } from '../src/trial/checks.ts'
@@ -3188,5 +3189,179 @@ describe('a harness session start', () => {
       retries.map((r) => r.error),
       ['cursor: session did not become ready within 20ms'],
     )
+  })
+})
+
+describe('trials config TS & YAML parity, cascade, and planner warnings', () => {
+  const agentData = { harness: 'claude-code', model: 'haiku' } as const
+  const baseYaml = (extra: string) => `
+agents:
+  - harness: claude-code
+    model: haiku
+${extra}
+`
+  const parseBoth = (ts: Record<string, unknown>, yaml: string) => ({
+    ts: resolveConfig(ts as never, '/p', 'reeval.config.ts'),
+    yaml: resolveConfigData(parseYamlConfig(yaml, 'reeval.yaml'), '/p', 'reeval.yaml'),
+  })
+
+  test('TS and reeval.yaml resolve shorthand and object trials identically', () => {
+    const shorthand = parseBoth({ agents: [agentData], trials: 5 }, baseYaml('trials: 5'))
+    assert.equal(shorthand.ts.trials, 5)
+    assert.equal(shorthand.ts.passK, 3)
+    assert.equal(shorthand.ts.estimator, 'unbiased')
+    assert.equal(shorthand.yaml.trials, shorthand.ts.trials)
+    assert.equal(shorthand.yaml.passK, shorthand.ts.passK)
+    assert.equal(shorthand.yaml.estimator, shorthand.ts.estimator)
+
+    const obj = parseBoth(
+      { agents: [agentData], trials: { count: 7, passK: 4, estimator: 'simple' } },
+      baseYaml('trials:\n  count: 7\n  passK: 4\n  estimator: simple'),
+    )
+    assert.equal(obj.ts.trials, 7)
+    assert.equal(obj.ts.passK, 4)
+    assert.equal(obj.ts.estimator, 'simple')
+    assert.equal(obj.yaml.trials, 7)
+    assert.equal(obj.yaml.passK, 4)
+    assert.equal(obj.yaml.estimator, 'simple')
+  })
+
+  test('TS and reeval.yaml refuse the same invalid trials shapes', () => {
+    const cases: Array<[Record<string, unknown>, string, RegExp]> = [
+      [{ agents: [agentData], trials: 0 }, baseYaml('trials: 0'), /trials/],
+      [
+        { agents: [agentData], trials: { count: 0 } },
+        baseYaml('trials:\n  count: 0'),
+        /trials\.count/,
+      ],
+      [
+        { agents: [agentData], trials: { passK: 0 } },
+        baseYaml('trials:\n  passK: 0'),
+        /trials\.passK/,
+      ],
+      [
+        { agents: [agentData], trials: { passK: 1 } },
+        baseYaml('trials:\n  passK: 1'),
+        /trials\.passK/,
+      ],
+      [
+        { agents: [agentData], trials: { estimator: 'boot' } },
+        baseYaml('trials:\n  estimator: boot'),
+        /trials\.estimator/,
+      ],
+      [
+        { agents: [agentData], trials: { extra: 1 } },
+        baseYaml('trials:\n  extra: 1'),
+        /Unknown key "extra"/,
+      ],
+      [{ agents: [agentData], bestOf: { k: 3 } }, baseYaml('bestOf:\n  k: 3'), /bestOf/],
+    ]
+    for (const [ts, yaml, pattern] of cases) {
+      assert.throws(() => resolveConfig(ts as never, '/p', 'reeval.config.ts'), pattern)
+      assert.throws(
+        () => resolveConfigData(parseYamlConfig(yaml, 'reeval.yaml'), '/p', 'reeval.yaml'),
+        pattern,
+      )
+    }
+  })
+
+  test('suite trials merges passK/estimator over config, and --trials / maxTrials only change count', () => {
+    const cfg = resolveConfig(
+      {
+        agents: [agentData],
+        trials: { count: 5, passK: 4, estimator: 'simple' },
+        suites: [
+          defineSuite('fast', {
+            trials: { count: 2, passK: 5 },
+          }),
+          defineSuite('capped', {
+            maxTrials: 3,
+          }),
+        ],
+      } as never,
+      '/p',
+      'reeval.config.ts',
+    )
+    const fast = selectSuite(cfg, 'fast')
+    assert.ok(fast)
+    assert.equal(fast.trials, 2)
+    assert.equal(fast.passK, 5)
+    assert.equal(fast.estimator, undefined)
+
+    // YAML suite list resolves identically
+    const yamlCfg = resolveConfigData(
+      parseYamlConfig(
+        baseYaml(
+          'trials:\n  count: 5\n  passK: 4\n  estimator: simple\nsuites:\n  - kind: suite\n    name: fast\n    trials:\n      count: 2\n      passK: 5\n  - kind: suite\n    name: capped\n    maxTrials: 3',
+        ),
+        'reeval.yaml',
+      ),
+      '/p',
+      'reeval.yaml',
+    )
+    const yamlFast = selectSuite(yamlCfg, 'fast')
+    assert.ok(yamlFast)
+    assert.equal(yamlFast.trials, fast.trials)
+    assert.equal(yamlFast.passK, fast.passK)
+    assert.equal(yamlFast.estimator, fast.estimator)
+
+    // CLI --trials overrides only count; passK and estimator stay intact
+    const cliOverride = cascade(
+      { ...base, trials: undefined, passK: cfg.passK, estimator: cfg.estimator },
+      [],
+      'e',
+      { suite: fast, trials: 8 },
+    )
+    assert.equal(cliOverride.resolved.trials, 8)
+    assert.equal(cliOverride.resolved.passK, 5)
+    assert.equal(cliOverride.resolved.estimator, 'simple')
+
+    // suite.maxTrials caps count without altering passK or estimator
+    const capped = selectSuite(cfg, 'capped')
+    assert.ok(capped)
+    const cappedResolved = cascade(
+      { ...base, trials: undefined, passK: cfg.passK, estimator: cfg.estimator },
+      [{ options: { trials: 10 }, where: 'e' }],
+      'e',
+      { suite: capped },
+    )
+    assert.equal(cappedResolved.resolved.trials, 3)
+    assert.equal(cappedResolved.resolved.passK, 4)
+    assert.equal(cappedResolved.resolved.estimator, 'simple')
+  })
+
+  test('evalPlan emits unbiased passK warning only when estimator=unbiased and 1 < trials < passK', () => {
+    const planFor = (
+      trials: number,
+      passK: number,
+      estimator: 'unbiased' | 'simple',
+      skip = false,
+    ) => {
+      const { resolved } = cascade({ ...base, trials, passK, estimator }, [], 'e', {
+        skipped: skip,
+      })
+      return evalPlan(
+        {
+          resolved,
+          skip,
+          skipReason: null,
+          notes: [],
+          setBy: { agent: 'reeval.config.ts', sandbox: 'reeval.config.ts' },
+        },
+        [],
+        { configFile: 'reeval.config.ts', file: 'evals/demo.eval.ts' },
+      )
+    }
+
+    // count = 1: silent
+    assert.deepEqual(planFor(1, 3, 'unbiased').warnings, [])
+    // count = 2 < passK = 3: warns with exact shared message
+    assert.deepEqual(planFor(2, 3, 'unbiased').warnings, [unbiasedPassKWarning(3)])
+    // count = 3 === passK = 3: silent
+    assert.deepEqual(planFor(3, 3, 'unbiased').warnings, [])
+    // estimator = 'simple' with count = 2 < passK = 3: silent
+    assert.deepEqual(planFor(2, 3, 'simple').warnings, [])
+    // skipped eval: silent
+    assert.deepEqual(planFor(2, 3, 'unbiased', true).warnings, [])
   })
 })

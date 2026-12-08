@@ -17,13 +17,14 @@ import type {
   TrialRecord,
   UpstreamCount,
 } from '../history/types.ts'
-import { COMPARE_TRIALS } from '../stats.ts'
+import { COMPARE_TRIALS, DEFAULT_PASS_ESTIMATOR, DEFAULT_PASS_K } from '../stats.ts'
 import type {
   ErrorKind,
   GateResult,
   OracleCellMeta,
   OracleCheckRecord,
   Outcome,
+  PassEstimator,
   QuestionAnswer,
   TrialFailure,
 } from '../types.ts'
@@ -86,6 +87,10 @@ export type SuiteResult = {
    * Each eval against its target, an eval with `cases` once. `errors` counts the run's `errors`.
    */
   tally: SuiteTally
+  /** Effective k for pass@k / pass^k columns. */
+  passK: number
+  /** Effective pass@k / pass^k estimator (`'unbiased'` | `'simple'`). */
+  estimator: PassEstimator
   /** Sorted by path. */
   files: ResultFile[]
 }
@@ -155,10 +160,16 @@ export type EvalResult = {
   observations: ObservedTally[]
   /** Per-trial passing score threshold. */
   minScore: number
+  /** Effective k for pass@k / pass^k columns. */
+  passK: number
+  /** Effective pass@k / pass^k estimator (`'unbiased'` | `'simple'`). */
+  estimator: PassEstimator
   /** Evaluated gates and their outcomes, each carrying its `source` (`'eval' | 'suite'`). */
   gates: GateResult[]
   /** Whether failing a gate fails the run. */
   gated: boolean
+  /** Folded per-cell outcomes on a family (keyed by cell key); null on a single eval. */
+  cellOutcomes?: Record<string, Outcome>
   /**
    * The mean score over its target's cells' counted trials (with cases, the mean of the cases');
    * null when none counted.
@@ -278,19 +289,19 @@ export type CellResult = {
   outcome: Outcome
   /** Every trial: `passed + failed + infraError + skipped`. */
   trials: number
+  /** Configured trials per case for this cell. */
+  planned: number
+  /** Counted trials contributing to pass@k / pass^k. */
+  sampleN: number
   passed: number
   failed: number
   /** Infrastructure errors, which are neither passes nor fails. */
   infraError: number
   skipped: number
-  /** Per-cell pass, unbiased pass@k, pass^k, passing/all-trial effort, and cost metrics. */
+  /** Per-cell pass, pass@k, pass^k, passing/all-trial effort, and cost metrics. */
   metrics: CellMetrics
   /** Per-trial breakdown rows for this cell's non-skipped trials, in trial order. */
   trialRows: TrialSummary[]
-  /** Set by `trials: { bestOf }`: the cell stopped once a majority of this many trials agreed. */
-  bestOf?: number
-  /** Of `skipped`, the trials a best-of cell's majority left unrun. */
-  notNeeded?: number
   fingerprint: string
   /** The skill sources and files the cell's environment placed, as written. */
   context: string[]
@@ -742,6 +753,10 @@ function cellsOf(
     const oracleChecks = ran
       .map((a) => a.oracleCheck)
       .filter((x): x is OracleCheckRecord => x !== undefined)
+    const passK = record.config.passK ?? DEFAULT_PASS_K
+    const estimator = record.config.estimator ?? DEFAULT_PASS_ESTIMATOR
+    const aborted = ran.filter((a) => a.outcome === 'fail' && a.error?.kind === 'aborted').length
+    const sampleN = cell.pass + Math.max(0, cell.fail - aborted)
     return {
       path,
       key: cell.key,
@@ -756,18 +771,14 @@ function cellsOf(
       gated: cellIsGated(e.cells, cell, e.gated),
       outcome: cell.outcome,
       trials: cell.trials,
+      planned: cell.trials,
+      sampleN,
       passed: cell.pass,
       failed: cell.fail,
       infraError: cell.infraError,
       skipped: cell.skipped,
-      metrics: evalCellMetrics(e, cell, ran),
+      metrics: evalCellMetrics(e, cell, ran, { passK, estimator }),
       trialRows,
-      ...(cell.bestOf !== undefined
-        ? {
-            bestOf: cell.bestOf,
-            notNeeded: ran.filter((a) => a.bestOf === 'skipped').length,
-          }
-        : {}),
       fingerprint: cell.fingerprint,
       context: contextOf(record, cell),
       checks: checksOf(e, cell, baseline, path, declared),
@@ -1127,6 +1138,13 @@ function familyResult(
     ),
     questions: familyQuestions(sorted),
     observations: observedTallies(sorted.flatMap((k) => k.trials)),
+    passK: record.config.passK ?? DEFAULT_PASS_K,
+    estimator: record.config.estimator ?? DEFAULT_PASS_ESTIMATOR,
+    ...(folded
+      ? {
+          cellOutcomes: Object.fromEntries(folded.cells.map((c) => [c.key, c.outcome])),
+        }
+      : {}),
     ...targetOf(folded),
   }
 }
@@ -1151,6 +1169,8 @@ function evalResult(record: RunRecord, e: EvalEntry, order: number): EvalResult 
     rates: null,
     questions: questionsOf(e),
     observations: observedTallies(e.trials),
+    passK: record.config.passK ?? DEFAULT_PASS_K,
+    estimator: record.config.estimator ?? DEFAULT_PASS_ESTIMATOR,
     ...targetOf(e),
   }
 }
@@ -1232,6 +1252,8 @@ export function suiteResult(folded: RunRecord): SuiteResult {
     outcome: runOutcome(folded),
     errors,
     tally,
+    passK: record.config.passK ?? DEFAULT_PASS_K,
+    estimator: record.config.estimator ?? DEFAULT_PASS_ESTIMATOR,
     files,
   }
 }

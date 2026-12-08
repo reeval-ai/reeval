@@ -170,7 +170,7 @@ describe('the stream', () => {
       { ...first, pid: 0 },
       {
         type: 'header',
-        schemaVersion: 5,
+        schemaVersion: 6,
         pid: 0,
         host: hostname(),
         ...header(),
@@ -577,7 +577,6 @@ describe('attach', () => {
       skipped: 0,
       cells: 1,
       trials: 1,
-      fewest: 1,
       budget: {},
       estimateMs: 0,
       concurrency: 1,
@@ -631,7 +630,7 @@ describe('attach', () => {
       const path = viewerPath(
         {
           type: 'header',
-          schemaVersion: 5,
+          schemaVersion: 6,
           pid: 1,
           host: 'runner',
           ...header(),
@@ -650,7 +649,7 @@ describe('attach', () => {
     }
     const recorded = (run: ReturnType<typeof printed>, cwd: string) => {
       const path = viewerPath(
-        { type: 'header', schemaVersion: 5, pid: 1, host: 'h', ...header(), cwd },
+        { type: 'header', schemaVersion: 6, pid: 1, host: 'h', ...header(), cwd },
         undefined,
       )
       const end = viewerEvent(run.events[2] as ReevalEvent, path, run.config)
@@ -841,7 +840,7 @@ describe('attach', () => {
     }
   }
   const frame = (seq: number, line: object) => JSON.stringify({ seq, line })
-  const headerLine = { type: 'header', schemaVersion: 5, ...header(), pid: 1, host: 'elsewhere' }
+  const headerLine = { type: 'header', schemaVersion: 6, ...header(), pid: 1, host: 'elsewhere' }
 
   test('a refusing close code fails at once, naming why', async () => {
     for (const [code, message] of [
@@ -1125,7 +1124,7 @@ describe('heartbeats', () => {
   const remote = (file: string, ...lines: object[]) =>
     appendFileSync(
       file,
-      [{ type: 'header', schemaVersion: 5, ...header(), pid: 1, host: 'build-7' }, ...lines]
+      [{ type: 'header', schemaVersion: 6, ...header(), pid: 1, host: 'build-7' }, ...lines]
         .map((l) => `${JSON.stringify(l)}\n`)
         .join(''),
     )
@@ -1136,7 +1135,7 @@ describe('heartbeats', () => {
       [
         {
           type: 'header',
-          schemaVersion: 5,
+          schemaVersion: 6,
           ...header(),
           pid: 1,
           host: 'build-7',

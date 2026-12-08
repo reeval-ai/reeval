@@ -1,5 +1,5 @@
 import type { ArtifactLevel, RunRecord, RunScope } from '../../history/types.ts'
-import type { GateResult, GateSource, Outcome } from '../../types.ts'
+import type { GateResult, GateSource, Outcome, PassEstimator } from '../../types.ts'
 import type { TrialFacts } from '../classify.ts'
 import type { CompareStatus } from '../compare.ts'
 import type { ActionKind, Confidence } from '../explain.ts'
@@ -46,7 +46,7 @@ export type MeasureCells = Record<MeasureKey, Spread | null>
 export type EvalShape = 'task' | 'ab' | 'discoverability' | 'regression'
 
 export type RunReport = {
-  reportVersion: 7
+  reportVersion: 8
   runId: string
   /** `evals.length === 1`: the eval is the `#` title and every block moves up one level. */
   single: boolean
@@ -175,9 +175,10 @@ export type ReportAgent = {
   model: string | null
 }
 
-/** Per-cell pass, unbiased pass@k, pass^k, and passing/all-trial effort & cost metrics. */
+/** Per-cell pass, score, pass@k, pass^k, and passing/all-trial effort & cost metrics. */
 export type ReportCellMetrics = {
   passRate: Figure
+  avgScore: Figure
   passAtK: Record<string, Figure>
   passHatK: Record<string, Figure>
   steps: Figure
@@ -201,11 +202,23 @@ export type ReportCell = {
   outcome: Outcome
   gated: boolean
   trials: number
+  /** Planned trials per case (equals `trials` on single-case evals). */
+  planned: number
+  /** Counted trials contributing to `pass^k`/`pass@k` (`minCaseCounted` on multi-case evals). */
+  sampleN: number
   passed: number
   failed: number
   infraError: number
   skipped: number
   metrics: ReportCellMetrics
+}
+
+/** One check's pass rate across an eval's counted trials (Table 3). */
+export type CheckSummaryRow = {
+  label: string
+  passed: number
+  total: number
+  passRate: Figure
 }
 
 /** What a trial produced: its diff summary, recorded files, and named artifacts. */
@@ -245,12 +258,18 @@ export type EvalSection = {
   failures: FailureClusters | null
   /** Per-trial passing score threshold. */
   minScore: number
+  /** Resolved window `k` for `pass^k` and `pass@k` reporting. */
+  passK: number
+  /** Resolved estimator for `pass^k` and `pass@k` reporting. */
+  estimator: PassEstimator
   /** Whether failing a gate fails the run. */
   gated: boolean
   /** Evaluated gates on this eval, each carrying its `source` (`'eval' | 'suite'`). */
   gates: ReportGate[]
   /** Per-cell pass, effort, and cost metrics. */
   cells: ReportCell[]
+  /** Per-check pass rates across counted trials (from `grades[]`, falling back to `assertions[]`). */
+  checks: CheckSummaryRow[]
 }
 
 export type EnvironmentRef = { id: string; label: string }
@@ -630,6 +649,10 @@ export type GradeRow = {
   score: number | null
   weight: number
   required: boolean
+  /** Whether the grader passed (`score >= 1` for scored graders, `false` on error, null for record-only). */
+  passed: boolean | null
+  /** One-line summary of what happened; null when none. */
+  summary: string | null
   /** The grade as JSON, clipped to 200 characters; null when the grader errored. */
   grade: string | null
   error: string | null
@@ -640,6 +663,10 @@ export type TrialIndexRow = {
   /** `TrialRecord.key`. */
   key: string
   evalId: string
+  /** Cell key (`TrialRecord.cell`). */
+  cell: string
+  /** Trial number within its cell, from 1 (`TrialRecord.n`). */
+  n: number
   /** Structured agent identity (`id`, `harness`, `model`). */
   agent: ReportAgent
   harness: string
@@ -681,7 +708,7 @@ export type BlockMarkdown = {
   integrity(issues: IntegrityIssue[]): string
   rollup(rollup: ExecutiveRollup): string
   roster(rows: RosterRow[]): string
-  evalSection(section: EvalSection, single: boolean): string
+  evalSection(section: EvalSection, single: boolean, trials?: readonly TrialIndexRow[]): string
   actions(claims: ReportClaim[]): string
   provenance(state: ProvenanceState): string
   trialIndex(rows: TrialIndexRow[], single: boolean): string

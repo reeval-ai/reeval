@@ -6,7 +6,7 @@
 import { evalId, legacyCaseEvalName, legacyEvalId } from '../eval-id.ts'
 import { sha256Hex } from '../sha256.ts'
 import { evalSlug } from '../slug.ts'
-import { meanPassMap } from '../stats.ts'
+import { meanPassMap, type PassKMapOptions } from '../stats.ts'
 import type { Outcome } from '../types.ts'
 import { checkVerdict } from '../view/contrasts.ts'
 import { caseLabel, templateName } from '../view/family.ts'
@@ -100,6 +100,7 @@ function mergeCell(
   trials: readonly TrialRecord[],
   rate: FamilyRate | undefined,
   liftFailed: boolean,
+  passOpts?: PassKMapOptions,
 ): CellRecord {
   const pairs = members.flatMap((m, i) =>
     m.cells.filter((c) => c.key === key).map((c) => [caseKeys[i] as string, c, m] as const),
@@ -122,11 +123,13 @@ function mergeCell(
           (a) => (a.outcome === 'pass' || a.outcome === 'fail') && a.error?.kind !== 'aborted',
         ).length
       : c.pass + c.fail
-    return { metrics: c.metrics ?? cellMetrics(mine, c.cost), weight }
+    return { metrics: c.metrics ?? cellMetrics(mine, c.cost, passOpts), weight }
   })
-  const pooledMetrics = cellMetrics(cellTrials)
+  const pooledMetrics = cellMetrics(cellTrials, undefined, passOpts)
+  const scores = meanScores(cells.map((c) => c.scores))
   const metrics = {
     ...pooledMetrics,
+    meanScore: pooledMetrics.meanScore ?? scores.meanScore,
     passAtK: meanPassMap(caseMetrics.map((m) => ({ map: m.metrics.passAtK, weight: m.weight }))),
     passHatK: meanPassMap(caseMetrics.map((m) => ({ map: m.metrics.passHatK, weight: m.weight }))),
   }
@@ -142,7 +145,7 @@ function mergeCell(
     skipped: sum((c) => c.skipped),
     passRate: pass + fail ? pass / (pass + fail) : null,
     metrics,
-    scores: meanScores(cells.map((c) => c.scores)),
+    scores,
     outcome,
     ...(rate ? { rate: cellRate } : {}),
   }
@@ -199,6 +202,7 @@ function foldOne(
   members: EvalEntry[],
   family: FamilyRecord | undefined,
   taken: ReadonlySet<string>,
+  passOpts?: PassKMapOptions,
 ): EvalEntry {
   const sorted = [...members].sort((a, b) => (a.family?.case ?? 0) - (b.family?.case ?? 0))
   const first = sorted[0] as EvalEntry
@@ -232,6 +236,7 @@ function foldOne(
           trials,
           family?.rates.find((r) => r.cell === key),
           lifts.some((l) => l.variant === key && l.outcome === 'fail'),
+          passOpts,
         ),
       )
     : first.cells.map((c) => ({ ...c }))
@@ -326,6 +331,10 @@ export function foldCases(record: RunRecord): RunRecord {
     if (!e.family) continue
     members.set(e.family.id, [...(members.get(e.family.id) ?? []), e])
   }
+  const passOpts: PassKMapOptions = {
+    passK: record.config?.passK,
+    estimator: record.config?.estimator,
+  }
   const taken = new Set(all.flatMap((e) => (e.family ? [e.family.id] : [e.id])))
   const evals: EvalEntry[] = []
   for (const e of all) {
@@ -336,7 +345,7 @@ export function foldCases(record: RunRecord): RunRecord {
     const group = members.get(e.family.id)
     if (!group) continue
     members.delete(e.family.id)
-    const folded = foldOne(group, families.get(e.family.id), taken)
+    const folded = foldOne(group, families.get(e.family.id), taken, passOpts)
     taken.add(folded.id)
     evals.push(folded)
   }

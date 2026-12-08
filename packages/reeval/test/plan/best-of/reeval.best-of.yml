@@ -1,7 +1,0 @@
-# trials: { bestOf } as data.
-agents: { harness: fake, id: a }
-trials: { bestOf: 5 }
-suites:
-  - kind: suite
-    name: pr
-    maxTrials: 3

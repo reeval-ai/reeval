@@ -20,7 +20,6 @@ export const EVAL_OPTION_SPECS: EvalOptionSpec[] = [
   { key: 'environment', featureId: 'matrix.cascade', plan: true, refusals: true },
   { key: 'compare', featureId: 'compare', plan: true, refusals: true },
   { key: 'trials', featureId: 'matrix.harness-runs', plan: true },
-  { key: 'trials.bestOf', featureId: 'runs.best-of', plan: true, refusals: true },
   { key: 'gate', featureId: 'target', plan: true, refusals: true },
   { key: 'minScore', featureId: 'target', refusals: true },
   { key: 'env', featureId: 'env.vars', refusals: true },

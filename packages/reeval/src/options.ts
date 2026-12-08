@@ -8,7 +8,7 @@ import { harnessProblem, opencodeModelError } from './contract/harness.ts'
 import { judgeProblem } from './contract/judge.ts'
 import { gateProblem, minScoreProblem, snapshotProblem } from './contract/plain.ts'
 import { isEvaluationModel, normalizeQuestion, questionsProblem } from './contract/questions.ts'
-import { closest } from './contract/shared.ts'
+import { closest, oneOf } from './contract/shared.ts'
 import { parseDuration } from './duration.ts'
 import { autoHosts, layerEgress, ownEgressLabel, plannedEgress } from './egress.ts'
 import {
@@ -49,7 +49,12 @@ import {
   sandboxHelpers,
   sandboxKind,
 } from './sandbox/kinds.ts'
-import { COMPARE_TRIALS } from './stats.ts'
+import {
+  COMPARE_TRIALS,
+  DEFAULT_PASS_ESTIMATOR,
+  DEFAULT_PASS_K,
+  unbiasedPassKWarning,
+} from './stats.ts'
 import type {
   Agent,
   AgentEdit,
@@ -66,6 +71,7 @@ import type {
   GateOption,
   HarnessOptions,
   JudgeOptions,
+  PassEstimator,
   PinnableKey,
   PlannedEgress,
   PlannedQuestion,
@@ -78,7 +84,7 @@ import type {
   SandboxDescriptor,
   SandboxWarning,
   SnapshotOption,
-  Trials,
+  TrialsConfig,
 } from './types.ts'
 
 /** Every eval/group option key `checkOptions` accepts. The feature matrix holds each to an inventory entry. */
@@ -121,7 +127,6 @@ const SUGGEST: Record<string, string> = {
   iterations: 'trials',
   attempts: 'trials',
   tries: 'trials',
-  bestOf: 'trials',
   secrets: 'env',
   vars: 'env',
   network: 'egress',
@@ -259,8 +264,19 @@ const isRevision = (value: unknown): value is Revision =>
   (typeof value === 'number' && Number.isSafeInteger(value)) ||
   (typeof value === 'string' && value.trim() !== '')
 
-/** `trials: 3` or `trials: { bestOf: 5 }`, refused in the words of whichever it was meant to be. */
-export function checkTrials(trials: unknown, where: string): void {
+export const PASS_ESTIMATORS = ['unbiased', 'simple'] as const
+const TRIALS_CONFIG_KEYS = ['count', 'passK', 'estimator'] as const
+
+/** `trials: 3` on an eval or group: whole number of at least 1. */
+export function checkTrialsCount(trials: unknown, where: string): void {
+  if (typeof trials === 'number' && Number.isInteger(trials) && trials >= 1) return
+  throw new UsageError(
+    `trials in ${where} must be a whole number of at least 1 (got ${JSON.stringify(trials)})`,
+  )
+}
+
+/** `trials: 3` or `trials: { count?, passK?, estimator? }` on a config or suite. */
+export function checkTrialsConfig(trials: unknown, where: string): void {
   if (typeof trials === 'number' && Number.isInteger(trials) && trials >= 1) return
   if (typeof trials === 'number') {
     throw new UsageError(
@@ -269,32 +285,72 @@ export function checkTrials(trials: unknown, where: string): void {
   }
   if (!isObjectLike(trials)) {
     throw new UsageError(
-      `trials in ${where} must be a whole number of at least 1, or { bestOf: n } (got ${JSON.stringify(trials)})`,
+      `trials in ${where} must be a whole number of at least 1, or { count?, passK?, estimator? } (got ${JSON.stringify(trials)})`,
     )
   }
-  const extra = Object.keys(trials).find((k) => k !== 'bestOf')
+  const extra = Object.keys(trials).find(
+    (k) => !(TRIALS_CONFIG_KEYS as readonly string[]).includes(k),
+  )
   if (extra !== undefined) {
+    const near = closest(extra, [...TRIALS_CONFIG_KEYS])
+    const hint = near ? ` Did you mean "${near}"?` : ''
     throw new UsageError(
-      `trials in ${where} takes { bestOf: n } only (got the key "${extra}"), e.g. trials: { bestOf: 3 }`,
+      `Unknown key "${extra}" in trials (${where}).${hint} Expected one of: ${TRIALS_CONFIG_KEYS.join(', ')}.`,
     )
   }
-  const { bestOf } = trials
-  if (!(Number.isInteger(bestOf) && (bestOf as number) >= 3 && (bestOf as number) % 2 === 1)) {
+  const { count, passK, estimator } = trials as {
+    count?: unknown
+    passK?: unknown
+    estimator?: unknown
+  }
+  if (
+    count !== undefined &&
+    !(typeof count === 'number' && Number.isInteger(count) && count >= 1)
+  ) {
     throw new UsageError(
-      `trials.bestOf in ${where} must be an odd whole number of 3 or more, so one side always has a majority, e.g. trials: { bestOf: 3 } (got ${JSON.stringify(bestOf)})`,
+      `trials.count in ${where} must be a whole number of at least 1 (got ${JSON.stringify(count)})`,
+    )
+  }
+  if (
+    passK !== undefined &&
+    !(typeof passK === 'number' && Number.isInteger(passK) && passK >= 2)
+  ) {
+    throw new UsageError(
+      `trials.passK in ${where} must be a whole number of at least 2 (got ${JSON.stringify(passK)})`,
+    )
+  }
+  if (
+    estimator !== undefined &&
+    !(typeof estimator === 'string' && (PASS_ESTIMATORS as readonly string[]).includes(estimator))
+  ) {
+    throw new UsageError(
+      `trials.estimator in ${where} must be ${oneOf(PASS_ESTIMATORS)} (got ${JSON.stringify(estimator)})`,
     )
   }
 }
 
-/** The most trials `trials` plans a cell, and its `bestOf` when it has one. */
-export const trialsOf = (trials: Trials): { trials: number; bestOf?: number } =>
-  typeof trials === 'number' ? { trials } : { trials: trials.bestOf, bestOf: trials.bestOf }
-
-/** How many of a best-of cell's trials always run: the majority. */
-export const majorityOf = (bestOf: number) => (bestOf + 1) / 2
+/** Parses `TrialsConfig` into its individual fields without filling defaults. */
+export function parseTrialsConfig(trials: TrialsConfig | undefined): {
+  count?: number
+  passK?: number
+  estimator?: PassEstimator
+} {
+  if (trials === undefined) return {}
+  if (typeof trials === 'number') return { count: trials }
+  return {
+    ...(trials.count !== undefined ? { count: trials.count } : {}),
+    ...(trials.passK !== undefined ? { passK: trials.passK } : {}),
+    ...(trials.estimator !== undefined ? { estimator: trials.estimator } : {}),
+  }
+}
 
 /** Throws on keys that aren't options, and on values of the wrong shape, suggesting a fix. */
-export function checkOptions(options: object, where: string, allowed = KNOWN): void {
+export function checkOptions(
+  options: object,
+  where: string,
+  allowed = KNOWN,
+  opts: { trialsConfig?: boolean } = {},
+): void {
   for (const key of Object.keys(options)) {
     if (allowed.includes(key)) continue
     const near = SUGGEST[key] ?? closest(key, allowed)
@@ -311,8 +367,11 @@ export function checkOptions(options: object, where: string, allowed = KNOWN): v
               : ''
     throw new UsageError(`Unknown option "${key}" in ${where}.${hint}`)
   }
-  const o = options as EvalOptions
-  if (o.trials !== undefined) checkTrials(o.trials, where)
+  const o = options as EvalOptions & { trials?: unknown }
+  if (o.trials !== undefined) {
+    if (opts.trialsConfig) checkTrialsConfig(o.trials, where)
+    else checkTrialsCount(o.trials, where)
+  }
   if (o.minScore !== undefined) checkMinScore(o.minScore, where)
   if (o.gate !== undefined) checkGate(o.gate, where)
   if (
@@ -652,10 +711,12 @@ export type Resolved = {
   /** Each is its own cell beside each agent; empty runs one empty environment. Unused with `compare`. */
   environment: Environment[]
   compare: NormalizedCompare | undefined
-  /** Trials per cell; with `bestOf`, the most a cell runs. */
+  /** Trials per cell. */
   trials: number
-  /** Set by `trials: { bestOf }`, which `trials` then equals. */
-  bestOf: number | undefined
+  /** Resolved window `k` for `pass^k` and `pass@k` reporting (default `3`). */
+  passK: number
+  /** Resolved estimator for `pass^k` and `pass@k` reporting (default `'unbiased'`). */
+  estimator: PassEstimator
   /** Per-trial score threshold (0 to 1, default `1`). */
   minScore: number
   /** Eval-level gate option before suite resolution. */
@@ -693,9 +754,14 @@ function normalizeCompare(value: EvalOptions['compare']): NormalizedCompare | un
   }
 }
 
-/** Resolved but for `trials`, `minScore`, `gated` and `gates`, which finalize once cascade ends. */
-export type Cascading = Omit<Resolved, 'trials' | 'minScore' | 'gated' | 'gates'> & {
+/** Resolved but for `trials`, `passK`, `estimator`, `minScore`, `gated` and `gates`, which finalize once cascade ends. */
+export type Cascading = Omit<
+  Resolved,
+  'trials' | 'passK' | 'estimator' | 'minScore' | 'gated' | 'gates'
+> & {
   trials: number | undefined
+  passK?: number
+  estimator?: PassEstimator
   minScore: number | undefined
 }
 
@@ -722,9 +788,7 @@ function applyLevel(
   out.environment = applyEnvironment(out.environment, options.environment, where)
   if (options.compare !== undefined) out.compare = normalizeCompare(options.compare)
   if (options.trials !== undefined) {
-    const { trials, bestOf } = trialsOf(options.trials)
-    out.trials = trials
-    out.bestOf = bestOf
+    out.trials = options.trials
   }
   if (options.minScore !== undefined) out.minScore = options.minScore
   if (options.gate !== undefined) out.gate = options.gate
@@ -904,10 +968,10 @@ export function cascade(
       out.compare = { ...out.compare, variants: [] }
       compareStripped = true
     }
+    if (suite.passK !== undefined) out.passK = suite.passK
+    if (suite.estimator !== undefined) out.estimator = suite.estimator
     if (out.trials === undefined && suite.trials !== undefined && options.trials === undefined) {
-      const { trials, bestOf } = trialsOf(suite.trials)
-      out.trials = trials
-      out.bestOf = bestOf
+      out.trials = suite.trials
       out.sources = { ...out.sources, trials: `suites.${suite.name}` }
     }
     // After compare narrowing, so a compare the suite turned off defaults to 1 trial.
@@ -919,10 +983,8 @@ export function cascade(
       !pinned('trials') &&
       (out.trials ?? 1) > suite.maxTrials
     ) {
-      const was = out.bestOf !== undefined ? `best of ${out.bestOf}` : String(out.trials)
-      notes.push(`trials ${was} → ${suite.maxTrials} (${tag})`)
+      notes.push(`trials ${out.trials} → ${suite.maxTrials} (${tag})`)
       out.trials = suite.maxTrials
-      out.bestOf = undefined
       out.sources = { ...out.sources, trials: `suites.${suite.name}.maxTrials` }
     }
     const pins = out.pin.filter((k) =>
@@ -944,16 +1006,6 @@ export function cascade(
         notes.push(`questions: ${skippedPairwise} pairwise skipped (compare: false)`)
       }
     }
-  }
-  // --trials replaces the trials outright, so a best-of it replaces can't be refused.
-  if (options.trials !== undefined) out.bestOf = undefined
-  // After suite narrowing, which may turn the compare off or the best-of into a fixed count.
-  if (out.bestOf !== undefined && out.compare?.variants.length) {
-    const from = out.sources?.trials ?? 'the config'
-    const set = from === where ? '' : ` from ${from}`
-    throw new UsageError(
-      `${where} compares environments, so it can't take trials: { bestOf: ${out.bestOf} }${set}: a lift needs the same number of trials on each side, and best-of stops each cell on its own. Set a fixed count on it, e.g. trials: 4.`,
-    )
   }
   const hasCompare = Boolean(out.compare && out.compare.variants.length > 0)
   const authoredGates = normalizeGateList(out.gate)
@@ -983,6 +1035,8 @@ export function cascade(
   const resolved: Resolved = {
     ...out,
     trials: options.trials ?? out.trials ?? 1,
+    passK: out.passK ?? DEFAULT_PASS_K,
+    estimator: out.estimator ?? DEFAULT_PASS_ESTIMATOR,
     minScore: out.minScore ?? 1,
     gated,
     gates,
@@ -1044,8 +1098,6 @@ export type PlannedTrial = {
   gated: boolean
   /** Resolved CI gates with provenance (`source: 'eval' | 'suite'`). */
   gates: ResolvedGate[]
-  /** Set by `trials: { bestOf }`. */
-  bestOf?: number
   n: number
   label: string
   /** The `vertex()` settings its agent runs on, when it resolved to Vertex AI. */
@@ -1175,7 +1227,6 @@ export function expand(
           minScore: resolved.minScore,
           gated: resolved.gated && !(hasVariants && cell.role === 'baseline'),
           gates: resolved.gates,
-          ...(resolved.bestOf !== undefined ? { bestOf: resolved.bestOf } : {}),
           n,
           label,
           ...(onVertex ? { vertex: onVertex } : {}),
@@ -1426,7 +1477,8 @@ export function evalPlan(
       : {}),
     ...(!skip && resolved.questions.length ? { questions: resolved.questions } : {}),
     trials: resolved.trials,
-    ...(resolved.bestOf !== undefined ? { bestOf: resolved.bestOf } : {}),
+    passK: resolved.passK,
+    estimator: resolved.estimator,
     minScore: resolved.minScore,
     gated: resolved.gated,
     gates: resolved.gates,
@@ -1434,6 +1486,12 @@ export function evalPlan(
     notes,
     ...(skip ? { skip } : {}),
     warnings: [
+      ...(!skip &&
+      resolved.estimator === 'unbiased' &&
+      resolved.trials > 1 &&
+      resolved.trials < resolved.passK
+        ? [unbiasedPassKWarning(resolved.passK)]
+        : []),
       ...environmentWarnings(trials),
       ...unbrokered(r.resolved.env, trials).filter(reachesSandbox).map(unbrokeredWarning),
       ...plainHeaders(trials).map(plainHeaderWarning),

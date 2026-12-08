@@ -2272,6 +2272,10 @@
       "required": ["kind"],
       "additionalProperties": false
     },
+    "PassEstimator": {
+      "description": "Estimator used for `pass^k` and `pass@k` summary reporting.",
+      "enum": ["simple", "unbiased"]
+    },
     "PhasedEgress": {
       "description": "An egress policy per phase of the trial: `setup` covers its files and setup steps, `agent` the harness's start, every turn and every check after them. A phase it leaves unset keeps the policy it inherits.",
       "type": "object",
@@ -2870,6 +2874,10 @@
             "$ref": "#/$defs/Environment"
           }
         },
+        "estimator": {
+          "description": "Estimator for `pass^k` and `pass@k` reporting (default `'unbiased'`).",
+          "$ref": "#/$defs/PassEstimator"
+        },
         "explain": {
           "type": "object",
           "properties": {
@@ -3002,6 +3010,10 @@
             "type": "string"
           }
         },
+        "passK": {
+          "description": "Default window `k` for `pass^k` and `pass@k` reporting (default `3`).",
+          "type": "number"
+        },
         "plannedGraders": {
           "description": "Planned grader metadata for `--dry-run` / remote runners (includes runtime TS graders).",
           "type": "array",
@@ -3109,6 +3121,9 @@
               "compare": {
                 "const": false
               },
+              "estimator": {
+                "enum": ["simple", "unbiased"]
+              },
               "evals": {
                 "type": "array",
                 "items": {
@@ -3210,6 +3225,9 @@
                   }
                 ]
               },
+              "passK": {
+                "type": "number"
+              },
               "plannedGraders": {
                 "description": "Planned grader metadata for `--dry-run` / remote runners (includes runtime TS graders).",
                 "type": "array",
@@ -3227,20 +3245,7 @@
                 }
               },
               "trials": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "bestOf": {
-                        "type": "number"
-                      }
-                    },
-                    "required": ["bestOf"]
-                  }
-                ]
+                "type": "number"
               }
             },
             "required": ["budget", "name", "tags"]
@@ -3251,20 +3256,7 @@
         },
         "trials": {
           "description": "Unset leaves each eval its default: 4 for a compare with variants, otherwise 1.",
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "object",
-              "properties": {
-                "bestOf": {
-                  "type": "number"
-                }
-              },
-              "required": ["bestOf"]
-            }
-          ]
+          "type": "number"
         }
       },
       "required": [
@@ -3278,6 +3270,7 @@
         "defaultSuite",
         "env",
         "environment",
+        "estimator",
         "explain",
         "exports",
         "file",
@@ -3286,6 +3279,7 @@
         "history",
         "include",
         "judge",
+        "passK",
         "record",
         "root",
         "sandbox",
@@ -3423,6 +3417,9 @@
         "compare": {
           "const": false
         },
+        "estimator": {
+          "enum": ["simple", "unbiased"]
+        },
         "evals": {
           "type": "array",
           "items": {
@@ -3524,6 +3521,9 @@
             }
           ]
         },
+        "passK": {
+          "type": "number"
+        },
         "plannedGraders": {
           "description": "Planned grader metadata for `--dry-run` / remote runners (includes runtime TS graders).",
           "type": "array",
@@ -3545,20 +3545,7 @@
           }
         },
         "trials": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "object",
-              "properties": {
-                "bestOf": {
-                  "type": "number"
-                }
-              },
-              "required": ["bestOf"]
-            }
-          ]
+          "type": "number"
         }
       },
       "required": ["budget", "name", "reason", "tags"]
