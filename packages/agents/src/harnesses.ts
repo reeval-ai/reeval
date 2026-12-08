@@ -11,6 +11,7 @@ import type { HarnessOptions } from './options.ts'
 import { vercelApi } from './routes/vercel.ts'
 import { type VertexSettings, vertexRegion } from './routes/vertex.ts'
 import type { PlacedPlugin } from './spec.ts'
+import type { ObservedModelCall } from './types.ts'
 
 /** Which harness a session runs, on which model, with which of the options it enforces. */
 export type HarnessSpec = (
@@ -108,6 +109,8 @@ export type AdapterContext = AdapterInput & {
   fetch?: typeof fetch
   /** True when the runner executes directly on this machine, sharing its loopback network. */
   local?: boolean
+  /** Receives each model call observed by an in-process relay on a local unbrokered runner. */
+  onModelCall?: (call: ObservedModelCall) => void
 }
 
 /** `each`'s entry for the routing gateway `route` names; undefined on direct and Vertex AI. */
@@ -328,6 +331,7 @@ export async function catalogAdapter(c: AdapterContext): Promise<HarnessV1> {
         ...servers<Record<string, unknown>>(mcpServers),
         requireCredentialBrokering: c.requireBrokering ?? true,
         ...(c.local ? { inProcessRelay: true } : {}),
+        ...(c.local && c.onModelCall ? { onModelCall: c.onModelCall } : {}),
       }) as unknown as HarnessV1
     case 'grok-build': {
       const grok = await import('@reeval/harness-grok-build')

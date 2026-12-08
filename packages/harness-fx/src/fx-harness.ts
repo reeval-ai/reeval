@@ -8,7 +8,13 @@ import {
   isHarnessAuthenticationEnvironment,
 } from '@ai-sdk/harness/utils'
 import { createACP } from '@ai-sdk/harness-acp'
-import { FX_RELAY_PORT, FX_RELAY_SCRIPT, FX_RELAY_USAGE_FILE, startFxRelay } from './fx-relay.ts'
+import {
+  FX_RELAY_PORT,
+  FX_RELAY_SCRIPT,
+  FX_RELAY_USAGE_FILE,
+  type FxRelayModelCall,
+  startFxRelay,
+} from './fx-relay.ts'
 import { FxStreamTranslator, fxCallsSplit, withUsageSplit } from './fx-stream.ts'
 import { FX_BUILTIN_TOOLS, type FxBuiltinTools } from './fx-tools.ts'
 
@@ -130,6 +136,12 @@ export type FxHarnessSettings = {
    * and `false` on isolated sandboxes (containers/VMs).
    */
   readonly inProcessRelay?: boolean
+  /**
+   * Receives each model call forwarded by the in-process relay on unbrokered sandboxes (such as
+   * `host()`). Ignored when the sandbox brokers requests via an egress gateway so calls are never
+   * double-counted.
+   */
+  readonly onModelCall?: (call: FxRelayModelCall) => void
 }
 
 export type FxVertex = { readonly project: string; readonly location: string }
@@ -334,6 +346,9 @@ export function createFx(settings: FxHarnessSettings): HarnessV1<FxBuiltinTools>
         upstream,
         ...(settings.effort ? { effort: settings.effort } : {}),
         usageLog: usageFile,
+        ...(settings.onModelCall && typeof sandbox.addRequestTransformations !== 'function'
+          ? { onModelCall: settings.onModelCall }
+          : {}),
       })
       const cleanup = async () => {
         await relay.close()

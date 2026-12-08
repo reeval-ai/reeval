@@ -179,6 +179,8 @@ export function createAgentHarness(
           sandbox.network.defaultWorkingDirectory.replaceAll('\\', '/'),
           sandbox.workdir.replaceAll('\\', '/'),
         ) || '.'
+      const relayCalls =
+        !brokers && !sandbox.traffic && typeof sandbox.recordModelCall === 'function'
       let started: AgentSession
       try {
         started = await agent({
@@ -197,12 +199,36 @@ export function createAgentHarness(
           describeModel: modelLimits,
           ...(await adapterFetch(descriptor)),
           requireBrokering: brokers,
+          ...(relayCalls && {
+            onModelCall: (call) => {
+              sandbox.recordModelCall?.({
+                startedAt: call.startedAt,
+                ms: call.durationMs,
+                firstByteMs: call.firstByteMs,
+                request: call.request,
+                status: call.status,
+                usage: call.usage,
+                model: call.model,
+                tools: call.tools,
+              })
+            },
+          }),
           traffic: {
-            statuses: () => sandbox.brokeredStatuses?.() ?? [],
+            statuses: () =>
+              sandbox.brokeredStatuses?.() ??
+              (relayCalls
+                ? (sandbox.modelCalls?.() ?? []).flatMap((c) =>
+                    c.status === null ? [] : [c.status],
+                  )
+                : []),
             ...(sandbox.modelCalls && {
               modelStatuses: () => sandbox.modelCalls?.().map((c) => c.status) ?? [],
             }),
-            servedModels: () => sandbox.servedRequests?.() ?? [],
+            servedModels: () =>
+              sandbox.servedRequests?.() ??
+              (relayCalls
+                ? (sandbox.modelCalls?.() ?? []).flatMap((c) => (c.model ? [c.model] : []))
+                : []),
           },
           authHint: (message, refused) => authHint(catalog, message, refused),
           workspace: workspacePrefix(sandbox.workdir),
