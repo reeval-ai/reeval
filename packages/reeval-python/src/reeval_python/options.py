@@ -33,13 +33,6 @@ class JudgeDefaults(TypedDict, total=False):
     provider_options: Mapping[str, Mapping[str, Any]]
 
 
-class BestOf(TypedDict):
-    """`trials={"best_of": 5}`: stop each cell once a majority of its 5 trials agree."""
-
-    best_of: int
-    """Odd, 3 or more."""
-
-
 class EvalOptions(TypedDict, total=False):
     """Options for an eval or a group; a group's cascade to the evals inside it."""
 
@@ -71,9 +64,8 @@ class EvalOptions(TypedDict, total=False):
     revision: int | str
     """The eval's version, in its fingerprint: bump it when a helper, a constant outside the body
     or a fixture changes what it measures. A group's applies to evals inside that set none."""
-    trials: int | BestOf
-    """Trials per cell, or `{"best_of": n}`, which stops each cell once a majority of its
-    trials agree. Not on a compared eval."""
+    trials: int
+    """Trials per cell (a positive integer)."""
     tags: Sequence[str]
     target: Target
     """Whether the eval passes and can fail the run, over its trials' scores: `regression(…)`

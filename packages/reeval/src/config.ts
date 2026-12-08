@@ -48,11 +48,19 @@ import {
 } from './judge/index.ts'
 import { defaultIncludeGlobs } from './language-runner/adapter.ts'
 import { isObjectLike } from './object.ts'
-import { checkGate, checkHarnesses, checkOptions, checkTrials, mergeSnapshot } from './options.ts'
+import {
+  checkGate,
+  checkHarnesses,
+  checkOptions,
+  checkTrialsConfig,
+  mergeSnapshot,
+  parseTrialsConfig,
+} from './options.ts'
 import { badCharacterAt } from './redact.ts'
 import { ownFileURL, ownRequire } from './root.ts'
 import { type Credential, isSandboxKind, sandboxKind } from './sandbox/kinds.ts'
 import { docker } from './sandbox.ts'
+import { DEFAULT_PASS_ESTIMATOR, DEFAULT_PASS_K } from './stats.ts'
 import { resolveHistory } from './store/resolve.ts'
 import type {
   Agent,
@@ -714,7 +722,8 @@ function checkSuite(
     })
   }
 
-  if (s.trials !== undefined) checkTrials(s.trials, `${where}.trials in ${file}`)
+  if (s.trials !== undefined) checkTrialsConfig(s.trials, `${where}.trials in ${file}`)
+  const suiteTrials = parseTrialsConfig(s.trials)
   if (s.maxTrials !== undefined && !(Number.isInteger(s.maxTrials) && s.maxTrials >= 1)) {
     throw new UsageError(
       `${where}.maxTrials in ${file} must be a whole number of at least 1 (got ${JSON.stringify(s.maxTrials)})`,
@@ -781,7 +790,9 @@ function checkSuite(
     ...(s.files ? { files: s.files } : {}),
     tags: s.tags ?? [],
     ...(evals ? { evals } : {}),
-    ...(s.trials !== undefined ? { trials: s.trials } : {}),
+    ...(suiteTrials.count !== undefined ? { trials: suiteTrials.count } : {}),
+    ...(suiteTrials.passK !== undefined ? { passK: suiteTrials.passK } : {}),
+    ...(suiteTrials.estimator !== undefined ? { estimator: suiteTrials.estimator } : {}),
     ...(s.maxTrials !== undefined ? { maxTrials: s.maxTrials } : {}),
     ...(s.compare === false ? { compare: false as const } : {}),
     ...(agents ? { agents } : {}),
@@ -973,7 +984,8 @@ export function resolveConfig(
   if ('defaultProfile' in user) {
     throw new UsageError(`${file}: defaultProfile was removed in favor of defaultSuite.`)
   }
-  checkOptions(user, file, CONFIG_KEYS)
+  checkOptions(user, file, CONFIG_KEYS, { trialsConfig: true })
+  const configTrials = parseTrialsConfig(user.trials)
   const parsedGraders =
     user.graders === undefined
       ? { data: [], planned: [], runtime: [], hasRuntime: false }
@@ -1071,7 +1083,9 @@ export function resolveConfig(
     agents,
     sandbox: user.sandbox ?? docker(),
     environment: user.environment === undefined ? [] : [user.environment].flat(),
-    trials: user.trials,
+    trials: configTrials.count,
+    passK: configTrials.passK ?? DEFAULT_PASS_K,
+    estimator: configTrials.estimator ?? DEFAULT_PASS_ESTIMATOR,
     ...(user.minScore !== undefined ? { minScore: user.minScore } : {}),
     ...(user.gate !== undefined ? { gate: user.gate } : {}),
     env: user.env ?? {},

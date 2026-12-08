@@ -1408,21 +1408,8 @@
               ]
             },
             "trials": {
-              "description": "Trials per cell: a number, or `{ bestOf: n }` (odd, 3 or more), which stops each cell once a majority of its `n` trials agree; not on a compared eval. Unset at every level, a compare with variants runs 4 a side, the fewest whose lift can reach a verdict, and anything else runs once, a case of an eval with `cases` included.",
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "bestOf": {
-                      "type": "number"
-                    }
-                  },
-                  "required": ["bestOf"]
-                }
-              ]
+              "description": "Trials per cell: a whole number of at least 1. Unset at every level, a compare with variants runs 4 a side, the fewest whose lift can reach a verdict, and anything else runs once, a case of an eval with `cases` included.",
+              "type": "number"
             }
           },
           "required": ["compare"]
@@ -1759,21 +1746,8 @@
               ]
             },
             "trials": {
-              "description": "Trials per cell: a number, or `{ bestOf: n }` (odd, 3 or more), which stops each cell once a majority of its `n` trials agree; not on a compared eval. Unset at every level, a compare with variants runs 4 a side, the fewest whose lift can reach a verdict, and anything else runs once, a case of an eval with `cases` included.",
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "bestOf": {
-                      "type": "number"
-                    }
-                  },
-                  "required": ["bestOf"]
-                }
-              ]
+              "description": "Trials per cell: a whole number of at least 1. Unset at every level, a compare with variants runs 4 a side, the fewest whose lift can reach a verdict, and anything else runs once, a case of an eval with `cases` included.",
+              "type": "number"
             }
           },
           "required": []

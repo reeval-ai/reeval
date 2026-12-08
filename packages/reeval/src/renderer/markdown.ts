@@ -1,8 +1,8 @@
 // `reeval/renderer/markdown`: a `RunReport` as Markdown, the one renderer behind summary.md,
 // `reeval show --md`, `reeval compare --md`, the MCP server's `md` and `reeval explain --save`.
 
-import { DEFAULT_PASS_K } from '../stats.ts'
-import { medianWithDelta } from '../view/report/format.ts'
+import { cellDiagnosticNotes } from '../stats.ts'
+import { gateColumnHeader, medianWithDelta, scorePercent } from '../view/report/format.ts'
 import { trialAnchorId } from '../view/report/ids.ts'
 import {
   COMPARE_STATUS_LABEL,
@@ -25,6 +25,7 @@ import type {
   EvalSection,
   ExecutiveRollup,
   FailureClusters,
+  GradeRow,
   HeadlinePrimary,
   IntegrityIssue,
   JudgmentBreakdown,
@@ -254,15 +255,6 @@ function assertionTable(columns: string[], rows: AssertionRow[]): string {
   return table(headers, body)
 }
 
-function mdMetricFigure(
-  passing: { value: number | null; text: string },
-  all: { value: number | null; text: string },
-  hasPass: boolean,
-): string {
-  if (hasPass) return passing.value !== null ? passing.text : 'n/a'
-  return all.value !== null ? `(${all.text})` : 'n/a'
-}
-
 function gateListLine(gates: readonly ReportGate[]): string {
   if (!gates.length) return 'Gates: report-only.'
   const parts = gates.map((g) => {
@@ -278,21 +270,21 @@ function cellsMarkdown(section: EvalSection, blockLevel: number): string[] {
   const lines: string[] = [h(blockLevel, 'Cell metrics'), '']
   lines.push(gateListLine(section.gates), '')
   const hasVariant = section.cells.some((c: ReportCell) => c.role === 'variant')
-  const k = DEFAULT_PASS_K
+  const k = section.passK
   const kKey = String(k)
-  const showK = section.cells.some(
-    (c) =>
-      c.passed + c.failed > k &&
-      (c.metrics.passHatK[kKey]?.value != null || c.metrics.passAtK[kKey]?.value != null),
-  )
+  const showK = section.cells.some((c) => c.planned > 1)
+  const showGate = section.gates.length > 0
+  const passHatHeader = section.estimator === 'simple' ? `pass^${k} (simple)` : `pass^${k}`
+  const passAtHeader = section.estimator === 'simple' ? `pass@${k} (simple)` : `pass@${k}`
   const headers = [
     hasVariant ? 'Variant' : 'Agent',
-    'Pass rate',
-    ...(showK ? [`pass^${k}`, `pass@${k}`] : []),
-    'Steps',
-    'Tools',
-    'Time',
-    'Cost / pass',
+    'Pass Rate',
+    'Avg Score',
+    ...(showK ? [passHatHeader, passAtHeader] : []),
+    'Steps (med)',
+    'Time (med)',
+    'Cost / Pass',
+    ...(showGate ? [gateColumnHeader(section.gates, 'title') ?? 'Gate'] : []),
   ]
   const rows = section.cells.map((c) => {
     const counted = c.passed + c.failed
@@ -301,23 +293,190 @@ function cellsMarkdown(section: EvalSection, blockLevel: number): string[] {
       counted > 0 && c.metrics.passRate.value !== null
         ? `${c.metrics.passRate.text} (${c.passed}/${counted})`
         : 'n/a'
-    const passHatFig = showK && counted > k ? c.metrics.passHatK[kKey] : undefined
+    const avgScore = c.metrics.avgScore.value !== null ? c.metrics.avgScore.text : 'n/a'
+    const kValid = section.estimator === 'simple' ? c.sampleN > 1 : c.sampleN >= k
+    const passHatFig = showK && kValid ? c.metrics.passHatK[kKey] : undefined
     const passHat = passHatFig && passHatFig.value !== null ? passHatFig.text : 'n/a'
-    const passAtFig = showK && counted > k ? c.metrics.passAtK[kKey] : undefined
+    const passAtFig = showK && kValid ? c.metrics.passAtK[kKey] : undefined
     const passAt = passAtFig && passAtFig.value !== null ? passAtFig.text : 'n/a'
+    const steps = c.metrics.steps.value !== null ? c.metrics.steps.text : 'n/a'
+    const time = c.metrics.durationMs.value !== null ? c.metrics.durationMs.text : 'n/a'
     const costPerPass =
       hasPass && c.metrics.costPerSuccess.value !== null ? c.metrics.costPerSuccess.text : 'n/a'
+    const allCrashed = counted === 0 && c.infraError > 0
+    const gateCell = !c.gated
+      ? 'n/a'
+      : counted === 0
+        ? allCrashed
+          ? 'FAIL'
+          : 'n/a'
+        : c.outcome === 'pass'
+          ? 'PASS'
+          : c.outcome === 'fail'
+            ? 'FAIL'
+            : 'n/a'
     return [
       c.label,
       passRate,
+      avgScore,
       ...(showK ? [passHat, passAt] : []),
-      mdMetricFigure(c.metrics.passingSteps, c.metrics.steps, hasPass),
-      mdMetricFigure(c.metrics.passingToolCalls, c.metrics.toolCalls, hasPass),
-      mdMetricFigure(c.metrics.passingDurationMs, c.metrics.durationMs, hasPass),
+      steps,
+      time,
       costPerPass,
+      ...(showGate ? [gateCell] : []),
     ]
   })
   lines.push(table(headers, rows), '')
+  const notes = cellDiagnosticNotes(
+    section.cells.map((c) => {
+      const valid = c.passed + c.failed
+      const canceled = Math.max(0, c.trials - valid - c.infraError - c.skipped)
+      return {
+        planned: c.planned,
+        valid,
+        crashed: c.infraError,
+        canceled,
+        skipped: c.skipped,
+        sampleN: c.sampleN,
+      }
+    }),
+    k,
+    section.estimator,
+  )
+  for (const note of notes) lines.push(note, '')
+  return lines
+}
+
+function trialVerdict(outcome: TrialIndexRow['outcome']): string {
+  if (outcome === 'pass') return 'PASS'
+  if (outcome === 'fail') return 'FAIL'
+  if (outcome === 'infra_error') return 'ERROR'
+  if (outcome === 'canceled') return 'CANCELED'
+  return 'SKIP'
+}
+
+function trialScoreText(trial: TrialIndexRow, minScore: number): string {
+  if (trial.score === undefined) return 'n/a'
+  const pct = scorePercent(trial.score, minScore)
+  const grades = trial.grades ?? []
+  const scoredGrades = grades.filter((g) => g.weight > 0)
+  if (scoredGrades.length > 0) {
+    const firstWeight = scoredGrades[0]!.weight
+    const uniformBinary = scoredGrades.every(
+      (g) => g.weight === firstWeight && (g.error !== null || g.score === 0 || g.score === 1),
+    )
+    if (uniformBinary) {
+      const passed = scoredGrades.filter((g) => g.error === null && g.score === 1).length
+      return `${pct} (${passed}/${scoredGrades.length})`
+    }
+    return pct
+  }
+  return pct
+}
+
+function trialDisambiguator(
+  trial: TrialIndexRow,
+  cellLabels: ReadonlyMap<string, string>,
+  multiCell: boolean,
+  multiCase: boolean,
+): string {
+  const parts: string[] = []
+  if (multiCell) parts.push(cellLabels.get(trial.cell) ?? trial.cell)
+  if (multiCase && trial.case) parts.push(trial.case)
+  return parts.join(' / ')
+}
+
+function gradeResultText(g: GradeRow): string {
+  if (g.passed === true) return 'Pass'
+  if (g.passed === false) return 'Fail'
+  return 'n/a'
+}
+
+function gradeWhatHappened(g: GradeRow): string {
+  if (g.summary) return g.summary
+  if (g.passed === true) return 'Passed'
+  if (g.score !== null) return `Scored ${scorePercent(g.score)}`
+  return 'n/a'
+}
+
+function evalTrialsSummaryMarkdown(
+  section: EvalSection,
+  trials: readonly TrialIndexRow[],
+  blockLevel: number,
+): string[] {
+  const anyMulti = section.cells.some((c) => c.planned > 1)
+  if (!anyMulti) return []
+  const lines: string[] = []
+  const cellLabels = new Map(section.cells.map((c) => [c.key, c.label]))
+  const multiCell = section.cells.length > 1
+  const multiCase = new Set(trials.map((t) => t.case).filter(Boolean)).size > 1
+  const trialRows = trials.map((t) => {
+    const extra = trialDisambiguator(t, cellLabels, multiCell, multiCase)
+    const label = extra ? `#${t.n} (${extra})` : `#${t.n}`
+    return [
+      label,
+      trialScoreText(t, section.minScore),
+      trialVerdict(t.outcome),
+      t.steps.value !== null ? t.steps.text : 'n/a',
+      t.durationMs.text,
+      t.costUsd.value !== null ? t.costUsd.text : 'n/a',
+    ]
+  })
+  if (trialRows.length || section.checks.length) {
+    lines.push(h(blockLevel, 'Summary'), '')
+  }
+  if (trialRows.length) {
+    lines.push(table(['Trial', 'Score', 'Verdict', 'Steps', 'Time', 'Cost'], trialRows), '')
+  }
+  if (section.checks.length) {
+    lines.push(
+      table(
+        ['Check', 'Pass Rate'],
+        section.checks.map((c) => [c.label, `${c.passRate.text} (${c.passed}/${c.total})`]),
+      ),
+      '',
+    )
+  }
+  return lines
+}
+
+function evalTrialsDetailMarkdown(
+  section: EvalSection,
+  trials: readonly TrialIndexRow[],
+  blockLevel: number,
+): string[] {
+  if (!trials.length) return []
+  const cellLabels = new Map(section.cells.map((c) => [c.key, c.label]))
+  const multiCell = section.cells.length > 1
+  const multiCase = new Set(trials.map((t) => t.case).filter(Boolean)).size > 1
+  const lines: string[] = [h(blockLevel, 'Trials'), '']
+  for (const t of trials) {
+    const extra = trialDisambiguator(t, cellLabels, multiCell, multiCase)
+    const heading = extra ? `Trial ${t.n} (${extra})` : `Trial ${t.n}`
+    const steps = t.steps.value !== null ? t.steps.text : 'n/a'
+    const cost = t.costUsd.value !== null ? t.costUsd.text : 'n/a'
+    lines.push(h(blockLevel + 1, heading), '')
+    lines.push(
+      `Verdict: ${trialVerdict(t.outcome)}, Score: ${trialScoreText(t, section.minScore)}, Steps: ${steps}, Time: ${t.durationMs.text}, Cost: ${cost}.`,
+      '',
+    )
+    if (t.grades?.length) {
+      lines.push(
+        table(
+          ['Check', 'Result', 'Weight', 'What happened'],
+          t.grades.map((g) => [
+            g.grader,
+            gradeResultText(g),
+            String(g.weight),
+            gradeWhatHappened(g),
+          ]),
+        ),
+        '',
+      )
+    } else if (t.whatHappened) {
+      lines.push(t.whatHappened, '')
+    }
+  }
   return lines
 }
 
@@ -686,7 +845,11 @@ function failuresMarkdown(f: FailureClusters, blockLevel: number): string[] {
   return lines
 }
 
-function evalSectionMarkdown(section: EvalSection, single: boolean): string {
+function evalSectionMarkdown(
+  section: EvalSection,
+  single: boolean,
+  trials?: readonly TrialIndexRow[],
+): string {
   const blockLevel = single ? 2 : 3
   const lines: string[] = []
   if (!single) {
@@ -703,6 +866,10 @@ function evalSectionMarkdown(section: EvalSection, single: boolean): string {
     lines.push('')
   }
   lines.push(...cellsMarkdown(section, blockLevel))
+  if (trials?.length) {
+    lines.push(...evalTrialsSummaryMarkdown(section, trials, blockLevel))
+    lines.push(...evalTrialsDetailMarkdown(section, trials, blockLevel))
+  }
   if (section.primary?.kind === 'task') lines.push(...taskMarkdown(section.primary, blockLevel))
   if (section.primary?.kind === 'comparison') {
     lines.push(...comparisonMarkdown(section.primary, blockLevel))
@@ -786,8 +953,8 @@ export const blockMarkdown: BlockMarkdown = {
       '',
     ].join('\n')
   },
-  evalSection(section, single) {
-    return evalSectionMarkdown(section, single)
+  evalSection(section, single, trials) {
+    return evalSectionMarkdown(section, single, trials)
   },
   actions(claims) {
     if (claims.length === 0) return ''
@@ -904,7 +1071,8 @@ export function runReportMarkdown(report: RunReport): string {
   if (report.rollup) parts.push(blockMarkdown.rollup(report.rollup))
   if (report.roster.length) parts.push(blockMarkdown.roster(report.roster))
   for (const section of report.evals) {
-    parts.push(blockMarkdown.evalSection(section, report.single))
+    const evalTrials = report.trials.filter((t) => t.evalId === section.id)
+    parts.push(blockMarkdown.evalSection(section, report.single, evalTrials))
     parts.push('')
   }
   if (report.actions.length) parts.push(blockMarkdown.actions(report.actions))

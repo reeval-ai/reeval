@@ -106,19 +106,20 @@ export function priceRecord(record: RunRecord, pricer: Pricer | null): RunRecord
       trials.push(out)
       return out
     })
+    const passOpts = { passK: record.config?.passK, estimator: record.config?.estimator }
     const cases = e.cases?.map((k) => ({
       ...k,
       cells: k.cells.map((c) => {
         const mine = priced.filter((a) => a.case === k.key && a.cell === c.key)
         const cost = totals(mine)
-        const metrics = cellMetrics(mine, cost)
+        const metrics = cellMetrics(mine, cost, passOpts)
         return { ...c, ...(cost ? { cost } : {}), metrics }
       }),
     }))
     const cells = e.cells.map((c) => {
       const mine = priced.filter((a) => a.cell === c.key)
       const cost = totals(mine)
-      const base = cellMetrics(mine, cost)
+      const base = cellMetrics(mine, cost, passOpts)
       const caseEntries = cases?.flatMap((k) =>
         k.cells
           .filter((kc) => kc.key === c.key)

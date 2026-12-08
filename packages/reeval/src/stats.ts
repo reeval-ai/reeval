@@ -361,8 +361,81 @@ export function normalCdf(z: number): number {
 /** Default window `k` shown in CLI and Markdown `pass^k` / `pass@k` columns. */
 export const DEFAULT_PASS_K = 3
 
-/** Standard window sizes reported in `metrics.passAtK` and `metrics.passHatK` whenever `k <= n`. */
+/** Default estimator used for `pass^k` and `pass@k` summary reporting. */
+export const DEFAULT_PASS_ESTIMATOR = 'unbiased' as const
+
+/** Standard window sizes reported in `metrics.passAtK` and `metrics.passHatK`. */
 export const STANDARD_PASS_K = [1, 3, 5, 10] as const
+
+/** Footnote / planner warning when the unbiased estimator has fewer valid trials than `k`. */
+export function unbiasedPassKWarning(k: number): string {
+  return `pass^${k} / pass@${k}: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.`
+}
+
+/** Footnote when every trial in a cell crashed (`valid === 0` and `crashed > 0`). */
+export function allTrialsCrashedNote(count: number): string {
+  return `All ${count} trials crashed. See logs.`
+}
+
+/** Footnote when some trials in a cell crashed (`crashed > 0` and `valid > 0`). */
+export function partialCrashNote(crashed: number, count: number, valid: number): string {
+  return `${crashed} of ${count} trials crashed. Metrics use ${valid} valid trials.`
+}
+
+/** Footnote when a multi-trial run ended with only 1 valid trial (`planned > 1` and `valid === 1`). */
+export const SINGLE_VALID_TRIAL_NOTE = 'Only 1 valid trial. Rerun, or fix the crashing sandboxes.'
+
+export type CellDiagnosticInput = {
+  planned: number
+  valid: number
+  crashed: number
+  canceled?: number
+  skipped?: number
+  sampleN: number
+}
+
+/**
+ * Diagnostic footnotes below a summary table, following the pass@k / pass^k control flow:
+ * - all trials crashed (`valid === 0 && crashed > 0` with no canceled/skipped): `All <count> trials crashed. See logs.`
+ * - partial crashes (`crashed > 0` with other trials): `<crashed> of <count> trials crashed. Metrics use <valid> valid trials.`
+ * - `planned > 1 && sampleN === 1` (either estimator): `Only 1 valid trial. Rerun, or fix the crashing sandboxes.`
+ * - `planned > 1 && sampleN > 1 && estimator === 'unbiased' && sampleN < passK`: `unbiasedPassKWarning(passK)`
+ * Deduplicated in order so multi-cell tables never repeat the same footnote.
+ */
+export function cellDiagnosticNotes(
+  cells: readonly CellDiagnosticInput[],
+  passK: number,
+  estimator: 'unbiased' | 'simple',
+): string[] {
+  const showK = cells.some((c) => c.planned > 1)
+  const notes: string[] = []
+  const add = (line: string) => {
+    if (!notes.includes(line)) notes.push(line)
+  }
+  for (const c of cells) {
+    const other = (c.canceled ?? 0) + (c.skipped ?? 0)
+    if (c.valid === 0) {
+      if (c.crashed > 0) {
+        add(
+          other === 0
+            ? allTrialsCrashedNote(c.crashed)
+            : partialCrashNote(c.crashed, c.crashed + other, 0),
+        )
+      }
+      continue
+    }
+    if (c.crashed > 0) {
+      add(partialCrashNote(c.crashed, c.valid + c.crashed + other, c.valid))
+    }
+    if (!showK || c.planned <= 1 || c.sampleN <= 0) continue
+    if (c.sampleN === 1) {
+      if (c.crashed > 0) add(SINGLE_VALID_TRIAL_NOTE)
+    } else if (estimator === 'unbiased' && c.sampleN < passK) {
+      add(unbiasedPassKWarning(passK))
+    }
+  }
+  return notes
+}
 
 /**
  * Unbiased estimator of pass@k: `1 - C(n - c, k) / C(n, k)` for `c` passing trials out of `n`.
@@ -411,13 +484,67 @@ export function unbiasedPassHatK(n: number, c: number, k: number): number | unde
   return prod
 }
 
+/**
+ * Simple (plug-in) estimator of pass@k: `1 - (1 - c/n)^k` for `c` passing trials out of `n`.
+ * Defined for integer `n >= 1`, `0 <= c <= n`, `k >= 1` (including `k > n`).
+ */
+export function simplePassAtK(n: number, c: number, k: number): number | undefined {
+  if (
+    !Number.isInteger(n) ||
+    !Number.isInteger(c) ||
+    !Number.isInteger(k) ||
+    n <= 0 ||
+    c < 0 ||
+    c > n ||
+    k <= 0
+  )
+    return undefined
+  if (c === 0) return 0
+  if (c === n) return 1
+  if (k === 1) return c / n
+  return 1 - (1 - c / n) ** k
+}
+
+/**
+ * Simple (plug-in) estimator of pass^k: `(c/n)^k` for `c` passing trials out of `n`.
+ * Defined for integer `n >= 1`, `0 <= c <= n`, `k >= 1` (including `k > n`).
+ */
+export function simplePassHatK(n: number, c: number, k: number): number | undefined {
+  if (
+    !Number.isInteger(n) ||
+    !Number.isInteger(c) ||
+    !Number.isInteger(k) ||
+    n <= 0 ||
+    c < 0 ||
+    c > n ||
+    k <= 0
+  )
+    return undefined
+  if (c === 0) return 0
+  if (c === n) return 1
+  if (k === 1) return c / n
+  return (c / n) ** k
+}
+
+export type PassKMapOptions = {
+  passK?: number
+  estimator?: 'unbiased' | 'simple'
+}
+
 function passKMap(
   n: number,
   c: number,
   fn: (n: number, c: number, k: number) => number | undefined,
+  options?: PassKMapOptions,
 ): Record<string, number> {
   if (n <= 0) return {}
-  const ks = [...new Set([...STANDARD_PASS_K.filter((k) => k <= n), n])].sort((a, b) => a - b)
+  const estimator = options?.estimator ?? DEFAULT_PASS_ESTIMATOR
+  const extra =
+    options?.passK !== undefined && Number.isInteger(options.passK) && options.passK >= 1
+      ? [options.passK]
+      : []
+  const allKs = [...new Set([...STANDARD_PASS_K, ...extra, n])].sort((a, b) => a - b)
+  const ks = estimator === 'simple' ? allKs : allKs.filter((k) => k <= n)
   const out: Record<string, number> = {}
   for (const k of ks) {
     const v = fn(n, c, k)
@@ -427,18 +554,28 @@ function passKMap(
 }
 
 /**
- * Unbiased pass@k across the standard `k` grid (`1, 3, 5, 10` for `k <= n`) plus `n` itself.
+ * pass@k across the standard `k` grid (`1, 3, 5, 10`, plus configured `passK` and `n`).
+ * Under `'unbiased'`, keeps `k <= n`; under `'simple'`, computes every `k` when `n >= 1`.
  * Empty when `n === 0`.
  */
-export const passAtKMap = (n: number, c: number): Record<string, number> =>
-  passKMap(n, c, unbiasedPassAtK)
+export const passAtKMap = (
+  n: number,
+  c: number,
+  options?: PassKMapOptions,
+): Record<string, number> =>
+  passKMap(n, c, options?.estimator === 'simple' ? simplePassAtK : unbiasedPassAtK, options)
 
 /**
- * Unbiased pass^k across the standard `k` grid (`1, 3, 5, 10` for `k <= n`) plus `n` itself.
+ * pass^k across the standard `k` grid (`1, 3, 5, 10`, plus configured `passK` and `n`).
+ * Under `'unbiased'`, keeps `k <= n`; under `'simple'`, computes every `k` when `n >= 1`.
  * Empty when `n === 0`.
  */
-export const passHatKMap = (n: number, c: number): Record<string, number> =>
-  passKMap(n, c, unbiasedPassHatK)
+export const passHatKMap = (
+  n: number,
+  c: number,
+  options?: PassKMapOptions,
+): Record<string, number> =>
+  passKMap(n, c, options?.estimator === 'simple' ? simplePassHatK : unbiasedPassHatK, options)
 
 export type WeightedPassMap = {
   map: Record<string, number> | undefined

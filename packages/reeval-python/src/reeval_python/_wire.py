@@ -630,10 +630,6 @@ class EvalOptionsDataCompareGatePassRate(TypedDict):
     rate: float
 
 
-class EvalOptionsDataCompareTrialsBestOf(TypedDict):
-    bestOf: float
-
-
 class EvalOptionsDataCompare(TypedDict):
     # Which agents run the eval; each is its own cell.
     agents: NotRequired[AntigravityAgent | ClaudeCodeAgent | CodexAgent | CursorAgent | FakeAgent | FxAgent | GooseAgent | GrokBuildAgent | OpenCodeAgent | PiAgent | list[Agent] | EvalOptionsDataCompareAgentsAdd | EvalOptionsDataCompareAgentsOnly]
@@ -676,11 +672,10 @@ class EvalOptionsDataCompare(TypedDict):
     tags: NotRequired[list[str]]
     # Per trial.
     timeout: NotRequired[float | str]
-    # Trials per cell: a number, or `{ bestOf: n }` (odd, 3 or more), which stops each cell once
-    # a majority of its `n` trials agree; not on a compared eval. Unset at every level, a
-    # compare with variants runs 4 a side, the fewest whose lift can reach a verdict, and
-    # anything else runs once, a case of an eval with `cases` included.
-    trials: NotRequired[float | EvalOptionsDataCompareTrialsBestOf]
+    # Trials per cell: a whole number of at least 1. Unset at every level, a compare with
+    # variants runs 4 a side, the fewest whose lift can reach a verdict, and anything else runs
+    # once, a case of an eval with `cases` included.
+    trials: NotRequired[float]
 
 
 class EvalOptionsData2AgentsAdd(TypedDict):
@@ -715,10 +710,6 @@ class EvalOptionsData2GatePassRate(TypedDict):
     kind: Literal["pass-rate"]
     # Minimum pass rate (`pass / counted`), from 0 to 1.
     rate: float
-
-
-class EvalOptionsData2TrialsBestOf(TypedDict):
-    bestOf: float
 
 
 class EvalOptionsData2(TypedDict):
@@ -762,11 +753,10 @@ class EvalOptionsData2(TypedDict):
     tags: NotRequired[list[str]]
     # Per trial.
     timeout: NotRequired[float | str]
-    # Trials per cell: a number, or `{ bestOf: n }` (odd, 3 or more), which stops each cell once
-    # a majority of its `n` trials agree; not on a compared eval. Unset at every level, a
-    # compare with variants runs 4 a side, the fewest whose lift can reach a verdict, and
-    # anything else runs once, a case of an eval with `cases` included.
-    trials: NotRequired[float | EvalOptionsData2TrialsBestOf]
+    # Trials per cell: a whole number of at least 1. Unset at every level, a compare with
+    # variants runs 4 a side, the fewest whose lift can reach a verdict, and anything else runs
+    # once, a case of an eval with `cases` included.
+    trials: NotRequired[float]
 
 
 # `EvalOptions` in their data forms, as JSON carries them: the agent as data, the judge's model
@@ -2190,7 +2180,6 @@ WebEventType: TypeAlias = "Literal[\"web-search\", \"web-fetch\"]"
 CAMEL_KEYS: frozenset[str] = frozenset(
     {
         "atMs",
-        "bestOf",
         "cacheRead",
         "cacheWrite",
         "caseJson",

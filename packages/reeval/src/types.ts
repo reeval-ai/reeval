@@ -2281,28 +2281,26 @@ export type GateResult = ResolvedGate & {
 /** A compare object: `baseline` and `variants`. Same as `CompareOptions`. */
 export type CompareSpec<E = Environment> = CompareOptions<E>
 
-type OddDigit = '1' | '3' | '5' | '7' | '9'
+/** Estimator used for `pass^k` and `pass@k` summary reporting. */
+export type PassEstimator = 'unbiased' | 'simple'
 
 /**
- * `N` when it's an odd whole number of 3 or more, else a sentence the compiler shows as the type
- * it expected. A `number` that isn't a literal stays `number`: only planning can check it.
+ * Trials configuration on `defineConfig` or `defineSuite`: either a plain trial count per cell,
+ * or `{ count?, passK?, estimator? }`.
  */
-export type OddAtLeast3<N extends number> = number extends N
-  ? N
-  : `${N}` extends `-${string}` | `${string}.${string}` | `${string}e${string}` | '1'
-    ? 'an odd whole number of 3 or more, e.g. 3 or 5'
-    : `${N}` extends `${string}${OddDigit}`
-      ? N
-      : 'an odd whole number of 3 or more, e.g. 3 or 5'
-
-/**
- * Trials per cell: a fixed count, or `{ bestOf }`, an odd number of 3 or more, which stops a
- * cell once one side (pass or fail) has a majority: `{ bestOf: 5 }` runs 3 to 5 trials.
- */
-export type Trials<N extends number = number> = number | { bestOf: OddAtLeast3<N> }
+export type TrialsConfig =
+  | number
+  | {
+      /** Default trials per cell when an eval sets none. */
+      count?: number
+      /** Window `k` for `pass^k` and `pass@k` reporting (default `3`). */
+      passK?: number
+      /** Estimator for `pass^k` and `pass@k` reporting (default `'unbiased'`). */
+      estimator?: PassEstimator
+    }
 
 /** Options other than `environment`, `compare` and `gate`, which couple together. */
-type EvalOptionFields<N extends number = number> = {
+type EvalOptionFields = {
   /** Which agents run the eval; each is its own cell. */
   agents?: AgentsOption
   /**
@@ -2311,12 +2309,11 @@ type EvalOptionFields<N extends number = number> = {
    */
   sandbox?: DeclaredSandbox
   /**
-   * Trials per cell: a number, or `{ bestOf: n }` (odd, 3 or more), which stops each cell once
-   * a majority of its `n` trials agree; not on a compared eval.
+   * Trials per cell: a whole number of at least 1.
    * Unset at every level, a compare with variants runs 4 a side, the fewest whose lift can reach
    * a verdict, and anything else runs once, a case of an eval with `cases` included.
    */
-  trials?: Trials<N>
+  trials?: number
   /**
    * Per-trial score threshold from 0 to 1 (default `1`): a trial passes when `score >= minScore`.
    * Shared by `trial.outcome`, `metrics` and every gate.
@@ -2414,20 +2411,18 @@ type EnvironmentOrCompare<E, Envs, NoCompareQ = NonCompareQuestion> =
       questions?: Question[]
     }
 
-/** `N` is `trials.bestOf` as written, so an even or fractional literal is a type error. */
-export type EvalOptions<N extends number = number> = EvalOptionFields<N> &
-  EnvironmentOrCompare<Environment, EnvironmentOption>
-export type GroupOptions<N extends number = number> = EvalOptions<N>
+export type EvalOptions = EvalOptionFields & EnvironmentOrCompare<Environment, EnvironmentOption>
+export type GroupOptions = EvalOptions
 
 /** `defineEval`'s fields besides the task and the cases. */
-type SpecFields<N extends number> = EvalOptionFields<N> &
+type SpecFields = EvalOptionFields &
   EnvironmentOrCompare<Environment, EnvironmentOption> & {
     /** Skips the eval, listed and counted as skipped: `true`, or why. */
     skip?: boolean | string
   }
 
 /** What `defineEval` takes: the eval's options and its task, one trial's body. */
-export type EvalSpec<N extends number = number> = SpecFields<N> & {
+export type EvalSpec = SpecFields & {
   /** The eval's body, run once per trial. */
   task: EvalFn
   /** What grades each trial once the task returns: `defineGrader` graders, each by its name. */
@@ -2437,7 +2432,7 @@ export type EvalSpec<N extends number = number> = SpecFields<N> & {
 }
 
 /** What `defineEval` takes with `cases`: the task takes the trial and its case. */
-export type CaseEvalSpec<T, N extends number = number> = SpecFields<N> &
+export type CaseEvalSpec<T> = SpecFields &
   CaseOptions<T> & {
     /** The eval's body, run once per trial of each case. */
     task: CaseFn<T>
@@ -2632,8 +2627,8 @@ export type SuiteSpec = {
   tags?: string[]
   /** Eval names, globs, or regular expressions to include (combined with `files` and `tags`). */
   evals?: Array<string | RegExp>
-  /** Default trials per cell when an eval sets none. */
-  trials?: Trials
+  /** Default trials per cell and `pass^k`/`pass@k` reporting settings when an eval sets none. */
+  trials?: TrialsConfig
   /** Hard ceiling on trials per cell (`min(resolved, maxTrials)`); `pin: ['trials']` skips it. */
   maxTrials?: number
   /** `false` strips variants from `compare` evals; `pin: ['compare']` skips it. */
@@ -2749,10 +2744,11 @@ export type ReevalConfig = {
    */
   environment?: Environment | Environment[]
   /**
-   * Trials per cell: a number, or `{ bestOf: n }` (odd, 3 or more); unset, a compare with
-   * variants runs 4 a side and anything else once.
+   * Trials per cell and `pass^k`/`pass@k` reporting defaults: a count, or
+   * `{ count?, passK?, estimator? }`; unset, a compare with variants runs 4 a side and anything
+   * else once.
    */
-  trials?: Trials
+  trials?: TrialsConfig
   /** Per-trial score threshold from 0 to 1 (default `1`): a trial passes when `score >= minScore`. */
   minScore?: number
   /**
@@ -2946,7 +2942,9 @@ export type ResolvedSuite = {
   files?: string[]
   tags: string[]
   evals?: SerializedEvalMatcher[]
-  trials?: Trials
+  trials?: number
+  passK?: number
+  estimator?: PassEstimator
   maxTrials?: number
   compare?: false
   /** Agent descriptors (replacing defaults) or agent id allowlist. */
@@ -3010,7 +3008,11 @@ export type ResolvedConfig = {
   /** Empty when the config names none. */
   environment: Environment[]
   /** Unset leaves each eval its default: 4 for a compare with variants, otherwise 1. */
-  trials: Trials | undefined
+  trials: number | undefined
+  /** Default window `k` for `pass^k` and `pass@k` reporting (default `3`). */
+  passK: number
+  /** Estimator for `pass^k` and `pass@k` reporting (default `'unbiased'`). */
+  estimator: PassEstimator
   /** Per-trial score threshold (default `1`). */
   minScore?: number
   /** Default eval-level CI gate when an eval sets none; unset means report-only. */
@@ -4117,10 +4119,12 @@ export type EvalPlan = {
   compare?: EvalCompareMeta
   /** The eval's questions, answered after its trials; unset without any, or when a suite dropped them all. */
   questions?: PlannedQuestion[]
-  /** Trials per cell; with `bestOf`, the most a cell runs. */
+  /** Trials per cell. */
   trials: number
-  /** Set by `trials: { bestOf }`: each cell stops once a majority of this many trials agree. */
-  bestOf?: number
+  /** Resolved window `k` for `pass^k` and `pass@k` reporting (default `3`). */
+  passK: number
+  /** Resolved estimator for `pass^k` and `pass@k` reporting (default `'unbiased'`). */
+  estimator: PassEstimator
   /** Per-trial score threshold (0 to 1, default `1`). */
   minScore: number
   /** Whether this eval's gates can fail the run (`false` when report-only or `suite.gate: false`). */
@@ -4221,11 +4225,6 @@ export type TrialMeta = {
   gated: boolean
   /** Resolved CI gates with provenance (`source: 'eval' | 'suite'`). Empty when report-only. */
   gates: ResolvedGate[]
-  /**
-   * Set by `trials: { bestOf }`: past the majority's first trials, this one runs only when the
-   * cell's earlier trials haven't reached a majority.
-   */
-  bestOf?: number
   /** The secrets this trial brokers, as `NAME → host, host`. */
   brokered: string[]
   /**

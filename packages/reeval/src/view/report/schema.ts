@@ -11,6 +11,7 @@ import type {
   CaptureShot,
   ChangeRow,
   CheckCell,
+  CheckSummaryRow,
   ChoiceBreakdown,
   CompareEnvironment,
   ContrastRow,
@@ -192,6 +193,7 @@ const reportAgentSchema: z.ZodType<ReportAgent> = z.strictObject({
 
 const reportCellMetricsSchema: z.ZodType<ReportCellMetrics> = z.strictObject({
   passRate: figureSchema,
+  avgScore: figureSchema,
   passAtK: z.record(z.string(), figureSchema),
   passHatK: z.record(z.string(), figureSchema),
   steps: figureSchema,
@@ -214,11 +216,20 @@ const reportCellSchema: z.ZodType<ReportCell> = z.strictObject({
   outcome: z.enum(['pass', 'fail', 'infra_error', 'skipped']),
   gated: z.boolean(),
   trials: z.number().int().nonnegative(),
+  planned: z.number().int().nonnegative(),
+  sampleN: z.number().int().nonnegative(),
   passed: z.number().int().nonnegative(),
   failed: z.number().int().nonnegative(),
   infraError: z.number().int().nonnegative(),
   skipped: z.number().int().nonnegative(),
   metrics: reportCellMetricsSchema,
+})
+
+const checkSummaryRowSchema: z.ZodType<CheckSummaryRow> = z.strictObject({
+  label: z.string(),
+  passed: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+  passRate: figureSchema,
 })
 
 const reportFinalStateSchema: z.ZodType<ReportFinalState> = z.strictObject({
@@ -606,9 +617,12 @@ const evalSectionSchema = z.strictObject({
   captures: captureGallerySchema.nullable(),
   failures: failureClustersSchema.nullable(),
   minScore: z.number().min(0).max(1),
+  passK: z.number().int().min(2),
+  estimator: z.enum(['unbiased', 'simple']),
   gated: z.boolean(),
   gates: z.array(reportGateSchema),
   cells: z.array(reportCellSchema),
+  checks: z.array(checkSummaryRowSchema),
 }) as z.ZodType<EvalSection>
 
 const runTallySchema: z.ZodType<RunTally> = z.strictObject({
@@ -752,6 +766,8 @@ const gradeRowSchema = z.strictObject({
   score: z.number().min(0).max(1).nullable(),
   weight: z.number().nonnegative(),
   required: z.boolean(),
+  passed: z.boolean().nullable(),
+  summary: z.string().nullable(),
   grade: z.string().nullable(),
   error: z.string().nullable(),
 })
@@ -760,6 +776,8 @@ const trialIndexRowSchema: z.ZodType<TrialIndexRow> = z.strictObject({
   id: z.string(),
   key: z.string(),
   evalId: z.string(),
+  cell: z.string(),
+  n: z.number().int().min(1),
   agent: reportAgentSchema,
   harness: z.string(),
   environment: z.string().nullable(),
@@ -791,7 +809,7 @@ const trialIndexRowSchema: z.ZodType<TrialIndexRow> = z.strictObject({
 })
 
 export const runReportSchema: z.ZodType<RunReport> = z.strictObject({
-  reportVersion: z.literal(7),
+  reportVersion: z.literal(8),
   runId: z.string(),
   single: z.boolean(),
   header: runHeaderSchema,
@@ -821,6 +839,7 @@ export type _SameAsSchema = [
   Assert<Same<z.infer<typeof reportAgentSchema>, ReportAgent>>,
   Assert<Same<z.infer<typeof reportCellMetricsSchema>, ReportCellMetrics>>,
   Assert<Same<z.infer<typeof reportCellSchema>, ReportCell>>,
+  Assert<Same<z.infer<typeof checkSummaryRowSchema>, CheckSummaryRow>>,
   Assert<Same<z.infer<typeof reportFinalStateSchema>, ReportFinalState>>,
   Assert<Same<z.infer<typeof trialIndexRowSchema>, TrialIndexRow>>,
   Assert<Same<z.infer<typeof runReportSchema>, RunReport>>,
@@ -855,6 +874,7 @@ export const REPORT_SCHEMAS: Record<string, z.ZodType> = {
   CaptureShot: captureShotSchema,
   ChangeRow: changeRowSchema,
   CheckCell: checkCellSchema,
+  CheckSummaryRow: checkSummaryRowSchema,
   ChoiceBreakdown: choiceBreakdownSchema,
   ContrastRow: contrastRowSchema,
   Count: countSchema,

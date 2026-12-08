@@ -337,8 +337,19 @@
             }
           ]
         },
+        "meanScore": {
+          "description": "Mean trial score across counted trials; null when nothing counted.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
         "passAtK": {
-          "description": "Unbiased pass@k for standard k values (`1`, `3`, `5`, `10`) plus `n` where `k <= counted`.",
+          "description": "pass@k for standard k values (`1`, `3`, `5`, `10`), configured `passK`, and `n`.",
           "type": "object",
           "properties": {},
           "required": [],
@@ -347,7 +358,7 @@
           }
         },
         "passHatK": {
-          "description": "Unbiased pass^k for standard k values (`1`, `3`, `5`, `10`) plus `n` where `k <= counted`.",
+          "description": "pass^k for standard k values (`1`, `3`, `5`, `10`), configured `passK`, and `n`.",
           "type": "object",
           "properties": {},
           "required": [],
@@ -426,6 +437,7 @@
         "costPerSuccess",
         "costUsd",
         "durationMs",
+        "meanScore",
         "passAtK",
         "passHatK",
         "passingDurationMs",
@@ -476,10 +488,6 @@
         "agent": {
           "description": "Structured agent identity for this cell (`id`, `harness`, `model`).",
           "$ref": "#/$defs/CellAgent"
-        },
-        "bestOf": {
-          "description": "Set by `trials: { bestOf }`: the cell stopped once a majority of this many trials agreed, and gates on that majority. `trials` still counts every planned trial, the skipped ones included.",
-          "type": "number"
         },
         "checks": {
           "description": "Each assertion/grader, by label, seen in any trial of the evaluation, over this cell's counted trials; on a variant cell, the baseline's beside it. Unset when no trial recorded any.",
@@ -3010,6 +3018,10 @@
         "wins"
       ]
     },
+    "PassEstimator": {
+      "description": "Estimator used for `pass^k` and `pass@k` summary reporting.",
+      "enum": ["simple", "unbiased"]
+    },
     "PhaseTimings": {
       "description": "The duration of each evaluation phase, in ms. `agentMs` is the harness turns; `diffMs` reading changes.",
       "type": "object",
@@ -3581,10 +3593,6 @@
           "description": "The run's settings. `sandbox` is the id of each sandbox the planned trials ran on, after the profile's defaults, joined with `, `.",
           "type": "object",
           "properties": {
-            "bestOf": {
-              "description": "Set by the config's `trials: { bestOf }`.",
-              "type": "number"
-            },
             "concurrency": {
               "description": "Trials that ran at once; not part of `configHash`, since it doesn't change results.",
               "type": "number"
@@ -3602,6 +3610,10 @@
                 }
               ]
             },
+            "estimator": {
+              "description": "Effective estimator for `pass^k` and `pass@k` reporting (suite override over config, default `'unbiased'`).",
+              "$ref": "#/$defs/PassEstimator"
+            },
             "judgeModel": {
               "anyOf": [
                 {
@@ -3611,6 +3623,10 @@
                   "type": "string"
                 }
               ]
+            },
+            "passK": {
+              "description": "Effective window `k` for `pass^k` and `pass@k` reporting (suite override over config, default `3`).",
+              "type": "number"
             },
             "sandbox": {
               "type": "string"
@@ -3622,7 +3638,7 @@
               "type": "number"
             },
             "trials": {
-              "description": "The config's `trials` (with `bestOf`, the most a cell runs); 1 when it sets none, though a compare's cells then run 4 each.",
+              "description": "The config's `trials` count; 1 when it sets none, though a compare's cells then run 4 each.",
               "type": "number"
             }
           },
@@ -3630,7 +3646,9 @@
             "concurrency",
             "configHash",
             "environment",
+            "estimator",
             "judgeModel",
+            "passK",
             "sandbox",
             "threshold",
             "timeoutMs",
@@ -3777,7 +3795,7 @@
           "$ref": "#/$defs/RunnerInfo"
         },
         "schemaVersion": {
-          "const": 5
+          "const": 6
         },
         "secretWarnings": {
           "description": "Every trial's `secretWarnings`, each with the trial's `key` as `trialId`; absent when there's none.",
@@ -4838,10 +4856,6 @@
             "$ref": "#/$defs/AssertionRecord"
           }
         },
-        "bestOf": {
-          "description": "In a `trials: { bestOf }` cell: `added` when it ran past the majority's first trials (the earlier ones split, or an infra error left them short), `skipped` when it didn't run because the earlier ones already had a majority. Unset on the trials that always run.",
-          "enum": ["added", "skipped"]
-        },
         "captureUse": {
           "description": "Tokens the capture vision loop used. Infrastructure only: never included in `usage`, effort, compare, or lift.",
           "type": "object",
@@ -5551,5 +5565,5 @@
       "enum": ["web-fetch", "web-search"]
     }
   },
-  "x-schemaVersion": 5
+  "x-schemaVersion": 6
 }

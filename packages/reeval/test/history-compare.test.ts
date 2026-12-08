@@ -1123,10 +1123,10 @@ describe('records from a newer reeval', () => {
   test('a newer schemaVersion: reeval show says to upgrade reeval, and the other readers skip it with a warning', async () => {
     const p = await fixture(OLD)
     await future(p.dir, (r) => {
-      r.schemaVersion = 6
+      r.schemaVersion = 7
     })
     const upgrade =
-      /written by a newer reeval \(schemaVersion 6; this reeval reads up to 5\)\. Upgrade reeval to read it\./
+      /written by a newer reeval \(schemaVersion 7; this reeval reads up to 6\)\. Upgrade reeval to read it\./
     const shown = await runCli(p.dir, ['show', newRun])
     assert.notEqual(shown.code, 0, shown.stdout + shown.stderr)
     assert.match(shown.stderr, upgrade)

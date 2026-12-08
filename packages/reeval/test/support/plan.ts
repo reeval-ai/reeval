@@ -69,9 +69,7 @@ export function renderPlan(
     plan.suite ? `suite ${plan.suite.name} (${plan.suite.reason})` : 'no suite',
     `${totals.evals} evals${totals.skipped ? ` (${totals.skipped} skipped)` : ''}`,
     `${totals.cells} cells`,
-    totals.fewest === totals.trials
-      ? `${totals.trials} trials`
-      : `${totals.fewest}–${totals.trials} trials`,
+    `${totals.trials} trials`,
   ]
   const caps = [
     budget.trials === null ? '' : `trials ${budget.trials}`,
@@ -102,7 +100,7 @@ export function renderPlan(
         c.key,
         c.role === 'variant' ? `variant ${c.variant}` : 'baseline',
         cellGated ? 'gated' : 'ungated',
-        c.bestOf === undefined ? `×${c.trials}` : `best of ${c.bestOf}`,
+        `×${c.trials}`,
         [
           i === 0 && gateDesc ? gateDesc : '',
           i === 0 && e.minScore !== 1 ? `minScore ${e.minScore}` : '',

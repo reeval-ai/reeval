@@ -45,18 +45,17 @@ import { vercelProviderSchema } from './vercel.ts'
 
 const count = () => z.number().int().min(1)
 
-/** `trials`: a count, or `{ bestOf }` with an odd count of 3 or more. */
-const trials = () =>
-  z.union([
-    count(),
-    z.strictObject({
-      bestOf: z
-        .number()
-        .int()
-        .min(3)
-        .refine((n) => n % 2 === 1, 'must be odd'),
-    }),
-  ])
+export const passEstimatorSchema = z.enum(['unbiased', 'simple'])
+
+/** `trials`: a count, or `{ count?, passK?, estimator? }`. */
+export const trialsConfigSchema = z.union([
+  count(),
+  z.strictObject({
+    count: count().optional(),
+    passK: z.number().int().min(2).optional(),
+    estimator: passEstimatorSchema.optional(),
+  }),
+])
 
 export const captureWindowSchema = z.strictObject({
   width: count(),
@@ -128,7 +127,7 @@ export const suiteDataSchema = z.strictObject({
   files: z.array(z.string()).optional(),
   tags: z.array(z.string()).optional(),
   evals: z.array(z.string()).optional(),
-  trials: trials().optional(),
+  trials: trialsConfigSchema.optional(),
   maxTrials: count().optional(),
   compare: z.literal(false).optional(),
   agents: z.union([harnessList, z.array(z.string())]).optional(),
@@ -194,7 +193,7 @@ export const reevalConfigDataSchema = z.strictObject({
   agents: harnessList.optional(),
   sandbox: declaredSandboxSchema.optional(),
   environment: environmentList.optional(),
-  trials: trials().optional(),
+  trials: trialsConfigSchema.optional(),
   minScore: z.number().min(0).max(1).optional(),
   gate: gateOptionSchema.optional(),
   env: envVarsSchema.optional(),

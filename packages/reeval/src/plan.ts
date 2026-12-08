@@ -12,7 +12,6 @@ import { caseKeyOf } from './history/cases.ts'
 import { recentRecords, scratchDir } from './history/files.ts'
 import type { RunRecord } from './history/types.ts'
 import { inputPath } from './inputs.ts'
-import { majorityOf } from './options.ts'
 import type { Prices } from './prices.ts'
 import { providerLimit, sandboxKind } from './sandbox/kinds.ts'
 import { COMPARE_TRIALS, PAIRED_MIN } from './stats.ts'
@@ -67,11 +66,9 @@ export type RunPlan = {
   /** Evals none of whose rows run. */
   skipped: number
   cells: number
-  /** Every trial the plan may start: with `trials: { bestOf }`, its upper bound. */
+  /** Every trial the plan will start. */
   trials: number
-  /** The trials that start whatever the results: below `trials` when best-of cells may stop early. */
-  fewest: number
-  /** Serial: every trial one after another, best-of cells at their most. */
+  /** Serial: every trial one after another. */
   estimateMs: number
   /** How many trials run at once: `concurrency`, held to the trials and each provider's cap. */
   parallel: number
@@ -183,7 +180,6 @@ export async function buildPlan(options: {
     }
   >()
   let trials = 0
-  let fewest = 0
   let estimateMs = 0
   const limits = new Map<string, number>()
   let uncapped = false
@@ -202,7 +198,6 @@ export async function buildPlan(options: {
       sandboxWarnings.set(`${w.file}\0${w.message}`, w)
     }
     trials++
-    if (trial.bestOf === undefined || trial.n <= majorityOf(trial.bestOf)) fewest++
     cells.add(`${trial.family?.id ?? id}\0${trial.cell.key}`)
     estimateMs += estimate(id, trial.cell.harness, trial.agent.harness, trial.sandbox.kind)
     const provider = sandboxKind(trial.sandbox).provider(trial.sandbox)
@@ -265,7 +260,6 @@ export async function buildPlan(options: {
     skipped: units.length - running,
     cells: cells.size,
     trials,
-    fewest,
     estimateMs,
     parallel: Math.max(
       1,
@@ -457,12 +451,7 @@ export function planLine(plan: RunPlan, config?: string, runId?: string): string
   if (plan.suite) parts.push(`suite ${plan.suite.name} (${plan.suite.reason})`)
   const { skipped } = plan
   parts.push(plural(plan.evals, 'eval') + (skipped ? ` (${skipped} skipped)` : ''))
-  parts.push(
-    plural(plan.cells, 'cell'),
-    plan.fewest < plan.trials
-      ? `${plan.fewest}–${plan.trials} trials`
-      : plural(plan.trials, 'trial'),
-  )
+  parts.push(plural(plan.cells, 'cell'), plural(plan.trials, 'trial'))
   const effort = effortSummary(plan.efforts)
   if (effort) parts.push(effort)
   const serial = `~${formatDuration(plan.estimateMs)} serial`
@@ -526,7 +515,6 @@ export function runHeader(
     skipped: plan.skipped,
     cells: plan.cells,
     trials: plan.trials,
-    fewest: plan.fewest,
     budget: {
       ...(plan.budget.trials !== undefined ? { trials: plan.budget.trials } : {}),
       ...(plan.budget.duration !== undefined ? { duration: `${plan.budget.duration}` } : {}),
@@ -535,12 +523,6 @@ export function runHeader(
     parallel: plan.parallel,
     concurrency: plan.concurrency,
   }
-}
-
-/** `6–10` for a best-of eval's trials, which stop once a majority agrees; else the count. */
-function bestOfRange(p: EvalPlan, trials: number): string {
-  if (p.bestOf === undefined) return String(trials)
-  return `${(trials / p.bestOf) * majorityOf(p.bestOf)}–${trials}`
 }
 
 /**
@@ -572,8 +554,8 @@ export function planTable(plan: RunPlan, todos: readonly string[] = []): string[
         : p.variants.run === p.variants.of
           ? String(p.variants.run)
           : `${p.variants.run} of ${p.variants.of}`,
-      p.bestOf !== undefined ? `best of ${p.bestOf}` : String(p.trials),
-      bestOfRange(p, family ? trials : p.totalTrials),
+      String(p.trials),
+      String(family ? trials : p.totalTrials),
       p.gated ? gatesLabel(p.gates) : 'report-only',
       [
         live.length === 0 && p.skip ? `skipped: ${p.skip}` : '',
@@ -672,10 +654,8 @@ export type PlanCell = Cell & {
    * default.
    */
   effort: string | null
-  /** With `bestOf`, the most trials the cell runs. */
+  /** Trials the cell runs. */
   trials: number
-  /** Set by `trials: { bestOf }`: the cell stops once a majority of this many agree. */
-  bestOf?: number
   /** Secrets its trials broker, as `NAME → host, host`. */
   brokered: string[]
   egress: PlannedEgress
@@ -756,8 +736,8 @@ export type PlanDocument = {
    * it keeps, and how many of the ones it runs ended in an infra error.
    */
   resume?: { runId: string; completed: number; retried?: number }
-  /** `trials` at most; `fewest` start whatever the results (fewer when best-of cells may stop early). */
-  totals: { evals: number; skipped: number; cells: number; trials: number; fewest: number }
+  /** Planned counts for the run. */
+  totals: { evals: number; skipped: number; cells: number; trials: number }
   budget: { trials: number | null; duration: Duration | null; fits: boolean }
   concurrency: number
   estimateMs: number
@@ -888,7 +868,6 @@ export function planDocument(
         ...(trial.gateway ? { gateway: trial.gateway } : {}),
         effort: harnessEffort(trial.agent) ?? null,
         trials: 1,
-        ...(trial.bestOf !== undefined ? { bestOf: trial.bestOf } : {}),
         brokered: trial.brokered,
         egress: trial.egress,
         ...(trial.workspace && {
@@ -913,7 +892,6 @@ export function planDocument(
       skipped: plan.skipped,
       cells: plan.cells,
       trials: plan.trials,
-      fewest: plan.fewest,
     },
     budget: {
       trials: trials ?? null,

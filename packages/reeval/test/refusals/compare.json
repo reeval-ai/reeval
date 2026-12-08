@@ -20,8 +20,5 @@
   "a group's environment, the eval's compare": null,
   "a variant that is the baseline": "UsageError: compare in evaluate(\"e\") lists one, which is the baseline. List only the other environments.",
   "good": null,
-  "data: a variant with a bad spec": "UsageError: Unknown field \"setpu\" in layer \"x\" of environment \"x\" in compare.variants[0] in evals/a.eval.ts. Did you mean \"setup\"?",
-  "trials best of 3 on a compare": "UsageError: evaluate(\"e\") compares environments, so it can't take trials: { bestOf: 3 }: a lift needs the same number of trials on each side, and best-of stops each cell on its own. Set a fixed count on it, e.g. trials: 4.",
-  "trials best of 3 from the config on a compare": "UsageError: evaluate(\"e\") compares environments, so it can't take trials: { bestOf: 3 } from the config: a lift needs the same number of trials on each side, and best-of stops each cell on its own. Set a fixed count on it, e.g. trials: 4.",
-  "trials best of 3 on a compare, its trials replaced": null
+  "data: a variant with a bad spec": "UsageError: Unknown field \"setpu\" in layer \"x\" of environment \"x\" in compare.variants[0] in evals/a.eval.ts. Did you mean \"setup\"?"
 }

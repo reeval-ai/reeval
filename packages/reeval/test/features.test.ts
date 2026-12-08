@@ -5682,54 +5682,6 @@ export const features: Feature[] = [
     },
   },
   {
-    dir: 'run/best-of',
-    tiers: ['fake'],
-    env: 'best-of',
-    canary: zeroBy('observed:word'),
-    canarySaw: { word: 'ahoy' },
-    evals: {
-      lands: {
-        outcome: 'pass',
-        trials: ['fake/best-of/fake#1', 'fake/best-of/fake#2', 'fake/best-of/fake#3'],
-        error: { kind: 'assertion', message: zeroBy('observed:word') },
-        clean: ['fake/best-of/fake#1', 'fake/best-of/fake#3'],
-      },
-      canary: {
-        outcome: 'fail',
-        trials: ['fake/best-of/fake#1', 'fake/best-of/fake#2', 'fake/best-of/fake#3'],
-        error: { kind: 'assertion', message: zeroBy('observed:word') },
-        clean: ['fake/best-of/fake#3'],
-      },
-    },
-    record: ({ run, stdout }) => {
-      const marks = (name: string) =>
-        run.evals
-          .find((e) => e.name === name)
-          ?.trials.map((a) => [a.n, a.outcome, a.bestOf ?? null])
-      assert.deepEqual(marks('lands'), [
-        [1, 'pass', null],
-        [2, 'fail', null],
-        [3, 'pass', 'added'],
-      ])
-      assert.deepEqual(marks('canary'), [
-        [1, 'fail', null],
-        [2, 'fail', null],
-        [3, 'skipped', 'skipped'],
-      ])
-      for (const cell of run.evals.flatMap((e) => e.cells)) {
-        assert.equal(cell.bestOf, 3)
-      }
-      assert.match(
-        entryOf(stdout, 'canary'),
-        /✗ canary {2}0% \(0\/2\) {2}gate: allPass\(\) failed/m,
-      )
-      assert.match(
-        entryOf(stdout, 'lands'),
-        /✓ lands {2}\d+% \(2\/3\) {2}gate: allPass\(\) passed/m,
-      )
-    },
-  },
-  {
     dir: 'output/none',
     tiers: ['fake'],
     env: '-',
@@ -5738,7 +5690,7 @@ export const features: Feature[] = [
       assert.equal(entryOf(stdout, 'lands').trim(), '✓ lands  100% (1/1)  gate: allPass() passed')
       assert.match(
         entryOf(stdout, 'canary'),
-        /^✗ canary {2}0% \(0\/1\) {2}gate: allPass\(\) failed\n {2}agent +pass rate +steps +tools +time +cost \/ pass\n {2}fake +0% \(0\/1\) +– +\(0\) +\(\S+\) +–\n {2}trial +result +what happened +steps +tools +time +cost\n {2}#1 +Fail +second try 1 !== 2 +– +0 +\S+ +–\n {4}before the first turn\n {4}at task \(evals\/canary\.eval\.ts:7:12\)$/,
+        /^✗ canary {2}0% \(0\/1\) {2}gate: allPass\(\) failed\n {2}agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\)\n {2}fake +0% \(0\/1\) +0% +– +\S+ +– +FAIL\n {2}trial +score +result +what happened +steps +tools +time +cost\n {2}#1 +0% +Fail +second try 1 !== 2 +– +0 +\S+ +–\n {4}before the first turn\n {4}at task \(evals\/canary\.eval\.ts:7:12\)$/,
       )
       assert.match(stdout, /\nDone in \S+ · 2 evals · 1 passed · 1 failed gate \(allPass\)\n/)
     },
@@ -5758,7 +5710,7 @@ export const features: Feature[] = [
         .map((l) => JSON.parse(l) as { type: string; [k: string]: unknown })
       assert.deepEqual(
         [lines[0]?.type, lines[0]?.schemaVersion, lines[0]?.runId],
-        ['header', 5, run.runId],
+        ['header', 6, run.runId],
       )
       assert.deepEqual(lines.at(-1)?.type === 'exit' && lines.at(-1)?.code, 1)
       assert.ok(lines.some((l) => l.type === 'log' && l.text === 'streamed from lands\n'))
@@ -5825,7 +5777,7 @@ export const features: Feature[] = [
     record: ({ stdout }) => {
       assert.match(
         entryOf(stdout, 'lands'),
-        /✓ lands {2}100% \(1\/1\) {2}gate: allPass\(\) passed\n +variant +pass rate +steps +tools +time +cost \/ pass +vs baseline\n +plain +0% \(0\/1\) .*\n +error {2}score 0\.00 below 1: has-file:marker\.txt scored 0\.00\n +marked +100% \(1\/1\) .*\+100 pts · helped\n/,
+        /✓ lands {2}100% \(1\/1\) {2}gate: allPass\(\) passed\n +variant +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\) +vs baseline\n +plain +0% \(0\/1\) .*\n +error {2}score 0\.00 below 1: has-file:marker\.txt scored 0\.00\n +marked +100% \(1\/1\) .*\+100 pts · helped\n/,
       )
       assert.match(
         entryOf(stdout, 'lands'),
@@ -5851,11 +5803,11 @@ export const features: Feature[] = [
     record: ({ stdout }) => {
       assert.match(
         entryOf(stdout, 'lands').trim(),
-        /^✓ lands {2}100% \(2\/2\) {2}gate: allPass\(\) passed\n +agent +pass rate +steps +tools +time +cost \/ pass\n +writer +100% \(1\/1\) .*\n +copier +100% \(1\/1\) /,
+        /^✓ lands {2}100% \(2\/2\) {2}gate: allPass\(\) passed\n +agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\)\n +writer +100% \(1\/1\) .*\n +copier +100% \(1\/1\) /,
       )
       assert.match(
         entryOf(stdout, 'canary'),
-        /✗ canary {2}50% \(1\/2\) {2}gate: allPass\(\) failed\n +agent +pass rate .*\n +writer +100% \(1\/1\) .*\n +idler +0% \(0\/1\) .*\n +trials · idler\n +trial .*\n +#1 +Fail: has-file:out\.txt +has-file:out\.txt scored 0%/,
+        /✗ canary {2}50% \(1\/2\) {2}gate: allPass\(\) failed\n +agent +pass rate .*\n +writer +100% \(1\/1\) .*\n +idler +0% \(0\/1\) .*\n +trials · idler\n +trial .*\n +#1 +0% +Fail: has-file:out\.txt +has-file:out\.txt scored 0%/,
       )
     },
   },
@@ -5921,7 +5873,7 @@ export const features: Feature[] = [
       assert.match(stdout, /✓ lands {2}100% \(2\/2\) {2}gate: allPass\(\) passed\n\n/)
       assert.match(
         stdout,
-        /✗ canary {2}50% \(1\/2\) {2}gate: allPass\(\) failed\n +trial +result +what happened .*\n +#red +Pass .*\n +#green +Fail +is red 'green' !== 'red' .*\n +before the first turn\n +at task \(evals\/canary\.eval\.ts:8:12\)/,
+        /✗ canary {2}50% \(1\/2\) {2}gate: allPass\(\) failed\n +agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\)\n +fake +50% \(1\/2\) .*\n +trial +score +result +what happened .*\n +#red +100% +Pass .*\n +#green +0% +Fail +is red 'green' !== 'red' .*\n +before the first turn\n +at task \(evals\/canary\.eval\.ts:8:12\)/,
       )
       assert.match(stdout, /\nDone in \S+ · 2 evals · 1 passed · 1 failed gate \(allPass\)\n/)
     },
@@ -5940,7 +5892,7 @@ export const features: Feature[] = [
     record: ({ stdout }) => {
       assert.match(
         entryOf(stdout, 'lands'),
-        /· lands {2}infra error\n +agent .*\n +fake +1 infra error .*\n +trial .*\n +#1 +Infra error +setup step 1\/1 "touch ran"/,
+        /· lands {2}infra error\n +agent .*\n +fake +n\/a +n\/a .*\n +All 1 trials crashed\. See logs\.\n +trial +score +result .*\n +#1 +– +Infra error +setup step 1\/1 "touch ran"/,
       )
       assert.match(
         stdout,

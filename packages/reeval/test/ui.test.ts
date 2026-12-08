@@ -52,7 +52,16 @@ const trial = (name: string, group: string[]): TrialMeta => ({
   agent: { harness: 'cursor', model: 'composer-2.5' },
   sandbox: { kind: 'docker' },
   gate: 'all',
-  plan: { agents: 1, variants: null, trials: 1, totalTrials: 1, notes: [], warnings: [] },
+  plan: {
+    agents: 1,
+    variants: null,
+    trials: 1,
+    passK: 3,
+    estimator: 'unbiased',
+    totalTrials: 1,
+    notes: [],
+    warnings: [],
+  },
 })
 
 const progress = (id: string, at: number, p: Omit<Progress, 'at'>): ReevalEvent =>
@@ -283,39 +292,41 @@ const LIST = [
   ['✓ writes-greet-js              100% (1/1)                   gate: allPass() passed'],
   [
     '✗ greets-in-french             0% (0/1)                     gate: allPass() failed',
-    'agent            pass rate  steps  tools  time     cost / pass',
-    'fake             0% (0/1)   –      (1)    (133ms)  –',
-    'trial  result  what happened                    steps  tools  time   cost',
-    '#1     Fail    greet.js has no French greeting  –      1      133ms  –',
+    'agent            pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)',
+    'fake             0% (0/1)   0%         –            133ms       –            FAIL',
+    'trial  score  result  what happened                    steps  tools  time   cost',
+    '#1     0%     Fail    greet.js has no French greeting  –      1      133ms  –',
     '  file: greet.js',
     '  exitCode: 1',
     '  after turn 1',
   ],
   [
     '✗ explains-why-greet-js-fails  mean 67% · 1/2 trials ≥ 80%  gate: passRate(0.8) failed',
-    'agent            pass rate  steps  tools  time   cost / pass',
-    'fake             50% (1/2)  –      1      140ms  –',
-    'trial  result                             what happened  steps  tools  time   cost',
-    '#1     Pass                                              –      1      140ms  –',
-    '#2     Fail: judge:How clearly does the…  partly         –      1      106ms  –',
+    'agent            pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  gate (>= 80%)',
+    'fake             50% (1/2)  67%        n/a     n/a     –            123ms       –            FAIL',
+    'pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.',
+    'trial  score  result                             what happened  steps  tools  time   cost',
+    '#1     83%    Pass                                              –      1      140ms  –',
+    '#2     50%    Fail: judge:How clearly does the…  partly         –      1      106ms  –',
     'Observed:',
     '  answer  the name is null 1 · Docker is down 1',
   ],
   [
     '· reads-the-fixture-repo       0% (0/1)                     report-only',
-    'agent            pass rate  steps  tools  time     cost / pass',
-    'fake             0% (0/1)   –      (1)    (113ms)  –',
-    'trial  result  what happened                steps  tools  time   cost',
-    '#1     Fail    the fixture repo is missing  –      1      113ms  –',
+    'agent            pass rate  avg score  steps (med)  time (med)  cost / pass',
+    'fake             0% (0/1)   0%         –            113ms       –',
+    'trial  score  result  what happened                steps  tools  time   cost',
+    '#1     0%     Fail    the fixture repo is missing  –      1      113ms  –',
     '  after turn 1',
     '  at task (evals/reads-the-fixture-repo.eval.ts:9:13)',
   ],
   [
     '· starts-its-sandbox           infra error',
-    'agent            pass rate      steps  tools  time  cost / pass',
-    'broken           1 infra error  –      –      –     –',
-    'trial  result       what happened               steps  tools  time  cost',
-    '#1     Infra error  the fake sandbox fell over  –      0      66ms  –',
+    'agent            pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)',
+    'broken           n/a        n/a        –            –           –            FAIL',
+    'All 1 trials crashed. See logs.',
+    'trial  score  result       what happened               steps  tools  time  cost',
+    '#1     –      Infra error  the fake sandbox fell over  –      0      66ms  –',
   ],
   ['– greets-in-welsh              skipped'],
   ['– greets-in-klingon            skipped'],
@@ -410,8 +421,10 @@ describe('plain renderer', () => {
     const events = interleaved.map((e) => (e.type === 'run-end' ? { ...e, record: served } : e))
     const out = render(events, options()).split('\n')
     const row = out.findIndex((l) => l.startsWith('├─ ✓ writes-greet-js'))
-    assert.deepEqual(out.slice(row, row + 2), [
+    assert.deepEqual(out.slice(row, row + 4), [
       '├─ ✓ writes-greet-js              100% (1/1)                   gate: allPass() passed',
+      '│    agent            pass rate   avg score  steps (med)  time (med)  cost / pass  gate (allPass)',
+      '│    fake             100% (1/1)  100%       –            88ms        –            PASS',
       '│    Worth knowing: served by Anthropic 2 · Amazon Bedrock 1; judge served by Google 1',
     ])
   })
@@ -802,7 +815,6 @@ const header: RunHeader = {
   skipped: 0,
   cells: 4,
   trials: 4,
-  fewest: 4,
   budget: { trials: 15 },
   estimateMs: 910_000,
   concurrency: 8,
@@ -928,7 +940,6 @@ describe('run header', () => {
       sandboxes: ['docker', 'fake'],
       judges: ['typesafe-ai/jev-1.14.0'],
       skipped: 1,
-      fewest: 3,
       trials: 20,
       budget: { trials: 15, duration: '30m' },
     }

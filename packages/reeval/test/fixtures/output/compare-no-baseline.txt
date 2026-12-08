@@ -1,31 +1,35 @@
 No earlier recorded run to compare 20261202T171231Z_aea9fcf_cursor-agent_skq2 with, so every eval is new.
 
 ✗ billing                    gate: allPass() failed
-  agent            pass rate  steps  tools  time     cost / pass
-  fake             0% (0/1)   –      (0)    (120ms)  –
-  trial  result                                 what happened                              steps  tools  time   cost
-  #1     Fail: succeeded:amount in minor units  succeeded:amount in minor units scored 0%  –      0      120ms  –
+  agent            pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)
+  fake             0% (0/1)   0%         –            120ms       –            FAIL
+  trial  score  result                                 what happened                              steps  tools  time   cost
+  #1     0%     Fail: succeeded:amount in minor units  succeeded:amount in minor units scored 0%  –      0      120ms  –
 
 ✓ buttons                    gate: allPass() passed
+  agent            pass rate   avg score  steps (med)  time (med)  cost / pass  gate (allPass)
+  fake             100% (3/3)  100%       –            165ms       –            PASS
 
 ✗ greets-in-french           gate: allPass() failed
-  agent            pass rate  steps  tools  time     cost / pass
-  fake             0% (0/1)   –      (0)    (142ms)  –
-  trial  result                           what happened                        steps  tools  time   cost
-  #1     Fail: succeeded:french greeting  succeeded:french greeting scored 0%  –      0      142ms  –
+  agent            pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)
+  fake             0% (0/1)   0%         –            142ms       –            FAIL
+  trial  score  result                           what happened                        steps  tools  time   cost
+  #1     0%     Fail: succeeded:french greeting  succeeded:french greeting scored 0%  –      0      142ms  –
 
 ✗ greets-in-the-house-style  gate: allPass() failed
-  agent            pass rate  steps  tools  time     cost / pass
-  fake             0% (0/1)   –      (0)    (153ms)  –
-  trial  result                          what happened                       steps  tools  time   cost
-  #1     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      153ms  –
+  agent            pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)
+  fake             0% (0/1)   0%         –            153ms       –            FAIL
+  trial  score  result                          what happened                       steps  tools  time   cost
+  #1     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      153ms  –
 
 ✗ side-head                  gate: allPass() failed
-  agent            pass rate  steps  tools  time     cost / pass
-  fake             0% (0/1)   –      (0)    (102ms)  –
-  trial  result                            what happened                         steps  tools  time   cost
-  #1     Fail: succeeded:spanish greeting  succeeded:spanish greeting scored 0%  –      0      102ms  –
+  agent            pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)
+  fake             0% (0/1)   0%         –            102ms       –            FAIL
+  trial  score  result                            what happened                         steps  tools  time   cost
+  #1     0%     Fail: succeeded:spanish greeting  succeeded:spanish greeting scored 0%  –      0      102ms  –
 
 ✓ writes-greet-js            gate: allPass() passed
+  agent            pass rate   avg score  steps (med)  time (med)  cost / pass  gate (allPass)
+  fake             100% (1/1)  100%       –            99ms        –            PASS
 
 6 new evals (2 passed · 4 failed gates (allPass))

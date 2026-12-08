@@ -230,6 +230,29 @@
         "text"
       ]
     },
+    "CheckSummaryRow": {
+      "description": "One check's pass rate across an eval's counted trials (Table 3).",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "passRate": {
+          "$ref": "#/$defs/Figure"
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": ["label", "passRate", "passed", "total"]
+    },
     "ChoiceBreakdown": {
       "type": "object",
       "properties": {
@@ -687,6 +710,13 @@
             "$ref": "#/$defs/ReportCell"
           }
         },
+        "checks": {
+          "description": "Per-check pass rates across counted trials (from `grades[]`, falling back to `assertions[]`).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CheckSummaryRow"
+          }
+        },
         "choices": {
           "type": "array",
           "items": {
@@ -702,6 +732,11 @@
           "items": {
             "$ref": "#/$defs/DiscoveryRate"
           }
+        },
+        "estimator": {
+          "description": "Resolved estimator for `pass^k` and `pass@k` reporting.",
+          "type": "string",
+          "enum": ["unbiased", "simple"]
         },
         "failures": {
           "anyOf": [
@@ -760,6 +795,12 @@
           "description": "Unique in the report; `<name> (<file>)` when two evals share a name.",
           "type": "string"
         },
+        "passK": {
+          "description": "Resolved window `k` for `pass^k` and `pass@k` reporting.",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9007199254740991
+        },
         "primary": {
           "description": "Null on a check-free eval, whose first choice, judge, or measure block leads.",
           "anyOf": [
@@ -799,9 +840,11 @@
         "anchor",
         "captures",
         "cells",
+        "checks",
         "choices",
         "design",
         "discovery",
+        "estimator",
         "failures",
         "file",
         "gated",
@@ -812,6 +855,7 @@
         "judgments",
         "minScore",
         "name",
+        "passK",
         "primary",
         "qualitative",
         "shapes"
@@ -1919,9 +1963,21 @@
           "minimum": 0,
           "maximum": 9007199254740991
         },
+        "planned": {
+          "description": "Planned trials per case (equals `trials` on single-case evals).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
         "role": {
           "type": "string",
           "enum": ["baseline", "variant"]
+        },
+        "sampleN": {
+          "description": "Counted trials contributing to `pass^k`/`pass@k` (`minCaseCounted` on multi-case evals).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         },
         "sandbox": {
           "type": "string"
@@ -1948,16 +2004,21 @@
         "metrics",
         "outcome",
         "passed",
+        "planned",
         "role",
+        "sampleN",
         "sandbox",
         "skipped",
         "trials"
       ]
     },
     "ReportCellMetrics": {
-      "description": "Per-cell pass, unbiased pass@k, pass^k, and passing/all-trial effort & cost metrics.",
+      "description": "Per-cell pass, score, pass@k, pass^k, and passing/all-trial effort & cost metrics.",
       "type": "object",
       "properties": {
+        "avgScore": {
+          "$ref": "#/$defs/Figure"
+        },
         "costPerSuccess": {
           "$ref": "#/$defs/Figure"
         },
@@ -2005,6 +2066,7 @@
         }
       },
       "required": [
+        "avgScore",
         "costPerSuccess",
         "costUsd",
         "durationMs",
@@ -2421,7 +2483,7 @@
         },
         "reportVersion": {
           "type": "number",
-          "const": 7
+          "const": 8
         },
         "rollup": {
           "anyOf": [
@@ -2704,6 +2766,10 @@
         "case": {
           "type": ["string", "null"]
         },
+        "cell": {
+          "description": "Cell key (`TrialRecord.cell`).",
+          "type": "string"
+        },
         "costUsd": {
           "description": "Total known USD cost (agent + judge) for this trial.",
           "$ref": "#/$defs/Figure"
@@ -2781,6 +2847,9 @@
                 "type": "string",
                 "enum": ["code", "judge", "builtin"]
               },
+              "passed": {
+                "type": ["boolean", "null"]
+              },
               "required": {
                 "type": "boolean"
               },
@@ -2796,12 +2865,25 @@
                   }
                 ]
               },
+              "summary": {
+                "type": ["string", "null"]
+              },
               "weight": {
                 "type": "number",
                 "minimum": 0
               }
             },
-            "required": ["error", "grade", "grader", "kind", "required", "score", "weight"]
+            "required": [
+              "error",
+              "grade",
+              "grader",
+              "kind",
+              "passed",
+              "required",
+              "score",
+              "summary",
+              "weight"
+            ]
           }
         },
         "harness": {
@@ -2817,6 +2899,12 @@
         "key": {
           "description": "`TrialRecord.key`.",
           "type": "string"
+        },
+        "n": {
+          "description": "Trial number within its cell, from 1 (`TrialRecord.n`).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
         },
         "outcome": {
           "type": "string",
@@ -2853,6 +2941,7 @@
         "agent",
         "agentMs",
         "case",
+        "cell",
         "costUsd",
         "durationMs",
         "environment",
@@ -2862,6 +2951,7 @@
         "href",
         "id",
         "key",
+        "n",
         "outcome",
         "reclassified",
         "steps",
@@ -2951,5 +3041,5 @@
       ]
     }
   },
-  "x-schemaVersion": 7
+  "x-schemaVersion": 8
 }

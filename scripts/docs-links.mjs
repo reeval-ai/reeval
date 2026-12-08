@@ -199,7 +199,7 @@ export function linkProblems({ root, config }) {
     }
 
     for (const match of text.matchAll(DOC_URL)) {
-      const path = pathOf(match[1] || '/')
+      const path = pathOf((match[1] || '/').replace(/[.,;:]+$/, ''))
       const line = text.slice(0, match.index).split('\n').length
       if (old.has(path) || (!owned.has(path) && path !== '/')) {
         problems.push(`${file}:${line} links the old docs URL ${match[0]}: ${fix(path)}`)

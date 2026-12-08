@@ -1637,35 +1637,6 @@ export default defineEval({ async task() {} })
     ])
   })
 
-  test('a best-of trial the run skipped stays skipped', async () => {
-    const p = await project('retry-best-of', {
-      ...failing,
-      'evals/best.eval.ts': `import { defineEval } from 'reeval'
-export default defineEval({ trials: { bestOf: 3 }, async task(c) { await c.send('hi') } })
-`,
-    })
-    const first = await runCli(p.dir, ['run', '--concurrency', '1'])
-    assert.equal(first.code, 1, first.stdout + first.stderr)
-    const { run } = readRun(p.dir)
-    const best = run.evals.find((e) => e.name === 'best')?.trials
-    assert.deepEqual(
-      best?.map((a) => a.outcome),
-      ['pass', 'pass', 'skipped'],
-    )
-    const passed = run.evals.find((e) => e.name === 'passes')?.trials[0]
-    assert.ok(passed)
-    Object.assign(passed, { outcome: 'infra_error', error: { kind: 'infra', message: 'down' } })
-    writeFileSync(scratchOf(p.dir, run.runId), JSON.stringify(run))
-    const r = await runCli(p.dir, ['run', '--retry-errors', '--ui', 'plain'])
-    assert.equal(r.code, 1, r.stdout + r.stderr)
-    assert.match(r.stdout, /retried 1 errored trial: 1 now passes/)
-    const after = readRun(p.dir).run.evals.find((e) => e.name === 'best')?.trials
-    assert.deepEqual(
-      after?.map((a) => [a.outcome, a.startedAt]),
-      best?.map((a) => [a.outcome, a.startedAt]),
-    )
-  })
-
   test('a changed judge is refused', async () => {
     const p = await project('retry-judge', {
       ...failing,

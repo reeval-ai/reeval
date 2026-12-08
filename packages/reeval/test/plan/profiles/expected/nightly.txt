@@ -1,4 +1,5 @@
 suite nightly (--suite) · 5 evals · 14 cells · 38 trials
+warning: pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
 hint: 2 compares run 2 or 3 times per cell; below 4 trials a side their lift shows only a direction and their effort can't be tested (trials: 4)
 compared             a/plain/fake    baseline         ungated  ×3  agents set by suite nightly
                      a/skilled/fake  variant skilled  ungated  ×3

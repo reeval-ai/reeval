@@ -50,7 +50,6 @@ import {
   sandboxProvider,
   sandboxSetBy,
   secretVarsIn,
-  trialsOf,
   unbrokered,
   unbrokeredError,
 } from './options.ts'
@@ -134,15 +133,14 @@ export type PlannedTest = {
 }
 
 function configLevel(config: ResolvedConfig): Cascading {
-  const { trials, bestOf } =
-    config.trials !== undefined ? trialsOf(config.trials) : { trials: undefined }
   return {
     agents: config.agents,
     sandbox: config.sandbox,
     environment: config.environment,
     compare: undefined,
-    trials,
-    bestOf,
+    trials: config.trials,
+    passK: config.passK,
+    estimator: config.estimator,
     minScore: config.minScore,
     gate: config.gate,
     env: config.env,
@@ -237,7 +235,6 @@ export function planEval(declaration: EvalDeclaration, ctx: PlanContext): Planne
             ctx.trials ??
             (typeof ctx.suite?.trials === 'number' ? ctx.suite.trials : undefined) ??
             1,
-          bestOf: undefined,
           gated: true,
           gates: [{ kind: 'all-pass', source: 'eval' }],
           compare: undefined,
@@ -535,7 +532,6 @@ function planTests(
       minScore: planned.minScore,
       gated: planned.gated,
       gates: planned.gates,
-      ...(planned.bestOf !== undefined ? { bestOf: planned.bestOf } : {}),
       brokered: brokeredIn(resolved.env, planned),
       secretVars: secretVarsIn(resolved.env, planned),
       egress: planned.egress,

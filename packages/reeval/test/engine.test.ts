@@ -49,7 +49,7 @@ describe('engine', () => {
       assert.doesNotMatch(r.stdout + r.stderr, leak)
     }
     const { run } = readRun(p.dir)
-    assert.equal(run.schemaVersion, 5)
+    assert.equal(run.schemaVersion, 6)
     assert.equal(run.status, 'complete')
     assert.deepEqual(run.summary, {
       evals: 1,
@@ -94,7 +94,7 @@ describe('engine', () => {
     assert.equal(r.code, 1)
     assert.match(
       r.stdout,
-      /^└─ ✗ math {2}0% \(0\/1\) {2}gate: allPass\(\) failed\n {5}agent +pass rate +steps +tools +time +cost \/ pass\n {5}fake +0% \(0\/1\) +– +\(0\) +\(\S+\) +–\n {5}trial +result +what happened +steps +tools +time +cost\n {5}#1 +Fail +expected 1 to be 2 +– +0 +\S+ +–\n {7}before the first turn$/m,
+      /^└─ ✗ math {2}0% \(0\/1\) {2}gate: allPass\(\) failed\n {5}agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\)\n {5}fake +0% \(0\/1\) +0% +– +\S+ +– +FAIL\n {5}trial +score +result +what happened +steps +tools +time +cost\n {5}#1 +0% +Fail +expected 1 to be 2 +– +0 +\S+ +–\n {7}before the first turn$/m,
     )
     assert.doesNotMatch(r.stdout + r.stderr, /vitest/i)
     const [e] = readRun(p.dir).evals
@@ -1001,10 +1001,10 @@ export default defineEval({
         '',
         'evals/agent.eval.ts',
         '  ✗ agent  0% (0/1)  gate: allPass() failed',
-        '    agent  pass rate  steps  tools  time  cost / pass',
-        '    fake  0% (0/1)  –  (0)  (<t>)  –',
-        '    trial  result  what happened  steps  tools  time  cost',
-        '    #1  Fail  not ok  –  0  <t>  –',
+        '    agent  pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)',
+        '    fake  0% (0/1)  0%  –  <t>  –  FAIL',
+        '    trial  score  result  what happened  steps  tools  time  cost',
+        '    #1  0%  Fail  not ok  –  0  <t>  –',
         '      after turn 1',
         '      at task (evals/agent.eval.ts:8:9)',
         '    Snapshot: <path>',
@@ -1401,17 +1401,17 @@ export default defineEval({
     )
     assert.match(
       r.stdout,
-      /^ {5}variant +pass rate +steps +tools +time +cost \/ pass +vs baseline\n {5}plain +0% \(0\/2\) +– +\(0\) +\(\S+\) +–\n {7}error {2}score 0\.00 below 1: has-file:ok\.txt scored 0\.00 \(2 trials\)\n {5}skilled +100% \(2\/2\) +– +0 +\S+ +– +\+100 pts · helped$/m,
+      /^ {5}variant +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\) +vs baseline\n {5}plain +0% \(0\/2\) +0% +n\/a +n\/a +– +\S+ +– +n\/a\n {7}error {2}score 0\.00 below 1: has-file:ok\.txt scored 0\.00 \(2 trials\)\n {5}skilled +100% \(2\/2\) +100% +n\/a +n\/a +– +\S+ +– +PASS +\+100 pts · helped$/m,
     )
     assert.match(
       r.stdout,
-      /evals\/repeated\.eval\.ts\n└─ ✗ repeated {2}75% \(3\/4\) {2}gate: allPass\(\) failed\n {5}agent .+\n {5}fake +75% \(3\/4\) .+\n {5}trial .+\n[\s\S]*? {5}#4 +Fail +every fourth fails/,
+      /evals\/repeated\.eval\.ts\n└─ ✗ repeated {2}75% \(3\/4\) {2}gate: allPass\(\) failed\n {5}agent .+\n {5}fake +75% \(3\/4\) .+\n {5}trial .+\n[\s\S]*? {5}#4 +0% +Fail +every fourth fails/,
     )
     // Report-only reads ·, never ✓ beside 0%.
     assert.match(r.stdout, /evals\/studied\.eval\.ts\n└─ · studied {2}0% \(0\/2\) {2}report-only$/m)
     assert.match(
       r.stdout,
-      /studied {2}0% \(0\/2\) {2}report-only\n {5}variant +pass rate +steps +tools +time +cost \/ pass +vs baseline\n {5}plain +0% \(0\/2\) .*\n {7}error .*\n {5}skilled +0% \(0\/2\) .*same\n {5}trial .*\n {5}#1 +Fail: has-file:nope\.txt +has-file:nope\.txt scored 0%/m,
+      /studied {2}0% \(0\/2\) {2}report-only\n {5}variant +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +cost \/ pass +vs baseline\n {5}plain +0% \(0\/2\) .*\n {7}error .*\n {5}skilled +0% \(0\/2\) .*same\n {5}pass\^3 \/ pass@3: n\/a\. .*\n {5}trial .*\n {5}#1 +0% +Fail: has-file:nope\.txt +has-file:nope\.txt scored 0%/m,
     )
   })
 
@@ -1506,7 +1506,7 @@ export default defineEval({
     assert.equal(r.code, 3, r.stdout)
     assert.match(
       r.stdout,
-      /^└─ · agent {2}infra error\n {5}agent +pass rate +steps +tools +time +cost \/ pass\n {5}fake +1 infra error +– +– +– +–\n {5}trial +result +what happened +steps +tools +time +cost\n {5}#1 +Infra error +agent CLI failed to start /m,
+      /^└─ · agent {2}infra error\n {5}agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\)\n {5}fake +n\/a +n\/a +– +– +– +FAIL\n {5}All 1 trials crashed\. See logs\.\n {5}trial +score +result +what happened +steps +tools +time +cost\n {5}#1 +– +Infra error +agent CLI failed to start /m,
     )
     assert.match(r.stdout, /^Done in \S+ · 1 eval · 1 infra error$/m)
     const [e] = readRun(p.dir).evals
@@ -1554,7 +1554,7 @@ export default defineEval({ async task() {} })
     const out = r.stdout + r.stderr
     assert.equal(r.code, 1, out)
     assert.ok(Date.now() - started < 15_000, `waited ${Date.now() - started}ms for a stuck turn`)
-    assert.match(out, /^ {5}#1 +Fail +The eval timed out /m)
+    assert.match(out, /^ {5}#1 +0% +Fail +The eval timed out /m)
     assert.doesNotMatch(out, /Hook timed out|hookTimeout/)
     const [e] = readRun(p.dir).evals
     const [turn] = e?.trials[0]?.turns ?? []
@@ -1573,7 +1573,7 @@ export default defineEval({ async task() {} })
     const r = await runCli(p.dir)
     assert.equal(r.code, 1)
     assert.ok(Date.now() - started < 20_000, 'did not wait for the agent')
-    assert.match(r.stdout, /^ {5}#1 +Fail +The eval timed out /m)
+    assert.match(r.stdout, /^ {5}#1 +0% +Fail +The eval timed out /m)
     assert.doesNotMatch(r.stdout, /testTimeout/)
     const [e] = readRun(p.dir).evals
     assert.equal(e?.outcome, 'fail')
@@ -1661,7 +1661,7 @@ export default defineEval({ async task() {} })
       assert.equal(evals[0]?.error?.kind, 'aborted')
       assert.match(
         r.stdout,
-        /^└─ ○ agent {2}canceled\n {5}agent +pass rate +steps +tools +time +cost \/ pass\n {5}fake +1 canceled +– +– +– +–\n {5}trial +result +what happened +steps +tools +time +cost\n {5}#1 +Canceled +The run was canceled /m,
+        /^└─ ○ agent {2}canceled\n {5}agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\)\n {5}fake +1 canceled +– +– +– +– +n\/a\n {5}trial +score +result +what happened +steps +tools +time +cost\n {5}#1 +– +Canceled +The run was canceled /m,
       )
       assert.match(r.stdout, /^Interrupted: trials that hadn’t finished were canceled$/m)
       assert.match(

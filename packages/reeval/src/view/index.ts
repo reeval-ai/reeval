@@ -25,6 +25,7 @@ export type {
   CapturePage,
   CapturePageFile,
   Outcome,
+  PassEstimator,
   SandboxWarning,
   TrajectoryEvent,
 } from '../types.ts'

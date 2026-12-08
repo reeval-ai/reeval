@@ -1,4 +1,5 @@
 no suite · 6 evals · 24 cells · 88 trials
+warning: pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
 hint: 1 compare runs 2 times per cell; below 4 trials a side its lift shows only a direction and its effort can't be tested (trials: 4)
 questions-group/asks-none       a/base/docker     baseline         ungated  ×4  trials 4 (compare default)
                                 a/skilled/docker  variant skilled  ungated  ×4

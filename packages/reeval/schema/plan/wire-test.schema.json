@@ -833,10 +833,6 @@
       "description": "How an eval was sized for the plan: what it asked for, and what a suite changed.",
       "type": "object",
       "properties": {
-        "bestOf": {
-          "description": "Set by `trials: { bestOf }`: each cell stops once a majority of this many trials agree.",
-          "type": "number"
-        },
         "brokered": {
           "description": "Secrets any of its trials brokers, as `NAME → host, host`.",
           "type": "array",
@@ -858,6 +854,10 @@
           "items": {
             "$ref": "#/$defs/PlanEgress"
           }
+        },
+        "estimator": {
+          "description": "Resolved estimator for `pass^k` and `pass@k` reporting (default `'unbiased'`).",
+          "$ref": "#/$defs/PassEstimator"
         },
         "excluded": {
           "description": "The case and environment pairs `where` left out of this case; unset when none.",
@@ -904,6 +904,10 @@
             "type": "string"
           }
         },
+        "passK": {
+          "description": "Resolved window `k` for `pass^k` and `pass@k` reporting (default `3`).",
+          "type": "number"
+        },
         "questions": {
           "description": "The eval's questions, answered after its trials; unset without any, or when a suite dropped them all.",
           "type": "array",
@@ -933,7 +937,7 @@
           }
         },
         "trials": {
-          "description": "Trials per cell; with `bestOf`, the most a cell runs.",
+          "description": "Trials per cell.",
           "type": "number"
         },
         "variants": {
@@ -974,11 +978,13 @@
       "required": [
         "brokered",
         "egress",
+        "estimator",
         "gated",
         "gates",
         "harnesses",
         "minScore",
         "notes",
+        "passK",
         "sandboxWarnings",
         "totalTrials",
         "trials",
@@ -1783,6 +1789,10 @@
           "required": ["fail"]
         }
       ]
+    },
+    "PassEstimator": {
+      "description": "Estimator used for `pass^k` and `pass@k` summary reporting.",
+      "enum": ["simple", "unbiased"]
     },
     "PiAgent": {
       "description": "pi through `@reeval/harness-pi` (`pi --mode json` in the sandbox), made by `pi()`. It runs a model on its provider's key and reports each model call's tokens. It takes stdio and HTTP MCP servers, not SSE ones.",
@@ -2642,10 +2652,6 @@
       "properties": {
         "agent": {
           "$ref": "#/$defs/Agent"
-        },
-        "bestOf": {
-          "description": "Set by `trials: { bestOf }`: past the majority's first trials, this one runs only when the cell's earlier trials haven't reached a majority.",
-          "type": "number"
         },
         "brokered": {
           "description": "The secrets this trial brokers, as `NAME → host, host`.",

@@ -2683,8 +2683,7 @@ async function executeRun(
       ? noteRetries(planned, stagingDir, ctx.previous, false)
       : { errored: new Set<string>() }
     const completed = completedKeysFor(planned, stagingDir, ctx.previous)
-    // A retry runs the infra errors and the trials a cancel stopped, and nothing else: not even
-    // a trial the run skipped, such as one a best-of cell didn't need.
+    // A retry runs the infra errors and the trials a cancel stopped, and nothing else.
     if (ctx.retry) {
       for (const { key } of planned) {
         const was = previousTrial(ctx.previous, key)

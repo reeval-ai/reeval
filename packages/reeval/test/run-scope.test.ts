@@ -100,7 +100,6 @@ describe('runScope', () => {
       ['threshold', (r) => (r.config.threshold = 0.5)],
       ['timeout', (r) => (r.config.timeoutMs = 60_000)],
       ['config trials', (r) => (r.config.trials = 3)],
-      ['bestOf', (r) => (r.config.bestOf = 3)],
       ['environment', (r) => (r.config.environment = 'skill')],
       ['fingerprint scope', (r) => r.stack.fingerprintScope.pop()],
     ]

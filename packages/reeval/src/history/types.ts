@@ -20,6 +20,7 @@ import type {
   McpStartup,
   Observation,
   Outcome,
+  PassEstimator,
   PhaseTimings,
   QuestionAnswer,
   ResolvedJudgeStateOptions,
@@ -55,7 +56,7 @@ export type ChangedFile = FileChange & {
 }
 
 /** Bumped only for a change that can't be additive, with a migration in `MIGRATIONS` (src/view/record.ts). */
-export const SCHEMA_VERSION = 5
+export const SCHEMA_VERSION = 6
 
 export type ArtifactLevel = 'all' | 'evidence' | 'failures' | 'none'
 export type RecordMode = 'manual' | 'ci' | 'always'
@@ -305,12 +306,6 @@ export type TrialRecord = {
   case?: string
   /** Run number within the cell, from 1. */
   n: number
-  /**
-   * In a `trials: { bestOf }` cell: `added` when it ran past the majority's first trials (the
-   * earlier ones split, or an infra error left them short), `skipped` when it didn't run because
-   * the earlier ones already had a majority. Unset on the trials that always run.
-   */
-  bestOf?: 'added' | 'skipped'
   /** Start order across the run, from 1; null for trials that never started. */
   seq: number | null
   startedAt: string | null
@@ -953,9 +948,11 @@ export type CellAgent = {
 export type CellMetrics = {
   /** pass / (pass + fail); null when nothing counted. */
   passRate: number | null
-  /** Unbiased pass@k for standard k values (`1`, `3`, `5`, `10`) plus `n` where `k <= counted`. */
+  /** Mean trial score across counted trials; null when nothing counted. */
+  meanScore: number | null
+  /** pass@k for standard k values (`1`, `3`, `5`, `10`), configured `passK`, and `n`. */
   passAtK: Record<string, number>
-  /** Unbiased pass^k for standard k values (`1`, `3`, `5`, `10`) plus `n` where `k <= counted`. */
+  /** pass^k for standard k values (`1`, `3`, `5`, `10`), configured `passK`, and `n`. */
   passHatK: Record<string, number>
   /** Median model calls across counted trials; null when unreported or nothing counted. */
   steps: number | null
@@ -1002,11 +999,6 @@ export type CellRecord = Cell & {
   oracle?: OracleCellMeta
   /** Environment keys the variant replaced on the baseline's (or a child on its parent's). */
   overrides: string[]
-  /**
-   * Set by `trials: { bestOf }`: the cell stopped once a majority of this many trials agreed, and
-   * gates on that majority. `trials` still counts every planned trial, the skipped ones included.
-   */
-  bestOf?: number
   /** The cell's trials' agent and judge costs added up; unset where none has one. */
   cost?: { agent?: CostTotal; judge?: CostTotal }
   trials: number
@@ -1187,12 +1179,13 @@ export type RunRecord = {
     sandbox: string
     environment: string | null
     /**
-     * The config's `trials` (with `bestOf`, the most a cell runs); 1 when it sets none, though a
-     * compare's cells then run 4 each.
+     * The config's `trials` count; 1 when it sets none, though a compare's cells then run 4 each.
      */
     trials: number
-    /** Set by the config's `trials: { bestOf }`. */
-    bestOf?: number
+    /** Effective window `k` for `pass^k` and `pass@k` reporting (suite override over config, default `3`). */
+    passK: number
+    /** Effective estimator for `pass^k` and `pass@k` reporting (suite override over config, default `'unbiased'`). */
+    estimator: PassEstimator
     judgeModel: string | null
     threshold: number
     timeoutMs: number
@@ -1405,7 +1398,6 @@ export type HistoryCell = Pick<
   | 'metrics'
   | 'scores'
   | 'outcome'
-  | 'bestOf'
   | 'oracle'
 > & {
   lift?: { vs: string; points: number; lo: number; hi: number; withinNoise: boolean }
@@ -1445,7 +1437,7 @@ export type RunScope = {
   subset: boolean
   /**
    * The hex `sha256` of the suite name, the invocation's `trials`, `filters`, `tags` and `traits`,
-   * the config's `environment`, `trials`, `bestOf`, `judgeModel`, `threshold` and `timeoutMs`, and
+   * the config's `environment`, `trials`, `judgeModel`, `threshold` and `timeoutMs`, and
    * `stack.fingerprintScope`, as canonical JSON with a version, `v: 2`, which any change to these
    * inputs or their canonicalization bumps, so a newer reeval's keys never silently match an older
    * one's.

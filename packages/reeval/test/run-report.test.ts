@@ -2,8 +2,15 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { corpusEntries } from '../scripts/schema/corpus.ts'
+import { rerollRecord } from '../src/history/assemble.ts'
 import type { RunRecord } from '../src/history/types.ts'
 import { FORBIDDEN_OUTPUT, runReportMarkdown } from '../src/renderer/markdown.ts'
+import {
+  allTrialsCrashedNote,
+  partialCrashNote,
+  SINGLE_VALID_TRIAL_NOTE,
+  unbiasedPassKWarning,
+} from '../src/stats.ts'
 import type { CompareRow } from '../src/view/compare.ts'
 import { NewerSchemaError, readableRecord } from '../src/view/record.ts'
 import {
@@ -519,23 +526,25 @@ describe('buildRunReport', () => {
       return { record, key: base.key }
     }
 
-    // 3 cases x 3 trials: pooled n=9 > 3, but per-case n=3 makes k=3 degenerate -> stripped in ReportCell
-    const deg = makeMultiCaseRecord([
+    // 3 cases x 3 trials: per-case n=3 === k=3 is valid under unbiased -> kept and rendered
+    const eq = makeMultiCaseRecord([
       { key: 'a', pass: 2, fail: 1 },
       { key: 'b', pass: 3, fail: 0 },
       { key: 'c', pass: 1, fail: 2 },
     ])
-    const degReport = buildRunReport(deg.record, { evals: [deg.key], links: { base: './' } })
-    assert.equal(degReport.reportVersion, REPORT_VERSION)
-    const degCell = degReport.evals[0]!.cells[0]!
-    assert.equal(degCell.passed + degCell.failed, 9)
-    assert.equal(degCell.metrics.passAtK['3'], undefined)
-    assert.equal(degCell.metrics.passHatK['3'], undefined)
-    assert.ok(degCell.metrics.passAtK['1'] !== undefined)
-    const degMd = runReportMarkdown(degReport)
-    assert.doesNotMatch(degMd, /\| pass\^3 \| pass@3 \|/)
+    const eqReport = buildRunReport(eq.record, { evals: [eq.key], links: { base: './' } })
+    assert.equal(eqReport.reportVersion, REPORT_VERSION)
+    const eqCell = eqReport.evals[0]!.cells[0]!
+    assert.equal(eqCell.passed + eqCell.failed, 9)
+    assert.equal(eqCell.planned, 3)
+    assert.equal(eqCell.sampleN, 3)
+    assert.ok(eqCell.metrics.passAtK['3']?.value != null)
+    assert.ok(eqCell.metrics.passHatK['3']?.value != null)
+    assert.ok(eqCell.metrics.passAtK['1'] !== undefined)
+    const eqMd = runReportMarkdown(eqReport)
+    assert.match(eqMd, /\| pass\^3 \| pass@3 \|/)
 
-    // 2 cases x 5 trials: per-case n=5 > 3 -> '3' is kept, '5' (degenerate) is stripped
+    // 2 cases x 5 trials: per-case n=5 -> '3' and '5' are kept
     const nonDeg = makeMultiCaseRecord([
       { key: 'a', pass: 4, fail: 1 },
       { key: 'b', pass: 3, fail: 2 },
@@ -547,12 +556,12 @@ describe('buildRunReport', () => {
     const nonDegCell = nonDegReport.evals[0]!.cells[0]!
     assert.ok(nonDegCell.metrics.passAtK['3']?.value != null)
     assert.ok(nonDegCell.metrics.passHatK['3']?.value != null)
-    assert.equal(nonDegCell.metrics.passAtK['5'], undefined)
-    assert.equal(nonDegCell.metrics.passHatK['5'], undefined)
+    assert.ok(nonDegCell.metrics.passAtK['5']?.value != null)
+    assert.ok(nonDegCell.metrics.passHatK['5']?.value != null)
     const nonDegMd = runReportMarkdown(nonDegReport)
     assert.match(nonDegMd, /\| pass\^3 \| pass@3 \|/)
 
-    // All-infra case: passAtK / passHatK are empty and Markdown suppresses pass^3 | pass@3
+    // All-infra case on planned=5: passAtK / passHatK are empty, Markdown shows n/a + crash footnote (no unbiased estimator hint)
     const withEmpty = makeMultiCaseRecord([
       { key: 'a', pass: 4, fail: 1 },
       { key: 'b', pass: 0, fail: 0, infra: 5 },
@@ -563,13 +572,24 @@ describe('buildRunReport', () => {
     })
     assert.deepEqual(emptyReport.evals[0]!.cells[0]!.metrics.passAtK, {})
     assert.deepEqual(emptyReport.evals[0]!.cells[0]!.metrics.passHatK, {})
-    assert.doesNotMatch(runReportMarkdown(emptyReport), /\| pass\^3 \| pass@3 \|/)
+    const emptyMd = runReportMarkdown(emptyReport)
+    assert.match(emptyMd, /\| pass\^3 \| pass@3 \|/)
+    assert.match(emptyMd, /\| n\/a \| n\/a \|/)
+    assert.match(emptyMd, /5 of 10 trials crashed\. Metrics use 5 valid trials\./)
+    assert.doesNotMatch(emptyMd, /These metrics require either the simple estimator/)
 
-    // Markdown ignores { value: null } figures when deciding whether to render pass^3 | pass@3
-    const nullFigReport = structuredClone(nonDegReport)
-    nullFigReport.evals[0]!.cells[0]!.metrics.passAtK['3'] = { value: null, text: 'n/a' }
-    nullFigReport.evals[0]!.cells[0]!.metrics.passHatK['3'] = { value: null, text: 'n/a' }
-    assert.doesNotMatch(runReportMarkdown(nullFigReport), /\| pass\^3 \| pass@3 \|/)
+    // planned=1 per case hides pass^3 | pass@3 and skips per-eval Summary
+    const single = makeMultiCaseRecord([
+      { key: 'a', pass: 1, fail: 0 },
+      { key: 'b', pass: 0, fail: 1 },
+    ])
+    const singleReport = buildRunReport(single.record, {
+      evals: [single.key],
+      links: { base: './' },
+    })
+    const singleMd = runReportMarkdown(singleReport)
+    assert.doesNotMatch(singleMd, /\| pass\^3 \| pass@3 \|/)
+    assert.doesNotMatch(singleMd, /^## Summary$/m)
   })
 })
 
@@ -631,14 +651,14 @@ describe('readableRunReport', () => {
     )
   })
 
-  test('reads a current-version corpus report cleanly', () => {
+  test('reads a corpus report cleanly (migrating older versions to current)', () => {
     const file = corpusEntries()
       .find((e) => e.name === 'with-layouts')
       ?.runs.at(-1)
       ?.file.replace(/\.json$/, '/report.json')
     assert.ok(file)
     const stored = JSON.parse(readFileSync(file, 'utf8')) as { reportVersion: number }
-    assert.equal(stored.reportVersion, REPORT_VERSION)
+    assert.ok(stored.reportVersion <= REPORT_VERSION)
     const read = readableRunReport(stored)
     assert.equal(read.reportVersion, REPORT_VERSION)
   })
@@ -683,5 +703,214 @@ describe('RunReport links', () => {
       JSON.stringify(buildRunReport(record)),
       './ is the default',
     )
+  })
+})
+
+describe('Markdown tables, estimators, and single-trial layout', () => {
+  const checkMarkdown = (md: string) => {
+    for (const { pattern, reason } of FORBIDDEN_OUTPUT) assert.doesNotMatch(md, pattern, reason)
+    const h1s = md.split('\n').filter((l) => /^# /.test(l))
+    assert.equal(h1s.length, 1, 'exactly one H1 heading')
+  }
+
+  /** Clone one single-case multi-trial gated eval from `with-layouts` as a single-eval record. */
+  const multiTrialGatedRecord = (
+    keepN: number,
+    opts: { passK?: number; estimator?: 'unbiased' | 'simple' } = {},
+  ) => {
+    const rec = cloneRecord('with-layouts')
+    const ev = rec.evals.find(
+      (e) => !e.cases?.length && e.gated && e.cells.some((c) => c.trials >= 3),
+    )!
+    assert.ok(ev, 'with-layouts has a single-case gated multi-trial eval')
+    ev.trials = ev.trials.filter((t) => t.n <= keepN)
+    for (const c of ev.cells) c.trials = keepN
+    rec.evals = [ev]
+    rec.config.passK = opts.passK ?? 3
+    rec.config.estimator = opts.estimator ?? 'unbiased'
+    return rerollRecord(rec)
+  }
+
+  test('simple estimator adds (simple) suffix, computes pass^k/pass@k, and omits unbiased footnote', () => {
+    const rec = multiTrialGatedRecord(2, { passK: 3, estimator: 'simple' })
+    const report = buildRunReport(rec)
+    const md = runReportMarkdown(report)
+    checkMarkdown(md)
+    assert.match(md, /\| pass\^3 \(simple\) \| pass@3 \(simple\) \|/)
+    assert.doesNotMatch(md, /These metrics require either the simple estimator/)
+    assert.match(md, /## Summary/)
+    assert.match(md, /\| Trial \| Score \| Verdict \| Steps \| Time \| Cost \|/)
+    assert.match(md, /\| Check \| Pass Rate \|/)
+    assert.match(md, /## Trials/)
+    assert.match(md, /\| Check \| Result \| Weight \| What happened \|/)
+  })
+
+  test('unbiased estimator with n < k prints n/a and the softer diagnostic footnote', () => {
+    const rec = multiTrialGatedRecord(2, { passK: 3, estimator: 'unbiased' })
+    const report = buildRunReport(rec)
+    const md = runReportMarkdown(report)
+    checkMarkdown(md)
+    assert.match(md, /\| pass\^3 \| pass@3 \|/)
+    assert.match(md, /\| n\/a \| n\/a \|/)
+    assert.ok(md.includes(unbiasedPassKWarning(3)))
+    const matches = md.match(/These metrics require either the simple estimator/g) ?? []
+    assert.equal(matches.length, 1, 'footnote appears once per table')
+  })
+
+  test('all trials crashed prints n/a, fails the gate, and shows All N trials crashed note without n<k note', () => {
+    const rec = multiTrialGatedRecord(2, { passK: 3, estimator: 'unbiased' })
+    const ev = rec.evals[0]!
+    for (const t of ev.trials) {
+      t.outcome = 'infra_error'
+      t.error = { kind: 'infra', message: 'sandbox crashed' }
+    }
+    const rerolled = rerollRecord(rec)
+    const report = buildRunReport(rerolled)
+    const md = runReportMarkdown(report)
+    checkMarkdown(md)
+    assert.match(md, /\| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| FAIL \|/)
+    assert.ok(md.includes(allTrialsCrashedNote(2)))
+    assert.doesNotMatch(md, /These metrics require either the simple estimator/)
+  })
+
+  test('partial crash leaving 1 valid trial shows both crash and single-valid notes, for either estimator', () => {
+    for (const estimator of ['unbiased', 'simple'] as const) {
+      const rec = multiTrialGatedRecord(3, { passK: 3, estimator })
+      const ev = rec.evals[0]!
+      for (const t of ev.trials) {
+        if (t.n > 1) {
+          t.outcome = 'infra_error'
+          t.error = { kind: 'infra', message: 'sandbox crashed' }
+        }
+      }
+      const rerolled = rerollRecord(rec)
+      const report = buildRunReport(rerolled)
+      const md = runReportMarkdown(report)
+      checkMarkdown(md)
+      assert.ok(md.includes(partialCrashNote(2, 3, 1)))
+      assert.ok(md.includes(SINGLE_VALID_TRIAL_NOTE))
+      assert.doesNotMatch(md, /These metrics require either the simple estimator/)
+    }
+  })
+
+  test('planned === 1 hides pass^k/pass@k columns and skips Summary (Tables 2 and 3)', () => {
+    const rec = multiTrialGatedRecord(1, { passK: 3, estimator: 'unbiased' })
+    const report = buildRunReport(rec)
+    const md = runReportMarkdown(report)
+    checkMarkdown(md)
+    assert.doesNotMatch(md, /pass\^3|pass@3/)
+    assert.doesNotMatch(md, /## Summary/)
+    assert.doesNotMatch(md, /\| Trial \| Score \| Verdict \|/)
+    assert.doesNotMatch(md, /\| Check \| Pass Rate \|/)
+    assert.match(md, /## Trials/)
+    assert.match(md, /\| Check \| Result \| Weight \| What happened \|/)
+  })
+
+  test('partial-credit non-required grader passes against minScore while required grader still needs 1', () => {
+    const rec = multiTrialGatedRecord(1, { passK: 3, estimator: 'unbiased' })
+    const ev = rec.evals[0]!
+    ev.minScore = 0.8
+    const t = ev.trials[0]!
+    t.outcome = 'pass'
+    t.score = 0.85
+    t.grades = [
+      {
+        grader: 'quality',
+        kind: 'judge',
+        grade: { score: 0.85, reason: 'mostly good' },
+        score: 0.85,
+        weight: 1,
+        required: false,
+        fingerprint: { grader: 'g1', inputs: 'i1' },
+        reads: { files: [], diffs: false, execs: false, turns: false, artifacts: [] },
+        durationMs: 10,
+      },
+      {
+        grader: 'must-compile',
+        kind: 'code',
+        grade: { score: 0.85, reason: 'warnings' },
+        score: 0.85,
+        weight: 0,
+        required: true,
+        fingerprint: { grader: 'g2', inputs: 'i2' },
+        reads: { files: [], diffs: false, execs: false, turns: false, artifacts: [] },
+        durationMs: 10,
+      },
+    ]
+    const report = buildRunReport(rec)
+    const grades = report.trials[0]?.grades ?? []
+    assert.equal(grades.find((g) => g.grader === 'quality')?.passed, true)
+    assert.equal(grades.find((g) => g.grader === 'must-compile')?.passed, false)
+    const checks = report.evals[0]?.checks ?? []
+    assert.equal(checks.find((c) => c.label === 'quality')?.passed, 1)
+    assert.equal(checks.find((c) => c.label === 'must-compile')?.passed, 0)
+  })
+
+  test('evalSectionSchema rejects passK < 2 and Avg Score uses >99% / <1% interior formatting', () => {
+    const rec = multiTrialGatedRecord(2, { passK: 3, estimator: 'unbiased' })
+    const ev = rec.evals[0]!
+    ev.minScore = 0.8
+    ev.trials[0]!.score = 0.996
+    ev.trials[1]!.score = 0.996
+    const report = buildRunReport(rerollRecord(rec))
+    assert.equal(report.evals[0]?.cells[0]?.metrics.avgScore.text, '>99%')
+
+    const bad = structuredClone(report)
+    bad.evals[0]!.passK = 1
+    assert.equal(runReportSchema.safeParse(bad).success, false)
+  })
+
+  test('migrateRunReport7 preserves trial cell/n from key, derives avgScore and checks, and respects minScore', () => {
+    const rec = multiTrialGatedRecord(2, { passK: 3, estimator: 'unbiased' })
+    const ev = rec.evals[0]!
+    ev.minScore = 0.8
+    ev.cells = [ev.cells[0]!]
+    ev.trials = ev.trials.filter((t) => t.cell === ev.cells[0]!.key)
+    ev.trials[0]!.outcome = 'pass'
+    ev.trials[0]!.score = 0.85
+    ev.trials[0]!.grades = undefined
+    ev.trials[1]!.outcome = 'pass'
+    ev.trials[1]!.score = 0.95
+    ev.trials[1]!.grades = undefined
+    const v8 = buildRunReport(rerollRecord(rec))
+    const v7 = structuredClone(v8) as unknown as Record<string, unknown>
+    v7.reportVersion = 7
+    const section = (v7.evals as Array<Record<string, unknown>>)[0]!
+    delete section.passK
+    delete section.estimator
+    delete section.checks
+    const cell = (section.cells as Array<Record<string, unknown>>)[0]!
+    delete cell.planned
+    delete cell.sampleN
+    delete (cell.metrics as Record<string, unknown>).avgScore
+    for (const t of v7.trials as Array<Record<string, unknown>>) {
+      delete t.cell
+      delete t.n
+    }
+
+    const migrated = readableRunReport(v7)
+    assert.equal(migrated.reportVersion, REPORT_VERSION)
+    assert.equal(migrated.evals[0]?.cells[0]?.metrics.avgScore.text, '90%')
+    assert.deepEqual(
+      migrated.trials.map((t) => [t.cell, t.n]),
+      v8.trials.map((t) => [t.cell, t.n]),
+    )
+  })
+
+  test('canceled cell renders n/a in Markdown Gate column and CANCELED in trial verdict', () => {
+    const rec = multiTrialGatedRecord(1, { passK: 3, estimator: 'unbiased' })
+    rec.status = 'interrupted'
+    const ev = rec.evals[0]!
+    ev.cells = [ev.cells[0]!]
+    ev.trials = ev.trials.filter((t) => t.cell === ev.cells[0]!.key)
+    for (const t of ev.trials) {
+      t.outcome = 'fail'
+      t.error = { kind: 'aborted', message: 'The run was canceled' }
+    }
+    const report = buildRunReport(rerollRecord(rec))
+    const md = runReportMarkdown(report)
+    assert.match(md, /\| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \|/)
+    assert.doesNotMatch(md, /\| FAIL \|/)
+    assert.match(md, /Verdict: CANCELED,/)
   })
 })

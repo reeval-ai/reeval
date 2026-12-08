@@ -1,4 +1,5 @@
 no suite · 2 evals · 4 cells · 8 trials
+warning: pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
 fixes-bug  cursor:composer-2.5/-/docker          baseline  ungated  ×2  effort: cursor:composer-2.5 not checked against Cursor's model catalog (CURSOR_API_KEY isn't set) · efforts differ: not checked on cursor:composer-2.5; medium on claude-code:claude-sonnet-5
            claude-code:claude-sonnet-5/-/docker  baseline  ungated  ×2  effort medium
 greets     cursor:composer-2.5/-/docker          baseline  ungated  ×2  effort: cursor:composer-2.5 not checked against Cursor's model catalog (CURSOR_API_KEY isn't set) · efforts differ: not checked on cursor:composer-2.5; medium on claude-code:claude-sonnet-5

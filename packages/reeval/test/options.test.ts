@@ -74,7 +74,7 @@ export default defineEval({
     assert.match(r.stdout, /^\[writes#2 bad\] ▶ writes-ok$/m)
     assert.match(
       r.stdout,
-      /evals\/writes-ok\.eval\.ts\n└─ ✗ writes-ok {2}50% \(2\/4\) {2}gate: allPass\(\) failed\n {5}agent +pass rate +steps +tools +time +cost \/ pass\n {5}good +100% \(2\/2\) +.*\n {5}bad +0% \(0\/2\) +.*\n {5}trials · bad\n {5}trial +result +what happened +.*\n {5}#1 +Fail: has-file:ok\.txt +has-file:ok\.txt scored 0%/,
+      /evals\/writes-ok\.eval\.ts\n└─ ✗ writes-ok {2}50% \(2\/4\) {2}gate: allPass\(\) failed\n {5}agent +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\)\n {5}good +100% \(2\/2\) +.*\n {5}bad +0% \(0\/2\) +.*\n {5}pass\^3 \/ pass@3: n\/a\. .*\n {5}trials · bad\n {5}trial +score +result +what happened +.*\n {5}#1 +0% +Fail: has-file:ok\.txt +has-file:ok\.txt scored 0%/,
     )
     assert.match(r.stdout, /^Done in \S+ · 1 eval · 0 passed · 1 failed gate \(allPass\)$/m)
     const thirds = await project('matrix-thirds', {
@@ -283,7 +283,7 @@ export default defineEval({
     assert.equal(r.code, 0, r.stdout + r.stderr)
     // The family is one row, its environments pooled over the cases.
     const pooled =
-      /✓ writes-ok {2}100% \(6\/6\) {2}gate: allPass\(\) passed · minLift\(0\.2\) passed\n[│ ]+variant +pass rate +steps +tools +time +cost \/ pass +vs baseline\n[│ ]+base +0% \(0\/6\) +.*\n[│ ]+skilled +100% \(6\/6\) +.* +\+100 pts · helped\n/
+      /✓ writes-ok {2}100% \(6\/6\) {2}gate: allPass\(\) passed · minLift\(0\.2\) passed\n[│ ]+variant +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate +vs baseline\n[│ ]+base +0% \(0\/6\) +.*\n[│ ]+skilled +100% \(6\/6\) +.* +\+100 pts · helped\n/
     assert.match(r.stdout, pooled)
     assert.doesNotMatch(r.stdout, /Failed cases/, 'every case passed')
     assert.match(r.stdout, /^Done in \S+ · 1 eval · 1 passed$/m, 'the eval with cases counts once')
@@ -377,7 +377,7 @@ export default defineEval({
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.match(
       r.stdout,
-      /✗ writes-ok {2}100% \(6\/6\) {2}gate: allPass\(\) passed · minLift\(0\.6\) failed\n[│ ]+variant +pass rate +steps +tools +time +cost \/ pass +vs baseline\n[│ ]+base +0% \(0\/6\) +.*\n[│ ]+skilled +100% \(6\/6\) +.* +\+100 pts · helped, not by minLift 60\n/,
+      /✗ writes-ok {2}100% \(6\/6\) {2}gate: allPass\(\) passed · minLift\(0\.6\) failed\n[│ ]+variant +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate +vs baseline\n[│ ]+base +0% \(0\/6\) +.*\n[│ ]+skilled +100% \(6\/6\) +.* +\+100 pts · helped, not by minLift 60\n/,
     )
     assert.doesNotMatch(r.stdout, /Failed cases/, 'every case passed on its own')
     assert.match(
@@ -442,7 +442,7 @@ export default defineEval({
     assert.match(r.stdout, /^ {2}➜ {2}Scope: +1 eval file · 1 eval · 2 cells · 4 trials$/m)
     // A successful compare reads as one: the baseline's expected misses aren't failures.
     const block =
-      /✓ writes-ok {2}100% \(2\/2\) {2}gate: allPass\(\) passed\n[│ ]+variant +pass rate +steps +tools +time +cost \/ pass +vs baseline\n[│ ]+base +0% \(0\/2\) +.*\n[│ ]+error {2}score 0\.00 below 1: has-file:ok\.txt scored 0\.00 \(2 trials\)\n[│ ]+skilled +100% \(2\/2\) +.* +\+100 pts · helped\n/
+      /✓ writes-ok {2}100% \(2\/2\) {2}gate: allPass\(\) passed\n[│ ]+variant +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\) +vs baseline\n[│ ]+base +0% \(0\/2\) +.*\n[│ ]+error {2}score 0\.00 below 1: has-file:ok\.txt scored 0\.00 \(2 trials\)\n[│ ]+skilled +100% \(2\/2\) +.* +\+100 pts · helped\n/
     assert.match(r.stdout, block)
     assert.match(r.stdout, /^Done in \S+ · 1 eval · 1 passed$/m)
 
