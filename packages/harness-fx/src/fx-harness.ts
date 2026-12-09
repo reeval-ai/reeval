@@ -1,13 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import type { HarnessV1, HarnessV1AuthenticationEnvironment } from '@ai-sdk/harness'
 import {
   createCredentialRequestTransformation,
+  harnessStateDirectoryPath,
   isHarnessAuthenticationEnvironment,
+  resolveSandboxHomeDir,
+  shellQuote,
 } from '@ai-sdk/harness/utils'
 import { createACP } from '@ai-sdk/harness-acp'
+import type { Experimental_SandboxSession } from '@ai-sdk/provider-utils'
 import {
   FX_RELAY_PORT,
   FX_RELAY_SCRIPT,
@@ -306,8 +310,11 @@ export function createFx(settings: FxHarnessSettings): HarnessV1<FxBuiltinTools>
         'allow-all': { type: 'session-mode', modeId: 'full-access' },
       },
       skillsDirectory: FX_HOME_SKILLS_DIR,
-      // Not authentication: the hook that writes into fx's private home before it starts.
-      authenticationFiles: () => fxSettings(settings.model, activeRoute),
+      // Write into fx's private home in `prepareSandbox` instead of `authenticationFiles`:
+      // `@ai-sdk/harness-acp` runs `chmod 600 -- <path>` for `authenticationFiles`, which BSD
+      // chmod on macOS rejects by treating `--` after the mode as a filename.
+      prepareSandbox: async ({ sandbox, abortSignal }) =>
+        writeFxSettings(sandbox, fxSettings(settings.model, activeRoute), abortSignal),
     })
   const acp = acpWith(settings.mcpServers)
   return {
@@ -372,6 +379,45 @@ export function createFx(settings: FxHarnessSettings): HarnessV1<FxBuiltinTools>
         throw error
       }
     },
+  }
+}
+
+/** Writes fx's settings into its private home with POSIX/BSD-portable `chmod 600`. */
+async function writeFxSettings(
+  sandbox: Experimental_SandboxSession,
+  files: ReadonlyArray<{ path: string; content: string }>,
+  abortSignal?: AbortSignal,
+) {
+  if (files.length === 0) return
+  const sandboxHomeDir = await resolveSandboxHomeDir({
+    sandbox,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  const homePath = posix.join(
+    harnessStateDirectoryPath({ sandboxHomeDir }),
+    '.harness-bootstrap',
+    FX_HARNESS_ID,
+    'home',
+  )
+  const paths: string[] = []
+  for (const file of files) {
+    const path = posix.join(homePath, file.path)
+    await sandbox.writeTextFile({
+      path,
+      content: file.content,
+      ...(abortSignal ? { abortSignal } : {}),
+    })
+    paths.push(path)
+  }
+  const quoted = paths.map((p) => shellQuote(p.startsWith('-') ? `./${p}` : p)).join(' ')
+  const chmod = await sandbox.run({
+    command: `chmod 600 ${quoted}`,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  if (chmod.exitCode !== 0) {
+    throw new Error(
+      `Failed to secure fx settings files (exit ${chmod.exitCode})${chmod.stderr ? `: ${chmod.stderr}` : ''}`,
+    )
   }
 }
 

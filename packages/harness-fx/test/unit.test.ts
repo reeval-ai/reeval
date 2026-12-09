@@ -2188,3 +2188,52 @@ test('in-process relay close() does not hang if response body is never consumed 
     await relay.close()
   }
 })
+
+test('doStart writes .fx/settings.json using BSD-portable chmod without -- after the mode', async () => {
+  const writes: string[] = []
+  const commands: string[] = []
+  const stop = new Error('stop-after-prepare')
+  const sandboxSession = {
+    id: 'container-1',
+    defaultWorkingDirectory: '/home/u',
+    ports: [31999],
+    run: async ({ command }: { command: string }) => {
+      commands.push(command)
+      if (command.includes('printf') && command.includes('$HOME')) {
+        return { exitCode: 0, stdout: '/home/u', stderr: '' }
+      }
+      if (/chmod\s+\S+\s+--\s/.test(command)) {
+        return { exitCode: 1, stdout: '', stderr: 'chmod: --: No such file or directory' }
+      }
+      return { exitCode: 0, stdout: '', stderr: '' }
+    },
+    readTextFile: async () => null,
+    writeTextFile: async ({ path }: { path: string }) => {
+      writes.push(path)
+    },
+    addRequestTransformations: async () => {},
+    spawn: async () => {
+      throw stop
+    },
+    getPortEndpoint: async ({ port }: { port: number }) => ({ url: `http://127.0.0.1:${port}` }),
+    restricted() {
+      return this
+    },
+  }
+  const harness = createFx({ auth: { AI_GATEWAY_API_KEY: 'k' }, model: 'openai/gpt-5.5' })
+  await assert.rejects(
+    harness.doStart({
+      sessionId: 's',
+      sandboxSession,
+      sessionWorkDir: '/home/u/work',
+      permissionMode: 'allow-all',
+    } as never),
+    (e) => e === stop,
+  )
+  const expected = '/home/u/.ai-sdk-harness/.harness-bootstrap/fx/home/.fx/settings.json'
+  assert.ok(writes.includes(expected), `expected ${expected} in ${writes.join(', ')}`)
+  assert.ok(
+    commands.some((c) => c === `chmod 600 '${expected}'`),
+    `expected portable chmod 600 in ${commands.join('; ')}`,
+  )
+})

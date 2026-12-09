@@ -235,3 +235,42 @@ test('the catalog names the tools Grok calls by its own names (CLI 1.0.62)', () 
     assert.ok(name in GROK_BUILD_BUILTIN_TOOLS, `${name} is in the catalog`)
   assert.equal(GROK_BUILD_BUILTIN_TOOLS.search_tool.toolUseKind, 'readonly')
 })
+
+test('doStart writes config.toml using BSD-portable chmod without -- after the mode', async () => {
+  const writes: string[] = []
+  const commands: string[] = []
+  const stop = new Error('stop-after-prepare')
+  const sandboxSession = {
+    ports: [4000],
+    getPortEndpoint: async () => ({ url: 'http://127.0.0.1:4000' }),
+    run: async ({ command }: { command: string }) => {
+      commands.push(command)
+      if (command.includes('printf') && command.includes('$HOME')) {
+        return { exitCode: 0, stdout: '/home/u', stderr: '' }
+      }
+      if (/chmod\s+\S+\s+--\s/.test(command)) {
+        return { exitCode: 1, stdout: '', stderr: 'chmod: --: No such file or directory' }
+      }
+      return { exitCode: 0, stdout: '', stderr: '' }
+    },
+    writeTextFile: async ({ path }: { path: string }) => {
+      writes.push(path)
+    },
+    readTextFile: async () => '',
+    addRequestTransformations: async () => {},
+    spawn: async () => {
+      throw stop
+    },
+  }
+  const harness = createGrokBuild({ auth: { [GROK_CREDENTIAL_ENV]: 'xai-k' }, model: 'grok-4.6' })
+  await assert.rejects(
+    harness.doStart({ sandboxSession, sessionId: 's', sessionWorkDir: '/w' } as never),
+    (e) => e === stop,
+  )
+  const expected = '/home/u/.ai-sdk-harness/.harness-bootstrap/grok-build/home/.grok/config.toml'
+  assert.ok(writes.includes(expected), `expected ${expected} in ${writes.join(', ')}`)
+  assert.ok(
+    commands.some((c) => c === `chmod 600 '${expected}'`),
+    `expected portable chmod 600 in ${commands.join('; ')}`,
+  )
+})

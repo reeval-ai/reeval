@@ -1,9 +1,14 @@
+import { posix } from 'node:path'
 import type { HarnessV1, HarnessV1AuthenticationEnvironment } from '@ai-sdk/harness'
 import {
   createCredentialRequestTransformation,
+  harnessStateDirectoryPath,
   isHarnessAuthenticationEnvironment,
+  resolveSandboxHomeDir,
+  shellQuote,
 } from '@ai-sdk/harness/utils'
 import { createACP } from '@ai-sdk/harness-acp'
+import type { Experimental_SandboxSession } from '@ai-sdk/provider-utils'
 import { GrokBuildStreamTranslator } from './grok-build-stream.ts'
 import { GROK_BUILD_BUILTIN_TOOLS, type GrokBuildBuiltinTools } from './grok-build-tools.ts'
 
@@ -280,8 +285,11 @@ export function createGrokBuild(
     modelMapping: { type: 'session-model', path: 'modelId' },
     skillsDirectory: GROK_HOME_SKILLS_DIR,
     ...(settings.mcpServers ? { mcpServers: settings.mcpServers } : {}),
-    // Not authentication: the hook that writes into Grok's private home before it starts.
-    authenticationFiles: () => [grokConfig(settings)],
+    // Write into Grok's private home in `prepareSandbox` instead of `authenticationFiles`:
+    // `@ai-sdk/harness-acp` runs `chmod 600 -- <path>` for `authenticationFiles`, which BSD
+    // chmod on macOS rejects by treating `--` after the mode as a filename.
+    prepareSandbox: async ({ sandbox, abortSignal }) =>
+      writeGrokConfig(sandbox, grokConfig(settings), abortSignal),
   })
   return {
     ...acp,
@@ -297,6 +305,39 @@ export function createGrokBuild(
       }
       return translated(await acp.doStart(options), mcpServers)
     },
+  }
+}
+
+/** Writes Grok's `config.toml` into its private home with POSIX/BSD-portable `chmod 600`. */
+async function writeGrokConfig(
+  sandbox: Experimental_SandboxSession,
+  file: { path: string; content: string },
+  abortSignal?: AbortSignal,
+) {
+  const sandboxHomeDir = await resolveSandboxHomeDir({
+    sandbox,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  const path = posix.join(
+    harnessStateDirectoryPath({ sandboxHomeDir }),
+    '.harness-bootstrap',
+    GROK_BUILD_HARNESS_ID,
+    'home',
+    file.path,
+  )
+  await sandbox.writeTextFile({
+    path,
+    content: file.content,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  const chmod = await sandbox.run({
+    command: `chmod 600 ${shellQuote(path.startsWith('-') ? `./${path}` : path)}`,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  if (chmod.exitCode !== 0) {
+    throw new Error(
+      `Failed to secure Grok Build config file (exit ${chmod.exitCode})${chmod.stderr ? `: ${chmod.stderr}` : ''}`,
+    )
   }
 }
 
