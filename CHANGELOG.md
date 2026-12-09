@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.35.1](https://github.com/reeval-ai/reeval/compare/v0.35.0...v0.35.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **harnesses:** avoid BSD chmod failure on macOS and fix install lock teardown race ([#1271](https://github.com/reeval-ai/reeval/issues/1271)) ([0c1e09a](https://github.com/reeval-ai/reeval/commit/0c1e09a965919d578e8fdfc773875fd553734c5b))
+
 ## [0.35.0](https://github.com/reeval-ai/reeval/compare/v0.34.0...v0.35.0) (2026-12-09)
 
 
