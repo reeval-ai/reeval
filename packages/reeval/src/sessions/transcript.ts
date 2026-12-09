@@ -20,7 +20,8 @@ export type ParsedTranscript = {
   turns: number
   /**
    * Sum of per-turn active durations: the gaps between a turn's rows, leaving out the gaps between
-   * turns, time spent waiting on the user inside a turn and any longer gap with no row.
+   * turns, time spent waiting on the user inside a turn and any gap over 10 minutes with no
+   * subagent running. Each tool call's `durationMs` is measured the same way.
    */
   activeDurationMs: number | null
   inputTokens: number
@@ -195,6 +196,8 @@ export function parseTranscriptJsonl(
   // The current turn's latest row time and the active time summed so far.
   let currentTurnLastMs: number | null = null
   let currentTurnActiveMs = 0
+  // Active time summed over the whole transcript; a tool call's duration is how far it moved.
+  let activeClockMs = 0
   // The current turn's tool calls still waiting on a result, by tool_use id.
   const openTools = new Map<string, 'user' | 'spawn' | 'other'>()
   let cwd: string | null = null
@@ -227,7 +230,10 @@ export function parseTranscriptJsonl(
       const kinds = new Set(openTools.values())
       const waitingOnUser = kinds.has('user')
       const idle = gap > TURN_IDLE_GAP_MS && !kinds.has('spawn')
-      if (!waitingOnUser && !idle) currentTurnActiveMs += gap
+      if (!waitingOnUser && !idle) {
+        currentTurnActiveMs += gap
+        activeClockMs += gap
+      }
       currentTurnLastMs = ms
     }
   }
@@ -236,7 +242,8 @@ export function parseTranscriptJsonl(
     id: string
     tool: string
     ts: string
-    startMs: number | null
+    /** `activeClockMs` when the call was made, or null when its row had no timestamp. */
+    startActiveMs: number | null
     durationMs: number | null
     turn: number
     input: Record<string, unknown>
@@ -311,6 +318,7 @@ export function parseTranscriptJsonl(
       let hasNonToolContent = false
       let firstPromptText: string | null = null
       const resultIds: string[] = []
+      const finished: PendingTool[] = []
       if (Array.isArray(content)) {
         for (const block of content) {
           if (!isObj(block)) continue
@@ -330,12 +338,11 @@ export function parseTranscriptJsonl(
               }
               if (
                 target.durationMs === null &&
-                target.startMs !== null &&
+                target.startActiveMs !== null &&
                 !USER_INPUT_TOOLS.has(target.tool.toLowerCase()) &&
-                Number.isFinite(rowMs) &&
-                rowMs >= target.startMs
+                Number.isFinite(rowMs)
               ) {
-                target.durationMs = rowMs - target.startMs
+                finished.push(target)
               }
             }
           } else {
@@ -364,8 +371,14 @@ export function parseTranscriptJsonl(
         }
         noteTurnActivity(rowMs)
       } else if (hasToolResult || interrupted) {
+        // Counted while the calls are still open, so a running subagent keeps a long gap active.
         noteTurnActivity(rowMs)
         for (const id of resultIds) openTools.delete(id)
+      }
+      // A call's duration is the active time between its call and its result, so an idle gap
+      // the turn leaves out (a permission prompt nobody answered) isn't tool time either.
+      for (const target of finished) {
+        target.durationMs = activeClockMs - (target.startActiveMs ?? activeClockMs)
       }
       continue
     }
@@ -429,7 +442,7 @@ export function parseTranscriptJsonl(
             id,
             tool: name,
             ts,
-            startMs: Number.isFinite(rowMs) ? rowMs : null,
+            startActiveMs: Number.isFinite(rowMs) ? activeClockMs : null,
             durationMs: null,
             turn: Math.max(turns, 1),
             input: parseBlockInput(block.input),

@@ -481,10 +481,56 @@ describe('transcript per-turn capture and error signatures', () => {
     )
     assert.equal(parsed.activeDurationMs, 1_295_000)
     const durations = Object.fromEntries(
-      parsed.events.filter((e) => e.tool).map((e) => [e.tool, e.durationMs]),
+      parsed.events
+        .filter((e) => e.tool)
+        .map((e) => [e.type === 'shell_exec' ? e.command : e.tool, e.durationMs]),
     )
+    assert.equal(durations['pnpm test'], 30_000)
+    assert.equal(durations['git push'], 0, 'the overnight prompt is not tool time')
     assert.equal(durations.AskUserQuestion, undefined, 'the user’s wait is not a tool duration')
     assert.equal(durations.Agent, 1_200_000)
+  })
+
+  test('leaves a call’s idle wait out of a long turn’s tool time and slowest call', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reeval-insights-t-'))
+    dirs.push(dir)
+    const bash = (timestamp: string, id: string, command: string) => ({
+      type: 'assistant',
+      timestamp,
+      message: {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }],
+      },
+    })
+    const result = (timestamp: string, id: string) => ({
+      type: 'user',
+      timestamp,
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id }] },
+    })
+    const path = writeJsonl(join(dir, 't.jsonl'), [
+      { type: 'user', timestamp: '2026-12-01T10:00:00Z', message: { role: 'user', content: 'go' } },
+      bash('2026-12-01T10:03:00Z', 'b1', 'pnpm test'),
+      result('2026-12-01T10:04:00Z', 'b1'),
+      // Two hours on a permission prompt before the push ran.
+      bash('2026-12-01T10:04:10Z', 'b2', 'git push'),
+      result('2026-12-01T12:04:10Z', 'b2'),
+      {
+        type: 'assistant',
+        timestamp: '2026-12-01T12:04:20Z',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+      },
+    ])
+    const parsed = parseTranscriptJsonl(path, dir)
+    const { longTurns } = computeSessionsInsights({
+      sessions: [session({ sessionId: 's1' })],
+      eventsBySession: new Map([['s1', parsed.events]]),
+      turnsBySession: new Map([['s1', parsed.turnStats]]),
+    })
+    const [turn] = longTurns
+    assert.equal(turn?.activeMs, 260_000)
+    assert.deepEqual(turn?.slowest, { label: 'pnpm test', durationMs: 60_000 })
+    assert.equal(turn?.toolMs, 60_000)
+    assert.equal(turn?.modelMs, 200_000)
   })
 
   test('times each tool call, so a long turn has a slowest call and a model share', () => {
