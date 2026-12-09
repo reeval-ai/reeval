@@ -3,6 +3,8 @@ title: "Choose a sandbox"
 description: "Run each trial in a fresh container on the host."
 ---
 
+A sandbox is the container a trial runs in.
+
 Choose the container each trial runs in. For the definition, see [Sandbox](/reference/glossary#sandbox). reeval starts one container per trial, runs the agent harness, the setup commands, and the assertions in it, and removes it when the trial ends. Without a `sandbox` option, every trial runs in `docker()`.
 
 ## Choose Docker, Podman, Tart, Boat, Daytona, or Vercel
