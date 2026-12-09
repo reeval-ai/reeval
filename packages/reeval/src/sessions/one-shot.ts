@@ -1,5 +1,7 @@
-// One-shot rate of edit turns: the share of turns with file edits where no file was edited again
-// after a shell command ran in between. Each turn also gets a task type, classified from metadata
+// One-shot rate of checked edit turns: the share of turns with file edits, and a check after them,
+// where no file was edited again after a shell command ran in between. An edit turn nothing checked
+// is counted but left out of the rate, since otherwise not testing would score as one-shot. Each
+// turn also gets a task type, classified from metadata
 // only (tool names, programs run, file kinds), since reeval never stores prompt text. Computed at
 // read time from stored events, so the rules can change without re-recording.
 import { parseCommandLine } from '../shell-commands.ts'
@@ -47,6 +49,11 @@ export type TurnOneShot = {
   taskType: TaskType
   /** At least one successful file edit, by the main agent or a subagent the turn spawned. */
   hasEdits: boolean
+  /**
+   * A shell command that isn't read-only ran after the turn's first edit, by any agent in the
+   * turn. An edit turn with none is left out of the rate: nothing showed its edits worked.
+   */
+  checked: boolean
   /** Edits of a file already edited before a shell command that ran after that edit. */
   retries: number
   /** Edited files that were retried. */
@@ -56,9 +63,15 @@ export type TurnOneShot = {
 }
 
 export type OneShotRate = {
+  /** Every edit turn, checked or not. */
   editTurns: number
+  /** Edit turns with no check after their first edit, left out of `ratePct`. */
+  uncheckedTurns: number
   oneShotTurns: number
-  /** `oneShotTurns / editTurns` as a percentage with one decimal, null with no edit turns. */
+  /**
+   * `oneShotTurns` over the checked edit turns (`editTurns - uncheckedTurns`) as a percentage with
+   * one decimal, null with no checked edit turns. No minimum sample: the counts sit beside it.
+   */
   ratePct: number | null
 }
 
@@ -334,10 +347,16 @@ export function analyzeSessionTurns(
           models.add(agentId ? (agentModel.get(agentId) ?? mainModel) : mainModel)
         }
       }
+      const firstEdit = turnEvents.findIndex(isEdit)
       return {
         turn,
         taskType: classifyTurn(turnEvents),
         hasEdits: models.size > 0,
+        checked:
+          firstEdit >= 0 &&
+          turnEvents
+            .slice(firstEdit + 1)
+            .some((e) => e.type === 'shell_exec' && !isReadOnlyShell(e)),
         retries,
         retriedFiles: [...retriedFiles].sort(),
         models: [...models].sort(),
@@ -345,11 +364,23 @@ export function analyzeSessionTurns(
     })
 }
 
-const rate = (editTurns: number, oneShotTurns: number): OneShotRate => ({
-  editTurns,
-  oneShotTurns,
-  ratePct: editTurns > 0 ? Math.round((oneShotTurns / editTurns) * 1000) / 10 : null,
-})
+type Counts = { edit: number; unchecked: number; oneShot: number }
+
+const rate = ({ edit, unchecked, oneShot }: Counts): OneShotRate => {
+  const checked = edit - unchecked
+  return {
+    editTurns: edit,
+    uncheckedTurns: unchecked,
+    oneShotTurns: oneShot,
+    ratePct: checked > 0 ? Math.round((oneShot / checked) * 1000) / 10 : null,
+  }
+}
+
+const count = (c: Counts, t: TurnOneShot): void => {
+  c.edit++
+  if (!t.checked) c.unchecked++
+  else if (t.retries === 0) c.oneShot++
+}
 
 export type OneShotInput = {
   sessions: readonly SessionRecord[]
@@ -360,11 +391,10 @@ export type OneShotInput = {
 
 /** The one-shot rate overall, by model, by task type and by session. */
 export function computeOneShot(input: OneShotInput): OneShotInsights {
-  let editTurns = 0
-  let oneShotTurns = 0
+  const total: Counts = { edit: 0, unchecked: 0, oneShot: 0 }
   let mixedModelTurns = 0
-  const byModel = new Map<string, { edit: number; oneShot: number }>()
-  const byType = new Map<TaskType, { turns: number; edit: number; oneShot: number }>()
+  const byModel = new Map<string, Counts>()
+  const byType = new Map<TaskType, Counts & { turns: number }>()
   const sessions: OneShotSessionRow[] = []
   const retried: RetriedTurnItem[] = []
   for (const s of input.sessions) {
@@ -374,20 +404,16 @@ export function computeOneShot(input: OneShotInput): OneShotInsights {
       input.agentsBySession?.get(s.sessionId) ?? [],
       input.turnsBySession.get(s.sessionId) ?? [],
     )
-    let sEdit = 0
-    let sOneShot = 0
+    const sCounts: Counts = { edit: 0, unchecked: 0, oneShot: 0 }
     for (const t of turns) {
-      const type = byType.get(t.taskType) ?? { turns: 0, edit: 0, oneShot: 0 }
+      const type = byType.get(t.taskType) ?? { turns: 0, edit: 0, unchecked: 0, oneShot: 0 }
       type.turns++
       byType.set(t.taskType, type)
       if (!t.hasEdits) continue
-      const oneShot = t.retries === 0
-      sEdit++
-      type.edit++
-      if (oneShot) {
-        sOneShot++
-        type.oneShot++
-      } else {
+      count(total, t)
+      count(sCounts, t)
+      count(type, t)
+      if (t.retries > 0) {
         retried.push({
           sessionId: s.sessionId,
           title: s.title ?? null,
@@ -401,31 +427,28 @@ export function computeOneShot(input: OneShotInput): OneShotInsights {
         mixedModelTurns++
       } else {
         const model = t.models[0] ?? UNKNOWN_MODEL
-        const m = byModel.get(model) ?? { edit: 0, oneShot: 0 }
-        m.edit++
-        if (oneShot) m.oneShot++
+        const m = byModel.get(model) ?? { edit: 0, unchecked: 0, oneShot: 0 }
+        count(m, t)
         byModel.set(model, m)
       }
     }
-    editTurns += sEdit
-    oneShotTurns += sOneShot
-    if (sEdit > 0) {
+    if (sCounts.edit > 0) {
       sessions.push({
         sessionId: s.sessionId,
         title: s.title ?? null,
         model: s.model,
-        ...rate(sEdit, sOneShot),
+        ...rate(sCounts),
       })
     }
   }
   return {
-    ...rate(editTurns, oneShotTurns),
+    ...rate(total),
     byModel: [...byModel.entries()]
-      .map(([model, m]) => ({ model, ...rate(m.edit, m.oneShot) }))
+      .map(([model, m]) => ({ model, ...rate(m) }))
       .sort((a, b) => b.editTurns - a.editTurns || a.model.localeCompare(b.model)),
     mixedModelTurns,
     byTaskType: [...byType.entries()]
-      .map(([taskType, t]) => ({ taskType, turns: t.turns, ...rate(t.edit, t.oneShot) }))
+      .map(([taskType, t]) => ({ taskType, turns: t.turns, ...rate(t) }))
       .sort(
         (a, b) =>
           b.editTurns - a.editTurns ||

@@ -282,6 +282,16 @@ describe('analyzeSessionTurns', () => {
     )
   })
 
+  test('an edit turn is checked only by a shell command that runs after its first edit', () => {
+    const checked = (events: NormalizedEvent[]) =>
+      analyzeSessionTurns({ model: 'opus' }, events)[0]?.checked
+    assert.equal(checked([edit('a.ts'), shell('pnpm test', { ok: false })]), true)
+    assert.equal(checked([edit('a.ts', { agentId: 'sub' }), shell('pnpm test')]), true)
+    assert.equal(checked([shell('pnpm test'), edit('a.ts')]), false, 'a check before the edits')
+    assert.equal(checked([edit('a.ts'), shell('rg foo'), shell('git diff')]), false)
+    assert.equal(checked([edit('a.ts'), edit('b.ts')]), false)
+  })
+
   test('turns with no events are conversation turns', () => {
     const turns = analyzeSessionTurns(
       { model: null },
@@ -300,7 +310,7 @@ describe('analyzeSessionTurns', () => {
 })
 
 describe('computeOneShot', () => {
-  test('rates overall, by model and by task type, with mixed-model turns left out', () => {
+  test('rates overall, by model and by task type, with unchecked and mixed-model turns left out', () => {
     const sessions = [
       session({ sessionId: 's1', model: 'opus', turns: 3 }),
       session({ sessionId: 's2', model: 'sonnet', turns: 2 }),
@@ -316,9 +326,11 @@ describe('computeOneShot', () => {
           edit('src/a.ts', { turn: 2 }),
           shell('pnpm test', { turn: 2, ok: false }),
           edit('src/a.ts', { turn: 2 }),
-          // Turn 3: opus and a haiku subagent both edit: mixed.
+          // Turn 3: opus and a haiku subagent both edit: mixed, and nothing checks it.
           edit('src/b.ts', { turn: 3 }),
           edit('src/c.ts', { turn: 3, agentId: 'h' }),
+          // Turn 4: unchecked coding.
+          edit('src/d.ts', { turn: 4 }),
         ],
       ],
       [
@@ -326,6 +338,7 @@ describe('computeOneShot', () => {
         [
           // Turn 1: one-shot docs.
           edit('README.md'),
+          shell('pnpm docs:check'),
           // Turn 2: exploration, no edits.
           read('src/a.ts', { turn: 2 }),
         ],
@@ -337,30 +350,31 @@ describe('computeOneShot', () => {
       turnsBySession: new Map(),
       agentsBySession: new Map([['s1', [{ ...agent('h', 'haiku') } as SessionAgentRecord]]]),
     })
-    assert.equal(o.editTurns, 4)
-    assert.equal(o.oneShotTurns, 3)
-    assert.equal(o.ratePct, 75)
+    assert.equal(o.editTurns, 5)
+    assert.equal(o.uncheckedTurns, 2)
+    assert.equal(o.oneShotTurns, 2)
+    assert.equal(o.ratePct, 66.7)
     assert.equal(o.mixedModelTurns, 1)
     assert.deepEqual(
-      o.byModel.map((m) => [m.model, m.editTurns, m.oneShotTurns, m.ratePct]),
+      o.byModel.map((m) => [m.model, m.editTurns, m.uncheckedTurns, m.oneShotTurns, m.ratePct]),
       [
-        ['opus', 2, 1, 50],
-        ['sonnet', 1, 1, 100],
+        ['opus', 3, 1, 1, 50],
+        ['sonnet', 1, 0, 1, 100],
       ],
     )
     assert.deepEqual(
-      o.byTaskType.map((t) => [t.taskType, t.turns, t.editTurns, t.ratePct]),
+      o.byTaskType.map((t) => [t.taskType, t.turns, t.editTurns, t.uncheckedTurns, t.ratePct]),
       [
-        ['coding', 3, 3, 66.7],
-        ['docs', 1, 1, 100],
-        ['exploration', 1, 0, null],
+        ['coding', 4, 4, 2, 50],
+        ['docs', 1, 1, 0, 100],
+        ['exploration', 1, 0, 0, null],
       ],
     )
     assert.deepEqual(
-      o.sessions.map((s) => [s.sessionId, s.editTurns, s.ratePct]),
+      o.sessions.map((s) => [s.sessionId, s.editTurns, s.uncheckedTurns, s.ratePct]),
       [
-        ['s1', 3, 66.7],
-        ['s2', 1, 100],
+        ['s1', 4, 2, 50],
+        ['s2', 1, 0, 100],
       ],
     )
     assert.deepEqual(
@@ -378,6 +392,15 @@ describe('computeOneShot', () => {
     assert.equal(o.editTurns, 0)
     assert.equal(o.ratePct, null)
   })
+
+  test('edit turns nothing checked leave the rate null, not 100%', () => {
+    const o = computeOneShot({
+      sessions: [session({ sessionId: 's' })],
+      eventsBySession: new Map([['s', [edit('a.ts'), edit('b.ts', { turn: 2 })]]]),
+      turnsBySession: new Map(),
+    })
+    assert.deepEqual([o.editTurns, o.uncheckedTurns, o.oneShotTurns, o.ratePct], [2, 2, 0, null])
+  })
 })
 
 describe('report', () => {
@@ -393,21 +416,25 @@ describe('report', () => {
         shell('pnpm test', { ok: false }),
         edit('src/a.ts'),
         edit('src/b.ts', { turn: 2 }),
+        shell('pnpm test', { turn: 2 }),
+        edit('src/c.ts', { turn: 3 }),
       ])
     } finally {
       db.close()
     }
     const report = buildSessionsReport({ cwd: repo })
     const o = report.insights.oneShot
-    assert.equal(o.editTurns, 2)
+    assert.equal(o.editTurns, 3)
+    assert.equal(o.uncheckedTurns, 1)
     assert.equal(o.ratePct, 50)
     assert.deepEqual(
       o.byModel.map((m) => m.model),
       ['opus'],
     )
     const plain = formatSessionsReport(report)
-    assert.ok(plain.includes('One-shot rate (edit turns'), plain)
-    assert.ok(plain.includes('50% of 2 edit turns (1 one-shot)'), plain)
+    assert.ok(plain.includes('One-shot rate (checked edit turns'), plain)
+    assert.ok(plain.includes('50% of 2 checked edit turns (1 one-shot)'), plain)
+    assert.ok(plain.includes('1 unchecked edit turn left out of the rate'), plain)
     const md = formatSessionsMarkdown(report)
     assert.ok(md.includes('## One-shot rate'))
     assert.ok(md.includes('`opus`'))

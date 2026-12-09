@@ -1156,13 +1156,18 @@ function tokenSummaryLine(i: SessionsInsights): string {
 }
 
 const ONE_SHOT_HEADING =
-  'One-shot rate (edit turns with no file edited again after a shell command)'
+  'One-shot rate (checked edit turns with no file edited again after a shell command)'
 
 function oneShotSummaryLine(i: SessionsInsights): string {
   const o = i.oneShot
+  const rate = o.ratePct === null ? '—' : `${o.ratePct}%`
+  const checked = o.editTurns - o.uncheckedTurns
   const parts = [
-    `${o.ratePct}% of ${plural(o.editTurns, 'edit turn')} (${formatNum(o.oneShotTurns)} one-shot)`,
+    `${rate} of ${plural(checked, 'checked edit turn')} (${formatNum(o.oneShotTurns)} one-shot)`,
   ]
+  if (o.uncheckedTurns > 0) {
+    parts.push(`${plural(o.uncheckedTurns, 'unchecked edit turn')} left out of the rate`)
+  }
   if (o.mixedModelTurns > 0) {
     parts.push(`${plural(o.mixedModelTurns, 'mixed-model turn')} left out of the by-model rows`)
   }
@@ -1178,7 +1183,8 @@ function oneShotTableRows(i: SessionsInsights, code: (s: string) => string): str
       code(m.model),
       pct(m.ratePct),
       formatNum(m.oneShotTurns),
-      formatNum(m.editTurns),
+      formatNum(m.editTurns - m.uncheckedTurns),
+      formatNum(m.uncheckedTurns),
     ]),
     ...i.oneShot.byTaskType
       .filter((t) => t.editTurns > 0)
@@ -1187,13 +1193,14 @@ function oneShotTableRows(i: SessionsInsights, code: (s: string) => string): str
         t.taskType,
         pct(t.ratePct),
         formatNum(t.oneShotTurns),
-        formatNum(t.editTurns),
+        formatNum(t.editTurns - t.uncheckedTurns),
+        formatNum(t.uncheckedTurns),
       ]),
   ]
 }
 
-const ONE_SHOT_HEADERS = ['By', 'Name', 'Rate', 'One-shot', 'Edit turns']
-const ONE_SHOT_ALIGN: TableAlign[] = ['left', 'left', 'right', 'right', 'right']
+const ONE_SHOT_HEADERS = ['By', 'Name', 'Rate', 'One-shot', 'Checked', 'Unchecked']
+const ONE_SHOT_ALIGN: TableAlign[] = ['left', 'left', 'right', 'right', 'right', 'right']
 
 function insightsPlainLines(i: SessionsInsights): string[] {
   const lines: string[] = []

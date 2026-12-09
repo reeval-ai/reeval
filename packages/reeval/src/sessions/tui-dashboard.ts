@@ -4,6 +4,7 @@
 import stringWidth from 'string-width'
 import { formatDuration, plural } from '../text.ts'
 import { type Colors, stripAnsi } from '../ui/colors.ts'
+import type { OneShotRate } from './one-shot.ts'
 import type { SessionsReport } from './report.ts'
 
 export type DashboardBoxId =
@@ -224,11 +225,15 @@ function thrashBox(r: SessionsReport): DashboardBox {
 function oneShotBox(r: SessionsReport): DashboardBox {
   const o = r.insights.oneShot
   const pct = (n: number | null) => (n === null ? '—' : `${n}%`)
+  const checked = (r: OneShotRate) => r.editTurns - r.uncheckedTurns
+  const detail = (r: OneShotRate) =>
+    `${formatNum(r.oneShotTurns)} of ${plural(checked(r), 'checked edit turn')} one-shot` +
+    (r.uncheckedTurns ? `, ${formatNum(r.uncheckedTurns)} unchecked left out` : '')
   const rateRows: DashboardRow[] = [
     ...o.byModel.map((m) => ({
       key: `model:${m.model}`,
-      cells: [pct(m.ratePct), formatNum(m.editTurns), 'model', m.model],
-      detail: [`${formatNum(m.oneShotTurns)} of ${plural(m.editTurns, 'edit turn')} one-shot`],
+      cells: [pct(m.ratePct), formatNum(checked(m)), 'model', m.model],
+      detail: [detail(m)],
       sessionId: null,
       share: (m.ratePct ?? 0) / 100,
     })),
@@ -236,10 +241,8 @@ function oneShotBox(r: SessionsReport): DashboardBox {
       .filter((t) => t.editTurns > 0)
       .map((t) => ({
         key: `task:${t.taskType}`,
-        cells: [pct(t.ratePct), formatNum(t.editTurns), 'task', t.taskType],
-        detail: [
-          `${formatNum(t.oneShotTurns)} of ${plural(t.editTurns, 'edit turn')} one-shot, ${plural(t.turns, 'turn')} of this type in all`,
-        ],
+        cells: [pct(t.ratePct), formatNum(checked(t)), 'task', t.taskType],
+        detail: [`${detail(t)}, ${plural(t.turns, 'turn')} of this type in all`],
         sessionId: null,
         share: (t.ratePct ?? 0) / 100,
       })),
@@ -249,12 +252,13 @@ function oneShotBox(r: SessionsReport): DashboardBox {
     title: 'One-shot rate',
     summary: o.editTurns
       ? [
-          `${pct(o.ratePct)} of ${plural(o.editTurns, 'edit turn')}`,
+          `${pct(o.ratePct)} of ${plural(checked(o), 'checked edit turn')}`,
+          o.uncheckedTurns ? `${formatNum(o.uncheckedTurns)} unchecked left out` : null,
           o.mixedModelTurns ? `${formatNum(o.mixedModelTurns)} mixed-model left out` : null,
         ]
           .filter(Boolean)
           .join('  ·  ')
-      : 'edit turns with no file edited again after a shell command',
+      : 'checked edit turns with no file edited again after a shell command',
     headers: ['Rate', 'Turns', 'By', 'Name'],
     numeric: [true, true, false, false],
     rows: rateRows,
