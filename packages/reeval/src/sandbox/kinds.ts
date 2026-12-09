@@ -251,7 +251,13 @@ const HOST: SandboxKind<HostSandboxDescriptor> = {
           `host() runs agents directly on this machine with no container isolation or credential brokering (pass --allow-host or set ${HOST_OPT_IN_ENV}=1 to run)`,
         ],
   create: (sandbox, options) =>
-    createHostSandbox(sandbox, { env: options.env, egress: options.egress }),
+    createHostSandbox(sandbox, {
+      env: options.env,
+      egress: options.egress,
+      harness: options.harness,
+      brokering: options.brokering,
+      keychainTrust: options.keychainTrust,
+    }),
 }
 
 type Kinds = {

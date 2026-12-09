@@ -74,6 +74,11 @@ export {
   removeContainerDetached,
 } from './docker-cli.ts'
 export { contextFiles, dockerignoreMatcher } from './dockerignore.ts'
+export {
+  type CertificateAuthority,
+  createCertificateAuthority,
+  issueServerCertificate,
+} from './egress/cert.ts'
 export { requestFacts } from './egress/effort.ts'
 export {
   FILL_AUTHORIZATION_HEADER,
@@ -95,16 +100,20 @@ export {
   type EgressCapabilities,
   HARNESS_HOSTS,
   hostAllowed,
+  type Lookup,
   type NetworkPolicy,
   PACKAGE_HOSTS,
 } from './egress/policy.ts'
-export type {
-  BlockedHost,
-  ContactedHost,
-  EgressEvent,
-  EgressRequestEvent,
-  EgressTraffic,
-  LocalResponse,
+export {
+  type BlockedHost,
+  type ContactedHost,
+  createEgressProxy,
+  type EgressEvent,
+  type EgressProxy,
+  type EgressProxyOptions,
+  type EgressRequestEvent,
+  type EgressTraffic,
+  type LocalResponse,
 } from './egress/proxy.ts'
 export {
   applyTransformations,

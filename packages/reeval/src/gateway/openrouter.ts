@@ -58,6 +58,7 @@ function claudeCode(): RouteWire {
       [...calls, onOpenRouter(anthropicPath(OPENROUTER_API, '/v1/messages/count_tokens'))],
       calls,
     ),
+    modelCalls: [],
     authAs: 'ANTHROPIC_AUTH_TOKEN',
     authEnv: { ANTHROPIC_BASE_URL: OPENROUTER_API.anthropic },
   }

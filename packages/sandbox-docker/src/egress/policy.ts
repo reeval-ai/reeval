@@ -268,7 +268,15 @@ export function resolverLookup(options: ResolverLookupOptions = {}): Lookup {
 /** On Linux, where a VM's resolver can hang on a metadata host; elsewhere the OS's own resolvers (split DNS, mDNS) answer names c-ares can't. */
 const defaultLookup = process.platform === 'linux' ? resolverLookup() : osLookup
 
-export type PolicyOptions = { lookup?: Lookup; allowLoopback?: boolean }
+export type PolicyOptions = {
+  lookup?: Lookup
+  allowLoopback?: boolean
+  /**
+   * Allow loopback, link-local, private and reserved addresses when the policy is `allow-all`
+   * (for unisolated `host()` telemetry proxies where the host already has direct network access).
+   */
+  allowPrivate?: boolean
+}
 
 /**
  * Decides whether `host` may be reached and which addresses to connect to. The gateway connects
@@ -276,7 +284,8 @@ export type PolicyOptions = { lookup?: Lookup; allowLoopback?: boolean }
  */
 export function createPolicyCheck(policy: NetworkPolicy, options: PolicyOptions = {}) {
   const lookup = options.lookup ?? defaultLookup
-  const always = blockList(options.allowLoopback ? [] : ALWAYS_DENIED)
+  const allowAllAddresses = Boolean(options.allowPrivate && policy.mode === 'allow-all')
+  const always = blockList(options.allowLoopback || allowAllAddresses ? [] : ALWAYS_DENIED)
   const custom = policy.mode === 'custom' ? policy : undefined
   const allowedCidrs = blockList(custom?.allowedCIDRs)
   const deniedCidrs = blockList(custom?.deniedCIDRs)
@@ -310,15 +319,17 @@ export function createPolicyCheck(policy: NetworkPolicy, options: PolicyOptions 
     if (reached.some((a) => inList(always, a))) {
       return { allowed: false, status: 403, reason: `${host} is a loopback or link-local address` }
     }
-    const reserved = reached.find((a) => inList(RESERVED, a) && !inList(allowedCidrs, a))
-    if (reserved) {
-      const which = reserved === host ? host : `${host} (${reserved})`
-      return {
-        allowed: false,
-        status: 403,
-        reason: custom
-          ? `${which} is a private or reserved address; list the address itself in the allowlist to reach it`
-          : `${which} is a private or reserved address, which allow-all doesn't reach; list the address in an allowlist to reach it`,
+    if (!allowAllAddresses) {
+      const reserved = reached.find((a) => inList(RESERVED, a) && !inList(allowedCidrs, a))
+      if (reserved) {
+        const which = reserved === host ? host : `${host} (${reserved})`
+        return {
+          allowed: false,
+          status: 403,
+          reason: custom
+            ? `${which} is a private or reserved address; list the address itself in the allowlist to reach it`
+            : `${which} is a private or reserved address, which allow-all doesn't reach; list the address in an allowlist to reach it`,
+        }
       }
     }
     if (!custom) return { allowed: true, addresses }
