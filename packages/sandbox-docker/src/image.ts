@@ -57,7 +57,7 @@ export const HARNESS_PACKAGES: Record<
   },
   goose: {
     name: '@reeval/harness-goose',
-    version: '0.1.18',
+    version: '0.1.19',
   },
   pi: {
     name: '@reeval/harness-pi',
