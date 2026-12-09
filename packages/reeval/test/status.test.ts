@@ -70,7 +70,7 @@ export default defineEval({
 /** From the file heading to the tally, with the run's time masked. */
 const listOf = (stdout: string) => {
   const start = stdout.search(/^evals\//m)
-  const end = stdout.indexOf('\nBrowse it:')
+  const end = stdout.indexOf('\nSummary:')
   assert.ok(start >= 0 && end > start, stdout)
   return stdout
     .slice(start, end)

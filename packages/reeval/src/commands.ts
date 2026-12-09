@@ -3,6 +3,7 @@
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { COMMANDS } from './cli-spec.ts'
 import { debugRoot } from './debug/files.ts'
 import { inPlayground } from './env.ts'
 import { git, gitText } from './git.ts'
@@ -465,8 +466,8 @@ export async function showCommand(ctx: Ctx, refs: string[]): Promise<number> {
     throw new CommandError('reeval show takes --trace, --json or --md, one at a time')
   const entries = await allRuns(config)
   const ref = refs[0]
-  const playground = inPlayground()
-  const studioLive = playground ? '' : ' reeval studio shows it live.'
+  const showStudio = !COMMANDS.studio?.hidden && !inPlayground()
+  const studioLive = showStudio ? ' reeval studio shows it live.' : ''
   if (ref && !entries.some((e) => e.runId.startsWith(ref))) {
     const { listLive } = await import('./studio/live.ts')
     const live = (
@@ -490,7 +491,7 @@ export async function showCommand(ctx: Ctx, refs: string[]): Promise<number> {
       )
     if (live) {
       ctx.err?.(
-        `note: ${live.runId} is still running (${live.counts.done} of ${live.planned} trials finished); reeval show reads the newest finished run until it writes its record${playground ? '.' : ', and reeval studio shows it live.'}`,
+        `note: ${live.runId} is still running (${live.counts.done} of ${live.planned} trials finished); reeval show reads the newest finished run until it writes its record${showStudio ? ', and reeval studio shows it live.' : '.'}`,
       )
     }
   }

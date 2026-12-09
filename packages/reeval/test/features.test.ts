@@ -5678,7 +5678,7 @@ export const features: Feature[] = [
         unpriced: 1,
       })
       assert.equal(run.cost.judgeUsd, undefined)
-      assert.match(stdout, /^Done in .* · \$0\.26 \(est\., 1 unpriced\)$/m)
+      assert.match(stdout, /^Done in .* · Total \$0\.26 \(est\., 1 unpriced\)$/m)
     },
   },
   {

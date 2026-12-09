@@ -43,8 +43,9 @@ describe('engine', () => {
     assert.match(r.stdout, /^Done in \S+ · 1 eval · 1 passed$/m)
     assert.match(
       r.stdout,
-      /^Browse it: reeval studio · summary \.reeval\/runs\/\d{8}T\d{6}Z_[0-9a-z]+_[a-z0-9-]+_[0-9a-z]{4}\/summary\.md$/m,
+      /^Summary: \.reeval\/runs\/\d{8}T\d{6}Z_[0-9a-z]+_[a-z0-9-]+_[0-9a-z]{4}\/summary\.md$/m,
     )
+    assert.doesNotMatch(r.stdout, /reeval studio|Browse it:/)
     for (const leak of [/vitest/i, /RUN v/, /testTimeout/]) {
       assert.doesNotMatch(r.stdout + r.stderr, leak)
     }
@@ -1020,11 +1021,8 @@ export default defineEval({
       out.at(-2) ?? '',
       /^Done in \d+m?s · 2 evals · 1 passed · 1 failed gate \(allPass\)$/,
     )
-    assert.match(
-      out.at(-1) ?? '',
-      /^Browse it: reeval studio · summary \.reeval\/runs\/[^/]+\/summary\.md$/,
-    )
-    assert.ok(existsSync(join(p.dir, (out.at(-1) ?? '').replace(/^.* · summary /, ''))))
+    assert.match(out.at(-1) ?? '', /^Summary: \.reeval\/runs\/[^/]+\/summary\.md$/)
+    assert.ok(existsSync(join(p.dir, (out.at(-1) ?? '').replace(/^Summary: /, ''))))
     assert.ok(!r.stdout.includes('\x1b['))
   })
 
