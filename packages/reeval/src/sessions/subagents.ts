@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { sanitizeSessionTitle } from './paths.ts'
+import type { ModelUsage } from './pricing.ts'
 import { parseTranscriptJsonl } from './transcript.ts'
 import type { NormalizedEvent, SessionAgentRecord, SessionTurnRecord } from './types.ts'
 
@@ -18,6 +19,8 @@ export type ParsedSubagent = {
   events: NormalizedEvent[]
   /** The main-agent turn that spawned it, directly or through other subagents. */
   turn?: number
+  /** Its tokens by model and speed, to price the session when it recorded no cost. */
+  usage: ModelUsage[]
 }
 
 /**
@@ -169,6 +172,7 @@ export function parseClaudeSubagents(
       },
       events,
       ...(turn !== undefined ? { turn } : {}),
+      usage: parsed.usage,
     }
   })
 }

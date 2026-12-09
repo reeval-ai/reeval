@@ -1,10 +1,14 @@
-// List prices for the dry run's cost estimate and a recorded run's estimated costs, fetched
-// when they're needed: prices change, so reeval keeps no table of its own. models.dev's direct providers, and
+// List prices for the dry run's cost estimate, a recorded run's estimated costs and the cost
+// `reeval sessions` estimates for a session that recorded none, fetched when they're needed:
+// prices change, so the only table reeval keeps is sessions' bundled fallback
+// (`src/sessions/pricing.ts`), for the Claude, GPT-5 and Cursor composer models when models.dev
+// can't be reached or doesn't list them. models.dev's direct providers, and
 // Vercel AI Gateway's and OpenRouter's `provider/model` ids, cached on the host for a day, and an older copy when
 // it can't be reached; a failed fetch isn't retried for an hour. The fetch goes through Node's
 // default agent, so it takes the environment's proxy under `NODE_USE_ENV_PROXY=1`, as the judge's
 // and analysis's `fetch` do. `REEVAL_PRICES` names a file of your own prices that win over
 // models.dev's, or `none` for tokens only.
+import { readFileSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { get as httpGet, type IncomingMessage } from 'node:http'
 import { get as httpsGet } from 'node:https'
@@ -189,20 +193,37 @@ const failedFile = () => join(cacheDir(), 'models-dev-failed.json')
 /** The cached copy, or null when it's missing, unreadable or not one reeval wrote. */
 async function readCached(): Promise<Cached | null> {
   try {
-    const cached = JSON.parse(await readFile(cacheFile(), 'utf8')) as Partial<Cached>
-    if (typeof cached.fetchedAt !== 'string' || Number.isNaN(Date.parse(cached.fetchedAt))) {
-      return null
-    }
-    if (!cached.table || typeof cached.table !== 'object') return null
-    if (!Object.values(cached.table).every(isPrice)) return null
-    return {
-      fetchedAt: cached.fetchedAt,
-      table: cached.table,
-      ...(isObject(cached.limits) ? { limits: cached.limits } : {}),
-      ...(isObject(cached.tiers) && Object.values(cached.tiers).every(isTiers)
-        ? { tiers: cached.tiers }
-        : {}),
-    }
+    return cachedOf(await readFile(cacheFile(), 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/** Null when `text` isn't a copy reeval wrote. */
+function cachedOf(text: string): Cached | null {
+  const cached = JSON.parse(text) as Partial<Cached>
+  if (typeof cached.fetchedAt !== 'string' || Number.isNaN(Date.parse(cached.fetchedAt))) {
+    return null
+  }
+  if (!cached.table || typeof cached.table !== 'object') return null
+  if (!Object.values(cached.table).every(isPrice)) return null
+  return {
+    fetchedAt: cached.fetchedAt,
+    table: cached.table,
+    ...(isObject(cached.limits) ? { limits: cached.limits } : {}),
+    ...(isObject(cached.tiers) && Object.values(cached.tiers).every(isTiers)
+      ? { tiers: cached.tiers }
+      : {}),
+  }
+}
+
+/**
+ * models.dev's prices as last cached on this machine, however old, read without the network for
+ * a caller that mustn't wait on it (a `reeval sessions` hook); null when there's no copy.
+ */
+export function cachedModelsDevPrices(): Record<string, Price> | null {
+  try {
+    return cachedOf(readFileSync(cacheFile(), 'utf8'))?.table ?? null
   } catch {
     return null
   }
@@ -334,6 +355,21 @@ async function ownPrices(path: string): Promise<Record<string, Price>> {
   } catch (error) {
     throw new Error(`can't be read (${(error as NodeJS.ErrnoException).code ?? error})`)
   }
+  return ownPricesOf(text)
+}
+
+/** {@link ownPrices}, read synchronously; throws the same refusals. */
+export function ownPricesSync(path: string): Record<string, Price> {
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (error) {
+    throw new Error(`can't be read (${(error as NodeJS.ErrnoException).code ?? error})`)
+  }
+  return ownPricesOf(text)
+}
+
+function ownPricesOf(text: string): Record<string, Price> {
   let parsed: unknown
   try {
     parsed = JSON.parse(text)

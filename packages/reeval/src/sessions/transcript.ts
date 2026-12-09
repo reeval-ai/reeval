@@ -11,6 +11,7 @@ import {
   summarizeShellProgram,
   summarizeToolDetail,
 } from './paths.ts'
+import { addModelUsage, type ModelUsage } from './pricing.ts'
 import type { NormalizedEvent, SessionTurnRecord } from './types.ts'
 
 export type ParsedTranscript = {
@@ -32,7 +33,10 @@ export type ParsedTranscript = {
   cacheReadTokens: number
   cacheWriteTokens: number
   turn1InputTokens: number | null
+  /** The cost the transcript recorded; null when it recorded none. */
   costUsd: number | null
+  /** The tokens by model and speed, to price the session when it recorded no cost. */
+  usage: ModelUsage[]
   toolCalls: number
   toolErrors: number
   events: NormalizedEvent[]
@@ -74,6 +78,9 @@ type UsageBucket = {
   output: number
   cacheRead: number
   cacheWrite: number
+  cacheWrite1h: number
+  model: string | null
+  fast: boolean
 }
 
 const parseBlockInput = (raw: unknown): Record<string, unknown> => {
@@ -223,6 +230,7 @@ export function parseTranscriptJsonl(
     cacheWriteTokens: 0,
     turn1InputTokens: null,
     costUsd: null,
+    usage: [],
     toolCalls: 0,
     toolErrors: 0,
     events: [],
@@ -476,9 +484,8 @@ export function parseTranscriptJsonl(
     if (role === 'assistant') {
       noteTurnActivity(rowMs)
       const rowModel = asString(message?.model) ?? asString(row.model)
-      if (rowModel && !rowModel.startsWith('<synthetic')) {
-        model = rowModel
-      }
+      const realModel = rowModel && !rowModel.startsWith('<synthetic') ? rowModel : undefined
+      if (realModel) model = realModel
 
       const usage = isObj(message?.usage) ? message.usage : isObj(row.usage) ? row.usage : undefined
       if (usage) {
@@ -493,6 +500,9 @@ export function parseTranscriptJsonl(
           asNumber(usage.cache_read_input_tokens) ?? asNumber(usage.cache_read_tokens) ?? 0
         const cacheWrite =
           asNumber(usage.cache_creation_input_tokens) ?? asNumber(usage.cache_write_tokens) ?? 0
+        const cacheCreation = isObj(usage.cache_creation) ? usage.cache_creation : undefined
+        const cacheWrite1h = asNumber(cacheCreation?.ephemeral_1h_input_tokens) ?? 0
+        const fast = usage.speed === 'fast'
         const prev = usageByRequest.get(key)
         const next: UsageBucket = prev
           ? {
@@ -500,8 +510,11 @@ export function parseTranscriptJsonl(
               output: Math.max(prev.output, output),
               cacheRead: Math.max(prev.cacheRead, cacheRead),
               cacheWrite: Math.max(prev.cacheWrite, cacheWrite),
+              cacheWrite1h: Math.max(prev.cacheWrite1h, cacheWrite1h),
+              model: prev.model ?? realModel ?? null,
+              fast: prev.fast || fast,
             }
-          : { input, output, cacheRead, cacheWrite }
+          : { input, output, cacheRead, cacheWrite, cacheWrite1h, model: realModel ?? null, fast }
         usageByRequest.set(key, next)
         if (!turnByRequest.has(key)) turnByRequest.set(key, Math.max(turns, 1))
         if (firstCallTotalInput === null && input + cacheRead + cacheWrite > 0) {
@@ -556,11 +569,22 @@ export function parseTranscriptJsonl(
   let outputTokens = 0
   let cacheReadTokens = 0
   let cacheWriteTokens = 0
+  const usage: ModelUsage[] = []
   for (const u of usageByRequest.values()) {
     inputTokens += u.input
     outputTokens += u.output
     cacheReadTokens += u.cacheRead
     cacheWriteTokens += u.cacheWrite
+    // A call that named no model ran on the session's.
+    addModelUsage(usage, {
+      model: u.model ?? model,
+      fast: u.fast,
+      input: u.input,
+      output: u.output,
+      cacheRead: u.cacheRead,
+      cacheWrite: u.cacheWrite,
+      cacheWrite1h: u.cacheWrite1h,
+    })
   }
 
   const root = cwd !== null && options.rootForCwd ? options.rootForCwd(cwd) : repoRoot
@@ -626,6 +650,7 @@ export function parseTranscriptJsonl(
     cacheWriteTokens,
     turn1InputTokens: firstCallTotalInput,
     costUsd: finalCost,
+    usage,
     toolCalls,
     toolErrors,
     events,

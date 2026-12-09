@@ -6,12 +6,14 @@ import type { DatabaseSync } from 'node:sqlite'
 import { UsageError } from '../errors.ts'
 import { ownRequire } from '../root.ts'
 import { sessionsDbPath } from './paths.ts'
+import { estimateCostUsd, loadSessionPricer, type SessionPricer } from './pricing.ts'
 import type {
   ContextFileKind,
   ContextFileSnapshot,
   ContextSnapshot,
   NormalizedEvent,
   SessionAgentRecord,
+  SessionCostSource,
   SessionEventType,
   SessionHarness,
   SessionRecord,
@@ -110,6 +112,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   cache_write_tokens INTEGER NOT NULL DEFAULT 0,
   turn1_input_tokens INTEGER,
   cost_usd REAL,
+  -- 'recorded' (the harness reported it) or 'estimated' (priced from tokens); NULL with no cost.
+  cost_source TEXT,
   bundle_hash_start TEXT,
   bundle_hash_end TEXT,
   bundle_modified INTEGER NOT NULL DEFAULT 0,
@@ -217,6 +221,7 @@ function isSessionsSchemaCurrent(db: DatabaseSync): boolean {
       'subagent_count',
       'subagent_usage',
       'time_rules',
+      'cost_source',
     ]) &&
     hasAll('session_agents', ['tokens_reported']) &&
     hasAll('events', ['detail', 'agent_id', 'error_sig']) &&
@@ -252,6 +257,11 @@ export function openSessionsDb(dbPath = sessionsDbPath()): DatabaseSync {
     }
     if (!cols.some((c) => c.name === 'time_rules')) {
       db.exec('ALTER TABLE sessions ADD COLUMN time_rules INTEGER')
+    }
+    if (!cols.some((c) => c.name === 'cost_source')) {
+      db.exec('ALTER TABLE sessions ADD COLUMN cost_source TEXT')
+      // Every cost stored before this column came from the harness.
+      db.exec("UPDATE sessions SET cost_source = 'recorded' WHERE cost_usd IS NOT NULL")
     }
     const agentCols = db.prepare('PRAGMA table_info(session_agents)').all() as Array<{
       name?: string
@@ -391,7 +401,35 @@ export function readLatestSnapshotHash(db: DatabaseSync, repoRoot: string): stri
   return row?.hash ?? null
 }
 
-function rowToSession(r: Record<string, unknown>): SessionRecord {
+const COST_SOURCES: readonly SessionCostSource[] = ['recorded', 'estimated']
+
+/**
+ * A stored row as a session. With `pricer`, a row with tokens and no cost (stored before reeval
+ * priced sessions, or before the model had a price) gets one estimated from its totals at its
+ * model's price, with every cache write at the 5-minute rate.
+ */
+function rowToSession(r: Record<string, unknown>, pricer?: () => SessionPricer): SessionRecord {
+  const session = storedSession(r)
+  if (session.costUsd !== null || !pricer || session.model === null) return session
+  const costUsd = estimateCostUsd(
+    [
+      {
+        model: session.model,
+        fast: false,
+        input: session.inputTokens,
+        output: session.outputTokens,
+        cacheRead: session.cacheReadTokens,
+        cacheWrite: session.cacheWriteTokens,
+        cacheWrite1h: 0,
+      },
+    ],
+    pricer(),
+  )
+  return costUsd === null ? session : { ...session, costUsd, costSource: 'estimated' }
+}
+
+function storedSession(r: Record<string, unknown>): SessionRecord {
+  const costUsd = typeof r.cost_usd === 'number' ? r.cost_usd : null
   return {
     sessionId: String(r.session_id),
     repoRoot: String(r.repo_root),
@@ -410,7 +448,9 @@ function rowToSession(r: Record<string, unknown>): SessionRecord {
     cacheReadTokens: Number(r.cache_read_tokens ?? 0),
     cacheWriteTokens: Number(r.cache_write_tokens ?? 0),
     turn1InputTokens: typeof r.turn1_input_tokens === 'number' ? r.turn1_input_tokens : null,
-    costUsd: typeof r.cost_usd === 'number' ? r.cost_usd : null,
+    costUsd,
+    costSource:
+      costUsd === null ? null : (COST_SOURCES.find((c) => c === r.cost_source) ?? 'recorded'),
     bundleHashStart: typeof r.bundle_hash_start === 'string' ? r.bundle_hash_start : null,
     bundleHashEnd: typeof r.bundle_hash_end === 'string' ? r.bundle_hash_end : null,
     bundleModified: Number(r.bundle_modified ?? 0) === 1,
@@ -546,7 +586,7 @@ export function upsertSessionWithEvents(
         session_id, repo_root, worktree_path, harness, model, title, started_at, ended_at, duration_ms,
         git_sha, git_branch, turns,
         input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, turn1_input_tokens,
-        cost_usd, bundle_hash_start, bundle_hash_end, bundle_modified,
+        cost_usd, cost_source, bundle_hash_start, bundle_hash_end, bundle_modified,
         eager_tokens, lazy_tokens_available, lazy_tokens_read,
         tool_calls, tool_errors, pre_compacts, subagent_count, subagent_usage, updated_at,
         time_rules
@@ -554,7 +594,7 @@ export function upsertSessionWithEvents(
         ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?,
         ?, ?, ?, ?, ?,
-        ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
         ?, ?, ?,
         ?, ?, ?, ?, ?, ?,
         ?
@@ -576,7 +616,16 @@ export function upsertSessionWithEvents(
         cache_read_tokens = excluded.cache_read_tokens,
         cache_write_tokens = excluded.cache_write_tokens,
         turn1_input_tokens = COALESCE(excluded.turn1_input_tokens, sessions.turn1_input_tokens),
-        cost_usd = COALESCE(excluded.cost_usd, sessions.cost_usd),
+        -- A recorded cost is never replaced by an estimate.
+        cost_usd = CASE
+          WHEN sessions.cost_source = 'recorded' AND excluded.cost_source IS NOT 'recorded'
+            THEN sessions.cost_usd
+          ELSE COALESCE(excluded.cost_usd, sessions.cost_usd) END,
+        cost_source = CASE
+          WHEN sessions.cost_source = 'recorded' AND excluded.cost_source IS NOT 'recorded'
+            THEN sessions.cost_source
+          WHEN excluded.cost_usd IS NOT NULL THEN excluded.cost_source
+          ELSE sessions.cost_source END,
         bundle_hash_start = COALESCE(sessions.bundle_hash_start, excluded.bundle_hash_start),
         bundle_hash_end = COALESCE(excluded.bundle_hash_end, sessions.bundle_hash_end),
         bundle_modified = MAX(sessions.bundle_modified, excluded.bundle_modified),
@@ -609,6 +658,7 @@ export function upsertSessionWithEvents(
       session.cacheWriteTokens,
       session.turn1InputTokens,
       session.costUsd,
+      session.costUsd === null ? null : (session.costSource ?? 'recorded'),
       session.bundleHashStart,
       session.bundleHashEnd,
       session.bundleModified ? 1 : 0,
@@ -739,7 +789,7 @@ export function listSessionsWithStaleTimes(db: DatabaseSync): SessionRecord[] {
       'SELECT * FROM sessions WHERE time_rules IS NULL OR time_rules < ? ORDER BY started_at',
     )
     .all(SESSION_TIME_RULES) as Array<Record<string, unknown>>
-  return rows.map(rowToSession)
+  return rows.map((row) => rowToSession(row))
 }
 
 /** Whether a recorded session's times were measured by an older `SESSION_TIME_RULES`. */
@@ -847,7 +897,12 @@ export function listSessions(
   const rows = db
     .prepare(`SELECT * FROM sessions WHERE ${clauses.join(' AND ')} ORDER BY started_at DESC`)
     .all(...params) as Array<Record<string, unknown>>
-  return rows.map(rowToSession)
+  let pricer: SessionPricer | undefined
+  const lazyPricer = () => {
+    pricer ??= loadSessionPricer()
+    return pricer
+  }
+  return rows.map((row) => rowToSession(row, lazyPricer))
 }
 
 export function listSessionEvents(db: DatabaseSync, sessionId: string): NormalizedEvent[] {

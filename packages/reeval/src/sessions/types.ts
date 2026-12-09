@@ -128,6 +128,12 @@ export type SessionAgentRecord = {
  */
 export type SessionSubagentUsage = 'counted' | 'missing' | 'unknown'
 
+/**
+ * Where a session's cost comes from: `recorded`, the harness reported it; `estimated`, reeval
+ * priced the session's tokens at list prices because the harness reported none.
+ */
+export type SessionCostSource = 'recorded' | 'estimated'
+
 /** One row in the `sessions` table. */
 export type SessionRecord = {
   sessionId: string
@@ -150,6 +156,8 @@ export type SessionRecord = {
   cacheWriteTokens: number
   turn1InputTokens: number | null
   costUsd: number | null
+  /** Where `costUsd` comes from; null when it's null. */
+  costSource?: SessionCostSource | null
   bundleHashStart: string | null
   bundleHashEnd: string | null
   bundleModified: boolean

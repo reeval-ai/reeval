@@ -37,6 +37,10 @@ import { parseTranscriptJsonl } from '../src/sessions/transcript.ts'
 import type { NormalizedEvent, SessionRecord, SessionTurnRecord } from '../src/sessions/types.ts'
 
 const dirs: string[] = []
+// Sessions price from the bundled table only: no fetch, and no models.dev copy from this machine.
+process.env.XDG_CACHE_HOME = mkdtempSync(join(tmpdir(), 'reeval-sessions-cache-'))
+process.env.REEVAL_SESSIONS_NO_PRICE_FETCH = '1'
+delete process.env.REEVAL_PRICES
 let savedDbEnv: string | undefined
 
 beforeEach(() => {
