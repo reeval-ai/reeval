@@ -348,6 +348,7 @@
 | The packed package installs into a clean project and runs; it ships the CHANGELOG and the consumer skills, and its README links to the docs on GitHub | ✓ 1 | — | — | — | — | — |
 | Passive telemetry for interactive Claude Code and Cursor sessions (`reeval sessions init`, `report`, `to-eval`, and fail-open `_hook`) | ✓ 1 | — | — | — | — | — |
 | `reeval sessions` insights: friction, thrash, long turns and token usage from per-turn rows and scrubbed error signatures | ✓ 1 | — | — | — | — | — |
+| `reeval sessions` one-shot rate of edit turns, overall, by model and by task type classified from metadata only | ✓ 1 | — | — | — | — | — |
 | `reeval sessions` TUI dashboard: summary boxes that open into full lists, and a per-project switcher | ✓ 1 | — | — | — | — | — |
 | `reeval sessions` periods: `--period` and the dashboard's `t`/`T` keys, and `--compare` or `c` to put a period beside the one before it | ✓ 1 | — | — | — | — | — |
 | Python eval authoring SDK (conformance goldens and fake run) | ✓ 1 | ✓ 3 | ◐ 3 (3 without a canary) | ◐ 1 (1 without a canary) | — | ◐ 1 (1 without a canary) |
