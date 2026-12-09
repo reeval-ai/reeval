@@ -5,9 +5,14 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { PrepareError } from './provider.ts'
 
-const missing = (error: unknown) =>
-  (error as { code?: string }).code === 'ERR_MODULE_NOT_FOUND' ||
-  (error as { code?: string }).code === 'MODULE_NOT_FOUND'
+const missing = (error: unknown) => {
+  const code = (error as { code?: string }).code
+  return (
+    code === 'ERR_MODULE_NOT_FOUND' ||
+    code === 'MODULE_NOT_FOUND' ||
+    code === 'ERR_PACKAGE_PATH_NOT_EXPORTED'
+  )
+}
 
 /**
  * A loader of the package `name`, from beside reeval or else from the project: a package manager

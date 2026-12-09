@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import type { Daytona } from '@daytona/sdk'
+import type { DaytonaV0Client } from '@daytona/sdk'
 import { NODE_IMAGE } from '../../sandbox-docker/src/build-image.ts'
 import { imageEnv } from '../../sandbox-docker/src/ssh-session.ts'
 import { daytonaClient, ensureSnapshot, prepareDaytona, sdkImage } from '../src/sandbox/daytona.ts'
@@ -30,7 +30,13 @@ test("the SDK's Image takes a whole Dockerfile and the files its COPY lines name
   const dockerfile = 'FROM debian:bookworm-slim\nCOPY a.txt /a.txt\n'
   const image = await sdkImage({ dockerfile, contextDir: dir }, dir)
   assert.equal(image.dockerfile, dockerfile)
-  assert.deepEqual(image.contextList, [{ sourcePath: join(dir, 'a.txt'), archivePath: 'a.txt' }])
+  assert.deepEqual(image.contextList, [
+    {
+      sourcePath: join(dir, 'a.txt'),
+      archivePath: 'a.txt',
+      dockerignorePath: join(dir, '.dockerignore'),
+    },
+  ])
 })
 
 const DIGEST = `sha256:${'a'.repeat(64)}`
@@ -65,14 +71,14 @@ before(async () => {
 after(() => api.close())
 
 async function pointedAt<T>(body: () => Promise<T>): Promise<T> {
-  const saved = { url: process.env.DAYTONA_API_URL, key: process.env.DAYTONA_API_KEY }
-  process.env.DAYTONA_API_URL = api.url
+  const saved = { url: process.env.DAYTONA_V0_API_URL, key: process.env.DAYTONA_API_KEY }
+  process.env.DAYTONA_V0_API_URL = api.url
   process.env.DAYTONA_API_KEY = api.key
   try {
     return await body()
   } finally {
     for (const [name, value] of [
-      ['DAYTONA_API_URL', saved.url],
+      ['DAYTONA_V0_API_URL', saved.url],
       ['DAYTONA_API_KEY', saved.key],
     ] as const) {
       if (value === undefined) delete process.env[name]
@@ -229,19 +235,24 @@ describe("preflight's snapshot", () => {
   const waits = { pollMs: 20, waitMs: 2_000, buildMs: 5_000 }
   const ensure = async (name: string, o: { waits?: typeof waits } = {}) => {
     const log: string[] = []
-    const got = await ensureSnapshot((await client()) as Daytona, {
-      name,
-      image: async () => {
-        const { Image } = await import('@daytona/sdk')
-        return Image.base('debian:bookworm-slim')
-      },
-      resources: { cpu: 2, memory: 4, disk: 8 },
-      signal: new AbortController().signal,
-      log: (line) => log.push(line),
-      dockerfileLog: '/tmp/x.Dockerfile',
-      waits: o.waits ?? waits,
-    })
-    return { got, log }
+    const apiClient = (await client()) as DaytonaV0Client
+    try {
+      const got = await ensureSnapshot(apiClient, {
+        name,
+        image: async () => {
+          const { Image } = await import('@daytona/sdk/v0')
+          return Image.base('debian:bookworm-slim')
+        },
+        resources: { cpu: 2, memory: 4, disk: 8 },
+        signal: new AbortController().signal,
+        log: (line) => log.push(line),
+        dockerfileLog: '/tmp/x.Dockerfile',
+        waits: o.waits ?? waits,
+      })
+      return { got, log }
+    } finally {
+      await apiClient[Symbol.asyncDispose]?.()
+    }
   }
   const posts = (name: string) =>
     api.requests.filter((q) => q.call === 'POST /snapshots' && q.body?.name === name).length

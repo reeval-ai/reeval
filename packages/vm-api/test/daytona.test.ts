@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import type { Daytona, Sandbox } from '@daytona/sdk'
+import type { DaytonaV0Client } from '@daytona/sdk'
+import type { Sandbox } from '@daytona/sdk/v0'
 import { daytonaApi, daytonaSshTarget } from '../src/daytona.ts'
 import { VmApiError } from '../src/index.ts'
 
@@ -41,7 +42,7 @@ type FakeClient = {
   list(query: unknown): AsyncIterable<FakeSandbox>
 }
 const adapter = (client: FakeClient, o?: { startTimeoutSeconds?: number }) =>
-  daytonaApi(client as unknown as Daytona, o)
+  daytonaApi(client as unknown as DaytonaV0Client, o)
 
 function fakeClient(sandboxes: Record<string, Partial<FakeSandbox>> = {}) {
   const calls: Call[] = []

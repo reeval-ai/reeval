@@ -22,7 +22,7 @@ export default defineConfig({
 `reeval doctor` reports each requirement when a planned evaluation uses `daytona()`. Before a run, reeval checks the same requirements and exits with code 2 when one fails, naming the fix.
 
 - **The Daytona SDK in the project.** `daytona()` loads `@daytona/sdk`, an optional peer of `{{ pkg }}`: `npm i @daytona/sdk`.
-- **A Daytona API key in `DAYTONA_API_KEY`**, in the shell or the `.env.local` file. The key stays on the host. Set `DAYTONA_API_URL` only to point at a custom Daytona API endpoint.
+- **A Daytona API key in `DAYTONA_API_KEY`**, in the shell or the `.env.local` file. The key stays on the host. Set `DAYTONA_V0_API_URL` only to point at a custom Daytona API endpoint.
 - **An OpenSSH client.** reeval runs every command in the sandbox through `ssh`, `ssh-keygen`, and `ssh-keyscan` on the host.
 - **`egress: 'allow-all'`.** The sandbox keeps Daytona's network, so `proxy`, `deny-all`, and `{ allow }` are refused at plan time. Brokered secrets and harness keys still stay on the host behind the egress gateway.
 

@@ -206,7 +206,7 @@ export default defineConfig({
           // In declarations, a type's `import("…")` needs the package as much as a static import.
           const typeImport = file.endsWith('.d.ts') ? '|\\bimport\\(\\s*' : ''
           const statically = `(?:\\bfrom\\s*|\\bimport\\s+|require\\(${typeImport})`
-          if (new RegExp(`${statically}['"]${name}['"]`).test(code))
+          if (new RegExp(`${statically}['"]${name}(?:/[^'"]*)?['"]`).test(code))
             throw new Error(`dist/${file} imports ${peer} statically: import() it where it's used`)
         }
       }

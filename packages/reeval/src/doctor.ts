@@ -229,7 +229,7 @@ export function defaultDeps(env: NodeJS.ProcessEnv = process.env): DoctorDeps {
     daytonaAccount: async (sandbox, root, online) => {
       const daytona = await import('./sandbox/daytona.ts')
       if (online) await daytona.checkDaytona(sandbox, root)
-      else await daytona.loadDaytonaSdk(root)
+      else await daytona.checkDaytonaSdk(root)
     },
     vercelAccount: async (sandbox, root, online) => {
       const vercel = await import('./sandbox/vercel.ts')

@@ -54,7 +54,7 @@ type FakeSandbox = {
 }
 
 export type FakeDaytona = {
-  /** DAYTONA_API_URL for reeval. */
+  /** DAYTONA_V0_API_URL for reeval. */
   url: string
   key: string
   /** The sandboxes that exist now, by name. */
