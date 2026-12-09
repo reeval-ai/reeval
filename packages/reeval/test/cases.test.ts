@@ -214,7 +214,7 @@ export default defineEval({
     assert.equal(r5.code, 0, r5.stdout + r5.stderr)
     assert.match(
       r5.stdout,
-      /agent +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +cost \/ pass/,
+      /agent +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass/,
     )
     assert.match(r5.stdout, /80% \(8\/10\) +80% +40% +100%/)
 
@@ -241,7 +241,7 @@ export default defineEval({
     assert.equal(r5cmp.code, 0, r5cmp.stdout + r5cmp.stderr)
     assert.match(
       r5cmp.stdout,
-      /variant +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\) +vs baseline/,
+      /variant +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +gate \(allPass\) +vs baseline/,
     )
     assert.match(r5cmp.stdout, /base +60% \(6\/10\) +60% +10% +100%/)
     assert.match(r5cmp.stdout, /improved +100% \(10\/10\) +100% +100% +100%/)
