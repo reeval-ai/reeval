@@ -284,7 +284,12 @@ const SHELL_PREAMBLE = new Set([
 
 /** Summarizes a shell command line into its canonical program + primary subcommand for rollups. */
 export function summarizeShellProgram(command: string): string {
-  const segments = parseCommandLine(command)
+  let segments: ReturnType<typeof parseCommandLine> = []
+  try {
+    segments = parseCommandLine(command)
+  } catch {
+    // shell-quote refuses an unclosed `${`, as a clipped command can end; the split below works.
+  }
   const target = segments.find((seg) => !SHELL_PREAMBLE.has(seg.program)) ?? segments[0]
   if (!target) {
     const cleaned = command

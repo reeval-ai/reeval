@@ -1323,6 +1323,7 @@ describe('real-world Cursor regressions (compat mode, spool drain, token math, s
     assert.equal(summarizeShellProgram('cd /repo && git log -n 5'), 'git log')
     assert.equal(summarizeShellProgram('cd /repo && yarn test:unit'), 'yarn test:unit')
     assert.equal(summarizeShellProgram('cd /repo && npx tsc --noEmit'), 'tsc')
+    assert.equal(summarizeShellProgram('mv "$f" "${f%'), 'mv', 'a clipped expansion')
     assert.equal(summarizeShellProgram('cd /repo && find / -name foo'), 'find')
 
     const repo = makeTempRepo({
