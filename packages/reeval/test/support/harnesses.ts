@@ -211,6 +211,7 @@ export const harnesses: HarnessRow[] = [
     // The SDK reports the resolved model with its parameters, e.g. composer-2.5[fast=false].
     servedModel: /^composer-2\.5/,
     wireModel: null,
+    reasoning: { tokens: true, text: true },
   },
   {
     id: 'antigravity',

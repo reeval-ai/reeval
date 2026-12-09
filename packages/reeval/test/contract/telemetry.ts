@@ -122,7 +122,7 @@ export const TELEMETRY: Record<AgentKind, Row> = {
     },
     cacheRead: { state: 'captured', note: 'from the SDK only', unverified: true },
     cacheWrite: { state: 'captured', note: 'from the SDK only', unverified: true },
-    reasoningTokens: notProduced,
+    reasoningTokens: { state: 'captured', note: 'from the SDK only', unverified: true },
     reasoningText: captured,
     perCallUsage: dropped('the SDK and `agent-store` keep turn totals only'),
     sideCallUsage: { state: 'dropped', note: 'the wire is protobuf', unverified: true },

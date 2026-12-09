@@ -916,6 +916,34 @@ describe("replay: the Cursor runner's format holds every failure it can report",
     ] as const)
       assert.notDeepEqual(unknownSignatures('cursor', substituted('cursor', [from, to])), [], to)
   })
+
+  test('reasoningTokens on event/usage and result.usage is accepted and normalized', async () => {
+    const events = substituted('cursor', [
+      '"totalTokens":25927',
+      '"totalTokens":25927,"reasoningTokens":123',
+    ])
+    assert.deepEqual(unknownSignatures('cursor', events), [])
+    const unknown = substituted('cursor', [
+      '"totalTokens":25927',
+      '"totalTokens":25927,"unknownTokens":1',
+    ])
+    assert.deepEqual(unknownSignatures('cursor', unknown), [
+      'event/usage .event.usage.unknownTokens',
+      'result .usage.unknownTokens',
+    ])
+
+    const t = new CursorSdkStreamTranslator({ workDir: '/reeval/workspace' })
+    const parts = events.flatMap((e) => t.push(JSON.stringify(e)))
+    const { usage } = await turnThrough(parts)
+    assert.deepEqual(usage, {
+      input: 25659 - 19712,
+      output: 268,
+      cacheRead: 19712,
+      cacheWrite: 0,
+      reasoning: 123,
+    })
+    assert.equal(promptTokens(usage) + usage.output, 25927)
+  })
 })
 
 describe("replay: Antigravity's cached turn (agy 1.4.4)", () => {
