@@ -291,46 +291,46 @@ const lines = (...l: string[]) => `${l.join('\n')}\n`
 const LIST = [
   [
     '✓ writes-greet-js              100% (1/1)                   gate: allPass() passed',
-    'agent            pass rate   avg score  steps (med)  time (med)  cost / pass  gate (allPass)',
-    'fake             100% (1/1)  100%       –            88ms        –            PASS',
+    'agent            pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)',
+    'fake             100% (1/1)  100%       –            88ms        –             –            PASS',
   ],
   [
     '✗ greets-in-french             0% (0/1)                     gate: allPass() failed',
-    'agent            pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)',
-    'fake             0% (0/1)   0%         –            133ms       –            FAIL',
-    'trial  score  result  what happened                    steps  tools  time   cost',
-    '#1     0%     Fail    greet.js has no French greeting  –      1      133ms  –',
+    'agent            pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)',
+    'fake             0% (0/1)   0%         –            133ms       –             –            FAIL',
+    'trial  score  result  what happened                    steps  tools  time   tokens  cost',
+    '#1     0%     Fail    greet.js has no French greeting  –      1      133ms  –       –',
     '  file: greet.js',
     '  exitCode: 1',
     '  after turn 1',
   ],
   [
     '✗ explains-why-greet-js-fails  mean 67% · 1/2 trials ≥ 80%  gate: passRate(0.8) failed',
-    'agent            pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  gate (>= 80%)',
-    'fake             50% (1/2)  67%        n/a     n/a     –            123ms       –            FAIL',
+    'agent            pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  gate (>= 80%)',
+    'fake             50% (1/2)  67%        n/a     n/a     –            123ms       –             –            FAIL',
     'pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.',
-    'trial  score  result                             what happened  steps  tools  time   cost',
-    '#1     83%    Pass                                              –      1      140ms  –',
-    '#2     50%    Fail: judge:How clearly does the…  partly         –      1      106ms  –',
+    'trial  score  result                             what happened  steps  tools  time   tokens  cost',
+    '#1     83%    Pass                                              –      1      140ms  –       –',
+    '#2     50%    Fail: judge:How clearly does the…  partly         –      1      106ms  –       –',
     'Observed:',
     '  answer  the name is null 1 · Docker is down 1',
   ],
   [
     '· reads-the-fixture-repo       0% (0/1)                     report-only',
-    'agent            pass rate  avg score  steps (med)  time (med)  cost / pass',
-    'fake             0% (0/1)   0%         –            113ms       –',
-    'trial  score  result  what happened                steps  tools  time   cost',
-    '#1     0%     Fail    the fixture repo is missing  –      1      113ms  –',
+    'agent            pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass',
+    'fake             0% (0/1)   0%         –            113ms       –             –',
+    'trial  score  result  what happened                steps  tools  time   tokens  cost',
+    '#1     0%     Fail    the fixture repo is missing  –      1      113ms  –       –',
     '  after turn 1',
     '  at task (evals/reads-the-fixture-repo.eval.ts:9:13)',
   ],
   [
     '· starts-its-sandbox           infra error',
-    'agent            pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)',
-    'broken           n/a        n/a        –            –           –            FAIL',
+    'agent            pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)',
+    'broken           n/a        n/a        –            –           –             –            FAIL',
     'All 1 trials crashed. See logs.',
-    'trial  score  result       what happened               steps  tools  time  cost',
-    '#1     –      Infra error  the fake sandbox fell over  –      0      66ms  –',
+    'trial  score  result       what happened               steps  tools  time  tokens  cost',
+    '#1     –      Infra error  the fake sandbox fell over  –      0      66ms  –       –',
   ],
   ['– greets-in-welsh              skipped'],
   ['– greets-in-klingon            skipped'],
@@ -427,8 +427,8 @@ describe('plain renderer', () => {
     const row = out.findIndex((l) => l.startsWith('├─ ✓ writes-greet-js'))
     assert.deepEqual(out.slice(row, row + 4), [
       '├─ ✓ writes-greet-js              100% (1/1)                   gate: allPass() passed',
-      '│    agent            pass rate   avg score  steps (med)  time (med)  cost / pass  gate (allPass)',
-      '│    fake             100% (1/1)  100%       –            88ms        –            PASS',
+      '│    agent            pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)',
+      '│    fake             100% (1/1)  100%       –            88ms        –             –            PASS',
       '│    Worth knowing: served by Anthropic 2 · Amazon Bedrock 1; judge served by Google 1',
     ])
   })
@@ -1312,8 +1312,8 @@ describe('interactive renderer', () => {
     const expectedSinglePlain = [
       'evals/results.eval.ts',
       '└─ ✓ writes-greet-js  100% (1/1)  gate: allPass() passed',
-      '     agent            pass rate   avg score  steps (med)  time (med)  cost / pass  gate (allPass)',
-      '     fake             100% (1/1)  100%       –            88ms        –            PASS',
+      '     agent            pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)',
+      '     fake             100% (1/1)  100%       –            88ms        –             –            PASS',
       '',
       'Done in 6m 05s · 1 eval · 1 passed',
       'Browse it: reeval studio · summary .reeval/runs/run-1/summary.md',
@@ -1337,8 +1337,8 @@ describe('interactive renderer', () => {
         '',
         'evals/results.eval.ts',
         '  ✓ writes-greet-js  100% (1/1)  gate: allPass() passed',
-        '    agent            pass rate   avg score  steps (med)  time (med)  cost / pass  gate (allPass)',
-        '    fake             100% (1/1)  100%       –            88ms        –            PASS',
+        '    agent            pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)',
+        '    fake             100% (1/1)  100%       –            88ms        –             –            PASS',
         '',
         'Done in 6m 05s · 1 eval · 1 passed',
         'Browse it: reeval studio · summary .reeval/runs/run-1/summary.md',
@@ -1370,7 +1370,7 @@ describe('interactive renderer', () => {
     const mixedOut = render(mixedEvents, options({ outputLogs: 'none', heartbeatMs: 0 }))
     assert.match(
       mixedOut,
-      /^├─ · report-only-pass +100% \(1\/1\) +report-only\n│ {4}agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass\n│ {4}fake +100% \(1\/1\) +100% +– +88ms +–\n├─ – greets-in-welsh +skipped\n├─ ○ canceled-mid-run +canceled\n│ {4}agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\)\n│ {4}fake +1 canceled +– +– +– +– +n\/a\n│ {4}trial +score +result +what happened +steps +tools +time +cost\n│ {4}#1 +– +Canceled +The run was canceled +– +1 +88ms +–\n└─ – canceled-not-started +not run\n\nInterrupted:/m,
+      /^├─ · report-only-pass +100% \(1\/1\) +report-only\n│ {4}agent +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass\n│ {4}fake +100% \(1\/1\) +100% +– +88ms +– +–\n├─ – greets-in-welsh +skipped\n├─ ○ canceled-mid-run +canceled\n│ {4}agent +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +gate \(allPass\)\n│ {4}fake +1 canceled +– +– +– +– +– +n\/a\n│ {4}trial +score +result +what happened +steps +tools +time +tokens +cost\n│ {4}#1 +– +Canceled +The run was canceled +– +1 +88ms +– +–\n└─ – canceled-not-started +not run\n\nInterrupted:/m,
     )
   })
 

@@ -86,6 +86,7 @@
                       "costPerSuccess": null,
                       "meanScore": 1
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -97,6 +98,7 @@
                         "steps": null,
                         "toolCalls": 1,
                         "durationMs": 148,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -167,6 +169,7 @@
                       "costPerSuccess": null,
                       "meanScore": 0
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -178,6 +181,7 @@
                         "steps": null,
                         "toolCalls": 1,
                         "durationMs": 150,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": {
                           "kind": "task",
@@ -274,6 +278,7 @@
                       "costPerSuccess": null,
                       "meanScore": 1
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -285,6 +290,7 @@
                         "steps": null,
                         "toolCalls": 1,
                         "durationMs": 151,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -334,6 +340,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 148,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -360,6 +367,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 150,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -377,6 +385,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 151,
+                "tokens": null,
                 "costUsd": null
               }
             ]
@@ -453,6 +462,7 @@
                       "costPerSuccess": null,
                       "meanScore": 1
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -464,6 +474,7 @@
                         "steps": null,
                         "toolCalls": 0,
                         "durationMs": 87,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -478,6 +489,7 @@
                         "steps": null,
                         "toolCalls": 0,
                         "durationMs": 102,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -550,6 +562,7 @@
                       "costPerSuccess": null,
                       "meanScore": 1
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -561,6 +574,7 @@
                         "steps": null,
                         "toolCalls": 0,
                         "durationMs": 79,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -575,6 +589,7 @@
                         "steps": null,
                         "toolCalls": 0,
                         "durationMs": 89,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -647,6 +662,7 @@
                       "costPerSuccess": null,
                       "meanScore": 0.5
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -658,6 +674,7 @@
                         "steps": null,
                         "toolCalls": 0,
                         "durationMs": 102,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -672,6 +689,7 @@
                         "steps": null,
                         "toolCalls": 0,
                         "durationMs": 95,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -746,6 +764,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 87,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -763,6 +782,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 102,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -780,6 +800,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 79,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -797,6 +818,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 89,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -825,6 +847,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 102,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -853,6 +876,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 95,
+                "tokens": null,
                 "costUsd": null
               }
             ]
@@ -919,6 +943,7 @@
                   "costPerSuccess": null,
                   "meanScore": 0.6666666666666667
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -930,6 +955,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 140,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -944,6 +970,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 106,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -1032,6 +1059,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 140,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -1067,6 +1095,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 106,
+                "tokens": null,
                 "costUsd": null
               }
             ]
@@ -1131,6 +1160,7 @@
                   "costPerSuccess": null,
                   "meanScore": 0
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -1142,6 +1172,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 133,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": {
                       "kind": "task",
@@ -1229,6 +1260,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 133,
+                "tokens": null,
                 "costUsd": null
               }
             ]
@@ -1289,6 +1321,7 @@
                   "costPerSuccess": null,
                   "meanScore": null
                 },
+                "tokens": null,
                 "trialRows": [],
                 "fingerprint": "22983cede08a9d234e7fbae5ad7b64c274b5809dfb3d21bd3fb17c230fd0dca2",
                 "context": [],
@@ -1386,6 +1419,7 @@
                       "costPerSuccess": null,
                       "meanScore": 0
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -1397,6 +1431,7 @@
                         "steps": null,
                         "toolCalls": 1,
                         "durationMs": 220,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -1465,6 +1500,7 @@
                       "costPerSuccess": null,
                       "meanScore": 1
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -1476,6 +1512,7 @@
                         "steps": null,
                         "toolCalls": 1,
                         "durationMs": 231,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -1601,6 +1638,7 @@
                       "costPerSuccess": null,
                       "meanScore": 0
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -1612,6 +1650,7 @@
                         "steps": null,
                         "toolCalls": 1,
                         "durationMs": 197,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -1680,6 +1719,7 @@
                       "costPerSuccess": null,
                       "meanScore": 1
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -1691,6 +1731,7 @@
                         "steps": null,
                         "toolCalls": 1,
                         "durationMs": 237,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -1816,6 +1857,7 @@
                       "costPerSuccess": null,
                       "meanScore": 0
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -1827,6 +1869,7 @@
                         "steps": null,
                         "toolCalls": 1,
                         "durationMs": 156,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -1895,6 +1938,7 @@
                       "costPerSuccess": null,
                       "meanScore": 1
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -1906,6 +1950,7 @@
                         "steps": null,
                         "toolCalls": 1,
                         "durationMs": 160,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -2031,6 +2076,7 @@
                       "costPerSuccess": null,
                       "meanScore": 0
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -2042,6 +2088,7 @@
                         "steps": null,
                         "toolCalls": 1,
                         "durationMs": 134,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -2110,6 +2157,7 @@
                       "costPerSuccess": null,
                       "meanScore": 1
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -2121,6 +2169,7 @@
                         "steps": null,
                         "toolCalls": 1,
                         "durationMs": 131,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -2291,6 +2340,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 231,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -2308,6 +2358,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 237,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -2325,6 +2376,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 160,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -2342,6 +2394,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 131,
+                "tokens": null,
                 "costUsd": null
               }
             ]
@@ -2406,6 +2459,7 @@
                   "costPerSuccess": null,
                   "meanScore": 1
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -2417,6 +2471,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 193,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -2476,6 +2531,7 @@
                   "costPerSuccess": null,
                   "meanScore": 0
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -2487,6 +2543,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 202,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -2548,6 +2605,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 193,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -2576,6 +2634,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 202,
+                "tokens": null,
                 "costUsd": null
               }
             ]
@@ -2644,6 +2703,7 @@
                   "costPerSuccess": null,
                   "meanScore": 0
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -2655,6 +2715,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 259,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -2669,6 +2730,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 259,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -2683,6 +2745,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 116,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -2697,6 +2760,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 112,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -2777,6 +2841,7 @@
                   "costPerSuccess": null,
                   "meanScore": 1
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -2788,6 +2853,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 289,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -2802,6 +2868,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 214,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -2816,6 +2883,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 136,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -2830,6 +2898,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 112,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -2950,6 +3019,7 @@
                   "costPerSuccess": null,
                   "meanScore": 0
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -2961,6 +3031,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 285,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -2975,6 +3046,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 191,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -2989,6 +3061,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 124,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -3003,6 +3076,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 96,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -3124,6 +3198,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 289,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -3141,6 +3216,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 214,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -3158,6 +3234,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 136,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -3175,6 +3252,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 112,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -3210,6 +3288,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 285,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -3245,6 +3324,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 191,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -3280,6 +3360,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 124,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -3315,6 +3396,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 96,
+                "tokens": null,
                 "costUsd": null
               }
             ]
@@ -3375,6 +3457,7 @@
                   "costPerSuccess": null,
                   "meanScore": null
                 },
+                "tokens": null,
                 "trialRows": [],
                 "fingerprint": "22983cede08a9d234e7fbae5ad7b64c274b5809dfb3d21bd3fb17c230fd0dca2",
                 "context": [],
@@ -3466,6 +3549,7 @@
                   "costPerSuccess": null,
                   "meanScore": 0
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -3477,6 +3561,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 250,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -3491,6 +3576,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 235,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -3505,6 +3591,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 75,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -3519,6 +3606,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 73,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -3599,6 +3687,7 @@
                   "costPerSuccess": null,
                   "meanScore": 1
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -3610,6 +3699,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 263,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -3624,6 +3714,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 231,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -3638,6 +3729,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 63,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -3652,6 +3744,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 86,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -3754,6 +3847,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 263,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -3771,6 +3865,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 231,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -3788,6 +3883,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 63,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -3805,6 +3901,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 86,
+                "tokens": null,
                 "costUsd": null
               }
             ]
@@ -3873,6 +3970,7 @@
                   "costPerSuccess": null,
                   "meanScore": 1
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -3884,6 +3982,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 181,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -3898,6 +3997,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 160,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -3912,6 +4012,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 90,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -3926,6 +4027,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 108,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -3994,6 +4096,7 @@
                   "costPerSuccess": null,
                   "meanScore": 0
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -4005,6 +4108,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 187,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4019,6 +4123,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 180,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4033,6 +4138,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 91,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4047,6 +4153,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 136,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4179,6 +4286,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 187,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -4207,6 +4315,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 180,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -4235,6 +4344,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 91,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -4263,6 +4373,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 136,
+                "tokens": null,
                 "costUsd": null
               }
             ]
@@ -4331,6 +4442,7 @@
                   "costPerSuccess": null,
                   "meanScore": 0
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -4342,6 +4454,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 170,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4356,6 +4469,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 145,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4370,6 +4484,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 119,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4384,6 +4499,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 177,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4464,6 +4580,7 @@
                   "costPerSuccess": null,
                   "meanScore": 1
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -4475,6 +4592,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 196,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4489,6 +4607,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 134,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4503,6 +4622,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 122,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4517,6 +4637,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 190,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4637,6 +4758,7 @@
                   "costPerSuccess": null,
                   "meanScore": 0
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -4648,6 +4770,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 169,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4662,6 +4785,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 109,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4676,6 +4800,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 99,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4690,6 +4815,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 168,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4770,6 +4896,7 @@
                   "costPerSuccess": null,
                   "meanScore": 0
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -4781,6 +4908,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 181,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4795,6 +4923,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 115,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4809,6 +4938,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 90,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4823,6 +4953,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 148,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -4937,6 +5068,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 196,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -4954,6 +5086,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 134,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -4971,6 +5104,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 122,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -4988,6 +5122,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 190,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -5016,6 +5151,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 181,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -5044,6 +5180,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 115,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -5072,6 +5209,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 90,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -5100,6 +5238,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 148,
+                "tokens": null,
                 "costUsd": null
               }
             ]
@@ -5164,6 +5303,7 @@
                   "costPerSuccess": null,
                   "meanScore": 0
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -5175,6 +5315,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 113,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": {
                       "kind": "task",
@@ -5246,6 +5387,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 113,
+                "tokens": null,
                 "costUsd": null
               }
             ]
@@ -5306,6 +5448,7 @@
                   "costPerSuccess": null,
                   "meanScore": null
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -5317,6 +5460,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 66,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -5381,6 +5525,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 66,
+                "tokens": null,
                 "costUsd": null
               }
             ]
@@ -5445,6 +5590,7 @@
                   "costPerSuccess": null,
                   "meanScore": 1
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -5456,6 +5602,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 88,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -5508,6 +5655,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 88,
+                "tokens": null,
                 "costUsd": null
               }
             ]

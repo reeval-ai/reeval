@@ -8,6 +8,7 @@ import type { Interval } from '../stats.ts'
 import { cellDiagnosticNotes, meanPassMap, median } from '../stats.ts'
 import { clip, formatDuration, plural } from '../text.ts'
 import type { GateResult, PassEstimator } from '../types.ts'
+import { formatCompactTokens } from '../usage.ts'
 import { formatUsd } from '../view/cost.ts'
 import { formatCount } from '../view/effort.ts'
 import { gateStatusLine, standing, tallyParts } from '../view/gate-display.ts'
@@ -143,8 +144,11 @@ function passRateCell(c: Colors, cell: CellResult): string | Text {
   return parts.length ? parts.join(' · ') : 'not run'
 }
 
-const medianCell = (c: Colors, v: number | null, fmt: (x: number) => string): string | Text =>
-  v !== null ? fmt(v) : t('–', c.dim)
+const medianCell = (
+  c: Colors,
+  v: number | null | undefined,
+  fmt: (x: number) => string,
+): string | Text => (v != null && Number.isFinite(v) ? fmt(v) : t('–', c.dim))
 
 function gateCellText(
   c: Colors,
@@ -331,8 +335,8 @@ function vsBaselineCell(
 
 /**
  * Per-cell rollup table: `variant`/`agent | pass rate | avg score | [pass^k | pass@k] |
- * steps (med) | time (med) | cost / pass | [gate] | [vs baseline]`, plus `-v` intervals,
- * unbiased footnote when `sampleN < k`, unexplained errors, and failed grader matrix.
+ * steps (med) | time (med) | tokens (med) | cost / pass | [gate] | [vs baseline]`, plus `-v`
+ * intervals, unbiased footnote when `sampleN < k`, unexplained errors, and failed grader matrix.
  */
 function cellMetricsTable(
   c: Colors,
@@ -359,6 +363,7 @@ function cellMetricsTable(
       ...(showK ? [t(passHatHeader, c.dim), t(passAtHeader, c.dim)] : []),
       t('steps (med)', c.dim),
       t('time (med)', c.dim),
+      t('tokens (med)', c.dim),
       t('cost / pass', c.dim),
       ...(showGate ? [t(gateColumnHeader(o.gates, 'lower') ?? 'gate', c.dim)] : []),
       ...(hasVs ? [t('vs baseline', c.dim)] : []),
@@ -393,6 +398,7 @@ function cellMetricsTable(
         ...(showK ? [passHat, passAt] : []),
         medianCell(c, m.steps, formatCount),
         medianCell(c, m.durationMs, formatDuration),
+        medianCell(c, cell.tokens, formatCompactTokens),
         costPerPass,
         ...(showGate ? [gateCellText(c, cell.gated, cell.outcome, counted, cell.infraError)] : []),
         ...(hasVs ? [vsBaselineCell(c, cell, cells, o.verbose)] : []),
@@ -564,6 +570,8 @@ function pooledMetrics(cases: CaseResult[], key: string) {
   }
   const stepsOf = (list: typeof trials) =>
     median(list.flatMap((tr) => (tr.steps !== null ? [tr.steps] : [])))
+  const tokensOf = (list: typeof trials) =>
+    median(list.flatMap((tr) => (tr.tokens !== null ? [tr.tokens] : [])))
   const scores = trials.flatMap((tr) => (tr.score !== null ? [tr.score] : []))
   const weightedCellMeanScore = cellMeanScores.length
     ? cellMeanScores.reduce((a, b) => a + b.mean * b.weight, 0) /
@@ -588,6 +596,7 @@ function pooledMetrics(cases: CaseResult[], key: string) {
     passHatK: meanPassMap(passHatEntries),
     steps: stepsOf(trials),
     durationMs: median(trials.map((tr) => tr.durationMs)),
+    tokens: tokensOf(trials),
     costPerSuccess: passed > 0 && totalCost !== null ? totalCost / passed : null,
   }
 }
@@ -649,6 +658,7 @@ function pooledBody(
         ...(showK ? [t(passHatHeader, c.dim), t(passAtHeader, c.dim)] : []),
         t('steps (med)', c.dim),
         t('time (med)', c.dim),
+        t('tokens (med)', c.dim),
         t('cost / pass', c.dim),
         ...(showGate ? [t(gateColumnHeader(e.gates, 'lower') ?? 'gate', c.dim)] : []),
         ...(hasVs ? [t('vs baseline', c.dim)] : []),
@@ -711,6 +721,7 @@ function pooledBody(
         ...(showK ? [passHat, passAt] : []),
         medianCell(c, m.steps, formatCount),
         medianCell(c, m.durationMs, formatDuration),
+        medianCell(c, m.tokens, formatCompactTokens),
         hasPass && m.costPerSuccess !== null ? formatUsd(m.costPerSuccess) : t('–', c.dim),
         ...(showGate ? [gateCellText(c, col.gated, cellOutcome, m.counted, m.infraError)] : []),
         ...(hasVs ? [vs] : []),
@@ -829,7 +840,7 @@ function trialResultText(c: Colors, a: ScoredTrial): Text {
 const COMPACT_TRIALS = 8
 
 /**
- * Per-trial breakdown table (`trial | result | what happened | steps | tools | time | cost`),
+ * Per-trial breakdown table (`trial | result | what happened | steps | tools | time | tokens | cost`),
  * grouped by cell when an eval has multiple target cells, with `full: true` on `EvalError`
  * stack frames so `status.ts` can show them to `-v` and agent mode while keeping plain compact.
  */
@@ -905,6 +916,7 @@ export function trialBreakdownEntries(
           t('steps', c.dim),
           t('tools', c.dim),
           t('time', c.dim),
+          t('tokens', c.dim),
           t('cost', c.dim),
         ],
       },
@@ -927,6 +939,9 @@ export function trialBreakdownEntries(
           a.steps !== null ? formatCount(a.steps) : t('–', c.dim),
           formatCount(a.toolCalls),
           formatDuration(a.durationMs),
+          a.tokens != null && Number.isFinite(a.tokens)
+            ? formatCompactTokens(a.tokens)
+            : t('–', c.dim),
           a.costUsd !== null ? formatUsd(a.costUsd) : t('–', c.dim),
         ],
       })
@@ -981,7 +996,7 @@ export function trialBreakdownEntries(
 }
 
 /**
- * Per-trial breakdown table (`trial | result | what happened | steps | tools | time | cost`),
+ * Per-trial breakdown table (`trial | result | what happened | steps | tools | time | tokens | cost`),
  * grouped by cell when an eval has multiple target cells. Includes thrown-task details and check
  * locations under failing rows.
  */

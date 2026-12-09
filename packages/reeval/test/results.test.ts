@@ -1035,6 +1035,7 @@ describe('gates', () => {
       measures: null,
       checks: [],
       errors: [],
+      tokens: null,
       trialRows: [],
       metrics: {
         passRate: passed + failed ? passed / (passed + failed) : null,
@@ -1104,7 +1105,7 @@ describe('gates', () => {
     const block = evalBlock(colors(false), evalResult).join('\n')
     assert.match(
       block,
-      /variant +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +cost \/ pass +vs baseline/,
+      /variant +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +vs baseline/,
     )
     assert.match(block, /base +80% \(8\/10\) +80% +40% +100%/)
     assert.match(block, /var +86% \(6\/7\) · 3 infra errors +86% +n\/a +n\/a/)

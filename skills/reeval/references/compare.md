@@ -44,7 +44,7 @@ does not layer, inherit or extend. Share setup first (the example is in SKILL.md
   rate reaches `r`, and unset `gate` only reports. Infra errors don't count; a cell is `infra_error`
   only when nothing counted. Headline tables show `pass rate`, `avg score`, `pass^<k>` and
   `pass@<k>` (whenever any cell plans more than 1 trial; hidden only when every cell plans 1),
-  all-trial `steps (med)` and `time (med)`, `cost / pass`, `gate` when gated, and `vs baseline`.
+  all-trial `steps (med)`, `time (med)`, and `tokens (med)`, `cost / pass`, `gate` when gated, and `vs baseline`.
   Under the default `'unbiased'` estimator, rows need `n >= k` valid trials (else `n/a` with a
   diagnostic note); under `'simple'`, headers append `(simple)` and rows need `n > 1`.
 - **Lift** is the variant's mean score minus the baseline's, with a 95% interval. The result block

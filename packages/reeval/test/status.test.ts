@@ -87,45 +87,45 @@ const stableList = (text: string) =>
 
 const PLAIN = `evals/colors.eval.ts
 └─ ✗ colors  33% (1/3)  gate: allPass() failed
-     agent  pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)
-     fake  33% (1/3)  33%  –  <t>  –  FAIL
-     trial  score  result  what happened  steps  tools  time  cost
-     #red  0%  Fail: is-green  is-green scored 0%  –  0  <t>  –
-     #green  100%  Pass  –  0  <t>  –
-     #blue  0%  Fail: is-green  is-green scored 0%  –  0  <t>  –
+     agent  pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
+     fake  33% (1/3)  33%  –  <t>  –  –  FAIL
+     trial  score  result  what happened  steps  tools  time  tokens  cost
+     #red  0%  Fail: is-green  is-green scored 0%  –  0  <t>  –  –
+     #green  100%  Pass  –  0  <t>  –  –
+     #blue  0%  Fail: is-green  is-green scored 0%  –  0  <t>  –  –
 
 evals/compares.eval.ts
 └─ ✓ compares  100% (1/1)  gate: allPass() passed
-     variant  pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)  vs baseline
-     plain  0% (0/1)  0%  –  <t>  –  n/a
+     variant  pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)  vs baseline
+     plain  0% (0/1)  0%  –  <t>  –  –  n/a
        error  score 0.00 below 1: has-file:marker.txt scored 0.00
-     marked  100% (1/1)  100%  –  <t>  –  PASS  +100 pts · helped
+     marked  100% (1/1)  100%  –  <t>  –  –  PASS  +100 pts · helped
      Worth knowing: 1 trial per side; set trials: 4 at evals/compares.eval.ts to confirm this difference.
 
 evals/passes.eval.ts
 └─ ✓ passes  100% (1/1)  gate: allPass() passed
-     agent  pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)
-     fake  100% (1/1)  100%  –  <t>  –  PASS
+     agent  pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
+     fake  100% (1/1)  100%  –  <t>  –  –  PASS
 
 evals/throws.eval.ts
 └─ ✗ throws  0% (0/1)  gate: allPass() failed
-     agent  pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)
-     fake  0% (0/1)  0%  –  <t>  –  FAIL
-     trial  score  result  what happened  steps  tools  time  cost
-     #1  0%  Fail  the fixture is missing  –  0  <t>  –
+     agent  pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
+     fake  0% (0/1)  0%  –  <t>  –  –  FAIL
+     trial  score  result  what happened  steps  tools  time  tokens  cost
+     #1  0%  Fail  the fixture is missing  –  0  <t>  –  –
        after turn 1
        at task (evals/throws.eval.ts:5:11)
 
 evals/two-checks-fail.eval.ts
 └─ ✗ two-checks-fail  0% (0/2)  gate: allPass() failed
-     agent  pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  gate (allPass)
-     fake  0% (0/2)  0%  n/a  n/a  –  <t>  –  FAIL
+     agent  pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
+     fake  0% (0/2)  0%  n/a  n/a  –  <t>  –  –  FAIL
      pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
-     trial  score  result  what happened  steps  tools  time  cost
-     #1  0%  Fail  first check 1 !== 2  –  0  <t>  –
+     trial  score  result  what happened  steps  tools  time  tokens  cost
+     #1  0%  Fail  first check 1 !== 2  –  0  <t>  –  –
        after turn 1
        at task (evals/two-checks-fail.eval.ts:7:33)
-     #2  0%  Fail  second check 'a' !== 'b'  –  0  <t>  –
+     #2  0%  Fail  second check 'a' !== 'b'  –  0  <t>  –  –
        after turn 1
        at task (evals/two-checks-fail.eval.ts:8:17)
 
@@ -184,10 +184,10 @@ test('a compare whose effort holds prints its comparison, which every reader sha
   const list = listOf(run.stdout)
   assert.match(
     list,
-    /^ {5}variant +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +cost \/ pass +gate \(allPass\) +vs baseline\n {5}plain +100% \(4\/4\) +100% +100% +100% +– +(\d+(?:\.\d+)?)(ms|s) +– +n\/a\n {5}marked +100% \(4\/4\) +100% +100% +100% +– +(\d+(?:\.\d+)?)(ms|s) +– +PASS +same · [4-6](?:\.\d)?× faster$/m,
+    /^ {5}variant +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +gate \(allPass\) +vs baseline\n {5}plain +100% \(4\/4\) +100% +100% +100% +– +(\d+(?:\.\d+)?)(ms|s) +– +– +n\/a\n {5}marked +100% \(4\/4\) +100% +100% +100% +– +(\d+(?:\.\d+)?)(ms|s) +– +– +PASS +same · [4-6](?:\.\d)?× faster$/m,
   )
   const match =
-    /plain +100% \(4\/4\) +100% +100% +100% +– +(\d+(?:\.\d+)?)(ms|s) +– +n\/a\n {5}marked +100% \(4\/4\) +100% +100% +100% +– +(\d+(?:\.\d+)?)(ms|s)/m.exec(
+    /plain +100% \(4\/4\) +100% +100% +100% +– +(\d+(?:\.\d+)?)(ms|s) +– +– +n\/a\n {5}marked +100% \(4\/4\) +100% +100% +100% +– +(\d+(?:\.\d+)?)(ms|s)/m.exec(
       list,
     )
   const toMs = (n: string, unit: string) => Number(n) * (unit === 's' ? 1000 : 1)
@@ -348,12 +348,12 @@ export default defineEval({
   const text = (row: { detail: { text: string }[] }) => row.detail.map((d) => d.text).join('\n')
   assert.match(
     text(evalRow(run, e, [])),
-    /^left\n {2}variant +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +vs baseline\n {2}plain +100% \(1\/1\) +.*\n {2}marked +100% \(1\/1\) +.* +same\nright\n {2}variant +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass +vs baseline\n {2}plain +0% \(0\/1\) +.*\n {4}error {2}on left false !== true\n {2}marked +0% \(0\/1\) +.* +same$/m,
+    /^left\n {2}variant +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +vs baseline\n {2}plain +100% \(1\/1\) +.*\n {2}marked +100% \(1\/1\) +.* +same\nright\n {2}variant +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +vs baseline\n {2}plain +0% \(0\/1\) +.*\n {4}error {2}on left false !== true\n {2}marked +0% \(0\/1\) +.* +same$/m,
   )
   const alone = { ...e, cells: e.cells.filter((c) => c.variant === null) }
   assert.match(
     text(evalRow(run, alone, [])),
-    /^left\n {2}variant +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass\n {2}plain +100% \(1\/1\) +.*\nright\n {2}variant +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass\n {2}plain +0% \(0\/1\) +.*$/m,
+    /^left\n {2}variant +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass\n {2}plain +100% \(1\/1\) +.*\nright\n {2}variant +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass\n {2}plain +0% \(0\/1\) +.*$/m,
   )
 })
 
@@ -420,32 +420,32 @@ export default defineEval({
 
 const NEAR_LIST = `evals/capability.eval.ts
 └─ ✗ capability  mean 79% · 0/4 trials ≥ 80%  gate: anyPass() failed
-     agent  pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  gate (anyPass)
-     fake  0% (0/4)  79%  n/a  n/a  –  <t>  –  FAIL
+     agent  pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  gate (anyPass)
+     fake  0% (0/4)  79%  n/a  n/a  –  <t>  –  –  FAIL
      pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
-     trial  score  result  what happened  steps  tools  time  cost
-     #a · #1  79%  Fail: near  near scored 79%  –  0  <t>  –
-     #a · #2  79%  Fail: near  near scored 79%  –  0  <t>  –
-     #b · #1  79%  Fail: near  near scored 79%  –  0  <t>  –
-     #b · #2  79%  Fail: near  near scored 79%  –  0  <t>  –
+     trial  score  result  what happened  steps  tools  time  tokens  cost
+     #a · #1  79%  Fail: near  near scored 79%  –  0  <t>  –  –
+     #a · #2  79%  Fail: near  near scored 79%  –  0  <t>  –  –
+     #b · #1  79%  Fail: near  near scored 79%  –  0  <t>  –  –
+     #b · #2  79%  Fail: near  near scored 79%  –  0  <t>  –  –
 
 evals/floor.eval.ts
 └─ ✗ floor  mean 0% · 0/1 trial ≥ 1%  gate: allPass() failed
-     agent  pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)
-     fake  0% (0/1)  0%  –  <t>  –  FAIL
-     trial  score  result  what happened  steps  tools  time  cost
-     #1  0%  Fail: zero  zero scored 0%  –  0  <t>  –
+     agent  pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
+     fake  0% (0/1)  0%  –  <t>  –  –  FAIL
+     trial  score  result  what happened  steps  tools  time  tokens  cost
+     #1  0%  Fail: zero  zero scored 0%  –  0  <t>  –  –
 
 evals/regression.eval.ts
 └─ ✗ regression  mean 79% · 0/4 trials ≥ 80%  gate: allPass() failed
-     agent  pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  gate (allPass)
-     fake  0% (0/4)  79%  n/a  n/a  –  <t>  –  FAIL
+     agent  pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
+     fake  0% (0/4)  79%  n/a  n/a  –  <t>  –  –  FAIL
      pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
-     trial  score  result  what happened  steps  tools  time  cost
-     #a · #1  79%  Fail: near  near scored 79%  –  0  <t>  –
-     #a · #2  79%  Fail: near  near scored 79%  –  0  <t>  –
-     #b · #1  79%  Fail: near  near scored 79%  –  0  <t>  –
-     #b · #2  79%  Fail: near  near scored 79%  –  0  <t>  –
+     trial  score  result  what happened  steps  tools  time  tokens  cost
+     #a · #1  79%  Fail: near  near scored 79%  –  0  <t>  –  –
+     #a · #2  79%  Fail: near  near scored 79%  –  0  <t>  –  –
+     #b · #1  79%  Fail: near  near scored 79%  –  0  <t>  –  –
+     #b · #2  79%  Fail: near  near scored 79%  –  0  <t>  –  –
 
 Done in <time> · 3 evals · 0 passed · 3 failed gates (anyPass, allPass)`
 
@@ -516,12 +516,12 @@ export default defineEval({
   const plainList = stableList(listOf(plain.stdout))
   assert.match(
     plainList,
-    /evals\/add\.eval\.ts\n└─ · add {2}100% \(1\/1\) {2}report-only\n {5}agent {2}pass rate {2}avg score {2}steps \(med\) {2}time \(med\) {2}cost \/ pass\n {5}fake {2}100% \(1\/1\) {2}100% {2}– {2}<t> {2}–\n/,
+    /evals\/add\.eval\.ts\n└─ · add {2}100% \(1\/1\) {2}report-only\n {5}agent {2}pass rate {2}avg score {2}steps \(med\) {2}time \(med\) {2}tokens \(med\) {2}cost \/ pass\n {5}fake {2}100% \(1\/1\) {2}100% {2}– {2}<t> {2}– {2}–\n/,
     'plain passing report-only eval prints its summary table without a gate column',
   )
   assert.match(
     plainList,
-    /evals\/many\.eval\.ts\n└─ ✓ many {2}100% \(10\/10\) {2}gate: allPass\(\) passed\n {5}agent {2}pass rate {2}avg score {2}pass\^3 {2}pass@3 {2}steps \(med\) {2}time \(med\) {2}cost \/ pass {2}gate \(allPass\)\n {5}fake {2}100% \(10\/10\) {2}100% {2}100% {2}100% {2}– {2}<t> {2}– {2}PASS\n/,
+    /evals\/many\.eval\.ts\n└─ ✓ many {2}100% \(10\/10\) {2}gate: allPass\(\) passed\n {5}agent {2}pass rate {2}avg score {2}pass\^3 {2}pass@3 {2}steps \(med\) {2}time \(med\) {2}tokens \(med\) {2}cost \/ pass {2}gate \(allPass\)\n {5}fake {2}100% \(10\/10\) {2}100% {2}100% {2}100% {2}– {2}<t> {2}– {2}– {2}PASS\n/,
     'plain passing multi-trial single-cell eval prints its summary table with pass^k/pass@k',
   )
   assert.doesNotMatch(plainList, /trial {2}score {2}result/, 'no per-trial rows without -v')
@@ -537,7 +537,7 @@ export default defineEval({
   const plainAdd = evalRow(run, add, [], false, undefined, false)
   assert.match(
     plainAdd.detail.map((d) => d.text).join('\n'),
-    /agent +pass rate +avg score +steps \(med\) +time \(med\) +cost \/ pass/,
+    /agent +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass/,
     'plain report-only passing eval carries the headline table in detail',
   )
   const interactiveAdd = evalRow(run, add, [], false, undefined, true)

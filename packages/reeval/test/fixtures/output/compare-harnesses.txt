@@ -1,9 +1,9 @@
 ✗ greets-in-the-house-style-on-each-agent  gate: allPass() failed
-  agent            pass rate   avg score  steps (med)  time (med)  cost / pass  gate (allPass)
-  skilled          100% (1/1)  100%       –            193ms       –            PASS
-  terse            0% (0/1)    0%         –            202ms       –            FAIL
+  agent            pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
+  skilled          100% (1/1)  100%       –            193ms       –             –            PASS
+  terse            0% (0/1)    0%         –            202ms       –             –            FAIL
   trials · terse
-  trial  score  result                          what happened                       steps  tools  time   cost
-  #1     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      202ms  –
+  trial  score  result                          what happened                       steps  tools  time   tokens  cost
+  #1     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      202ms  –       –
 
 1 eval · 0 passed · 1 failed gate (allPass)
