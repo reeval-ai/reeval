@@ -2,6 +2,9 @@
 // labels, the pool's starts and a trial's lifecycle, all against the fake Daytona API
 // (support/daytona.ts) through the real SDK.
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { DaytonaV0Client } from '@daytona/sdk'
 import { helpersFor } from '../src/environment.ts'
@@ -10,14 +13,18 @@ import { redactSecrets } from '../src/redact.ts'
 import { runLabels } from '../src/sandbox/boat.ts'
 import {
   checkDaytona,
+  closeClient,
   DaytonaRateLimited,
   daytonaCapacity,
   daytonaClient,
   daytonaPoolProvider,
+  daytonaV0Client,
   removeRunSandboxes,
   sshTarget,
   whileLimited,
 } from '../src/sandbox/daytona.ts'
+import { optionalPeer } from '../src/sandbox/optional-peer.ts'
+import { PrepareError } from '../src/sandbox/provider.ts'
 import { project, readRun, runCli } from './helpers.ts'
 import { unreachableMachines } from './support/boat.ts'
 import { type FakeDaytona, fakeDaytona } from './support/daytona.ts'
@@ -85,6 +92,58 @@ describe("Daytona's SSH command", () => {
     assert.equal(sshTarget('ssh ssh.app.daytona.io'), null)
     assert.equal(sshTarget('mosh tok@h'), null)
     assert.equal(sshTarget('ssh -p x tok@h'), null)
+  })
+})
+
+describe('Daytona SDK 2.x checks and disposal', () => {
+  test('refuses a 0.x client without .v0 as a usage error', () => {
+    assert.throws(
+      () => daytonaV0Client({}),
+      (error: unknown) =>
+        error instanceof PrepareError &&
+        error.failure.usage === true &&
+        error.failure.stage === 'daytona' &&
+        /Daytona's SDK 2\.x/.test(error.message),
+    )
+  })
+
+  test('optionalPeer turns an unexported subpath (as in SDK 0.x) into a usage error', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reeval-daytona-v0-'))
+    try {
+      const pkg = join(dir, 'node_modules', '@reeval-test', 'old-sdk')
+      mkdirSync(pkg, { recursive: true })
+      writeFileSync(
+        join(pkg, 'package.json'),
+        JSON.stringify({ name: '@reeval-test/old-sdk', exports: { '.': './index.js' } }),
+      )
+      writeFileSync(join(pkg, 'index.js'), 'export class Daytona {}\n')
+      const load = optionalPeer('@reeval-test/old-sdk/v0', {
+        stage: 'daytona',
+        message: "daytona() needs Daytona's SDK 2.x",
+      })
+      await assert.rejects(
+        () => load(dir),
+        (error: unknown) =>
+          error instanceof PrepareError &&
+          error.failure.usage === true &&
+          error.failure.stage === 'daytona' &&
+          /Daytona's SDK 2\.x/.test(error.message),
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('closeClient tolerates rejections, synchronous throws, and missing disposal', async () => {
+    await closeClient({
+      [Symbol.asyncDispose]: () => Promise.reject(new Error('async boom')),
+    } as unknown as DaytonaV0Client)
+    await closeClient({
+      [Symbol.asyncDispose]() {
+        throw new Error('sync boom')
+      },
+    } as unknown as DaytonaV0Client)
+    await closeClient({} as unknown as DaytonaV0Client)
   })
 })
 

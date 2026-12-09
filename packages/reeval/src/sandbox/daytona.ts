@@ -55,6 +55,12 @@ const loadDaytonaV0Sdk = optionalPeer<DaytonaV0Sdk>(DAYTONA_V0_SDK, {
   message: `daytona() needs Daytona's SDK 2.x, which isn't installed. ${INSTALL_DAYTONA_SDK}`,
 })
 
+/** Checks that Daytona's SDK 2.x (root and `/v0`) is loadable for `projectRoot`. */
+export async function checkDaytonaSdk(projectRoot?: string): Promise<void> {
+  await loadDaytonaSdk(projectRoot)
+  await loadDaytonaV0Sdk(projectRoot)
+}
+
 /** Why `sandbox`'s key can't be read from this process's environment, or null. */
 export function daytonaKeyProblem(
   sandbox: Pick<DaytonaSandboxDescriptor, 'apiKey'>,
@@ -79,6 +85,12 @@ const usage = (message: string) =>
     message,
   })
 
+/** Extracts the v0 client from a constructed SDK instance, refusing a 0.x install with a usage error. */
+export function daytonaV0Client(client: { v0?: DaytonaV0Client }): DaytonaV0Client {
+  if (!client.v0) throw usage(`daytona() needs Daytona's SDK 2.x. ${INSTALL_DAYTONA_SDK}`)
+  return client.v0
+}
+
 /** A client for `sandbox`'s organization; the key goes from the environment to the SDK, nowhere else. */
 export async function daytonaClient(
   sandbox: Pick<DaytonaSandboxDescriptor, 'apiKey'>,
@@ -89,10 +101,15 @@ export async function daytonaClient(
   const { Daytona } = await loadDaytonaSdk(projectRoot)
   const apiKey = hostEnv()[sandbox.apiKey.from]
   registerSecret(apiKey)
-  return new Daytona({ apiKey }).v0
+  return daytonaV0Client(new Daytona({ apiKey }))
 }
 
-const closeClient = (api: DaytonaV0Client) => api[Symbol.asyncDispose]?.().catch(() => {})
+/** Releases a Daytona v0 client without masking an earlier error. */
+export async function closeClient(api: DaytonaV0Client): Promise<void> {
+  try {
+    await api[Symbol.asyncDispose]?.()
+  } catch {}
+}
 
 const statusOf = (error: unknown) => (error as { statusCode?: number }).statusCode
 const headerOf = (error: unknown, name: string): string | null => {

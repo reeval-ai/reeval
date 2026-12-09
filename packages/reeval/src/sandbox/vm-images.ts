@@ -206,7 +206,7 @@ export async function listVmSnapshots(account: VmAccount, root: string): Promise
         lastUsedAt: null,
       }))
   }
-  const { daytonaClient } = await import('./daytona.ts')
+  const { closeClient, daytonaClient } = await import('./daytona.ts')
   const api = await daytonaClient(sandbox, root)
   try {
     const found: VmSnapshot[] = []
@@ -229,7 +229,7 @@ export async function listVmSnapshots(account: VmAccount, root: string): Promise
       if (!listed.items.length || page >= (listed.totalPages ?? page)) return found
     }
   } finally {
-    await api[Symbol.asyncDispose]?.().catch(() => {})
+    await closeClient(api)
   }
 }
 
@@ -246,7 +246,7 @@ export async function deleteVmSnapshot(
       throw new InfraError(`Boat didn't delete snapshot ${snapshot.name}: ${boat.boatError(error)}`)
     })
   } else {
-    const { daytonaClient } = await import('./daytona.ts')
+    const { closeClient, daytonaClient } = await import('./daytona.ts')
     const api = await daytonaClient(account.sandbox, root)
     const statusOf = (error: unknown) => (error as { statusCode?: number }).statusCode
     try {
@@ -258,7 +258,7 @@ export async function deleteVmSnapshot(
         )
       }
     } finally {
-      await api[Symbol.asyncDispose]?.().catch(() => {})
+      await closeClient(api)
     }
   }
   forget([snapshot])

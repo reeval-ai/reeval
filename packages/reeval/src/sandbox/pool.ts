@@ -371,7 +371,9 @@ export class MachinePool<M> {
       for (const slot of [...this.#leased]) this.#release(slot, true)
       await this.#slots.destroy().catch(() => {})
       await Promise.all([...this.#machines].map((m) => this.#remove(m)))
-      await this.#provider.close?.().catch(() => {})
+      try {
+        await this.#provider.close?.()
+      } catch {}
     })()
     return this.#closed
   }
