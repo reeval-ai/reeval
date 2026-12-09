@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.35.0](https://github.com/reeval-ai/reeval/compare/v0.34.0...v0.35.0) (2026-12-09)
+
+
+### Features
+
+* **cli:** add compact tokens column to result tables ([#1259](https://github.com/reeval-ai/reeval/issues/1259)) ([818adee](https://github.com/reeval-ai/reeval/commit/818adeed76613d720e950bea0287dc00e4db8f4e))
+* **cli:** add reeval try command and hide studio from CLI listings ([#1257](https://github.com/reeval-ai/reeval/issues/1257)) ([07ce19a](https://github.com/reeval-ai/reeval/commit/07ce19ad8858dbafd54f2058075ef4cda22073b6))
+* **fx:** record model-call telemetry on host() via in-process fx-relay ([#1246](https://github.com/reeval-ai/reeval/issues/1246)) ([4ca113a](https://github.com/reeval-ai/reeval/commit/4ca113a4d766f4a051cc81181997dea21e74a60d))
+* **host:** capture model-call telemetry via in-process proxy for all harnesses ([#1248](https://github.com/reeval-ai/reeval/issues/1248)) ([539ffb0](https://github.com/reeval-ai/reeval/commit/539ffb03d12f48816df535b985fa90e038882840))
+* **metrics:** align trials config, pass@k/pass^k estimators, and report tables ([#1242](https://github.com/reeval-ai/reeval/issues/1242)) ([6ffa04a](https://github.com/reeval-ai/reeval/commit/6ffa04a6ca4035aba111a17c5ba0699bafc43a78))
+* **ui:** always show summary table at end of reeval run ([#1247](https://github.com/reeval-ai/reeval/issues/1247)) ([ea382ae](https://github.com/reeval-ai/reeval/commit/ea382ae4b78f689b9fb2f72bf42f9eb534e9ebb8))
+
+
+### Bug Fixes
+
+* **agents:** wait for killed process groups to exit in local().close() ([#1269](https://github.com/reeval-ai/reeval/issues/1269)) ([00609bf](https://github.com/reeval-ai/reeval/commit/00609bfa4d8e3dd13cdf98b4aa6f9a21187a65b2))
+* **cli:** polish run output, hide studio hints, and remove report-only labels ([#1270](https://github.com/reeval-ai/reeval/issues/1270)) ([24a0a31](https://github.com/reeval-ai/reeval/commit/24a0a31a1c957de03b31100a79e2e5d3c7da7258))
+* **cursor:** accept reasoningTokens in stream format and telemetry ([#1255](https://github.com/reeval-ai/reeval/issues/1255)) ([ba9aec3](https://github.com/reeval-ai/reeval/commit/ba9aec3b671b31c257b518b4044d0ae9906ab186))
+* **daytona:** support @daytona/sdk 2.x via daytona.v0 ([#1143](https://github.com/reeval-ai/reeval/issues/1143)) ([62ef077](https://github.com/reeval-ai/reeval/commit/62ef077c42582aec861811d57b281f9d2d520e6d))
+* **fx:** bump fx to 0.0.19 and capture statusless command output ([#1252](https://github.com/reeval-ai/reeval/issues/1252)) ([8ab43d4](https://github.com/reeval-ai/reeval/commit/8ab43d44022dc7038c6594f9fc63bfe9de213481))
+* **sandbox-docker:** clear colliding node/npm/pnpm paths in toolchainDockerfile ([#1258](https://github.com/reeval-ai/reeval/issues/1258)) ([3f711fd](https://github.com/reeval-ai/reeval/commit/3f711fd70639cd2da13c1019a28f03bf0fd38a2d))
+
 ## [0.34.0](https://github.com/reeval-ai/reeval/compare/v0.33.0...v0.34.0) (2026-12-08)
 
 
