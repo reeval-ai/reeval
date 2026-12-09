@@ -480,6 +480,8 @@ A session's cost is the one its harness recorded, or else an estimate from its t
 | models.dev | Its public price list, which `reeval sessions` downloads at most once a day. The request sends nothing about you or your sessions, and [`REEVAL_SESSIONS_NO_PRICE_FETCH=1`](/reference/environment-variables#reevalsessionsnopricefetch) turns it off |
 | A bundled table | Claude, GPT-5 and Cursor Composer prices |
 
+Cursor records its default Fast variant of Composer 2.5 as plain `composer-2.5`, which is priced at the standard rate, so estimates for those sessions come out low.
+
 [//]: # (generated:cli-help:sessions)
 
 ```text

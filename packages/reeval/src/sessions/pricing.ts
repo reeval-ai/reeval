@@ -19,6 +19,8 @@ export type SessionPricer = (model: string) => Price | null
  * cache write, output), used when no listed price covers a model: on a machine that has never
  * fetched prices, or for Cursor's own models, which no public list carries. Where a model has no
  * published cache-write rate (Cursor's, OpenAI's before GPT-5.6), its writes bill as input.
+ * Cursor records its Fast variant of Composer 2.5 as plain `composer-2.5`, so those sessions are
+ * priced at the standard rate.
  */
 export const BUNDLED_PRICES: Readonly<Record<string, Price>> = {
   'claude-fable-5-2': [8, 0.2, 10, 40],
