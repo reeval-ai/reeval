@@ -101,7 +101,7 @@ A non-empty `REEVAL_NO_REPORT_HINT` hides the `reeval report` hint after a crash
 
 ## `REEVAL_SESSIONS_NO_PRICE_FETCH`
 
-`REEVAL_SESSIONS_NO_PRICE_FETCH` of `1` stops `reeval sessions` from fetching models.dev's prices. It then estimates costs from the copy already cached on this machine and the bundled table. Its hooks never fetch.
+`REEVAL_SESSIONS_NO_PRICE_FETCH` of `1` stops `reeval sessions` from downloading models.dev's public price list, which it otherwise does at most once a day, sending nothing about you or your sessions. It then estimates costs from the copy already cached on this machine and the bundled table. Its hooks never fetch.
 
 ## `OTEL_EXPORTER_OTLP_ENDPOINT`
 

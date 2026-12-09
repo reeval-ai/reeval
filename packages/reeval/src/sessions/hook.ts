@@ -45,7 +45,6 @@ import {
   summarizeShellProgram,
   summarizeToolDetail,
 } from './paths.ts'
-import { estimateCostUsd, loadSessionPricer } from './pricing.ts'
 import { harnessLazyTokens, snapshotContext, snapshotLazyTokensForHarness } from './snapshot.ts'
 import {
   foldSubagentTokensIntoTurns,
@@ -79,10 +78,6 @@ const asNumber = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) ? v : undefined
 
 const CURSOR_HOOK_MARKER = 'sessions _hook cursor'
-
-/** The session's cost when its harness reported it; null for none or an estimate. */
-const recordedCostUsd = (session: SessionRecord): number | null =>
-  session.costSource === 'estimated' ? null : session.costUsd
 
 /**
  * Detects when a hook invocation is actually coming from Cursor (including Cursor's
@@ -1012,20 +1007,9 @@ function ingestClaudeCode(
       const startedAt = existing?.startedAt ?? ts
       const endedAt = lower === 'sessionend' ? ts : (existing?.endedAt ?? null)
 
-      // The transcript's recorded cost counts its subagents; an estimate prices each one's calls.
-      const estimatedCostUsd =
-        parsed.costUsd === null
-          ? estimateCostUsd(
-              [...parsed.usage, ...subagents.flatMap((sub) => sub.usage)],
-              loadSessionPricer(),
-            )
-          : null
-      const cost =
-        parsed.costUsd !== null
-          ? { costUsd: parsed.costUsd, costSource: 'recorded' as const }
-          : estimatedCostUsd !== null
-            ? { costUsd: estimatedCostUsd, costSource: 'estimated' as const }
-            : { costUsd: existing?.costUsd ?? null, costSource: existing?.costSource ?? null }
+      // The transcript's recorded cost counts its subagents. Without one, the session is priced
+      // from each one's tokens when it's read.
+      const costUsd = parsed.costUsd ?? existing?.costUsd ?? null
       const session: SessionRecord = {
         sessionId,
         repoRoot: sessionRepoRoot,
@@ -1046,7 +1030,9 @@ function ingestClaudeCode(
         cacheReadTokens: parsed.cacheReadTokens + sumAgents((a) => a.cacheReadTokens),
         cacheWriteTokens: parsed.cacheWriteTokens + sumAgents((a) => a.cacheWriteTokens),
         turn1InputTokens: parsed.turn1InputTokens ?? existing?.turn1InputTokens ?? null,
-        ...cost,
+        costUsd,
+        costSource: costUsd === null ? null : 'recorded',
+        modelUsage: [...parsed.usage, ...subagents.flatMap((sub) => sub.usage)],
         bundleHashStart: startHash,
         bundleHashEnd: endHash,
         bundleModified,
@@ -1399,7 +1385,7 @@ function ingestCursor(
           output: Math.max(0, existing.outputTokens - sumPrev((a) => a.outputTokens)),
           cacheRead: Math.max(0, existing.cacheReadTokens - sumPrev((a) => a.cacheReadTokens)),
           cacheWrite: Math.max(0, existing.cacheWriteTokens - sumPrev((a) => a.cacheWriteTokens)),
-          costUsd: recordedCostUsd(existing),
+          costUsd: existing.costUsd,
         }
         sessionSpool(prior)
         family.entries.push(prior)
@@ -1939,7 +1925,7 @@ function materializeCursorSession(
   const baseCostUsd = priorUsage
     ? priorUsage.costUsd
     : prevHasEndedTurn && existing
-      ? recordedCostUsd(existing)
+      ? existing.costUsd
       : null
 
   // Each subagent is its own conversation, so its tokens add to the main agent's.
@@ -1962,36 +1948,19 @@ function materializeCursorSession(
       : Math.max(baseMainCacheWrite, parsed?.cacheWriteTokens ?? 0)) +
     sumAgents((a) => a.cacheWriteTokens)
   const endedTurnCount = events.filter((e) => e.type === 'session_end').length
-  const recordedCost =
+  // Cursor reports one model per session, so a session with no cost is priced from its totals at
+  // that model when it's read.
+  const costUsd =
     baseCostUsd !== null || hasCost
       ? Math.round(((baseCostUsd ?? 0) + costSum) * 1e6) / 1e6
-      : (parsed?.costUsd ?? (existing ? recordedCostUsd(existing) : null))
-  const sessionModel = model ?? parsed?.model ?? null
-  // Cursor reports one model per session, so the estimate prices every token at it.
-  const estimatedCostUsd =
-    recordedCost === null && sessionModel !== null
-      ? estimateCostUsd(
-          [
-            {
-              model: sessionModel,
-              fast: false,
-              input: finalInput,
-              output: finalOutput,
-              cacheRead: finalCacheRead,
-              cacheWrite: finalCacheWrite,
-              cacheWrite1h: 0,
-            },
-          ],
-          loadSessionPricer(),
-        )
-      : null
+      : (parsed?.costUsd ?? existing?.costUsd ?? null)
 
   const session: SessionRecord = {
     sessionId,
     repoRoot: sessionRepoRoot,
     worktreePath: effectiveWorktree,
     harness: 'cursor',
-    model: sessionModel,
+    model: model ?? parsed?.model ?? null,
     title: existing?.title ?? spoolTitle ?? parsed?.title ?? null,
     startedAt,
     endedAt,
@@ -2010,8 +1979,8 @@ function materializeCursorSession(
     cacheReadTokens: finalCacheRead,
     cacheWriteTokens: finalCacheWrite,
     turn1InputTokens: turn1InputTokens ?? parsed?.turn1InputTokens ?? null,
-    costUsd: recordedCost ?? estimatedCostUsd,
-    costSource: recordedCost !== null ? 'recorded' : estimatedCostUsd !== null ? 'estimated' : null,
+    costUsd,
+    costSource: costUsd === null ? null : 'recorded',
     bundleHashStart: startHash,
     bundleHashEnd: endHash,
     bundleModified,

@@ -1,5 +1,5 @@
 // Pricing `reeval sessions` from tokens: the math, the price sources and their order, model-id
-// matching, the cost source in the hooks, and the `cost_source` migration.
+// matching, pricing when sessions are read (never in the hooks), and the `cost_source` migration.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -17,7 +17,6 @@ import {
   BUNDLED_PRICES,
   estimateCostUsd,
   loadSessionPricer,
-  type ModelUsage,
   pricingModelId,
   refreshSessionPrices,
   totalCostSource,
@@ -25,7 +24,7 @@ import {
 } from '../src/sessions/pricing.ts'
 import { buildSessionsReport, formatSessionsReport } from '../src/sessions/report.ts'
 import { buildDashboardBoxes } from '../src/sessions/tui-dashboard.ts'
-import type { SessionRecord } from '../src/sessions/types.ts'
+import type { ModelUsage, SessionRecord } from '../src/sessions/types.ts'
 
 const cacheHome = mkdtempSync(join(tmpdir(), 'reeval-sessions-pricing-cache-'))
 process.env.XDG_CACHE_HOME = cacheHome
@@ -223,16 +222,29 @@ function endSession(sessionId: string, repo: string, path: string) {
     },
     'SessionEnd',
   )
+  return storedAndRead(sessionId)
+}
+
+/** The session as the hooks stored it (cost and its source, raw) and as `reeval sessions` reads it. */
+function storedAndRead(sessionId: string) {
   const db = openSessionsDb()
   try {
-    return getSession(db, sessionId)
+    const stored = db
+      .prepare('SELECT repo_root, cost_usd, cost_source FROM sessions WHERE session_id = ?')
+      .get(sessionId) as
+      | { repo_root: string; cost_usd: number | null; cost_source: string | null }
+      | undefined
+    assert.ok(stored, `no session ${sessionId}`)
+    const read = listSessions(db, stored.repo_root).find((s) => s.sessionId === sessionId)
+    assert.ok(read)
+    return { stored, read }
   } finally {
     db.close()
   }
 }
 
-describe('sessions cost source in the hooks', () => {
-  test('a Claude Code transcript with no cost is priced per model and marked estimated', () => {
+describe('sessions priced when read, never by the hooks', () => {
+  test('a Claude Code session with no cost stores its tokens and is priced per model on read', () => {
     const t = transcript([])
     const rows = [
       userRow(t.repo),
@@ -246,10 +258,10 @@ describe('sessions cost source in the hooks', () => {
       assistantRow('req_2', 'claude-haiku-5-5', { input_tokens: 10_000, output_tokens: 1000 }),
     ]
     writeFileSync(t.path, rows.map((r) => JSON.stringify(r)).join('\n'))
-    const sess = endSession('cc-priced', t.repo, t.path)
-    assert.ok(sess)
-    near(sess.costUsd, 0.067 + 0.0015)
-    assert.equal(sess.costSource, 'estimated')
+    const { stored, read } = endSession('cc-priced', t.repo, t.path)
+    assert.deepEqual([stored.cost_usd, stored.cost_source], [null, null])
+    near(read.costUsd, 0.067 + 0.0015)
+    assert.equal(read.costSource, 'estimated')
   })
 
   test('a recorded cost wins over the estimate', () => {
@@ -260,10 +272,9 @@ describe('sessions cost source in the hooks', () => {
       { type: 'cost-state', totalCostUSD: 0.5 },
     ]
     writeFileSync(t.path, rows.map((r) => JSON.stringify(r)).join('\n'))
-    const sess = endSession('cc-recorded', t.repo, t.path)
-    assert.ok(sess)
-    assert.equal(sess.costUsd, 0.5)
-    assert.equal(sess.costSource, 'recorded')
+    const { stored, read } = endSession('cc-recorded', t.repo, t.path)
+    assert.deepEqual([stored.cost_usd, stored.cost_source], [0.5, 'recorded'])
+    assert.deepEqual([read.costUsd, read.costSource], [0.5, 'recorded'])
   })
 
   test('a session on an unpriced model has no cost', () => {
@@ -273,13 +284,11 @@ describe('sessions cost source in the hooks', () => {
       assistantRow('req_1', 'mystery-model-1', { input_tokens: 1000, output_tokens: 2000 }),
     ]
     writeFileSync(t.path, rows.map((r) => JSON.stringify(r)).join('\n'))
-    const sess = endSession('cc-unpriced', t.repo, t.path)
-    assert.ok(sess)
-    assert.equal(sess.costUsd, null)
-    assert.equal(sess.costSource, null)
+    const { read } = endSession('cc-unpriced', t.repo, t.path)
+    assert.deepEqual([read.costUsd, read.costSource], [null, null])
   })
 
-  test('a Cursor session with no reported cost is estimated at its model', () => {
+  test('a Cursor session with no reported cost is estimated at its model on read', () => {
     const repo = mkdtempSync(join(tmpdir(), 'reeval-sessions-pricing-cursor-'))
     dirs.push(repo)
     const base = {
@@ -297,15 +306,33 @@ describe('sessions cost source in the hooks', () => {
       output_tokens: 1_000_000,
     })
     ingestHookPayload('cursor', { ...base, hook_event_name: 'sessionEnd' })
-    const db = openSessionsDb()
-    try {
-      const sess = getSession(db, 'cursor-priced')
-      assert.ok(sess)
-      near(sess.costUsd, 0.5 + 2.5)
-      assert.equal(sess.costSource, 'estimated')
-    } finally {
-      db.close()
-    }
+    const { stored, read } = storedAndRead('cursor-priced')
+    assert.deepEqual([stored.cost_usd, stored.cost_source], [null, null])
+    near(read.costUsd, 0.5 + 2.5)
+    assert.equal(read.costSource, 'estimated')
+  })
+
+  test('a price change re-prices a session recorded before it', () => {
+    const t = transcript([])
+    const rows = [
+      userRow(t.repo),
+      assistantRow('req_1', 'claude-opus-5-5', { input_tokens: 1_000_000 }),
+    ]
+    writeFileSync(t.path, rows.map((r) => JSON.stringify(r)).join('\n'))
+    near(endSession('cc-repriced', t.repo, t.path).read.costUsd, 4)
+
+    const file = join(t.repo, 'prices.json')
+    writeFileSync(file, JSON.stringify({ 'claude-opus-5-5': { input: 1, output: 5 } }))
+    process.env.REEVAL_PRICES = file
+    const { read } = storedAndRead('cc-repriced')
+    near(read.costUsd, 1)
+    assert.equal(read.costSource, 'estimated')
+
+    process.env.REEVAL_PRICES = 'none'
+    assert.deepEqual(
+      [storedAndRead('cc-repriced').read.costUsd, storedAndRead('cc-repriced').read.costSource],
+      [null, null],
+    )
   })
 })
 
@@ -351,10 +378,12 @@ describe('sessions cost_source column', () => {
       upsertSessionWithEvents(first, row('A', { costUsd: 0.2, costSource: 'recorded' }), [])
       upsertSessionWithEvents(first, row('B'), [])
       first.exec('ALTER TABLE sessions DROP COLUMN cost_source')
+      first.exec('ALTER TABLE sessions DROP COLUMN model_usage')
     } finally {
       first.close()
     }
 
+    openSessionsDb().close()
     const db = openSessionsDb()
     try {
       const raw = (id: string) =>
@@ -377,36 +406,70 @@ describe('sessions cost_source column', () => {
     }
   })
 
-  test('an estimate never replaces a recorded cost, and a newer recorded cost does', () => {
+  test('an estimate is never stored, and a newer recorded cost replaces an older one', () => {
     const db = openSessionsDb()
+    const raw = (id: string) => {
+      const r = db
+        .prepare('SELECT cost_usd, cost_source FROM sessions WHERE session_id = ?')
+        .get(id) as { cost_usd: number | null; cost_source: string | null }
+      return [r.cost_usd, r.cost_source]
+    }
     try {
       upsertSessionWithEvents(db, row('A', { costUsd: 0.2, costSource: 'recorded' }), [])
       upsertSessionWithEvents(db, row('A', { costUsd: 0.9, costSource: 'estimated' }), [])
-      assert.deepEqual(
-        [getSession(db, 'A')?.costUsd, getSession(db, 'A')?.costSource],
-        [0.2, 'recorded'],
-      )
+      assert.deepEqual(raw('A'), [0.2, 'recorded'])
       upsertSessionWithEvents(db, row('A', { costUsd: 0.3, costSource: 'recorded' }), [])
-      assert.deepEqual(
-        [getSession(db, 'A')?.costUsd, getSession(db, 'A')?.costSource],
-        [0.3, 'recorded'],
-      )
+      assert.deepEqual(raw('A'), [0.3, 'recorded'])
 
-      upsertSessionWithEvents(db, row('E', { costUsd: 0.1, costSource: 'estimated' }), [])
-      upsertSessionWithEvents(db, row('E', { costUsd: 0.4, costSource: 'recorded' }), [])
-      assert.deepEqual(
-        [getSession(db, 'E')?.costUsd, getSession(db, 'E')?.costSource],
-        [0.4, 'recorded'],
-      )
+      upsertSessionWithEvents(db, row('N', { costUsd: 0.9, costSource: 'estimated' }), [])
+      assert.deepEqual(raw('N'), [null, null])
 
       // A reeval without the column stores its cost with no source.
       upsertSessionWithEvents(db, row('L', { costUsd: 0.7, costSource: 'recorded' }), [])
       db.exec("UPDATE sessions SET cost_source = NULL WHERE session_id = 'L'")
+      assert.deepEqual(
+        [getSession(db, 'L')?.costUsd, getSession(db, 'L')?.costSource],
+        [0.7, 'recorded'],
+      )
       upsertSessionWithEvents(db, row('L', { costUsd: 0.1, costSource: 'estimated' }), [])
+      assert.deepEqual(raw('L'), [0.7, 'recorded'])
+    } finally {
+      db.close()
+    }
+  })
+
+  test('a cost stored as an estimate is read as none and re-priced, and dropped on upsert', () => {
+    const db = openSessionsDb()
+    try {
+      upsertSessionWithEvents(db, row('E'), [])
+      db.exec(
+        "UPDATE sessions SET cost_usd = 9.99, cost_source = 'estimated' WHERE session_id = 'E'",
+      )
+
+      assert.deepEqual(
+        [getSession(db, 'E')?.costUsd, getSession(db, 'E')?.costSource],
+        [null, null],
+      )
+      // Sonnet 5.5 at today's prices: $2 in and $10 out per million.
+      const listed = listSessions(db, '/repo').find((s) => s.sessionId === 'E')
+      near(listed?.costUsd ?? null, (1000 * 2 + 100 * 10) / 1e6)
+      assert.equal(listed?.costSource, 'estimated')
+
+      upsertSessionWithEvents(db, row('E'), [])
       const raw = db
-        .prepare("SELECT cost_usd, cost_source FROM sessions WHERE session_id = 'L'")
-        .get() as { cost_usd: number; cost_source: string | null }
-      assert.deepEqual([raw.cost_usd, raw.cost_source], [0.7, 'recorded'])
+        .prepare("SELECT cost_usd, cost_source FROM sessions WHERE session_id = 'E'")
+        .get() as { cost_usd: number | null; cost_source: string | null }
+      assert.deepEqual([raw.cost_usd, raw.cost_source], [null, null])
+
+      upsertSessionWithEvents(db, row('R'), [])
+      db.exec(
+        "UPDATE sessions SET cost_usd = 0.1, cost_source = 'estimated' WHERE session_id = 'R'",
+      )
+      upsertSessionWithEvents(db, row('R', { costUsd: 0.4, costSource: 'recorded' }), [])
+      assert.deepEqual(
+        [getSession(db, 'R')?.costUsd, getSession(db, 'R')?.costSource],
+        [0.4, 'recorded'],
+      )
     } finally {
       db.close()
     }

@@ -130,9 +130,25 @@ export type SessionSubagentUsage = 'counted' | 'missing' | 'unknown'
 
 /**
  * Where a session's cost comes from: `recorded`, the harness reported it; `estimated`, reeval
- * priced the session's tokens at list prices because the harness reported none.
+ * priced the session's tokens at list prices when it read the session, because the harness
+ * reported none.
  */
 export type SessionCostSource = 'recorded' | 'estimated'
+
+/** One model's tokens in a session, split the way they're billed. */
+export type ModelUsage = {
+  /** Null when the harness named no model for these calls. */
+  model: string | null
+  /** Run at the model's fast speed (Claude Code's `usage.speed: "fast"`). */
+  fast: boolean
+  input: number
+  output: number
+  cacheRead: number
+  /** Every cache write, the 1-hour ones included. */
+  cacheWrite: number
+  /** The part of `cacheWrite` cached for an hour, billed at twice the input rate. */
+  cacheWrite1h: number
+}
 
 /** One row in the `sessions` table. */
 export type SessionRecord = {
@@ -158,6 +174,11 @@ export type SessionRecord = {
   costUsd: number | null
   /** Where `costUsd` comes from; null when it's null. */
   costSource?: SessionCostSource | null
+  /**
+   * The tokens by model and speed, where the harness says which model served each call; a session
+   * without them is priced from its totals at `model`.
+   */
+  modelUsage?: ModelUsage[] | null
   bundleHashStart: string | null
   bundleHashEnd: string | null
   bundleModified: boolean

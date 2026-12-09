@@ -1,29 +1,15 @@
 // Prices a session from its tokens when its harness recorded no cost. A recorded cost always wins;
-// an estimate is marked `estimated` wherever it's shown. The prices are reeval's own (prices.ts):
-// a `REEVAL_PRICES` file first, then models.dev's as last cached on this machine, then the bundled
-// table below. Hooks read them from disk and never wait on the network; `reeval sessions` refreshes
-// models.dev's copy unless `REEVAL_SESSIONS_NO_PRICE_FETCH=1`.
+// an estimate is marked `estimated` wherever it's shown. Sessions are priced when they're read, in
+// the reader's environment, never when a hook records them, so a price change reaches every
+// session at once. The prices are reeval's own (prices.ts): a `REEVAL_PRICES` file first, then
+// models.dev's as last cached on this machine, then the bundled table below. `reeval sessions`
+// refreshes models.dev's copy unless `REEVAL_SESSIONS_NO_PRICE_FETCH=1`; hooks never fetch.
 import { priceFor, priceKey } from '../cost.ts'
 import { cachedModelsDevPrices, loadPrices, ownPricesSync, type Price } from '../prices.ts'
-import type { SessionCostSource } from './types.ts'
+import type { ModelUsage, SessionCostSource, SessionRecord } from './types.ts'
 
 /** Set to `1` to keep `reeval sessions` from fetching prices: it prices from the cache and bundle. */
 export const SESSIONS_NO_PRICE_FETCH_ENV = 'REEVAL_SESSIONS_NO_PRICE_FETCH'
-
-/** One model's tokens in a session, split the way they're billed. */
-export type ModelUsage = {
-  /** Null when the harness named no model for these calls. */
-  model: string | null
-  /** Run at the model's fast speed (Claude Code's `usage.speed: "fast"`). */
-  fast: boolean
-  input: number
-  output: number
-  cacheRead: number
-  /** Every cache write, the 1-hour ones included. */
-  cacheWrite: number
-  /** The part of `cacheWrite` cached for an hour, billed at twice the input rate. */
-  cacheWrite1h: number
-}
 
 /** A model's price in USD per million tokens, or null when it has none. */
 export type SessionPricer = (model: string) => Price | null
@@ -135,6 +121,31 @@ export function estimateCostUsd(
   return priced ? Math.round(total * 1e6) / 1e6 : null
 }
 
+/**
+ * The session's cost estimated from its tokens by model where it has them, or else from its totals
+ * at its model's price with every cache write at the 5-minute rate; null as for
+ * {@link estimateCostUsd}.
+ */
+export function estimateSessionCostUsd(
+  session: SessionRecord,
+  pricer: SessionPricer,
+): number | null {
+  const usages: readonly ModelUsage[] = session.modelUsage?.length
+    ? session.modelUsage
+    : [
+        {
+          model: session.model,
+          fast: false,
+          input: session.inputTokens,
+          output: session.outputTokens,
+          cacheRead: session.cacheReadTokens,
+          cacheWrite: session.cacheWriteTokens,
+          cacheWrite1h: 0,
+        },
+      ]
+  return estimateCostUsd(usages, pricer)
+}
+
 /** Adds one call's tokens to the usage of its model and speed. */
 export function addModelUsage(
   usages: ModelUsage[],
@@ -198,8 +209,8 @@ export function costSourceNote(source: CostTotalSource | null | undefined): stri
 /**
  * The prices sessions are estimated at, read from disk only: a `REEVAL_PRICES` file's, then
  * models.dev's cached copy, then {@link BUNDLED_PRICES}. `REEVAL_PRICES=none` prices nothing. A
- * file that can't be read or parsed is skipped here, since a hook must not fail on it; `reeval
- * run` is where it's refused.
+ * file that can't be read or parsed is skipped, so the sessions still show; `reeval run` is where
+ * it's refused.
  */
 export function loadSessionPricer(env: NodeJS.ProcessEnv = process.env): SessionPricer {
   const setting = env.REEVAL_PRICES?.trim()

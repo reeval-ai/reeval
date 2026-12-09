@@ -218,8 +218,8 @@ function cachedOf(text: string): Cached | null {
 }
 
 /**
- * models.dev's prices as last cached on this machine, however old, read without the network for
- * a caller that mustn't wait on it (a `reeval sessions` hook); null when there's no copy.
+ * models.dev's prices as last cached on this machine, however old, read synchronously and without
+ * the network, for `reeval sessions` to price sessions as it reads them; null when there's no copy.
  */
 export function cachedModelsDevPrices(): Record<string, Price> | null {
   try {

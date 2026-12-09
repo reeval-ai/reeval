@@ -11,8 +11,8 @@ import {
   summarizeShellProgram,
   summarizeToolDetail,
 } from './paths.ts'
-import { addModelUsage, type ModelUsage } from './pricing.ts'
-import type { NormalizedEvent, SessionTurnRecord } from './types.ts'
+import { addModelUsage } from './pricing.ts'
+import type { ModelUsage, NormalizedEvent, SessionTurnRecord } from './types.ts'
 
 export type ParsedTranscript = {
   model: string | null

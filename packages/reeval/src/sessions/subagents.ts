@@ -6,9 +6,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { sanitizeSessionTitle } from './paths.ts'
-import type { ModelUsage } from './pricing.ts'
 import { parseTranscriptJsonl } from './transcript.ts'
-import type { NormalizedEvent, SessionAgentRecord, SessionTurnRecord } from './types.ts'
+import type { ModelUsage, NormalizedEvent, SessionAgentRecord, SessionTurnRecord } from './types.ts'
 
 const MAX_AGENT_TYPE_CHARS = 64
 

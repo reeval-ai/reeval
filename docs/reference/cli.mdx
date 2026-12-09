@@ -472,7 +472,13 @@ Options:
 
 ## `reeval sessions`
 
-A session's cost is the one its harness recorded, or else an estimate from its tokens at list prices, shown as `~$` (`costSource` in `--json`). Totals that add both say "part estimated from tokens". The prices come from [`REEVAL_PRICES`](/reference/environment-variables#reevalprices), then models.dev's copy, which `reeval sessions` refreshes once a day unless [`REEVAL_SESSIONS_NO_PRICE_FETCH`](/reference/environment-variables#reevalsessionsnopricefetch) is `1`, then a bundled table.
+A session's cost is the one its harness recorded, or else an estimate from its tokens at list prices, shown as `~$` (`costSource` in `--json`). Totals that add both say "part estimated from tokens". The hooks store only tokens and recorded costs, and `reeval sessions` estimates the rest each time it reads them, so a price change reaches every session.
+
+| Price source, in order | What it is |
+|---|---|
+| [`REEVAL_PRICES`](/reference/environment-variables#reevalprices) | A file of your own prices, or `none` for no estimates |
+| models.dev | Its public price list, which `reeval sessions` downloads at most once a day. The request sends nothing about you or your sessions, and [`REEVAL_SESSIONS_NO_PRICE_FETCH=1`](/reference/environment-variables#reevalsessionsnopricefetch) turns it off |
+| A bundled table | Claude, GPT-5 and Cursor Composer prices |
 
 [//]: # (generated:cli-help:sessions)
 
