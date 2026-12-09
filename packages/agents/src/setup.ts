@@ -175,6 +175,9 @@ async function withInstallLock<T>(
   const stateDir = stateDirectory(home)
   const lockDir = posix.join(stateDir, `.lock-${identity}`)
   const token = randomUUID()
+  // Resolve the host cache path before acquiring so unlinking a symlinked `.ai-sdk-harness`
+  // right as the lock is created still lets `finally` clean up the underlying host directory.
+  const hostStateDir = await realpath(stateDir).catch(() => undefined)
   const acquireScript = `mkdir -p -- "$1" || exit 1
 if mkdir -- "$2" 2>/dev/null; then
   printf '%s\\n' "$3" > "$2/owner" 2>/dev/null || true
@@ -271,7 +274,9 @@ exit 75`
   // releases or reaps the shared cache lock promptly.
   let hostLockDir: string | undefined
   try {
-    const resolved = await realpath(lockDir)
+    const resolved = hostStateDir
+      ? join(hostStateDir, `.lock-${identity}`)
+      : await realpath(lockDir)
     if ((await readFile(join(resolved, 'owner'), 'utf8')).trim() === token) {
       hostLockDir = resolved
       await writeFile(join(resolved, 'host-pid'), `${hostname()}:${process.pid}\n`).catch(() => {})

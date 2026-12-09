@@ -417,11 +417,13 @@ test('install lock reaps a dead-PID lock promptly and cleans up on runner close 
     try {
       symlinkSync(sharedCache, join(trialHome2, '.ai-sdk-harness'), 'dir')
       const failId = `teardown-${++toys}`
+      const startedFile = join(trialHome2, 'started')
+      const quotedStarted = `'${startedFile.replaceAll("'", "'\\''")}'`
       const failRecipe: HarnessV1Bootstrap = {
         harnessId: failId,
         bootstrapDir: `.harness-bootstrap/${failId}`,
         files: [],
-        commands: [{ command: 'sleep 30' }],
+        commands: [{ command: `printf '' > ${quotedStarted} && exec sleep 30` }],
       }
       const failAdapter = {
         harnessId: failRecipe.harnessId,
@@ -436,23 +438,25 @@ test('install lock reaps a dead-PID lock promptly and cleans up on runner close 
         mode: 'auto',
         workDir: '.',
       })
-      // Wait until the lock appears in the shared cache, then tear down runner + symlink.
+      // Wait until the bootstrap command itself is running (not just lock creation, which precedes
+      // the first recipe spawn and would make runner2.close() reject with `local() runner is closed`).
       const deadline = Date.now() + 5000
-      while (
-        Date.now() < deadline &&
-        !readdirSync(sharedCache).some((f) => f.startsWith('.lock-'))
-      ) {
-        await new Promise((r) => setTimeout(r, 20))
+      while (Date.now() < deadline && !existsSync(startedFile)) {
+        await new Promise((r) => setTimeout(r, 10))
       }
+      assert.ok(existsSync(startedFile), 'bootstrap command should be running before teardown')
       assert.ok(
         readdirSync(sharedCache).some((f) => f.startsWith('.lock-')),
         'lock should exist while install is running',
       )
-      await runner2.close()
       rmSync(trialHome2, { recursive: true, force: true })
+      await runner2.close()
       await assert.rejects(
         () => installPromise,
-        (err) => err instanceof Error && !/local\(\) runner is closed/.test(err.message),
+        (err) =>
+          err instanceof Error &&
+          /Bootstrap command failed/.test(err.message) &&
+          !/local\(\) runner is closed/.test(err.message),
       )
       assert.deepEqual(
         readdirSync(sharedCache).filter((f) => f.startsWith('.lock-')),

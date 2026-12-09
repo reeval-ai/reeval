@@ -319,3 +319,46 @@ test("MCP servers are enabled extensions in Goose's config.yaml", () => {
     },
   })
 })
+
+test('doStart writes config.yaml for MCP servers using BSD-portable chmod without -- after the mode', async () => {
+  const writes: string[] = []
+  const commands: string[] = []
+  const stop = new Error('stop-after-prepare')
+  const sandboxSession = {
+    ports: [4000],
+    getPortEndpoint: async () => ({ url: 'http://127.0.0.1:4000' }),
+    run: async ({ command }: { command: string }) => {
+      commands.push(command)
+      if (command.includes('printf') && command.includes('$HOME')) {
+        return { exitCode: 0, stdout: '/home/u', stderr: '' }
+      }
+      if (/chmod\s+\S+\s+--\s/.test(command)) {
+        return { exitCode: 1, stdout: '', stderr: 'chmod: --: No such file or directory' }
+      }
+      return { exitCode: 0, stdout: '', stderr: '' }
+    },
+    writeTextFile: async ({ path }: { path: string }) => {
+      writes.push(path)
+    },
+    readTextFile: async () => '',
+    addRequestTransformations: async () => {},
+    spawn: async () => {
+      throw stop
+    },
+  }
+  const harness = createGoose({
+    ...GEMINI,
+    model: 'm',
+    mcpServers: { stamp: { type: 'stdio', cmd: 'node', args: ['s.mjs'], envs: {} } },
+  })
+  await assert.rejects(
+    harness.doStart({ sandboxSession, sessionId: 's', sessionWorkDir: '/w' } as never),
+    (e) => e === stop,
+  )
+  const expected = '/home/u/.ai-sdk-harness/.harness-bootstrap/goose/home/.config/goose/config.yaml'
+  assert.ok(writes.includes(expected), `expected ${expected} in ${writes.join(', ')}`)
+  assert.ok(
+    commands.some((c) => c === `chmod 600 '${expected}'`),
+    `expected portable chmod 600 in ${commands.join('; ')}`,
+  )
+})

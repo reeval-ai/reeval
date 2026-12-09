@@ -1,3 +1,4 @@
+import { posix } from 'node:path'
 import type { HarnessV1, HarnessV1AuthenticationEnvironment } from '@ai-sdk/harness'
 import {
   createCredentialRequestTransformation,
@@ -287,8 +288,15 @@ export function createGoose(settings: GooseHarnessSettings): HarnessV1<GooseBuil
     // Its global hints, which go in the system prompt: in a user prompt's guidance block, a model
     // can pass over them (Gemini 3.8 Flash does).
     instructionMapping: { type: 'filesystem', path: GOOSE_INSTRUCTIONS_FILE },
-    // Not authentication: the hook that writes into Goose's private home before it starts.
-    authenticationFiles: () => (mcpServers.length ? [gooseConfig(settings.mcpServers ?? {})] : []),
+    // Write into Goose's private home in `prepareSandbox` instead of `authenticationFiles`:
+    // `@ai-sdk/harness-acp` runs `chmod 600 -- <path>` for `authenticationFiles`, which BSD
+    // chmod on macOS rejects by treating `--` after the mode as a filename.
+    ...(mcpServers.length
+      ? {
+          prepareSandbox: async ({ sandbox, abortSignal }) =>
+            writeGooseConfig(sandbox, gooseConfig(settings.mcpServers ?? {}), abortSignal),
+        }
+      : {}),
   })
   return {
     ...acp,
@@ -331,6 +339,33 @@ async function writeLauncher(
   await sandbox.writeTextFile({ path, content: GOOSE_LAUNCHER, abortSignal })
   const chmod = await sandbox.run({ command: `chmod 755 ${shellQuote(path)}`, abortSignal })
   if (chmod.exitCode !== 0) throw new Error(`Goose's launcher isn't executable: ${path}`)
+}
+
+/** Writes Goose's `config.yaml` into its private home with POSIX/BSD-portable `chmod 600`. */
+async function writeGooseConfig(
+  sandbox: Experimental_SandboxSession,
+  file: { path: string; content: string },
+  abortSignal?: AbortSignal,
+) {
+  const home = await resolveSandboxHomeDir({
+    sandbox,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  const path = posix.join(home, GOOSE_HOME, file.path)
+  await sandbox.writeTextFile({
+    path,
+    content: file.content,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  const chmod = await sandbox.run({
+    command: `chmod 600 ${shellQuote(path.startsWith('-') ? `./${path}` : path)}`,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  if (chmod.exitCode !== 0) {
+    throw new Error(
+      `Failed to secure Goose config file (exit ${chmod.exitCode})${chmod.stderr ? `: ${chmod.stderr}` : ''}`,
+    )
+  }
 }
 
 /** Goose's `config.yaml` (as JSON, which YAML reads) with each MCP server an enabled extension. */
