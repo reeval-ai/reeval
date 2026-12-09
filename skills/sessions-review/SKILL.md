@@ -36,7 +36,7 @@ The JSON is large. Read the parts you need, with `jq`:
 | `.insights.tokens` | `cacheHitPct`, `medianTurn1InputTokens`, `sessionsWithCompaction`, `byModel`, `topSessions`, `topTurns` |
 | `.contextTokens` | `medianEagerClaude` / `medianEagerCursor`: the repo's own always-loaded context; lazy tokens available and read |
 | `.deadAssets[]`, `.topReadDocs[]` | Context files no session read in the window, and the most read |
-| `.sessions[]` | Per session: `title`, `turns`, `durationMs`, `costUsd`, `toolErrors` |
+| `.sessions[]` | Per session: `title`, `turns`, `durationMs`, `costUsd`, `costSource` (`recorded` by the harness, or `estimated` from tokens at list prices), `toolErrors` |
 
 Every time (`durationMs`, `activeMs`, `toolMs`, `modelMs`, a call's `durationMs`) is active
 time: it leaves out waits on the user (questions, plan approval, a rejected permission prompt)

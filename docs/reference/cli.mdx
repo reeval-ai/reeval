@@ -472,6 +472,8 @@ Options:
 
 ## `reeval sessions`
 
+A session's cost is the one its harness recorded, or else an estimate from its tokens at list prices, shown as `~$` (`costSource` in `--json`). Totals that add both say "part estimated from tokens". The prices come from [`REEVAL_PRICES`](/reference/environment-variables#reevalprices), then models.dev's copy, which `reeval sessions` refreshes once a day unless [`REEVAL_SESSIONS_NO_PRICE_FETCH`](/reference/environment-variables#reevalsessionsnopricefetch) is `1`, then a bundled table.
+
 [//]: # (generated:cli-help:sessions)
 
 ```text
