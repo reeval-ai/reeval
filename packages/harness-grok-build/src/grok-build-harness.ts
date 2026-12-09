@@ -9,17 +9,17 @@ import { GROK_BUILD_BUILTIN_TOOLS, type GrokBuildBuiltinTools } from './grok-bui
 
 export const GROK_BUILD_HARNESS_ID = 'grok-build'
 /** The Grok Build release the bootstrap installs, checked against npm's published sha512s. */
-export const GROK_CLI_VERSION = '1.0.100'
+export const GROK_CLI_VERSION = '1.0.106'
 /**
  * The `dist.integrity` of `@xai-official/grok-<platform>@<version>`, its native builds: Linux's
  * for each arch, and macOS's for Apple Silicon (a Tart VM).
  */
 export const GROK_CLI_INTEGRITY = {
-  x64: 'sha512-ClTd5WhtpmPVEaLebxKGWZ+ChvEWYtrxerZcS0BoD2KYiZl2MWv6guseUMP4dd/KeJD8yuZZZc8hbjxrJp++bw==',
+  x64: 'sha512-ZYx23oPx9WicfBZ1M1QrvFt7YdEdLcz5M8XWCvypdQqxsOGHez4xrPOfQXJuvopQzkUUdvNOoZgW0Yn8Kh2EnA==',
   arm64:
-    'sha512-6kGp+1NSaoOgSW/589fhFF5CZ9cy3HlNrKNqLVpS+V67Rgiby5iMGn+9LbGnulMCX6GbzIcwmlOA+hLL2CSR5A==',
+    'sha512-a9o0vbycbz4p4kPUFl3Iehg8rLhDtFJyrxJoXEluGDPc6HfylbzSmhxb1Xi/TQw3RpV0wCl3HL2Ju92Si2AQCA==',
   'darwin-arm64':
-    'sha512-alZBh2O6f1GyOlb3zSDJWAI/QvnBEShy2x/ronMlXUOvHMctw/U94vX1DSwtq5gk6bOoCY44ob9jhQ5vJHs1tg==',
+    'sha512-6Nt91h3GpVP6iBPjosYiXrNQha0Gx2KfwLxnNuhgg02HN+nMaQnmrO/9AHNZyNcaHVcypzrkRdqxakZ8i4mryg==',
 } as const
 /** The credential the adapter uses by default: an xAI API key. */
 export const GROK_CREDENTIAL_ENV = 'XAI_API_KEY'
