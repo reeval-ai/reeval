@@ -523,6 +523,8 @@ A session an older reeval recorded is measured again the next time you read it. 
 
 Sessions are bucketed by their start time: a session counts in the window it started in, even when it runs on past that window's end. `--json` prints each side's `from` and `to` as ISO times.
 
+The compare's `Active time` adds up each session's active time by the rules above, so it leaves out waiting on you. It leaves out sessions whose active time is unknown and says how many (`activeTimeUnknown` on each side in JSON); with every session on a side unknown, it shows `—`. A side's `timed turns` are the turns with a measured active time.
+
 ## `reeval sessions init`
 
 The `reeval sessions init` command writes the hooks into `.claude/settings.local.json` and `.cursor/hooks.json` in the current checkout. Each hook runs `./node_modules/.bin/reeval`, then the main checkout's copy (a new git worktree usually has no `node_modules`), then `reeval` on your `PATH`, and exits 0 if none is found. Sessions recorded in a linked worktree are stored under the main checkout, so they stay after the worktree is removed.

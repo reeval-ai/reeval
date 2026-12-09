@@ -20,6 +20,7 @@ import {
   synthesizeFallbackTitle,
 } from './paths.ts'
 import {
+  activeTimeUnknownNote,
   COMPARE_CHANGE_NOTE,
   COMPARE_SPAN_NOTE,
   comparePeriods,
@@ -1960,7 +1961,7 @@ function renderCompareLines(state: TuiState, width: number, c: Colors): Rendered
       c.bold(s.label),
       c.muted(`${formatWindowEdge(s.from)} → ${formatWindowEdge(s.to)}`),
       c.dim(
-        `${plural(s.sessions, 'session')} · ${plural(s.turns, 'turn')} · ${s.toolCalls.toLocaleString('en-US')} tool calls`,
+        `${plural(s.sessions, 'session')} · ${plural(s.turns, 'timed turn')} · ${s.toolCalls.toLocaleString('en-US')} tool calls`,
       ),
     ]
     const lines = [`  ${c.bold(tag)}  ${parts[0]}`]
@@ -2004,6 +2005,8 @@ function renderCompareLines(state: TuiState, width: number, c: Colors): Rendered
   if (thinSample(cmp)) {
     note('⚠ Few sessions on one side: read the changes as noise, not a trend.', c.yellow)
   }
+  const unknown = activeTimeUnknownNote(cmp)
+  if (unknown) note(unknown, c.yellow)
   note(COMPARE_SPAN_NOTE, c.dim)
   note(COMPARE_CHANGE_NOTE, c.dim)
   return lines

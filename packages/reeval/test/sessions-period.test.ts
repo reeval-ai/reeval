@@ -2,9 +2,10 @@
 // uses, the compare math, `--period` and `--compare`, and the dashboard's `t` and `c` keys.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { sessionsCommand } from '../src/sessions/command.ts'
 import { ingestHookPayload } from '../src/sessions/hook.ts'
@@ -149,6 +150,7 @@ function report(over: {
     totalSessions: over.sessions,
     medianTurns: over.medianTurns ?? 0,
     totalActiveMs: over.activeMs ?? 0,
+    activeTimeUnknown: 0,
     totalToolCalls: over.toolCalls ?? 0,
     toolErrorRatePct: over.errorRate ?? 0,
     totalCostUsd: over.cost ?? null,
@@ -256,8 +258,9 @@ describe('compare math', () => {
     const text = formatComparison(cmp)
     assert.match(
       text,
-      /A {2}Previous 7 days to the same time: now → now · 4 sessions, 20 turns, 100 tool calls/,
+      /A {2}Previous 7 days to the same time: now → now · 4 sessions, 20 timed turns, 100 tool calls/,
     )
+    assert.doesNotMatch(text, /Active time leaves out/, 'no session has an unknown time')
     assert.match(
       text,
       /A covers the same elapsed time as B\. Sessions count in the window they started in\./,
@@ -338,6 +341,78 @@ function recordedRepo(): string {
 
 const NOW = Date.parse('2026-12-05T12:00:00Z')
 
+describe('active time in a comparison', () => {
+  /** A Claude Code session at `day` 10:00 UTC: 5s of work, a 30-minute question, 10s more. */
+  const recordWaiting = (repo: string, transcript: string, id: string, day: string) => {
+    const rows = [
+      { type: 'user', timestamp: `${day}T10:00:00Z`, message: { role: 'user', content: 'go' } },
+      {
+        type: 'assistant',
+        requestId: `${id}-r1`,
+        timestamp: `${day}T10:00:05Z`,
+        message: {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: `${id}-q`, name: 'AskUserQuestion', input: {} }],
+        },
+      },
+      {
+        type: 'user',
+        timestamp: `${day}T10:30:00Z`,
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: `${id}-q`, content: 'a' }],
+        },
+      },
+      {
+        type: 'assistant',
+        requestId: `${id}-r2`,
+        timestamp: `${day}T10:30:10Z`,
+        message: { role: 'assistant', content: [] },
+      },
+    ]
+    writeFileSync(transcript, `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`)
+    ingestHookPayload(
+      'claude-code',
+      { session_id: id, cwd: repo, transcript_path: transcript, timestamp: `${day}T10:31:00Z` },
+      'SessionEnd',
+    )
+  }
+
+  test('uses the times measured again, and names the sessions it leaves out', () => {
+    const repo = makeRepo()
+    const home = mkdtempSync(join(tmpdir(), 'reeval-period-claude-'))
+    dirs.push(home)
+    mkdirSync(join(home, 'projects', 'repo'), { recursive: true })
+    recordWaiting(repo, join(home, 'projects', 'repo', 'kept.jsonl'), 'kept', '2026-12-03')
+    recordWaiting(repo, join(repo, 'gone.jsonl'), 'gone', '2026-12-02')
+    recordWaiting(repo, join(repo, 'old.jsonl'), 'old', '2026-11-26')
+    rmSync(join(repo, 'gone.jsonl'))
+    rmSync(join(repo, 'old.jsonl'))
+    // The start-to-end times an older reeval stored, waits on the user included.
+    const db = new DatabaseSync(process.env.REEVAL_SESSIONS_DB as string)
+    db.exec('UPDATE sessions SET time_rules = NULL, duration_ms = 1860000')
+    db.exec('UPDATE session_turns SET active_ms = 1860000')
+    db.close()
+
+    const snap = loadTuiSnapshot({
+      cwd: repo,
+      env: { ...process.env, CLAUDE_CONFIG_DIR: home },
+      nowMs: NOW,
+      scope: { period: '7d' },
+      compare: true,
+    })
+    const cmp = snap.comparison as PeriodComparison
+    const active = byKey(cmp).activeMs
+    assert.equal(active.b, 15_000, 'the 30-minute answer wait is left out')
+    assert.equal(active.a, null, 'every session before is unknown: nothing to measure, not 0')
+    assert.deepEqual([cmp.a.activeTimeUnknown, cmp.b.activeTimeUnknown], [1, 1])
+    const note = 'Active time leaves out 1 session in A and 1 in B whose active time is unknown.'
+    assert.ok(formatComparison(cmp).includes(note))
+    const frame = renderTuiFrame(createInitialTuiState(snap), 140, colors(false))
+    assert.ok(frame.body.some((l) => stripAnsi(l.text).includes(note)))
+  })
+})
+
 const press = (st: TuiState, ...inputs: Array<Parameters<typeof reduceTuiKey>[1]>): TuiState =>
   inputs.reduce((s, k) => reduceTuiKey(s, { columns: 140, ...k }), st)
 
@@ -406,7 +481,7 @@ describe('periods in the TUI', () => {
       assert.ok(text.some((l) => /^ {2}A {2}Previous 7 days to the same time\b/.test(l)))
       assert.ok(text.some((l) => /^ {2}B {2}Last 7 days\b/.test(l)))
       assert.ok(text.some((l) => /\d{4}-\d\d-\d\d 00:00 → \d{4}-\d\d-\d\d \d\d:\d\d/.test(l)))
-      assert.ok(text.some((l) => l.includes('2 sessions · 2 turns')))
+      assert.ok(text.some((l) => l.includes('2 sessions · 2 timed turns')))
       assert.ok(text.some((l) => /^ {2}Sessions +1 +2 +\+1 \(\+100%\)/.test(l)))
       assert.ok(text.some((l) => l.startsWith('  A covers the same elapsed time as B.')))
       assert.ok(text.some((l) => l.includes('c/Esc close compare')))

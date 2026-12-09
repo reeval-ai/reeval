@@ -165,6 +165,8 @@ export type PeriodSample = PeriodWindow & {
   /** Turns with a measured active time (the long-turn baseline's sample). */
   turns: number
   toolCalls: number
+  /** Sessions whose active time is unknown, which the side's Active time leaves out. */
+  activeTimeUnknown: number
 }
 
 export type PeriodComparison = {
@@ -188,6 +190,7 @@ function sample(window: PeriodWindow, r: SessionsReport): PeriodSample {
     sessions: r.totalSessions,
     turns: r.insights.thresholds.turnsSampled,
     toolCalls: r.totalToolCalls,
+    activeTimeUnknown: r.activeTimeUnknown,
   }
 }
 
@@ -213,7 +216,8 @@ function values(r: SessionsReport) {
   return {
     sessions: r.totalSessions,
     medianTurns: r.totalSessions > 0 ? r.medianTurns : null,
-    activeMs: r.totalActiveMs,
+    activeMs:
+      r.totalSessions > 0 && r.activeTimeUnknown === r.totalSessions ? null : r.totalActiveMs,
     toolErrorRatePct: r.totalToolCalls > 0 ? r.toolErrorRatePct : null,
     friction: r.insights.friction.length,
     thrash: r.insights.thrash.length,
@@ -310,8 +314,24 @@ export const COMPARE_SPAN_NOTE =
 export const COMPARE_CHANGE_NOTE =
   'Change is B − A; pp is percentage points. — means nothing to measure.'
 
+/**
+ * Which sessions Active time leaves out because their time is unknown, such as a Claude Code
+ * session an older reeval recorded whose transcript is gone; null when it leaves none out.
+ */
+export function activeTimeUnknownNote(c: PeriodComparison): string | null {
+  const sides = [
+    [c.a.activeTimeUnknown, 'A'],
+    [c.b.activeTimeUnknown, 'B'],
+  ] as const
+  const parts = sides
+    .filter(([n]) => n > 0)
+    .map(([n, side], i) => `${n}${i === 0 ? ` session${n === 1 ? '' : 's'}` : ''} in ${side}`)
+  if (!parts.length) return null
+  return `Active time leaves out ${parts.join(' and ')} whose active time is unknown.`
+}
+
 function sampleLine(s: PeriodSample): string {
-  return `${formatWindowEdge(s.from)} → ${formatWindowEdge(s.to)} · ${s.sessions} sessions, ${s.turns} turns, ${s.toolCalls.toLocaleString('en-US')} tool calls`
+  return `${formatWindowEdge(s.from)} → ${formatWindowEdge(s.to)} · ${s.sessions} sessions, ${s.turns} timed turns, ${s.toolCalls.toLocaleString('en-US')} tool calls`
 }
 
 /** The comparison as the plain-text report. */
@@ -323,6 +343,7 @@ export function formatComparison(c: PeriodComparison): string {
     formatMetricDelta(m),
   ])
   const head = ['', c.a.label, c.b.label, 'Change']
+  const unknown = activeTimeUnknownNote(c)
   const widths = head.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] as string).length)))
   const line = (cells: string[]) =>
     `  ${cells.map((cell, i) => (i === 0 ? cell.padEnd(widths[i] as number) : cell.padStart(widths[i] as number))).join('   ')}`.trimEnd()
@@ -338,6 +359,7 @@ export function formatComparison(c: PeriodComparison): string {
     ...(thinSample(c)
       ? ['  Few sessions on one side: read the changes as noise, not a trend.']
       : []),
+    ...(unknown ? [`  ${unknown}`] : []),
     `  ${COMPARE_SPAN_NOTE}`,
     `  ${COMPARE_CHANGE_NOTE}`,
   ].join('\n')
@@ -345,6 +367,7 @@ export function formatComparison(c: PeriodComparison): string {
 
 /** The comparison as Markdown. */
 export function formatComparisonMarkdown(c: PeriodComparison): string {
+  const unknown = activeTimeUnknownNote(c)
   return [
     `# reeval sessions: ${c.b.label} vs ${c.a.label}`,
     '',
@@ -361,6 +384,7 @@ export function formatComparisonMarkdown(c: PeriodComparison): string {
     ...(thinSample(c)
       ? ['Few sessions on one side: read the changes as noise, not a trend.', '']
       : []),
+    ...(unknown ? [unknown, ''] : []),
     COMPARE_SPAN_NOTE,
     '',
     COMPARE_CHANGE_NOTE,

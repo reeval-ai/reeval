@@ -191,8 +191,10 @@ export type SessionsReport = {
   totalToolErrors: number
   toolErrorRatePct: number
   totalCostUsd: number | null
-  /** Sum of every turn's active time (prompt to last response, idle time excluded). */
+  /** Sum of the sessions' active times, over those whose time is known. */
   totalActiveMs: number
+  /** Sessions whose active time is unknown, which `totalActiveMs` leaves out. */
+  activeTimeUnknown: number
   toolBreakdown: ToolBreakdownStat[]
   topShellPrograms: ShellProgramStat[]
   slowToolCalls: SlowToolCallStat[]
@@ -928,10 +930,8 @@ export function buildSessionsReport(options: {
       db,
       sessions.map((s) => s.sessionId),
     )
-    let totalActiveMs = 0
-    for (const turns of turnsBySession.values()) {
-      for (const t of turns) if (t.activeMs !== null && t.activeMs > 0) totalActiveMs += t.activeMs
-    }
+    const totalActiveMs = durations.reduce((acc, d) => acc + d, 0)
+    const activeTimeUnknown = totalSessions - durations.length
 
     return {
       repoRoot,
@@ -969,6 +969,7 @@ export function buildSessionsReport(options: {
       thrashFiles,
       outliers,
       totalActiveMs,
+      activeTimeUnknown,
       insights: computeSessionsInsights({ sessions, eventsBySession, turnsBySession }),
       sessions: sessionItems,
       spec: specSummary,
@@ -1048,6 +1049,7 @@ function emptyReport(
     toolErrorRatePct: 0,
     totalCostUsd: null,
     totalActiveMs: 0,
+    activeTimeUnknown: 0,
     warnings: [],
     toolBreakdown: [],
     topShellPrograms: [],
