@@ -3,7 +3,7 @@
 // (support/daytona.ts) through the real SDK.
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
-import type { Daytona } from '@daytona/sdk'
+import type { DaytonaV0Client } from '@daytona/sdk'
 import { helpersFor } from '../src/environment.ts'
 import { createDaytona as createDaytonaProvider } from '../src/provider-daytona.ts'
 import { redactSecrets } from '../src/redact.ts'
@@ -37,15 +37,15 @@ after(() => api.close())
 
 /** Runs `body` with this process's environment pointed at the fake API under `key`. */
 async function pointedAt<T>(key: string | undefined, body: () => Promise<T>): Promise<T> {
-  const saved = { url: process.env.DAYTONA_API_URL, key: process.env.DAYTONA_API_KEY }
-  process.env.DAYTONA_API_URL = api.url
+  const saved = { url: process.env.DAYTONA_V0_API_URL, key: process.env.DAYTONA_API_KEY }
+  process.env.DAYTONA_V0_API_URL = api.url
   if (key === undefined) delete process.env.DAYTONA_API_KEY
   else process.env.DAYTONA_API_KEY = key
   try {
     return await body()
   } finally {
     for (const [name, value] of [
-      ['DAYTONA_API_URL', saved.url],
+      ['DAYTONA_V0_API_URL', saved.url],
       ['DAYTONA_API_KEY', saved.key],
     ] as const) {
       if (value === undefined) delete process.env[name]
@@ -113,10 +113,10 @@ describe("preflight's check of the organization", () => {
     const { secret } = helpersFor(process.cwd())
     const custom = createDaytonaProvider({ apiKey: secret.fromEnv('TEAM_DAYTONA_PROD') })()
     const descriptor = { ...custom }
-    const savedUrl = process.env.DAYTONA_API_URL
+    const savedUrl = process.env.DAYTONA_V0_API_URL
     const savedDefault = process.env.DAYTONA_API_KEY
     const savedCustom = process.env.TEAM_DAYTONA_PROD
-    process.env.DAYTONA_API_URL = api.url
+    process.env.DAYTONA_V0_API_URL = api.url
     delete process.env.DAYTONA_API_KEY
     try {
       delete process.env.TEAM_DAYTONA_PROD
@@ -136,7 +136,7 @@ describe("preflight's check of the organization", () => {
       assert.doesNotMatch(redactSecrets(`leaked ${wrong}`), new RegExp(wrong))
     } finally {
       for (const [k, v] of [
-        ['DAYTONA_API_URL', savedUrl],
+        ['DAYTONA_V0_API_URL', savedUrl],
         ['DAYTONA_API_KEY', savedDefault],
         ['TEAM_DAYTONA_PROD', savedCustom],
       ] as const) {
@@ -185,35 +185,43 @@ describe("the pool's starts", () => {
 
   test('turn a 429 into a rate limit with its Retry-After', async () => {
     const provider = daytonaPoolProvider(daytona(), await client(), 'run-429', START)
-    api.refuseStarts(1, { retryAfterSeconds: 7 })
-    const error = await provider.start(new AbortController().signal, 600).catch((e) => e)
-    assert.ok(error instanceof DaytonaRateLimited, String(error))
-    assert.deepEqual(provider.rateLimited(error), { retryAfterMs: 7000 })
-    assert.equal(provider.rateLimited(new Error('other')), null)
+    try {
+      api.refuseStarts(1, { retryAfterSeconds: 7 })
+      const error = await provider.start(new AbortController().signal, 600).catch((e) => e)
+      assert.ok(error instanceof DaytonaRateLimited, String(error))
+      assert.deepEqual(provider.rateLimited(error), { retryAfterMs: 7000 })
+      assert.equal(provider.rateLimited(new Error('other')), null)
+    } finally {
+      await provider.close?.()
+    }
   })
 
   test('create a labeled sandbox that never stops on its own, and delete it when SSH fails', async () => {
     const before = api.created().length
     const provider = daytonaPoolProvider(
       daytona({ size: 'large' }),
-      (await client()) as Daytona,
+      (await client()) as DaytonaV0Client,
       'run-x',
       START,
     )
-    await assert.rejects(provider.start(new AbortController().signal, 1800), {
-      message: /Daytona's SSH gateway at 127\.0\.0\.1:1 gave no host key/,
-    })
-    const [made] = api.created().slice(before)
-    assert.equal(made?.snapshot, START.snapshot)
-    assert.deepEqual(made?.labels, {
-      ...runLabels(daytona(), 'run-x'),
-      'code-toolbox-language': 'python',
-    })
-    assert.equal(made?.ttlMinutes, 30)
-    const body = api.requests.findLast((q) => q.call === 'POST /sandbox')?.body
-    assert.equal(body?.autoStopInterval, 0, "Daytona's idle stop would cut a trial off")
-    assert.equal(body?.autoDeleteInterval, 0, 'a stopped sandbox is deleted, not kept')
-    assert.deepEqual(api.live(), [])
+    try {
+      await assert.rejects(provider.start(new AbortController().signal, 1800), {
+        message: /Daytona's SSH gateway at 127\.0\.0\.1:1 gave no host key/,
+      })
+      const [made] = api.created().slice(before)
+      assert.equal(made?.snapshot, START.snapshot)
+      assert.deepEqual(made?.labels, {
+        ...runLabels(daytona(), 'run-x'),
+        'code-toolbox-language': 'python',
+      })
+      assert.equal(made?.ttlMinutes, 30)
+      const body = api.requests.findLast((q) => q.call === 'POST /sandbox')?.body
+      assert.equal(body?.autoStopInterval, 0, "Daytona's idle stop would cut a trial off")
+      assert.equal(body?.autoDeleteInterval, 0, 'a stopped sandbox is deleted, not kept')
+      assert.deepEqual(api.live(), [])
+    } finally {
+      await provider.close?.()
+    }
   })
 })
 
@@ -222,33 +230,41 @@ describe('a 429 after the start', () => {
 
   test('on SSH access, waits for its Retry-After and keeps the sandbox', async () => {
     const provider = daytonaPoolProvider(daytona(), await client(), 'run-ssh-429', START)
-    api.requests.length = 0
-    api.refuseCalls(1, /^POST \/sandbox\/[\w-]+\/ssh-access$/, { retryAfterSeconds: 0 })
-    // The fake's machines have no SSH server, so the start gets as far as the host key.
-    await assert.rejects(provider.start(new AbortController().signal, 600), {
-      message: /gave no host key/,
-    })
-    const asked = api.requests.filter((q) => /\/ssh-access$/.test(q.call))
-    assert.deepEqual(
-      asked.map((q) => Boolean(q.refused)),
-      [true, false],
-    )
-    assert.equal(api.requests.filter((q) => q.call === 'POST /sandbox').length, 1)
+    try {
+      api.requests.length = 0
+      api.refuseCalls(1, /^POST \/sandbox\/[\w-]+\/ssh-access$/, { retryAfterSeconds: 0 })
+      // The fake's machines have no SSH server, so the start gets as far as the host key.
+      await assert.rejects(provider.start(new AbortController().signal, 600), {
+        message: /gave no host key/,
+      })
+      const asked = api.requests.filter((q) => /\/ssh-access$/.test(q.call))
+      assert.deepEqual(
+        asked.map((q) => Boolean(q.refused)),
+        [true, false],
+      )
+      assert.equal(api.requests.filter((q) => q.call === 'POST /sandbox').length, 1)
+    } finally {
+      await provider.close?.()
+    }
   })
 
   test('on the TTL, waits and keeps the machine alive', async () => {
     const made = await create('kept', runLabels(daytona(), 'run-ttl'))
     const { id } = (await made.json()) as { id: string }
     const provider = daytonaPoolProvider(daytona(), await client(), 'run-ttl', START)
-    api.requests.length = 0
-    api.refuseCalls(2, /^POST \/sandbox\/[\w-]+\/ttl\/\d+$/, { retryAfterSeconds: 0 })
-    await provider.keepAlive?.(id, 1200)
-    assert.deepEqual(
-      api.requests.filter((q) => /\/ttl\//.test(q.call)).map((q) => Boolean(q.refused)),
-      [true, true, false],
-    )
-    assert.ok(api.live().includes('kept'))
-    await pointedAt(api.key, () => removeRunSandboxes('run-ttl', [daytona()]))
+    try {
+      api.requests.length = 0
+      api.refuseCalls(2, /^POST \/sandbox\/[\w-]+\/ttl\/\d+$/, { retryAfterSeconds: 0 })
+      await provider.keepAlive?.(id, 1200)
+      assert.deepEqual(
+        api.requests.filter((q) => /\/ttl\//.test(q.call)).map((q) => Boolean(q.refused)),
+        [true, true, false],
+      )
+      assert.ok(api.live().includes('kept'))
+      await pointedAt(api.key, () => removeRunSandboxes('run-ttl', [daytona()]))
+    } finally {
+      await provider.close?.()
+    }
   })
 
   test('past the wait, is the rate limit', async () => {
@@ -280,8 +296,8 @@ describe('a cancel during the start', () => {
         new Promise((resolve) => setTimeout(() => resolve(unreachableMachines(name)), 3000)),
     )
     slow.seedSnapshot(START.snapshot, { state: 'active' })
-    const saved = { url: process.env.DAYTONA_API_URL, key: process.env.DAYTONA_API_KEY }
-    process.env.DAYTONA_API_URL = slow.url
+    const saved = { url: process.env.DAYTONA_V0_API_URL, key: process.env.DAYTONA_API_KEY }
+    process.env.DAYTONA_V0_API_URL = slow.url
     process.env.DAYTONA_API_KEY = slow.key
     try {
       const provider = daytonaPoolProvider(
@@ -290,17 +306,21 @@ describe('a cancel during the start', () => {
         'run-cut',
         START,
       )
-      const cut = new AbortController()
-      const startedAt = Date.now()
-      setTimeout(() => cut.abort(new Error('canceled')), 300)
-      await assert.rejects(provider.start(cut.signal, 600), { message: 'canceled' })
-      assert.ok(Date.now() - startedAt < 2000, 'the start gave up before the sandbox came up')
-      for (let i = 0; i < 100 && slow.live().length; i++)
-        await new Promise((r) => setTimeout(r, 100))
-      assert.deepEqual(slow.live(), [], 'the sandbox that came up late is deleted')
+      try {
+        const cut = new AbortController()
+        const startedAt = Date.now()
+        setTimeout(() => cut.abort(new Error('canceled')), 300)
+        await assert.rejects(provider.start(cut.signal, 600), { message: 'canceled' })
+        assert.ok(Date.now() - startedAt < 2000, 'the start gave up before the sandbox came up')
+        for (let i = 0; i < 100 && slow.live().length; i++)
+          await new Promise((r) => setTimeout(r, 100))
+        assert.deepEqual(slow.live(), [], 'the sandbox that came up late is deleted')
+      } finally {
+        await provider.close?.()
+      }
     } finally {
       for (const [name, value] of [
-        ['DAYTONA_API_URL', saved.url],
+        ['DAYTONA_V0_API_URL', saved.url],
         ['DAYTONA_API_KEY', saved.key],
       ] as const) {
         if (value === undefined) delete process.env[name]
@@ -348,7 +368,7 @@ export default defineEval({
     api.requests.length = 0
     const r = await runCli(p.dir, ['run'], {
       env: {
-        DAYTONA_API_URL: api.url,
+        DAYTONA_V0_API_URL: api.url,
         DAYTONA_API_KEY: api.key,
         REEVAL_SANDBOX_LABELS: 'sweep-job=job_42',
       },
@@ -373,7 +393,7 @@ export default defineEval({
 
   test('stops the run with exit 2 naming the variable when the key is unset', async () => {
     const p = await project('daytona-no-key', files)
-    const r = await runCli(p.dir, ['run'], { env: { DAYTONA_API_URL: api.url } })
+    const r = await runCli(p.dir, ['run'], { env: { DAYTONA_V0_API_URL: api.url } })
     assert.equal(r.code, 2, r.stdout + r.stderr)
     assert.match(r.stdout + r.stderr, /DAYTONA_API_KEY/)
   })
@@ -382,7 +402,7 @@ export default defineEval({
     const p = await project('daytona-bad-labels', files)
     api.requests.length = 0
     const r = await runCli(p.dir, ['run'], {
-      env: { DAYTONA_API_URL: api.url, DAYTONA_API_KEY: api.key, REEVAL_SANDBOX_LABELS: 'x' },
+      env: { DAYTONA_V0_API_URL: api.url, DAYTONA_API_KEY: api.key, REEVAL_SANDBOX_LABELS: 'x' },
     })
     assert.equal(r.code, 2, r.stdout + r.stderr)
     assert.match(r.stdout + r.stderr, /REEVAL_SANDBOX_LABELS has "x": each label is key=value/)

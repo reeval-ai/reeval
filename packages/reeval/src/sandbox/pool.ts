@@ -39,6 +39,8 @@ export type PoolProvider<M> = {
   keepAlive?(id: string, ttlSeconds: number): Promise<void>
   /** Whether `error`, from `start`, is the provider refusing for now rather than failing. */
   rateLimited(error: unknown): RateLimited | null
+  /** Releases provider resources once every machine of the pool has been removed. */
+  close?(): Promise<void>
 }
 
 export type PoolOptions = {
@@ -369,6 +371,7 @@ export class MachinePool<M> {
       for (const slot of [...this.#leased]) this.#release(slot, true)
       await this.#slots.destroy().catch(() => {})
       await Promise.all([...this.#machines].map((m) => this.#remove(m)))
+      await this.#provider.close?.().catch(() => {})
     })()
     return this.#closed
   }

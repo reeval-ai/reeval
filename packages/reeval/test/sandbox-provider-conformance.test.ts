@@ -106,7 +106,7 @@ let cloudApi: FakeBoat | undefined
 let vmService: FakeVmService | undefined
 const savedCloudEnv = { url: process.env[VM_URL], token: process.env[VM_TOKEN] }
 let daytonaApi: FakeDaytona | undefined
-const savedDaytonaEnv = { url: process.env.DAYTONA_API_URL, key: process.env.DAYTONA_API_KEY }
+const savedDaytonaEnv = { url: process.env.DAYTONA_V0_API_URL, key: process.env.DAYTONA_API_KEY }
 let vercelApi: FakeVercel | undefined
 const savedVercelEnv = {
   token: process.env.VERCEL_TOKEN,
@@ -224,7 +224,7 @@ const BACKENDS: Record<MachineKind, Backend> = {
     async start() {
       buildSshVmImage()
       daytonaApi = await fakeDaytona(startDaytonaVm)
-      process.env.DAYTONA_API_URL = daytonaApi.url
+      process.env.DAYTONA_V0_API_URL = daytonaApi.url
       process.env.DAYTONA_API_KEY = daytonaApi.key
       daytonaHandle = await daytonaProvider().prepare(daytona(), FAKE, prepareContext())
     },
@@ -232,7 +232,7 @@ const BACKENDS: Record<MachineKind, Backend> = {
       for (const runId of daytonaRuns) removePrepared(process.cwd(), runId)
       await daytonaApi?.close()
       for (const [name, value] of [
-        ['DAYTONA_API_URL', savedDaytonaEnv.url],
+        ['DAYTONA_V0_API_URL', savedDaytonaEnv.url],
         ['DAYTONA_API_KEY', savedDaytonaEnv.key],
       ] as const) {
         if (value === undefined) delete process.env[name]

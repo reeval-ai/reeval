@@ -40,7 +40,7 @@
   },
   "peerDependencies": {
     "@boatdev/sdk": "^1.13.2",
-    "@daytona/sdk": ">=0.231.0 <1"
+    "@daytona/sdk": "^2.0.0"
   },
   "peerDependenciesMeta": {
     "@boatdev/sdk": {

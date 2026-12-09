@@ -8,7 +8,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type * as DaytonaSdkModule from '@daytona/sdk'
-import type { Daytona, Image, Resources, Sandbox, Snapshot } from '@daytona/sdk'
+import type { DaytonaV0Client } from '@daytona/sdk'
+import type * as DaytonaV0SdkModule from '@daytona/sdk/v0'
+import type { Image, Resources, Sandbox, Snapshot } from '@daytona/sdk/v0'
 import { run } from '@reeval/sandbox-docker/process'
 import { retryAtOf } from '@reeval/vm-api'
 import type { Check } from '../doctor.ts'
@@ -33,19 +35,24 @@ import {
 import { InfraError, type NetworkSandbox } from './types.ts'
 
 const DAYTONA_SDK = '@daytona/sdk'
-/** Where the SDK sends its calls, when not Daytona's own API. */
-export const DAYTONA_API_URL = 'DAYTONA_API_URL'
+const DAYTONA_V0_SDK = '@daytona/sdk/v0'
 
 /** The fix for a project without the SDK. */
 export const INSTALL_DAYTONA_SDK = `Install Daytona's SDK in this project: npm i ${DAYTONA_SDK}`
 
 /** The part of Daytona's SDK reeval constructs. */
-type DaytonaSdk = Pick<typeof DaytonaSdkModule, 'Daytona' | 'Image'>
+type DaytonaSdk = Pick<typeof DaytonaSdkModule, 'Daytona'>
+type DaytonaV0Sdk = Pick<typeof DaytonaV0SdkModule, 'Image'>
 
 /** Daytona's SDK, from beside reeval or else from the project. */
 export const loadDaytonaSdk = optionalPeer<DaytonaSdk>(DAYTONA_SDK, {
   stage: 'daytona',
   message: `daytona() needs Daytona's SDK, which isn't installed. ${INSTALL_DAYTONA_SDK}`,
+})
+
+const loadDaytonaV0Sdk = optionalPeer<DaytonaV0Sdk>(DAYTONA_V0_SDK, {
+  stage: 'daytona',
+  message: `daytona() needs Daytona's SDK 2.x, which isn't installed. ${INSTALL_DAYTONA_SDK}`,
 })
 
 /** Why `sandbox`'s key can't be read from this process's environment, or null. */
@@ -76,16 +83,16 @@ const usage = (message: string) =>
 export async function daytonaClient(
   sandbox: Pick<DaytonaSandboxDescriptor, 'apiKey'>,
   projectRoot?: string,
-): Promise<Daytona> {
+): Promise<DaytonaV0Client> {
   const problem = daytonaKeyProblem(sandbox)
   if (problem) throw usage(`${problem}. Set it in the environment or the project's .env.local.`)
   const { Daytona } = await loadDaytonaSdk(projectRoot)
   const apiKey = hostEnv()[sandbox.apiKey.from]
   registerSecret(apiKey)
-  const apiUrl = process.env[DAYTONA_API_URL]
-  // Polling, not the SDK's event socket, which would hold the run's main process open.
-  return new Daytona({ apiKey, useDeprecatedPolling: true, ...(apiUrl ? { apiUrl } : {}) })
+  return new Daytona({ apiKey }).v0
 }
+
+const closeClient = (api: DaytonaV0Client) => api[Symbol.asyncDispose]?.().catch(() => {})
 
 const statusOf = (error: unknown) => (error as { statusCode?: number }).statusCode
 const headerOf = (error: unknown, name: string): string | null => {
@@ -203,7 +210,7 @@ export async function sdkImage(
   image: { dockerfile?: string; contextDir?: string },
   root: string,
 ): Promise<Image> {
-  const { Image } = await loadDaytonaSdk(root)
+  const { Image } = await loadDaytonaV0Sdk(root)
   // The SDK's factories take a base image or a Dockerfile on disk beside its context; an empty
   // image (its private constructor) is the one that takes a whole Dockerfile and a context directory.
   const empty = new (Image as unknown as new () => Image)()
@@ -244,7 +251,7 @@ const buildFailure = (error: unknown): string | null => {
  * fails is a config failure with Daytona's reason.
  */
 export async function ensureSnapshot(
-  api: Daytona,
+  api: DaytonaV0Client,
   o: {
     name: string
     image: () => Promise<Image>
@@ -376,7 +383,7 @@ export async function ensureSnapshot(
  * so the run's creates find it in Daytona's build cache, and deletes it.
  */
 export async function warmImage(
-  api: Daytona,
+  api: DaytonaV0Client,
   sandbox: DaytonaSandboxDescriptor,
   o: {
     name: string
@@ -448,37 +455,41 @@ export async function prepareDaytona(
   await mkdir(dirname(dockerfileLog), { recursive: true })
   await writeFile(dockerfileLog, image.dockerfile)
   const api = await daytonaClient(sandbox, ctx.root)
-  const built = () => sdkImage(image, ctx.root)
-  const resources = resourcesOf(sandbox.size ?? 'medium')
-  const common = { name: image.name, image: built, resources, signal: ctx.signal, dockerfileLog }
-  let building = false
-  const got = await ensureSnapshot(api, {
-    ...common,
-    log: ctx.log,
-    ...(waits && { waits }),
-    building: () => {
-      building = true
-      ctx.image?.({ name: image.name, cached: false })
-    },
-  })
-  if (!building) ctx.image?.({ name: image.name, cached: got === 'ready' })
-  const start: DaytonaStart = {
-    name: image.name,
-    ...(image.homeLabel && { homeLabel: image.homeLabel }),
-    ...(got === 'ready'
-      ? { snapshot: image.name }
-      : {
-          dockerfile: image.dockerfile,
-          ...(image.contextDir !== undefined && { contextDir: image.contextDir }),
-        }),
+  try {
+    const built = () => sdkImage(image, ctx.root)
+    const resources = resourcesOf(sandbox.size ?? 'medium')
+    const common = { name: image.name, image: built, resources, signal: ctx.signal, dockerfileLog }
+    let building = false
+    const got = await ensureSnapshot(api, {
+      ...common,
+      log: ctx.log,
+      ...(waits && { waits }),
+      building: () => {
+        building = true
+        ctx.image?.({ name: image.name, cached: false })
+      },
+    })
+    if (!building) ctx.image?.({ name: image.name, cached: got === 'ready' })
+    const start: DaytonaStart = {
+      name: image.name,
+      ...(image.homeLabel && { homeLabel: image.homeLabel }),
+      ...(got === 'ready'
+        ? { snapshot: image.name }
+        : {
+            dockerfile: image.dockerfile,
+            ...(image.contextDir !== undefined && { contextDir: image.contextDir }),
+          }),
+    }
+    if (got === 'no-permission') {
+      ctx.log(
+        `daytona: the key in ${sandbox.apiKey.from} can't make snapshots, so every sandbox builds ${image.name}; building it once so Daytona's build cache has it`,
+      )
+      await warmImage(api, sandbox, common)
+    }
+    return { start, baked: image.name, key: image.key }
+  } finally {
+    await closeClient(api)
   }
-  if (got === 'no-permission') {
-    ctx.log(
-      `daytona: the key in ${sandbox.apiKey.from} can't make snapshots, so every sandbox builds ${image.name}; building it once so Daytona's build cache has it`,
-    )
-    await warmImage(api, sandbox, common)
-  }
-  return { start, baked: image.name, key: image.key }
 }
 
 /** What a sandbox starts from, as {@link prepareDaytona} left it. */
@@ -543,12 +554,12 @@ async function hostKeys(host: string, port: number, alias: string): Promise<stri
  * asks for, up to `maxConcurrent`, and holds every start back for a 429's `Retry-After`.
  */
 export const openDaytonaPool: OpenPool<DaytonaSandboxDescriptor> = async (sandbox, o) => {
-  const api = await daytonaClient(sandbox, o.root)
   const k = sandbox.trialsPerMachine ?? 1
   const start = o.image as DaytonaStart | undefined
   if (!start)
     throw new InfraError("The daytona() sandbox's image wasn't prepared before the run started")
   const image = start.dockerfile ? await sdkImage(start, o.root) : undefined
+  const api = await daytonaClient(sandbox, o.root)
   return {
     provider: daytonaPoolProvider(sandbox, api, o.runId, { ...start, image }),
     options: {
@@ -566,7 +577,7 @@ export const openDaytonaPool: OpenPool<DaytonaSandboxDescriptor> = async (sandbo
 /** Starting, keeping and removing `descriptor`'s sandboxes for the run's pool, in the main process. */
 export function daytonaPoolProvider(
   descriptor: DaytonaSandboxDescriptor,
-  api: Daytona,
+  api: DaytonaV0Client,
   runId: string,
   start: DaytonaStart & { image?: Image },
 ): PoolProvider<PooledSshMachine> {
@@ -584,6 +595,7 @@ export function daytonaPoolProvider(
     helper: 'daytona()',
     rateLimited: (error): RateLimited | null =>
       error instanceof DaytonaRateLimited ? { retryAfterMs: error.retryAfterMs } : null,
+    close: () => closeClient(api),
     async keepAlive(id, ttlSeconds) {
       const sandbox = made.get(id)?.sandbox ?? (await whileLimited('calls', () => api.get(id)))
       await whileLimited('calls', () => sandbox.setTtl(Math.ceil(ttlSeconds / 60)))
@@ -722,18 +734,22 @@ export async function removeRunSandboxes(
     seen.add(key)
     const api = await daytonaClient(sandbox).catch(() => null)
     if (!api) continue
-    const deadline = AbortSignal.timeout(CLEANUP_TIMEOUT_MS)
-    const work = (async () => {
-      const left: Sandbox[] = []
-      for await (const s of api.list({ labels: runLabels(sandbox, runId), limit: 100 })) {
-        left.push(s)
-      }
-      await Promise.all(left.map((s) => s.delete().catch(() => {})))
-    })().catch(() => {})
-    await Promise.race([
-      work,
-      new Promise<void>((resolve) => deadline.addEventListener('abort', () => resolve())),
-    ])
+    try {
+      const deadline = AbortSignal.timeout(CLEANUP_TIMEOUT_MS)
+      const work = (async () => {
+        const left: Sandbox[] = []
+        for await (const s of api.list({ labels: runLabels(sandbox, runId), limit: 100 })) {
+          left.push(s)
+        }
+        await Promise.all(left.map((s) => s.delete().catch(() => {})))
+      })().catch(() => {})
+      await Promise.race([
+        work,
+        new Promise<void>((resolve) => deadline.addEventListener('abort', () => resolve())),
+      ])
+    } finally {
+      await closeClient(api)
+    }
   }
 }
 
@@ -786,6 +802,8 @@ export async function checkDaytona(sandbox: DaytonaSandboxDescriptor, projectRoo
       log: null,
       message: `Couldn't reach Daytona: ${messageOf(error)}`,
     })
+  } finally {
+    await closeClient(api)
   }
 }
 

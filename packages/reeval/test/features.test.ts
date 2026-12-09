@@ -424,7 +424,7 @@ after(() => daytonaApi.close())
 /** A `daytona-*` fixture's host: reeval pointed at the fake API, the VM image built. */
 const onFakeDaytona: Pick<Feature, 'sandbox' | 'hostEnv' | 'prepare'> = {
   sandbox: 'docker',
-  hostEnv: () => ({ DAYTONA_API_URL: daytonaApi.url, DAYTONA_API_KEY: daytonaApi.key }),
+  hostEnv: () => ({ DAYTONA_V0_API_URL: daytonaApi.url, DAYTONA_API_KEY: daytonaApi.key }),
   prepare: () => buildSshVmImage(),
 }
 /** The sandboxes the run created on the fake API, by the labels its cleanup lists by. */

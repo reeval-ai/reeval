@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { BoatApi, Configuration } from '@boatdev/sdk'
-import { Daytona } from '@daytona/sdk'
+import { Daytona, type DaytonaV0Client } from '@daytona/sdk'
 import { removeUntilGone, type VmApi, waitReady } from 'reeval/internal/vm-api'
 import { boatApi } from 'reeval/internal/vm-api/boat'
 import { daytonaApi } from 'reeval/internal/vm-api/daytona'
@@ -16,19 +16,31 @@ import { type FakeDaytona, fakeDaytona } from './support/daytona.ts'
 
 let boat: FakeBoat
 let daytona: FakeDaytona
+const daytonaClients: DaytonaV0Client[] = []
 before(async () => {
   boat = await fakeBoat(unreachableMachines, { maxActive: 4 })
   daytona = await fakeDaytona(unreachableMachines)
 })
 after(async () => {
+  await Promise.all(daytonaClients.map((client) => client[Symbol.asyncDispose]?.().catch(() => {})))
   await boat.close()
   await daytona.close()
 })
 
 const boatClient = (accessToken: string) =>
   boatApi(new BoatApi(new Configuration({ accessToken, basePath: boat.url })))
-const daytonaClient = (apiKey: string) =>
-  new Daytona({ apiKey, apiUrl: daytona.url, useDeprecatedPolling: true })
+const daytonaClient = (apiKey: string) => {
+  const prev = process.env.DAYTONA_V0_API_URL
+  process.env.DAYTONA_V0_API_URL = daytona.url
+  try {
+    const client = new Daytona({ apiKey }).v0
+    daytonaClients.push(client)
+    return client
+  } finally {
+    if (prev === undefined) delete process.env.DAYTONA_V0_API_URL
+    else process.env.DAYTONA_V0_API_URL = prev
+  }
+}
 
 const providers: Array<[string, () => VmApi, () => string[]]> = [
   ['Boat', () => boatClient(boat.key), () => boat.live()],

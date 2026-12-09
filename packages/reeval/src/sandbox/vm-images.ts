@@ -208,24 +208,28 @@ export async function listVmSnapshots(account: VmAccount, root: string): Promise
   }
   const { daytonaClient } = await import('./daytona.ts')
   const api = await daytonaClient(sandbox, root)
-  const found: VmSnapshot[] = []
-  for (let page = 1; ; page++) {
-    const listed = await api.snapshot.list({ page, limit: 100 }).catch((error: unknown) => {
-      throw new InfraError(`Daytona didn't list its snapshots: ${(error as Error).message}`)
-    })
-    for (const s of listed.items) {
-      if (!isImageName(sandbox.prefix, s.name)) continue
-      found.push({
-        ...base,
-        name: s.name,
-        status: s.state ?? 'unknown',
-        // Daytona reports a snapshot's size in GB.
-        sizeBytes: typeof s.size === 'number' ? Math.round(s.size * 1024 ** 3) : null,
-        createdAt: time(s.createdAt),
-        lastUsedAt: time(s.lastUsedAt),
+  try {
+    const found: VmSnapshot[] = []
+    for (let page = 1; ; page++) {
+      const listed = await api.snapshot.list({ page, limit: 100 }).catch((error: unknown) => {
+        throw new InfraError(`Daytona didn't list its snapshots: ${(error as Error).message}`)
       })
+      for (const s of listed.items) {
+        if (!isImageName(sandbox.prefix, s.name)) continue
+        found.push({
+          ...base,
+          name: s.name,
+          status: s.state ?? 'unknown',
+          // Daytona reports a snapshot's size in GB.
+          sizeBytes: typeof s.size === 'number' ? Math.round(s.size * 1024 ** 3) : null,
+          createdAt: time(s.createdAt),
+          lastUsedAt: time(s.lastUsedAt),
+        })
+      }
+      if (!listed.items.length || page >= (listed.totalPages ?? page)) return found
     }
-    if (!listed.items.length || page >= (listed.totalPages ?? page)) return found
+  } finally {
+    await api[Symbol.asyncDispose]?.().catch(() => {})
   }
 }
 
@@ -253,6 +257,8 @@ export async function deleteVmSnapshot(
           `Daytona didn't delete snapshot ${snapshot.name}: ${(error as Error).message}`,
         )
       }
+    } finally {
+      await api[Symbol.asyncDispose]?.().catch(() => {})
     }
   }
   forget([snapshot])
