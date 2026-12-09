@@ -193,8 +193,9 @@ export function fxCallsSplit(
 /**
  * Fixes up one fx turn's parts from `@ai-sdk/harness-acp`'s bridge:
  *
- * - A command's output streams in its `in_progress` updates; the `completed` update's `content`
- *   is the output clipped, ending in `... output truncated ...`, and its `command_result` has the exit code. A shell result
+ * - A command's output streams in its `in_progress` or statusless (`content`-only) updates; the
+ *   `completed`/`failed` update's `content` is the output clipped, ending in
+ *   `... output truncated ...`, and its `command_result` has the exit code. A shell result
  *   becomes `{ output, exitCode }` from those.
  * - MCP calls are renamed from fx's `mcp_<server>_<tool>` to `mcp__<server>__<tool>`, as Claude
  *   Code names them, for the servers the session was given. The longest matching server wins,
@@ -285,7 +286,7 @@ export class FxStreamTranslator {
       const openedSkill = skillContentName(content)
       if (openedSkill) this.skillNames.set(id, openedSkill)
     }
-    if (update.status === 'in_progress') {
+    if (update.status === 'in_progress' || update.status === undefined) {
       if (content !== undefined) this.outputs.set(id, (this.outputs.get(id) ?? '') + content)
     }
     const exitCode = record(update.command_result).exit_code
