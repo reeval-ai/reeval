@@ -3,35 +3,40 @@ title: "Overview"
 description: "reeval tests whether coding agents can use your product reliably."
 ---
 
-This is a structure preview. Every page is empty on purpose: the sidebar and the headings on the primitive pages are the proposal.
+This is a structure preview. Every page is empty on purpose: the sidebar, and the headings on the nine primitive pages, are the proposal.
 
-## Why the sidebar is laid out this way
+## How the sidebar is organised
 
-The sidebar follows the order a reader works in, with the primitives in two tiers.
+The sidebar is built around the four parts every eval must have. Everything else sits behind them.
 
-| Section | What is in it | Why it is here |
+| Section | What is in it | Why |
 | --- | --- | --- |
-| Get started | Overview, Quickstart, Project structure, Eval-driven workflow | Install to first run, before any concepts |
-| Build an eval | Task, Agents, Environment, Graders | The four primitives every eval needs, in the order you write them |
-| Go further | Compare, Gates, Suites, Oracles, Sandboxes | The five primitives you add once an eval runs |
-| Run and inspect | Running, Results, Studio, Recording, CI, Hosted, Gateways, Export | Operating reeval; none of these are primitives |
-| Recipes | Ten complete evals, grouped Discover, Prove, Protect | One acme surface each, end to end |
-| Reference | API, CLI, configuration, run record, glossary | Lookup, not reading |
+| Get started | Overview, Quickstart, Project structure, Eval-driven workflow | Install and first run |
+| Build an eval | Task, Agents, Environment, Graders | The four above-the-fold primitives: what an eval is |
+| Go further | Compare, Gates, Suites, Oracles, Sandboxes | The below-the-fold primitives: used once an eval exists |
+| Run and inspect | Running, Results, Studio, Recording, CI, Hosted, Gateways, Export | Operating reeval; not primitives |
+| Recipes | Ten complete evals | One acme surface each, end to end |
+| Reference | API, CLI, configuration, run record, glossary | Lookup |
 
-## What changed from the current sidebar
+## What changed from the docs refresh
 
-- **Evaluations, Configuration and Results are gone as sections.** They grouped pages by kind; the new sections group them by what the reader is doing.
-- **The four core primitives sit together.** Task and Graders came from Evaluations; Agents and Environment came from Configuration.
-- **The five further primitives sit together.** They were spread across Results, Runs, Task and Configuration.
-- **Each primitive is one top-level page.** Its variants (harnesses, sandbox providers, environment parts) are its children.
-- **No URL has changed.** Pages moved in the sidebar only.
+- **Evaluations, Configuration and Results are no longer sections.** Their pages are regrouped around the primitives.
+- **Each primitive is one page**, with its variants (harnesses, sandbox providers, environment parts) as children.
+- **Nothing is rewritten and no URL has changed.** Pages moved in the sidebar only.
 
 ## The shape of a primitive page
 
-The nine primitive pages share one set of headings, so a reader who knows one knows where to look on the others. Open [Graders](/evaluations/grading/graders) to see it.
+The nine primitive pages share one set of headings, starting with a definition of the term. See [Graders](/evaluations/grading/graders).
 
-## Questions
+## What waits for the blog post
 
-1. Is the primitive list right, including the names and the two tiers?
-2. Are Results and Gateways right to sit under Run and inspect, not as primitives?
-3. Are the section names right? "Build an eval", "Go further" and "Run and inspect" are placeholders.
+These follow the post and will be written from it once iteration three is done:
+
+| Waiting on the post | Why |
+| --- | --- |
+| Overview, Quickstart, Eval-driven workflow | They restate the post's positioning and workflow |
+| Section names | "Build an eval", "Go further" and "Run and inspect" are placeholders |
+| Final names of the primitives | Singular or plural, Compare or Comparisons, Gates or Gating |
+| Where Studio sits | Depends on the playground decision |
+
+No action is needed now. If anything here cuts against where the post is heading, say so and it will change.
