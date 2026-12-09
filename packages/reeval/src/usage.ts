@@ -8,7 +8,8 @@ export const formatTokens = (n: number) =>
 
 /** Compact token count for CLI tables: `0`, `850`, `1.2k`, `49k`, `1.2M`, `12M`. */
 export function formatCompactTokens(n: number): string {
-  const r = Math.max(0, Math.round(n))
+  if (!Number.isFinite(n) || n <= 0) return '0'
+  const r = Math.round(n)
   if (r < 1_000) return String(r)
   if (r < 9_950) return `${(r / 1_000).toFixed(1).replace(/\.0$/, '')}k`
   if (r < 999_500) return `${Math.round(r / 1_000)}k`

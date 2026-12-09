@@ -329,10 +329,16 @@ describe('every layout', () => {
 
   test('formatCompactTokens formats token counts compactly across scales and rounding boundaries', () => {
     const cases: Array<[number, string]> = [
+      [Number.NaN, '0'],
+      [Number.POSITIVE_INFINITY, '0'],
+      [Number.NEGATIVE_INFINITY, '0'],
+      [-1, '0'],
       [0, '0'],
+      [0.4, '0'],
       [42, '42'],
       [850, '850'],
       [999, '999'],
+      [999.5, '1k'],
       [1_000, '1k'],
       [1_049, '1k'],
       [1_050, '1.1k'],
