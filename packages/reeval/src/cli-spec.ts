@@ -110,6 +110,9 @@ export const FLAGS = {
   spec: { type: 'string' },
   'no-interactive': { type: 'boolean' },
   markdown: { type: 'boolean' },
+  from: { type: 'string' },
+  to: { type: 'string' },
+  remove: { type: 'boolean' },
 } as const satisfies Record<string, FlagSpec>
 
 export type FlagName = keyof typeof FLAGS
@@ -826,6 +829,27 @@ export const COMMANDS: Record<string, CommandSpec> = {
           { flags: '--claude-code', help: 'Remove hooks from Claude Code only', hidden: true },
           { flags: '--cursor', help: 'Remove hooks from Cursor only', hidden: true },
           { flags: '--dry-run', help: 'Show what would be removed without modifying files' },
+          { flags: '--json', help: 'Output as JSON' },
+        ],
+      },
+      'cursor-usage': {
+        flags: ['download', 'from', 'to', 'remove', 'json'],
+        positionals: 1,
+        usage: 'sessions cursor-usage [csv]',
+        summary: "Import Cursor's billed usage export to check recorded Cursor usage against",
+        description:
+          "Import Cursor's billed usage export (Export CSV on cursor.com/dashboard/usage), or download it with --download, so reeval sessions shows billed and recorded Cursor totals side by side",
+        options: [
+          {
+            flags: '--download',
+            help: "Download the export with the Cursor app's session (macOS may ask to unlock it)",
+          },
+          {
+            flags: '--from <date>',
+            help: 'Start of the window the export covers, e.g. 2026-11-01',
+          },
+          { flags: '--to <date>', help: 'End of the window the export covers (default: now)' },
+          { flags: '--remove', help: 'Delete the stored export' },
           { flags: '--json', help: 'Output as JSON' },
         ],
       },

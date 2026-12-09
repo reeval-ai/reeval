@@ -35,7 +35,7 @@ function nodeAtLeast(version: string, min = SQLITE_NODE): boolean {
   return a !== x ? a > x : b !== y ? b > y : c >= z
 }
 
-function loadSqlite(): typeof import('node:sqlite') {
+export function loadSqlite(): typeof import('node:sqlite') {
   if (!nodeAtLeast(process.versions.node)) {
     throw new UsageError(
       `reeval sessions needs Node ${SQLITE_NODE} or later for node:sqlite (this is Node ${process.versions.node}).`,

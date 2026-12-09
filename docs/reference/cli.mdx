@@ -494,6 +494,7 @@ Options:
 Commands:
   init                      Install fail-open project hooks for Claude Code and Cursor
   uninstall                 Remove reeval sessions hooks from Claude Code and Cursor
+  cursor-usage [csv]        Import Cursor's billed usage export to check recorded Cursor usage against
   to-eval <session-id>      Scaffold a deterministic eval skeleton from a session
 ```
 
@@ -566,6 +567,25 @@ Options:
 ```
 
 [//]: # (/generated:cli-help:sessions-uninstall)
+
+## `reeval sessions cursor-usage`
+
+[//]: # (generated:cli-help:sessions-cursor-usage)
+
+```text
+Usage: reeval sessions cursor-usage [csv] [options]
+
+Import Cursor's billed usage export (Export CSV on cursor.com/dashboard/usage), or download it with --download, so reeval sessions shows billed and recorded Cursor totals side by side
+
+Options:
+  --download                Download the export with the Cursor app's session (macOS may ask to unlock it)
+  --from <date>             Start of the window the export covers, e.g. 2026-11-01
+  --to <date>               End of the window the export covers (default: now)
+  --remove                  Delete the stored export
+  --json                    Output as JSON
+```
+
+[//]: # (/generated:cli-help:sessions-cursor-usage)
 
 ## `reeval sessions to-eval`
 

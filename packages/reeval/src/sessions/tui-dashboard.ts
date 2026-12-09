@@ -318,6 +318,14 @@ function longTurnsBox(r: SessionsReport): DashboardBox {
   }
 }
 
+/** Billed minus recorded Cursor tokens, when a cursor.com usage export is stored. */
+function cursorGap(r: SessionsReport): string | null {
+  const cmp = r.cursorUsage?.comparison
+  if (!cmp) return r.cursorUsage?.sync?.error ? 'cursor.com download failed' : null
+  const n = cmp.gap.totalTokens
+  return `cursor.com billed ${n >= 0 ? '+' : '-'}${compactNum(Math.abs(n))} tok vs recorded`
+}
+
 function tokensBox(r: SessionsReport): DashboardBox {
   const t = r.insights.tokens
   // Bars follow the list's order: cost when any session is priced, tokens otherwise.
@@ -334,6 +342,7 @@ function tokensBox(r: SessionsReport): DashboardBox {
       t.medianTurn1InputTokens !== null
         ? `first call ~${compactNum(t.medianTurn1InputTokens)}`
         : null,
+      cursorGap(r),
     ]
       .filter(Boolean)
       .join('  ·  '),

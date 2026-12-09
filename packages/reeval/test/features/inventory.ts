@@ -2960,6 +2960,12 @@ export const inventory: InventoryFeature[] = [
     unit: ['reeval/test/sessions-period.test.ts'],
   },
   {
+    id: 'sessions.cursor-usage',
+    area: 'CLI and runner',
+    name: "`reeval sessions cursor-usage`: Cursor's billed usage export, downloaded or imported, beside recorded Cursor usage",
+    unit: ['reeval/test/sessions-cursor-usage.test.ts'],
+  },
+  {
     id: 'sdk.python',
     area: 'CLI and runner',
     name: 'Python eval authoring SDK (conformance goldens and fake run)',

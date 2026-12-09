@@ -3,6 +3,7 @@
 import { existsSync } from 'node:fs'
 import { formatDuration, plural } from '../text.ts'
 import { type Colors, stripAnsi } from '../ui/colors.ts'
+import { formatCursorUsageLines } from './cursor-usage.ts'
 import {
   listEventsForSessions,
   listRepoRoots,
@@ -2545,6 +2546,16 @@ function renderThreadDetailView(
   return out
 }
 
+/** Cursor's billed usage beside recorded usage, and why the last download failed, if it did. */
+function cursorUsageOverviewLines(r: SessionsReport, c: Colors): string[] {
+  if (!r.cursorUsage) return []
+  return [
+    '',
+    `  ${c.bold(c.brand('Cursor billed vs recorded'))}`,
+    ...formatCursorUsageLines(r.cursorUsage, c).map((line) => `            ${line}`),
+  ]
+}
+
 function renderOverviewLines(state: TuiState, width: number, c: Colors): RenderedLine[] {
   const r = state.snapshot.report
   const lines: RenderedLine[] = []
@@ -2552,6 +2563,7 @@ function renderOverviewLines(state: TuiState, width: number, c: Colors): Rendere
 
   if (r.totalSessions === 0 && state.snapshot.active.length === 0) {
     push(`  ${c.muted('No sessions recorded yet. Run `reeval sessions init` to install hooks.')}`)
+    for (const line of cursorUsageOverviewLines(r, c)) push(line)
     return lines
   }
 
@@ -2592,6 +2604,7 @@ function renderOverviewLines(state: TuiState, width: number, c: Colors): Rendere
     push(`            ${c.yellow('⚠ Warning')} ${c.yellow(first ?? '')}`)
     for (const line of rest) push(`                      ${c.yellow(line)}`)
   }
+  for (const line of cursorUsageOverviewLines(r, c)) push(line)
 
   const sortMark = (active: boolean, label: string) =>
     active ? c.brand(`${label} ▼`) : c.dim(label)

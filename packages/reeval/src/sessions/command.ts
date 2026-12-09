@@ -1,7 +1,29 @@
-// CLI command handler for `reeval sessions` and its subcommands (`init`, `uninstall`, `to-eval`, `_hook`).
+// CLI command handler for `reeval sessions` and its subcommands (`init`, `uninstall`,
+// `cursor-usage`, `to-eval`, `_hook`).
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import type { Flags } from '../cli-spec.ts'
 import { UsageError } from '../errors.ts'
 import { fromCwd } from '../ids.ts'
+import { colors } from '../ui/colors.ts'
+import {
+  type CursorUsageDownloadDeps,
+  cursorUsageStatusLine,
+  defaultCursorUsageDownloadDeps,
+  defaultCursorUsageFrom,
+  downloadCursorUsage,
+  fileSavedAt,
+  formatCursorUsageLines,
+  importCoverage,
+  parseCursorUsageBoundary,
+  parseCursorUsageCsv,
+  readCursorUsageSyncState,
+  removeCursorUsage,
+  storeCursorUsage,
+  summarizeCursorUsage,
+  writeCursorUsageSyncState,
+} from './cursor-usage.ts'
+import { openSessionsDb } from './db.ts'
 import { runHookFailOpen } from './hook.ts'
 import {
   formatInitOutput,
@@ -11,7 +33,7 @@ import {
   promptSessionAgents,
   uninstallSessionHooks,
 } from './init.ts'
-import { resolveWorktreeRoot } from './paths.ts'
+import { resolveWorktreeRoot, sessionsDbPath } from './paths.ts'
 import {
   comparePeriods,
   formatComparison,
@@ -57,6 +79,10 @@ export type SessionsIo = {
     stdout?: NodeJS.WriteStream
     stdin?: NodeJS.ReadStream
   }) => Promise<number>
+  /** Injectable cursor.com download for tests; defaults to the Cursor app's session and `fetch`. */
+  cursorUsageDeps?: CursorUsageDownloadDeps
+  /** The sessions database; defaults to {@link sessionsDbPath}. */
+  dbPath?: string
 }
 
 /** Whether `reeval sessions` should launch the interactive live TUI. */
@@ -76,10 +102,11 @@ export async function sessionsCommand(
   if (!sub) return runSessionsView(flags, io)
   if (sub === 'init') return runInit(flags, io)
   if (sub === 'uninstall') return runUninstall(flags, io)
+  if (sub === 'cursor-usage') return runCursorUsage(flags, rest, io)
   if (sub === 'to-eval') return runToEval(flags, rest, io)
   if (sub === '_hook') return runHookFailOpen(rest[0], rest[1])
   throw new UsageError(
-    `Unknown command "sessions ${sub}". Use reeval sessions, or reeval sessions init, uninstall or to-eval.`,
+    `Unknown command "sessions ${sub}". Use reeval sessions, or reeval sessions init, uninstall, cursor-usage or to-eval.`,
   )
 }
 
@@ -207,6 +234,138 @@ async function runSessionsView(flags: Flags, io: SessionsIo): Promise<number> {
   }
   return 0
 }
+
+/** Exit code for a download cursor.com refused or that couldn't reach it. */
+const EXIT_INFRA = 3
+
+async function runCursorUsage(flags: Flags, args: string[], io: SessionsIo): Promise<number> {
+  const [file] = args
+  if (flags.remove && (file || flags.download)) {
+    throw new UsageError('--remove takes no CSV file and no --download.')
+  }
+  if (file && flags.download) throw new UsageError('Pass a CSV file or --download, not both.')
+  if (!file && !flags.download && (flags.from || flags.to)) {
+    throw new UsageError('--from and --to need a CSV file or --download.')
+  }
+  const from = flags.from ? parseCursorUsageBoundary(flags.from, 'from') : undefined
+  const to = flags.to ? parseCursorUsageBoundary(flags.to, 'to') : undefined
+  const c = colors(false)
+  const db = openSessionsDb(io.dbPath ?? sessionsDbPath())
+  try {
+    if (flags.remove) {
+      const removed = removeCursorUsage(db)
+      io.out(
+        flags.json
+          ? JSON.stringify({ removed }, null, 2)
+          : `Removed ${removed.toLocaleString('en-US')} stored Cursor usage rows.`,
+      )
+      return 0
+    }
+
+    let stored: { rows: number; window: { start: string; end: string } } | null = null
+    if (file) {
+      const path = resolve(io.cwd, file)
+      if (!existsSync(path)) throw new UsageError(`No such file: ${file}`)
+      const rows = parseCursorUsageCsv(readFileSync(path, 'utf8'))
+      const window = importCoverage(rows, {
+        ...(from !== undefined ? { from } : {}),
+        ...(to !== undefined ? { to } : {}),
+        savedAt: fileSavedAt(path),
+      })
+      stored = {
+        rows: storeCursorUsage(db, rows, window).rows,
+        window: isoWindow(window),
+      }
+    } else if (flags.download) {
+      const deps = io.cursorUsageDeps ?? defaultCursorUsageDownloadDeps()
+      const now = deps.now()
+      const window = { start: from ?? defaultCursorUsageFrom(now), end: to ?? now }
+      if (window.start > window.end) throw new UsageError('--from is after --to')
+      const previous = readCursorUsageSyncState(db)
+      if (previous?.retryAfter && Date.parse(previous.retryAfter) > now) {
+        io.out(
+          flags.json
+            ? JSON.stringify({ error: previous.error }, null, 2)
+            : (cursorUsageStatusLine(previous) ?? ''),
+        )
+        return EXIT_INFRA
+      }
+      const attempt = new Date(now).toISOString()
+      const result = await downloadCursorUsage({ from: window.start, to: window.end }, deps)
+      if (!result.ok) {
+        const state = {
+          lastAttemptAt: attempt,
+          lastSuccessAt: previous?.lastSuccessAt ?? null,
+          error: result.error,
+          retryAfter: result.retryAfter ? new Date(result.retryAfter).toISOString() : null,
+        }
+        writeCursorUsageSyncState(db, state)
+        io.out(
+          flags.json
+            ? JSON.stringify({ error: result.error }, null, 2)
+            : (cursorUsageStatusLine(state) ?? ''),
+        )
+        return EXIT_INFRA
+      }
+      let rows: ReturnType<typeof parseCursorUsageCsv>
+      try {
+        rows = parseCursorUsageCsv(result.csv)
+      } catch {
+        const state = {
+          lastAttemptAt: attempt,
+          lastSuccessAt: previous?.lastSuccessAt ?? null,
+          error: {
+            code: 'export' as const,
+            message: "cursor.com's response wasn't a usage export.",
+          },
+          retryAfter: null,
+        }
+        writeCursorUsageSyncState(db, state)
+        io.out(
+          flags.json
+            ? JSON.stringify({ error: state.error }, null, 2)
+            : (cursorUsageStatusLine(state) ?? ''),
+        )
+        return EXIT_INFRA
+      }
+      stored = { rows: storeCursorUsage(db, rows, window).rows, window: isoWindow(window) }
+      writeCursorUsageSyncState(db, {
+        lastAttemptAt: attempt,
+        lastSuccessAt: attempt,
+        error: null,
+        retryAfter: null,
+      })
+    }
+
+    const summary = summarizeCursorUsage(db)
+    if (flags.json) {
+      io.out(JSON.stringify({ ...(stored ? { stored } : {}), cursorUsage: summary }, null, 2))
+      return 0
+    }
+    const lines: string[] = []
+    if (stored) {
+      lines.push(
+        `Stored ${stored.rows.toLocaleString('en-US')} Cursor requests from ${stored.window.start} to ${stored.window.end}.`,
+        '',
+      )
+    }
+    if (summary) lines.push('Cursor billed vs recorded', ...formatCursorUsageLines(summary, c))
+    else {
+      lines.push(
+        'No Cursor usage export stored. Run reeval sessions cursor-usage --download, or pass a CSV exported from cursor.com/dashboard/usage.',
+      )
+    }
+    io.out(lines.join('\n'))
+    return 0
+  } finally {
+    db.close()
+  }
+}
+
+const isoWindow = (w: { start: number; end: number }) => ({
+  start: new Date(w.start).toISOString(),
+  end: new Date(w.end).toISOString(),
+})
 
 function runToEval(flags: Flags, args: string[], io: SessionsIo): number {
   const sessionRef = args[0]
