@@ -1,6 +1,6 @@
 {
   "name": "reeval",
-  "version": "0.35.0",
+  "version": "0.35.1",
   "description": "Evaluation harness for SDKs, CLIs, MCP servers, and docs.",
   "keywords": [
     "evals",
