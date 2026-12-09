@@ -3,82 +3,52 @@ title: "Overview"
 description: "reeval tests whether coding agents can use your product reliably."
 ---
 
-**reeval** is an open-source TypeScript evaluation harness built for developer products: SDKs, CLIs, MCP servers, skills, and documentation.
+This is a structure preview. Every page is empty on purpose: the sidebar, and the headings on the nine primitive pages, are the proposal.
 
-Coding agents are now first-class users of your software. They read your docs, call your APIs, and run your tools on developers' behalf. Unit tests check whether your code works as written; reeval checks whether an agent can reliably complete a real workflow with it.
+## An eval has four parts
 
-It runs coding agents inside isolated sandboxes, then grades the resulting workspace and trajectory after the agent exits using deterministic checks and LLM judges. Run identical tasks across a baseline and a variant to prove whether a change improves or regresses pass rates, tokens, and time, then gate CI when reliability drops.
+Every eval has all four. These are the above-the-fold primitives, and the definitions are taken from the blog post draft.
 
-Your evals live as code in your repository alongside the product you are changing, giving you reproducible evidence for pull requests and releases. Unlike benchmark harnesses that hold the task fixed to evaluate models, reeval holds the agents constant to evaluate your product (see [reeval and Harbor](/reference/harbor)).
+| Primitive | Definition |
+| --- | --- |
+| Task | The instructions that simulate what a user asks an agent to do |
+| Agents | The agents you want to complete the task |
+| Environment | The starting workspace, tools and dependencies |
+| Grader | The expected results |
 
-Install reeval:
+Five more primitives sit behind those: Compare, Gates, Suites, Oracles and Sandboxes.
 
-```bash
-npm install -D reeval
-```
+## How the sidebar is organised
 
-Continue with [Eval-driven workflow](/getting-started/eval-driven-workflow) (how teams use reeval over time), then the [Quickstart](/getting-started/quickstart) (your first run).
+| Section | What is in it |
+| --- | --- |
+| Get started | Overview, Quickstart, Project structure, Eval-driven workflow |
+| Build an eval | Task, Agents, Environment, Graders |
+| More primitives | Compare, Gates, Suites, Oracles, Sandboxes |
+| Run and inspect | Running, CI, Hosted, Results (with Studio), Recording, Past runs, Gateways, Export |
+| Recipes | Ten complete evals |
+| Reference | API, CLI, configuration, run record, glossary |
 
-## reeval primitives
+- **The sections are groupings, not a reading order.** The order a reader works in comes from the post.
+- **Each primitive is one page** that opens with its definition. Variants (harnesses, sandbox providers, environment parts) are its children.
+- **Nothing is rewritten and no URL has changed** from the docs refresh. Pages moved in the sidebar only.
 
-A reeval suite is built from six named parts. You configure them; a run turns them into trials and a result:
+See [Graders](/evaluations/grading/graders) for the headings every primitive page shares.
 
-| Primitive | In plain terms | Docs |
-| --- | --- | --- |
-| Environment | The starting workspace: files, skills, MCP servers, secrets, setup | [Environments](/configuration/environments) |
-| Task | What you ask the agent to do, how many times, and how you score it | [Evaluate](/evaluations/evaluate) |
-| Agent | Which coding-agent product and model should try the task | [Agents](/configuration/agents) |
-| Sandbox | A fresh machine (container or cloud workspace) for each attempt | [Sandboxes](/configuration/sandboxes) |
-| Grader | An automatic check that runs after the agent stops | [Graders](/evaluations/grading/graders) |
-| Result | What you read afterward: pass rates, cost, comparisons, history | [Run output](/results/output) |
+## Terms that need one meaning
 
-You write them in ordinary project files:
+These words are used in two ways today. Each needs a single definition before pages are written.
 
-```text
-evals/
-├── environments.ts    # environments
-├── your-task.eval.ts  # tasks, graders, agents
-└── .history/          # saved runs you choose to keep
-```
+| Term | The two meanings |
+| --- | --- |
+| Task | The instructions only, or the whole `defineEval` file including graders |
+| Suite | The `evals/` directory, or a `defineSuite` run preset such as `pr` and `nightly` |
+| Gate | A rule that sets the exit code, or failing a pull request on a regression |
+| Grader, Gate, Suite, Oracle, Sandbox | Singular or plural as page titles |
 
-On top of those six, you can add a [gateway](/configuration/gateways) to route model API calls, a [suite](/evaluations/runs/suites) to choose a cheap PR set vs a larger nightly set, and a [gate](/evaluations/runs/gates) to fail the process when a score is too low.
+## What waits for the blog post
 
-## Eval-driven workflow
-
-You usually do not know why agents fail until you watch them fail. Teams keep **one** real user workflow and walk it through four stages. The Recipes tab uses the same stage names.
-
-1. **Discover**: Run the workflow many times. See how often agents succeed, how much work they do, and what it costs.
-2. **Diagnose**: Open the failing attempts. See the steps the agent took and what changed on disk. Tighten your checks.
-3. **Prove**: Change something you own (docs, skill, SDK, MCP). Run the same workflow again and see whether the change truly helped.
-4. **Protect**: When the workflow is reliable enough, fail pull requests or nightlies if it gets worse.
-
-[Eval-driven workflow](/getting-started/eval-driven-workflow) expands each stage. [Quickstart](/getting-started/quickstart) is your first Discover run.
-
-## Docs shortcuts
-
-<CardGroup cols={2}>
-  <Card title="Evaluations" href="/evaluations/evaluate">
-    Write tasks, graders, gates, and CI.
-  </Card>
-  <Card title="Configuration" href="/configuration/agents">
-    Wire agents, environments, sandboxes, gateways.
-  </Card>
-  <Card title="Results" href="/results/output">
-    Read metrics, comparisons, and Studio.
-  </Card>
-  <Card title="Test an SDK" href="/recipes/test-an-sdk">
-    Full Discover example for an SDK.
-  </Card>
-  <Card title="Measure a skill" href="/recipes/measure-a-skill">
-    Full Prove example for a skill.
-  </Card>
-  <Card title="Gate pull requests" href="/recipes/gate-pull-requests">
-    Full Protect example for CI.
-  </Card>
-  <Card title="Glossary" href="/reference/glossary">
-    Look up a term.
-  </Card>
-  <Card title="CLI" href="/reference/cli">
-    Look up a command or flag.
-  </Card>
-</CardGroup>
+| Waiting on the post | Why |
+| --- | --- |
+| Overview, Quickstart, Eval-driven workflow, recipe grouping | They restate the post's positioning and workflow |
+| Section names | "Build an eval", "More primitives" and "Run and inspect" are placeholders |

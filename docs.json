@@ -274,7 +274,7 @@
   },
   "sidebar": [
     {
-      "group": "Getting started",
+      "group": "Get started",
       "tab": "documentation",
       "pages": [
         {
@@ -282,12 +282,278 @@
           "href": "/overview"
         },
         {
-          "title": "Eval-driven workflow",
-          "href": "/getting-started/eval-driven-workflow"
-        },
-        {
           "title": "Quickstart",
           "href": "/getting-started/quickstart"
+        },
+        {
+          "title": "Project structure",
+          "href": "/getting-started/project-structure"
+        },
+        {
+          "title": "Eval-driven workflow",
+          "href": "/getting-started/eval-driven-workflow"
+        }
+      ]
+    },
+    {
+      "group": "Build an eval",
+      "tab": "documentation",
+      "pages": [
+        {
+          "group": "Task",
+          "href": "/evaluations/evaluate",
+          "pages": [
+            {
+              "title": "Turns",
+              "href": "/evaluations/task/turns"
+            },
+            {
+              "title": "Cases",
+              "href": "/evaluations/task/cases"
+            },
+            {
+              "title": "Groups",
+              "href": "/evaluations/task/groups"
+            },
+            {
+              "title": "Apps",
+              "href": "/evaluations/task/apps"
+            }
+          ]
+        },
+        {
+          "group": "Agents",
+          "href": "/configuration/agents",
+          "pages": [
+            {
+              "title": "Model",
+              "href": "/configuration/agents/model"
+            },
+            {
+              "title": "Cursor",
+              "href": "/configuration/agents/cursor"
+            },
+            {
+              "title": "Claude Code",
+              "href": "/configuration/agents/claude-code"
+            },
+            {
+              "title": "Codex",
+              "href": "/configuration/agents/codex"
+            },
+            {
+              "title": "Antigravity",
+              "href": "/configuration/agents/antigravity"
+            },
+            {
+              "title": "OpenCode",
+              "href": "/configuration/agents/opencode"
+            },
+            {
+              "title": "Goose",
+              "href": "/configuration/agents/goose"
+            },
+            {
+              "title": "pi",
+              "href": "/configuration/agents/pi"
+            },
+            {
+              "title": "fx",
+              "href": "/configuration/agents/fx"
+            },
+            {
+              "title": "Grok Build",
+              "href": "/configuration/agents/grok-build"
+            }
+          ]
+        },
+        {
+          "group": "Environment",
+          "href": "/configuration/environments",
+          "pages": [
+            {
+              "title": "Files",
+              "href": "/configuration/environments/files"
+            },
+            {
+              "title": "Repositories",
+              "href": "/configuration/environments/repositories"
+            },
+            {
+              "title": "Skills",
+              "href": "/configuration/environments/skills"
+            },
+            {
+              "title": "Rules",
+              "href": "/configuration/environments/rules"
+            },
+            {
+              "title": "MCP servers",
+              "href": "/configuration/environments/mcp-servers"
+            },
+            {
+              "title": "Toolchains",
+              "href": "/configuration/environments/toolchains"
+            },
+            {
+              "title": "Setup commands",
+              "href": "/configuration/environments/setup-commands"
+            },
+            {
+              "title": "Secrets",
+              "href": "/configuration/environments/secrets"
+            },
+            {
+              "title": "Egress",
+              "href": "/configuration/environments/egress"
+            }
+          ]
+        },
+        {
+          "title": "Graders",
+          "href": "/evaluations/grading/graders"
+        }
+      ]
+    },
+    {
+      "group": "More primitives",
+      "tab": "documentation",
+      "pages": [
+        {
+          "title": "Compare",
+          "href": "/results/compare/lift"
+        },
+        {
+          "title": "Gates",
+          "href": "/evaluations/runs/gates"
+        },
+        {
+          "title": "Suites",
+          "href": "/evaluations/runs/suites"
+        },
+        {
+          "title": "Oracles",
+          "href": "/evaluations/task/oracles"
+        },
+        {
+          "group": "Sandboxes",
+          "href": "/configuration/sandboxes",
+          "pages": [
+            {
+              "title": "Docker",
+              "href": "/configuration/sandboxes/docker"
+            },
+            {
+              "title": "Podman",
+              "href": "/configuration/sandboxes/podman"
+            },
+            {
+              "title": "Tart",
+              "href": "/configuration/sandboxes/tart"
+            },
+            {
+              "title": "Boat",
+              "href": "/configuration/sandboxes/boat"
+            },
+            {
+              "title": "Daytona",
+              "href": "/configuration/sandboxes/daytona"
+            },
+            {
+              "title": "Vercel",
+              "href": "/configuration/sandboxes/vercel"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "group": "Run and inspect",
+      "tab": "documentation",
+      "pages": [
+        {
+          "title": "Running",
+          "href": "/evaluations/runs/running"
+        },
+        {
+          "title": "CI",
+          "href": "/evaluations/runs/ci"
+        },
+        {
+          "title": "Hosted",
+          "href": "/getting-started/cloud"
+        },
+        {
+          "group": "Results",
+          "pages": [
+            {
+              "title": "Run output",
+              "href": "/results/output"
+            },
+            {
+              "title": "Measure",
+              "href": "/results/measure"
+            },
+            {
+              "title": "Explain",
+              "href": "/results/explain"
+            },
+            {
+              "title": "Studio",
+              "href": "/results/inspection/studio"
+            },
+            {
+              "title": "Debugging",
+              "href": "/results/inspection/debugging"
+            }
+          ]
+        },
+        {
+          "title": "Recording",
+          "href": "/evaluations/runs/recording"
+        },
+        {
+          "title": "Past runs",
+          "href": "/results/compare/past-runs"
+        },
+        {
+          "group": "Gateways",
+          "href": "/configuration/gateways",
+          "pages": [
+            {
+              "title": "Direct",
+              "href": "/configuration/gateways/direct"
+            },
+            {
+              "title": "Vercel AI Gateway",
+              "href": "/configuration/gateways/vercel-ai-gateway"
+            },
+            {
+              "title": "OpenRouter",
+              "href": "/configuration/gateways/openrouter"
+            },
+            {
+              "title": "Vertex AI",
+              "href": "/configuration/gateways/vertex-ai"
+            }
+          ]
+        },
+        {
+          "group": "Export",
+          "pages": [
+            {
+              "title": "Queries",
+              "href": "/results/inspection/queries"
+            },
+            {
+              "title": "OpenTelemetry",
+              "href": "/results/inspection/opentelemetry"
+            },
+            {
+              "title": "ATIF",
+              "href": "/results/inspection/atif"
+            }
+          ]
         }
       ]
     },
@@ -347,293 +613,6 @@
             {
               "title": "Track past runs",
               "href": "/recipes/track-past-runs"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "group": "Evaluations",
-      "tab": "documentation",
-      "pages": [
-        {
-          "title": "Evaluate",
-          "href": "/evaluations/evaluate"
-        },
-        {
-          "group": "Task",
-          "pages": [
-            {
-              "title": "Turns",
-              "href": "/evaluations/task/turns"
-            },
-            {
-              "title": "Cases",
-              "href": "/evaluations/task/cases"
-            },
-            {
-              "title": "Groups",
-              "href": "/evaluations/task/groups"
-            },
-            {
-              "title": "Oracles",
-              "href": "/evaluations/task/oracles"
-            },
-            {
-              "title": "Apps",
-              "href": "/evaluations/task/apps"
-            }
-          ]
-        },
-        {
-          "group": "Grading",
-          "pages": [
-            {
-              "title": "Graders",
-              "href": "/evaluations/grading/graders"
-            }
-          ]
-        },
-        {
-          "group": "Runs",
-          "pages": [
-            {
-              "title": "Running",
-              "href": "/evaluations/runs/running"
-            },
-            {
-              "title": "Gates",
-              "href": "/evaluations/runs/gates"
-            },
-            {
-              "title": "Hosted",
-              "href": "/getting-started/cloud"
-            },
-            {
-              "title": "Suites",
-              "href": "/evaluations/runs/suites"
-            },
-            {
-              "title": "Recording",
-              "href": "/evaluations/runs/recording"
-            },
-            {
-              "title": "CI",
-              "href": "/evaluations/runs/ci"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "group": "Configuration",
-      "tab": "documentation",
-      "pages": [
-        {
-          "group": "Agents",
-          "pages": [
-            {
-              "title": "Overview",
-              "href": "/configuration/agents"
-            },
-            {
-              "title": "Model",
-              "href": "/configuration/agents/model"
-            },
-            {
-              "title": "Cursor",
-              "href": "/configuration/agents/cursor"
-            },
-            {
-              "title": "Claude Code",
-              "href": "/configuration/agents/claude-code"
-            },
-            {
-              "title": "Codex",
-              "href": "/configuration/agents/codex"
-            },
-            {
-              "title": "Antigravity",
-              "href": "/configuration/agents/antigravity"
-            },
-            {
-              "title": "OpenCode",
-              "href": "/configuration/agents/opencode"
-            },
-            {
-              "title": "Goose",
-              "href": "/configuration/agents/goose"
-            },
-            {
-              "title": "pi",
-              "href": "/configuration/agents/pi"
-            },
-            {
-              "title": "fx",
-              "href": "/configuration/agents/fx"
-            },
-            {
-              "title": "Grok Build",
-              "href": "/configuration/agents/grok-build"
-            }
-          ]
-        },
-        {
-          "group": "Environments",
-          "pages": [
-            {
-              "title": "Overview",
-              "href": "/configuration/environments"
-            },
-            {
-              "title": "Files",
-              "href": "/configuration/environments/files"
-            },
-            {
-              "title": "Repositories",
-              "href": "/configuration/environments/repositories"
-            },
-            {
-              "title": "Skills",
-              "href": "/configuration/environments/skills"
-            },
-            {
-              "title": "Rules",
-              "href": "/configuration/environments/rules"
-            },
-            {
-              "title": "MCP servers",
-              "href": "/configuration/environments/mcp-servers"
-            },
-            {
-              "title": "Toolchains",
-              "href": "/configuration/environments/toolchains"
-            },
-            {
-              "title": "Setup commands",
-              "href": "/configuration/environments/setup-commands"
-            },
-            {
-              "title": "Secrets",
-              "href": "/configuration/environments/secrets"
-            },
-            {
-              "title": "Egress",
-              "href": "/configuration/environments/egress"
-            }
-          ]
-        },
-        {
-          "group": "Sandboxes",
-          "pages": [
-            {
-              "title": "Overview",
-              "href": "/configuration/sandboxes"
-            },
-            {
-              "title": "Docker",
-              "href": "/configuration/sandboxes/docker"
-            },
-            {
-              "title": "Podman",
-              "href": "/configuration/sandboxes/podman"
-            },
-            {
-              "title": "Tart",
-              "href": "/configuration/sandboxes/tart"
-            },
-            {
-              "title": "Boat",
-              "href": "/configuration/sandboxes/boat"
-            },
-            {
-              "title": "Daytona",
-              "href": "/configuration/sandboxes/daytona"
-            },
-            {
-              "title": "Vercel",
-              "href": "/configuration/sandboxes/vercel"
-            }
-          ]
-        },
-        {
-          "group": "Gateways",
-          "pages": [
-            {
-              "title": "Overview",
-              "href": "/configuration/gateways"
-            },
-            {
-              "title": "Direct",
-              "href": "/configuration/gateways/direct"
-            },
-            {
-              "title": "Vercel AI Gateway",
-              "href": "/configuration/gateways/vercel-ai-gateway"
-            },
-            {
-              "title": "OpenRouter",
-              "href": "/configuration/gateways/openrouter"
-            },
-            {
-              "title": "Vertex AI",
-              "href": "/configuration/gateways/vertex-ai"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "group": "Results",
-      "tab": "documentation",
-      "pages": [
-        {
-          "title": "Run output",
-          "href": "/results/output"
-        },
-        {
-          "title": "Measure",
-          "href": "/results/measure"
-        },
-        {
-          "group": "Compare",
-          "pages": [
-            {
-              "title": "Lift",
-              "href": "/results/compare/lift"
-            },
-            {
-              "title": "Past runs",
-              "href": "/results/compare/past-runs"
-            }
-          ]
-        },
-        {
-          "title": "Explain",
-          "href": "/results/explain"
-        },
-        {
-          "group": "Inspection",
-          "pages": [
-            {
-              "title": "Studio",
-              "href": "/results/inspection/studio"
-            },
-            {
-              "title": "Debugging",
-              "href": "/results/inspection/debugging"
-            },
-            {
-              "title": "Queries",
-              "href": "/results/inspection/queries"
-            },
-            {
-              "title": "OpenTelemetry",
-              "href": "/results/inspection/opentelemetry"
-            },
-            {
-              "title": "ATIF",
-              "href": "/results/inspection/atif"
             }
           ]
         }

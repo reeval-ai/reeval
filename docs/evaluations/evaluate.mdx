@@ -1,138 +1,18 @@
 ---
-title: "Evaluate"
+title: "Task"
 description: "Declare a task that gives an agent one instruction and checks the final state."
 ---
 
-Declare each task in its own `*.eval.ts` file with `defineEval()`: an instruction for the agent and the graders that check the final state. For the definition, see [Task](/reference/glossary#task).
+## Where it lives
 
-reeval loads every `*.eval.ts` and `*.eval.py` file under the `evals/` folder. The example task adds a feature to `sindresorhus/camelcase`, a real npm package, checked out at a release tag.
+## Define a task
 
-## Write the task
+## Options
 
-<Steps>
-<Step title="Name the question">
+## Capabilities
 
-The eval's id is its file path under the eval root without `.eval.ts`, such as `camelcase/separators`. Results lead with the id, so you know what a pass means before reading any grader. In the `evals/camelcase/separators.eval.ts` file, declare the task:
+## Troubleshooting
 
-```ts title="evals/camelcase/separators.eval.ts"
-import { defineEnvironment, defineEval, defineGrader } from '{{ pkg }}'
-import { hasFile, succeeded } from '{{ pkg }}/graders'
-import { docker } from '{{ pkg }}/sandbox'
+## When to use something else
 
-const camelcase = defineEnvironment('camelcase', ({ git }) => ({
-  workspace: git('github:sindresorhus/camelcase', {
-    ref: 'v10.0.0',
-    init: true,
-  }),
-}))
-
-const separators = defineGrader('separators-work', ({ file }) => ({
-  env: docker(),
-  required: true,
-  files: ['index.js', 'package.json'],
-  data: { test: file('./hidden/separators.test.js') },
-  grade: async (c) => {
-    await c.sandbox.writeFile('separators.test.js', c.data.test as string)
-    const run = await c.sandbox.exec('node --test separators.test.js')
-    return run.exitCode === 0
-  },
-}))
-
-export default defineEval({
-  environment: camelcase,
-  graders: [
-    succeeded('node --test'),
-    hasFile('readme.md', /separators/),
-    separators,
-  ],
-  task: async (c) => {
-    await c.send(
-      'Add a separators option to camelCase: a string of extra characters ' +
-        "that also separate words, so camelCase('foo/bar', {separators: '/'}) " +
-        "is 'fooBar'. Add tests to test.js and document it in readme.md. " +
-        'Run the tests with node --test.',
-    )
-    await c.exec('node --test')
-  },
-})
-```
-
-A path such as `camelcase/test-2` says nothing about what passed. Moving an eval to another file starts its history again, so settle the id before you record runs.
-
-</Step>
-<Step title="Write one prompt">
-
-Ask for the final state you want in `c.send()`. The graders then decide whether the agent harness reached it.
-
-Name the files the instruction is about, such as `test.js` and `readme.md`. Leave out the hidden test: the `separators-work` grader runs `separators.test.js` in a sandbox of its own after the agent harness finishes, so a pass shows the option works on cases the agent harness never saw.
-
-</Step>
-<Step title="Check the final state">
-
-Each entry in `graders` is a grader. Its name, such as `separators-work`, names its row in the result. For more information about every kind of assertion, see [Graders](/evaluations/grading/graders).
-
-To measure a change, such as a skill, replace `environment` with `compare`. For more information about the baseline, the variant, and the effect, see [Measure statistical lift against a baseline](/results/compare/lift).
-
-</Step>
-<Step title="Verify with the `reeval run --dry-run` command">
-
-Plan the run with the `reeval run --dry-run` command:
-
-```bash
-npx reeval run --dry-run
-```
-
-The `reeval run --dry-run` command plans the run without starting a sandbox or an agent harness, so it needs no API key. The header counts the tasks, cells, and trials, and estimates the time:
-
-```text
-REEVAL v0.16.1  dry run
-
-  ➜  Run:       20261029T204616Z_e6be7d1_cursor-agent_v23d
-  ➜  Harness:   cursor:composer-2.5 (effort: not checked)
-  ➜  Sandbox:   docker
-  ➜  Scope:     1 eval file · 1 eval · 1 cell · 1 trial
-  ➜  Est. Time: ~3m 00s (serial)
-```
-
-A table below the header lists each task by its file id. If the task is missing, check that its file ends in `.eval.ts` or `.eval.py` and is in the `evals/` folder.
-
-</Step>
-</Steps>
-
-To start the trials, run the same command without `--dry-run`. For the runnable project, see [`with-existing-codebase`](https://github.com/reeval-ai/reeval/tree/main/examples/with-existing-codebase).
-
-## Send the instruction
-
-The prompt in `c.send()` is what each trial sends to the agent, in a fresh sandbox, after the environment is in place. For the definition, see [Turn](/reference/glossary#turn).
-
-```ts title="evals/camelcase/separators.eval.ts"
-await c.send('Add a separators option to camelCase: …')
-```
-
-For more information about several turns in one trial, see [Turns](/evaluations/task/turns).
-
-## Set a timeout
-
-The `timeout` option limits each trial, and it defaults to `'15m'`. The clock starts after the setup commands finish. A trial that reaches the timeout fails. In the `evals/camelcase/separators.eval.ts` file, add `timeout` to the spec:
-
-```ts title="evals/camelcase/separators.eval.ts"
-export default defineEval({
-  environment: camelcase,
-  timeout: '30m',
-  task: async (c) => {
-    // ...
-  },
-})
-```
-
-For more information about the accepted durations, see [the `timeout` option](/reference/options#timeout).
-
-## Skip a task
-
-`skip: true` or `skip: 'reason'` on `defineEval` keeps the eval in the project without running it; a string reason is listed in the plan. TypeScript eval files have no `.only` or `.todo`. For a runnable project with `skip`, see [`with-skip`](https://github.com/reeval-ai/reeval/tree/main/examples/with-skip).
-
-For more information about sharing options across several tasks, see [Suites](/evaluations/task/groups).
-
-## Reference
-
-For more information about every `defineEval` option, see [Authoring API](/reference/authoring-api#defineeval).
+## What to read next

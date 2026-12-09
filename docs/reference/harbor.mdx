@@ -2,24 +2,3 @@
 title: "reeval and Harbor"
 description: "How reeval differs from Harbor, a Python benchmark harness, and how reeval exports trajectories in Harbor's ATIF format."
 ---
-
-[Harbor](https://docs.harborframework.com/) is a Python evaluation harness for benchmarks. It asks whether an agent can do a task, including public benchmarks such as Terminal-Bench and SWE-bench. reeval holds the agent constant and asks how coding agents discover and use an SDK, a CLI, an MCP server, a skill, or docs, and whether a change helped.
-
-## Differences
-
-| | reeval | Harbor |
-|---|---|---|
-| What it is | A TypeScript [evaluation harness](/reference/glossary#evaluation-harness) in the product repository (`defineEval()`, `reeval run`) | A Python evaluation harness for benchmarks. Its tasks are directories, and its runs are jobs. |
-| What you test | A [baseline](/reference/glossary#baseline) and a [variant](/reference/glossary#variant) of the product. The same task can also run on each agent. | The agent or the model, on a fixed task |
-| How a trial is graded | [Graders](/reference/glossary#grader): built-ins from `reeval/graders` such as `hasFile` and `succeeded`, `c.exec` checks, and a model grader. A `defineGrader` with `env: docker()` runs in a sandbox of its own. | A verifier script that writes a reward, in a verifier sandbox of its own |
-| Grading again | [`reeval regrade`](/reference/cli#reeval-regrade) grades recorded trials with today's graders | Regrades existing trials |
-| Metrics | Pass rate, with [pass^k and pass@k](/reference/statistics#rollups-per-cell) per cell; tokens, tool calls, cost, and time | Mean reward and custom metric scripts |
-| Trajectories | `trajectory.jsonl`, and an [ATIF](/results/inspection/atif) export per trial | ATIF |
-| Sandboxes | Docker, Podman, and Tart, and `boat()` or `daytona()` as a provider | Docker, Podman, Daytona, Modal, and E2B |
-| Solvability check | [`defineOracle()`](/evaluations/task/oracles): a deterministic reference solution run by `reeval run --oracle` | An oracle that runs the solution in the sandbox |
-| Over time | [`reeval diff --fail-on-regression`](/recipes/gate-pull-requests) against earlier runs | The job's exit code |
-| Where you read it | The [results viewer](/reference/glossary#results-viewer), on this machine | A local viewer, and Harbor Hub |
-
-## ATIF
-
-reeval writes each trial's agent trajectory in ATIF, the format Harbor uses, so tools that read ATIF can read reeval's runs. reeval doesn't load Harbor jobs or trajectories. For the file itself, see [ATIF trajectories](/results/inspection/atif).
