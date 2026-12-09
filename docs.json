@@ -416,7 +416,7 @@
       ]
     },
     {
-      "group": "Go further",
+      "group": "More primitives",
       "tab": "documentation",
       "pages": [
         {
@@ -497,13 +497,11 @@
             {
               "title": "Explain",
               "href": "/results/explain"
-            }
-          ]
-        },
-        {
-          "group": "Studio",
-          "href": "/results/inspection/studio",
-          "pages": [
+            },
+            {
+              "title": "Studio",
+              "href": "/results/inspection/studio"
+            },
             {
               "title": "Debugging",
               "href": "/results/inspection/debugging"

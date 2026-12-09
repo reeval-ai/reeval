@@ -5,38 +5,57 @@ description: "reeval tests whether coding agents can use your product reliably."
 
 This is a structure preview. Every page is empty on purpose: the sidebar, and the headings on the nine primitive pages, are the proposal.
 
+## An eval has four parts
+
+Every eval has all four. These are the above-the-fold primitives, and the definitions are taken from the blog post draft.
+
+| Primitive | Definition |
+| --- | --- |
+| Task | The instructions that simulate what a user asks an agent to do |
+| Agents | The agents you want to complete the task |
+| Environment | The starting workspace, tools and dependencies |
+| Grader | The expected results |
+
+Five more primitives sit behind those: Compare, Gates, Suites, Oracles and Sandboxes.
+
 ## How the sidebar is organised
 
-The sidebar is built around the four parts every eval must have. Everything else sits behind them.
+| Section | What is in it |
+| --- | --- |
+| Get started | Overview, Quickstart, Project structure, Eval-driven workflow |
+| Build an eval | Task, Agents, Environment, Graders |
+| More primitives | Compare, Gates, Suites, Oracles, Sandboxes |
+| Run and inspect | Running, CI, Hosted, Results (with Studio), Recording, Past runs, Gateways, Export |
+| Recipes | Ten complete evals |
+| Reference | API, CLI, configuration, run record, glossary |
 
-| Section | What is in it | Why |
-| --- | --- | --- |
-| Get started | Overview, Quickstart, Project structure, Eval-driven workflow | Install and first run |
-| Build an eval | Task, Agents, Environment, Graders | The four above-the-fold primitives: what an eval is |
-| Go further | Compare, Gates, Suites, Oracles, Sandboxes | The below-the-fold primitives: used once an eval exists |
-| Run and inspect | Running, Results, Studio, Recording, CI, Hosted, Gateways, Export | Operating reeval; not primitives |
-| Recipes | Ten complete evals | One acme surface each, end to end |
-| Reference | API, CLI, configuration, run record, glossary | Lookup |
+- **The sections are groupings, not a reading order.** The order a reader works in comes from the post.
+- **Each primitive is one page** that opens with its definition. Variants (harnesses, sandbox providers, environment parts) are its children.
+- **Nothing is rewritten and no URL has changed** from the docs refresh. Pages moved in the sidebar only.
 
-## What changed from the docs refresh
+See [Graders](/evaluations/grading/graders) for the headings every primitive page shares.
 
-- **Evaluations, Configuration and Results are no longer sections.** Their pages are regrouped around the primitives.
-- **Each primitive is one page**, with its variants (harnesses, sandbox providers, environment parts) as children.
-- **Nothing is rewritten and no URL has changed.** Pages moved in the sidebar only.
+## Terms that need one meaning
 
-## The shape of a primitive page
+These words are used in two ways today. Each needs a single definition before pages are written.
 
-The nine primitive pages share one set of headings, starting with a definition of the term. See [Graders](/evaluations/grading/graders).
+| Term | The two meanings |
+| --- | --- |
+| Task | The instructions only, or the whole `defineEval` file including graders |
+| Suite | The `evals/` directory, or a `defineSuite` run preset such as `pr` and `nightly` |
+| Gate | A rule that sets the exit code, or failing a pull request on a regression |
+| Grader, Gate, Suite, Oracle, Sandbox | Singular or plural as page titles |
 
 ## What waits for the blog post
 
-These follow the post and will be written from it once iteration three is done:
-
 | Waiting on the post | Why |
 | --- | --- |
-| Overview, Quickstart, Eval-driven workflow | They restate the post's positioning and workflow |
-| Section names | "Build an eval", "Go further" and "Run and inspect" are placeholders |
-| Final names of the primitives | Singular or plural, Compare or Comparisons, Gates or Gating |
+| Overview, Quickstart, Eval-driven workflow, recipe grouping | They restate the post's positioning and workflow |
+| Section names | "Build an eval", "More primitives" and "Run and inspect" are placeholders |
 | Where Studio sits | Depends on the playground decision |
+
+## One thing that is hard to change after launch
+
+Page URLs. They still follow the old sections (Task is `/evaluations/evaluate`, Compare is `/results/compare/lift`). Any link in the post becomes permanent once it is published, so the URL scheme is worth deciding before then.
 
 No action is needed now. If anything here cuts against where the post is heading, say so and it will change.
