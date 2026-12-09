@@ -339,8 +339,8 @@ per run or case that cost points, with the graders and failed checks that cost i
 `EvalError`'s reason, meta and turn, each check's message and line, a variant's effect as `helped`,
 `made it worse` or `same`; for an agent, also the rest of each message, the snapshot and each
 remark's whole sentence); `-v` expands every eval. Then the tally
-(`Done in 12s · 3 evals · 1 passed · 1 failed gate (allPass) · 1 report-only`; an `error:` outside any eval, such as a stray rejection in an eval file, is
-`1 run error` and fails the run; an eval with no `gate` is `report-only`, never `passed` or
+(`Done in 12s · 3 evals · 1 passed · 1 failed gate (allPass)`; an `error:` outside any eval, such as a stray rejection in an eval file, is
+`1 run error` and fails the run; an eval with no `gate` is ungated, never `passed` or
 `failed gate`, so read its per-cell table and rows for how it went). `Worth knowing:` under an eval names what about it needs work
 (a flaky check, too few trials, a slow MCP server), with the line to fix, from fixed rules with no
 model; they never change a verdict or the exit code, and go in `remarks.json` beside the run. The

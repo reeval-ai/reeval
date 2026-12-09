@@ -464,7 +464,7 @@ function bothBody(c: Colors, cells: CellResult[], indent: number, o: BodyOptions
 function questionLines(c: Colors, questions: QuestionResult[], indent: number): string[] {
   if (!questions.length) return []
   const pad = ' '.repeat(indent)
-  const out = [`${pad}${c.dim('questions (report-only)')}`]
+  const out = [`${pad}${c.dim('questions')}`]
   for (const q of questions) {
     if (q.mode === 'freeform') {
       out.push(`${pad}  ${clip(q.question, 100)}`)
@@ -804,11 +804,12 @@ export const workspaceLines = (c: Colors, cells: CellResult[], indent: number): 
 const nameOf = (e: Pick<EvalResult, 'group' | 'name' | 'template'>) =>
   [...e.group, e.template ?? e.name].join(' › ')
 
-/** The eval's head: `✓`, `✗`, `·` or `–`, its name, and its gate status line. */
+/** The eval's head: `✓`, `✗`, `·` or `–`, its name, and its gate status line when present. */
 function headCells(c: Colors, e: EvalResult): Array<string | Text> {
   const s = standing(e)
   const paint = s === 'infra' ? c.yellow : s === 'skipped' || s === 'report' ? c.dim : undefined
-  return [nameOf(e), t(gateStatusLine(e), paint)]
+  const gateLine = gateStatusLine(e)
+  return gateLine ? [nameOf(e), t(gateLine, paint)] : [nameOf(e)]
 }
 
 /** The eval's mark, as the run list's: `○` for one the run's interrupt canceled. */

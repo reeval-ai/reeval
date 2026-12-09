@@ -1407,11 +1407,11 @@ export default defineEval({
       r.stdout,
       /evals\/repeated\.eval\.ts\n└─ ✗ repeated {2}75% \(3\/4\) {2}gate: allPass\(\) failed\n {5}agent .+\n {5}fake +75% \(3\/4\) .+\n {5}trial .+\n[\s\S]*? {5}#4 +0% +Fail +every fourth fails/,
     )
-    // Report-only reads ·, never ✓ beside 0%.
-    assert.match(r.stdout, /evals\/studied\.eval\.ts\n└─ · studied {2}0% \(0\/2\) {2}report-only$/m)
+    // Ungated evals read ·, never ✓ beside 0%.
+    assert.match(r.stdout, /evals\/studied\.eval\.ts\n└─ · studied {2}0% \(0\/2\)$/m)
     assert.match(
       r.stdout,
-      /studied {2}0% \(0\/2\) {2}report-only\n {5}variant +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +vs baseline\n {5}plain +0% \(0\/2\) .*\n {7}error .*\n {5}skilled +0% \(0\/2\) .*same\n {5}pass\^3 \/ pass@3: n\/a\. .*\n {5}trial .*\n {5}#1 +0% +Fail: has-file:nope\.txt +has-file:nope\.txt scored 0%/m,
+      /studied {2}0% \(0\/2\)\n {5}variant +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +vs baseline\n {5}plain +0% \(0\/2\) .*\n {7}error .*\n {5}skilled +0% \(0\/2\) .*same\n {5}pass\^3 \/ pass@3: n\/a\. .*\n {5}trial .*\n {5}#1 +0% +Fail: has-file:nope\.txt +has-file:nope\.txt scored 0%/m,
     )
   })
 

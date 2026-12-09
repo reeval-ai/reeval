@@ -444,6 +444,7 @@ export function evalRow(
     !e.notRun &&
     e.outcome !== 'skipped' &&
     e.outcome !== 'canceled' &&
+    Boolean(gateLine) &&
     gateLine !== summary
   return {
     id: e.id,
@@ -465,11 +466,11 @@ const aligned = (
   return rows.map(([label, text]) => ({ depth, text: `${label.padEnd(w)}  ${text}` }))
 }
 
-/** Each eval-level question answer (report-only). */
+/** Each eval-level question answer. */
 function questionLines(questions: QuestionResult[]): DetailLine[] {
   if (!questions.length) return []
   return [
-    { depth: 0, text: 'Questions (report-only):', tone: 'heading' },
+    { depth: 0, text: 'Questions:', tone: 'heading' },
     ...questions.flatMap((q): DetailLine[] => {
       if (q.mode === 'freeform') {
         const head = {

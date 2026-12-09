@@ -316,7 +316,7 @@ const LIST = [
     '  answer  the name is null 1 · Docker is down 1',
   ],
   [
-    '· reads-the-fixture-repo       0% (0/1)                     report-only',
+    '· reads-the-fixture-repo       0% (0/1)',
     'agent            pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass',
     'fake             0% (0/1)   0%         –            113ms       –             –',
     'trial  score  result  what happened                steps  tools  time   tokens  cost',
@@ -347,7 +347,7 @@ const result = (glyphs: boolean) => [
     return [`${branch}${row}`, ...detail.map((line) => `${indent}${line}`)]
   }),
   '',
-  'Done in 6m 05s · 7 evals · 1 passed · 2 failed gates (allPass, passRate) · 1 report-only · 1 infra error · 2 skipped',
+  'Done in 6m 05s · 7 evals · 1 passed · 2 failed gates (allPass, passRate) · 1 infra error · 2 skipped',
   'Summary: .reeval/runs/run-1/summary.md',
 ]
 
@@ -1370,7 +1370,7 @@ describe('interactive renderer', () => {
     const mixedOut = render(mixedEvents, options({ outputLogs: 'none', heartbeatMs: 0 }))
     assert.match(
       mixedOut,
-      /^├─ · report-only-pass +100% \(1\/1\) +report-only\n│ {4}agent +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass\n│ {4}fake +100% \(1\/1\) +100% +– +88ms +– +–\n├─ – greets-in-welsh +skipped\n├─ ○ canceled-mid-run +canceled\n│ {4}agent +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +gate \(allPass\)\n│ {4}fake +1 canceled +– +– +– +– +– +n\/a\n│ {4}trial +score +result +what happened +steps +tools +time +tokens +cost\n│ {4}#1 +– +Canceled +The run was canceled +– +1 +88ms +– +–\n└─ – canceled-not-started +not run\n\nInterrupted:/m,
+      /^├─ · report-only-pass +100% \(1\/1\)\n│ {4}agent +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass\n│ {4}fake +100% \(1\/1\) +100% +– +88ms +– +–\n├─ – greets-in-welsh +skipped\n├─ ○ canceled-mid-run +canceled\n│ {4}agent +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +gate \(allPass\)\n│ {4}fake +1 canceled +– +– +– +– +– +n\/a\n│ {4}trial +score +result +what happened +steps +tools +time +tokens +cost\n│ {4}#1 +– +Canceled +The run was canceled +– +1 +88ms +– +–\n└─ – canceled-not-started +not run\n\nInterrupted:/m,
     )
   })
 

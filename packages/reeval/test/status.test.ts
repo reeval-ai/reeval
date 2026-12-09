@@ -516,8 +516,8 @@ export default defineEval({
   const plainList = stableList(listOf(plain.stdout))
   assert.match(
     plainList,
-    /evals\/add\.eval\.ts\n└─ · add {2}100% \(1\/1\) {2}report-only\n {5}agent {2}pass rate {2}avg score {2}steps \(med\) {2}time \(med\) {2}tokens \(med\) {2}cost \/ pass\n {5}fake {2}100% \(1\/1\) {2}100% {2}– {2}<t> {2}– {2}–\n/,
-    'plain passing report-only eval prints its summary table without a gate column',
+    /evals\/add\.eval\.ts\n└─ · add {2}100% \(1\/1\)\n {5}agent {2}pass rate {2}avg score {2}steps \(med\) {2}time \(med\) {2}tokens \(med\) {2}cost \/ pass\n {5}fake {2}100% \(1\/1\) {2}100% {2}– {2}<t> {2}– {2}–\n/,
+    'plain passing ungated eval prints its summary table without a gate column',
   )
   assert.match(
     plainList,
@@ -542,7 +542,7 @@ export default defineEval({
   )
   const interactiveAdd = evalRow(run, add, [], false, undefined, true)
   assert.equal(interactiveAdd.icon, 'observe')
-  assert.equal(interactiveAdd.target, 'report-only')
+  assert.equal(interactiveAdd.target, undefined)
   const addLines = interactiveAdd.detail.map((d) => d.text).join('\n')
   assert.match(addLines, /agent +pass rate +avg score/)
   assert.match(addLines, /trial +score +result/)

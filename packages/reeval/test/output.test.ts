@@ -84,7 +84,7 @@ describe('every layout', () => {
       const lines = rendered(g.name)
       assert.match(
         lines.at(-1) ?? '',
-        /^(\d+ (run errors?|evals?|passed|failed gates?( \([^)]+\))?|report-only|infra errors?|canceled|skipped)( · )?)+$/,
+        /^(\d+ (run errors?|evals?|passed|failed gates?( \([^)]+\))?|infra errors?|canceled|skipped)( · )?)+$/,
         g.name,
       )
       if (!g.verbose) assert.doesNotMatch(lines.join('\n'), /interval|difference/, g.name)
@@ -93,21 +93,21 @@ describe('every layout', () => {
       for (const head of heads) {
         assert.match(
           head,
-          / {2}(gate: .+|report-only|skipped|todo|not run|infra error|canceled)/,
+          /^(?:· \S+$|.+ {2}(?:gate: .+|skipped|todo|not run|infra error|canceled))$/,
           head,
         )
       }
     }
   })
 
-  test('✓ and ✗ only for a gated eval; · for one that only reports', () => {
+  test('✓ and ✗ only for a gated eval; · for one with no gate', () => {
     const text = rendered('suite').join('\n')
     assert.match(text, /^✓ writes-greet-js +gate: allPass\(\) passed$/m)
     assert.match(text, /^✓ choose +gate: passRate\(0\.6\) passed$/m)
     assert.match(text, /^✗ explains-why-greet-js-fails +gate: passRate\(0\.8\) failed$/m)
-    assert.match(text, /^· greets-once +report-only$/m)
-    assert.match(text, /^· adds-a-button-that-builds +report-only$/m)
-    assert.doesNotMatch(text, /^[✓✗] .*report-only$/m, 'canary: never ✓ or ✗')
+    assert.match(text, /^· greets-once$/m)
+    assert.match(text, /^· adds-a-button-that-builds$/m)
+    assert.doesNotMatch(text, /report-only/, 'canary: never prints report-only')
   })
 
   test('statistics only with -v', () => {
@@ -727,7 +727,7 @@ describe('every layout', () => {
     }
   })
 
-  test('the tally counts the evals, passed, failed gates, report-only, leaving zeros out', () => {
+  test('the tally counts the evals, passed, and failed gates, leaving zeros out', () => {
     const c = colors(false)
     const tally = (t: Partial<SuiteTally>): SuiteTally => ({
       errors: 0,
@@ -746,7 +746,7 @@ describe('every layout', () => {
         c,
         tally({ evals: 3, passed: 1, failed: 1, failedGates: ['allPass'], reportOnly: 1 }),
       ),
-      '3 evals · 1 passed · 1 failed gate (allPass) · 1 report-only',
+      '3 evals · 1 passed · 1 failed gate (allPass)',
     )
     assert.equal(
       tallyLine(c, tally({ evals: 4, passed: 1, infraError: 2, skipped: 1 })),
@@ -953,7 +953,7 @@ describe('catch regressions (reeval compare)', () => {
     )
     input.rows = [first, ...rest]
     for (const e of input.head.suite.files.flatMap((f) => f.evals)) e.gated = false
-    assert.equal(comparedText(g, input).at(-1), '6 new evals (6 report-only)')
+    assert.equal(comparedText(g, input).at(-1), '6 new evals')
   })
 
   test('a side the interrupt canceled reads canceled, not fail', () => {

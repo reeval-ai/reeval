@@ -318,7 +318,6 @@ test('when finished with passing/report-only evals, → and Enter open, ← and 
           row('add', {
             icon: 'observe',
             summary: '100% (1/1)',
-            target: 'report-only',
             detail: [
               {
                 depth: 0,
@@ -348,7 +347,7 @@ test('when finished with passing/report-only evals, → and Enter open, ← and 
   try {
     await settle()
     assert.match(app.frame(), /^ {2}◆ {2}Finished\.$/m)
-    assert.match(app.frame(), /^❯ · add {2}100% \(1\/1\) {2}report-only$/m)
+    assert.match(app.frame(), /^❯ · add {2}100% \(1\/1\)$/m)
     assert.doesNotMatch(app.frame(), /#1 +100% +Pass/, 'collapsed before opening')
 
     // Open with →; pressing → again when there is no extra full detail still closes on one ←.

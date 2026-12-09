@@ -146,7 +146,10 @@ function headlineBold(primary: HeadlinePrimary): string {
       return `**${counts}: ${primary.lead.signal}, ${primary.lead.prior} to ${primary.lead.current}**`
     }
     case 'gate':
-      return primary.standing === 'skipped' || primary.result === primary.gateStatus
+      return primary.standing === 'skipped' ||
+        primary.standing === 'report' ||
+        !primary.gateStatus ||
+        primary.result === primary.gateStatus
         ? `**${primary.result}**`
         : `**${primary.result}** (${primary.gateStatus})`
   }
@@ -255,8 +258,8 @@ function assertionTable(columns: string[], rows: AssertionRow[]): string {
   return table(headers, body)
 }
 
-function gateListLine(gates: readonly ReportGate[]): string {
-  if (!gates.length) return 'Gates: report-only.'
+function gateListLine(gates: readonly ReportGate[]): string | null {
+  if (!gates.length) return null
   const parts = gates.map((g) => {
     const src = g.source === 'suite' ? ' [suite]' : ''
     const word = g.outcome === 'pass' ? 'passed' : g.outcome === 'fail' ? 'failed' : 'skipped'
@@ -268,7 +271,8 @@ function gateListLine(gates: readonly ReportGate[]): string {
 function cellsMarkdown(section: EvalSection, blockLevel: number): string[] {
   if (!section.cells.length) return []
   const lines: string[] = [h(blockLevel, 'Cell metrics'), '']
-  lines.push(gateListLine(section.gates), '')
+  const gateLine = gateListLine(section.gates)
+  if (gateLine) lines.push(gateLine, '')
   const hasVariant = section.cells.some((c: ReportCell) => c.role === 'variant')
   const k = section.passK
   const kKey = String(k)
@@ -636,7 +640,7 @@ function regressionMarkdown(primary: RegressionChanges, blockLevel: number): str
 function choicesMarkdown(choices: ChoiceBreakdown[], blockLevel: number): string[] {
   const lines: string[] = []
   for (const c of choices) {
-    lines.push(h(blockLevel, `Choices (report-only): ${c.question}`), '')
+    lines.push(h(blockLevel, `Choices: ${c.question}`), '')
     lines.push(
       c.options.map((o) => `${o.label} ${o.count}`).join(', ') +
         (c.noPick ? `; ${c.noPick} without a pick` : ''),
@@ -771,7 +775,7 @@ function judgmentsMarkdown(j: JudgmentBreakdown, blockLevel: number): string[] {
 function qualitativeMarkdown(rows: QualitativeAnswers[], blockLevel: number): string[] {
   const lines: string[] = []
   for (const q of rows) {
-    lines.push(h(blockLevel, `Answers (report-only): ${q.question}`), '')
+    lines.push(h(blockLevel, `Answers: ${q.question}`), '')
     lines.push(`${q.answered.text} answered.`, '')
     const shown = q.entries.slice(0, 12)
     for (const e of shown) {

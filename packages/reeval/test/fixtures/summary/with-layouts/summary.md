@@ -24,7 +24,7 @@ Run `20261202T171219Z_65b4209_cursor-agent_m2z0` by cursor-agent, 2026-12-02, re
 
 | Evaluation | Shape / environments | Primary result | Effort |
 | --- | --- | --- | --- |
-| [adds-a-button-that-builds](#adds-a-button-that-builds) | task; 3 prompts, 1 coding harness, 3 trials | 67% (2/3) (report-only) | not reported |
+| [adds-a-button-that-builds](#adds-a-button-that-builds) | task; 3 prompts, 1 coding harness, 3 trials | 67% (2/3) | not reported |
 | [choose](#choose) | task; 3 prompts, 1 coding harness, 6 trials | mean 83% · 4/6 trials ≥ 80% (gate: passRate(0.6) passed) | not reported |
 | [explains-why-greet-js-fails](#explains-why-greet-js-fails) | task; 1 coding harness, 2 trials | mean 67% · 1/2 trials ≥ 80% (gate: passRate(0.8) failed) | not reported |
 | [greets-in-french](#greets-in-french) | task; 1 coding harness, 1 trial | 0% (0/1) (gate: allPass() failed) | not reported |
@@ -36,7 +36,7 @@ Run `20261202T171219Z_65b4209_cursor-agent_m2z0` by cursor-agent, 2026-12-02, re
 | [greets-once](#greets-once) | ab; 1 coding harness, 2 environments, 8 trials | with-skill vs plain: +100 pts pass rate (100% vs 0%) | not reported |
 | [keeps-the-plain-greeting](#keeps-the-plain-greeting) | ab; 1 coding harness, 2 environments, 8 trials | with-skill vs plain: -100 pts pass rate (0% vs 100%) | not reported |
 | [learns-the-house-style-from-the-skill](#learns-the-house-style-from-the-skill) | ab; 2 coding harnesses, 2 environments, 16 trials | with-skill vs plain: +50 pts pass rate (50% vs 0%) | not reported |
-| [reads-the-fixture-repo](#reads-the-fixture-repo) | task; 1 coding harness, 1 trial | 0% (0/1) (report-only) | not reported |
+| [reads-the-fixture-repo](#reads-the-fixture-repo) | task; 1 coding harness, 1 trial | 0% (0/1) | not reported |
 | [starts-its-sandbox](#starts-its-sandbox) | task; 1 coding harness, 1 trial | infra error | not reported |
 | [writes-greet-js](#writes-greet-js) | task; 1 coding harness, 1 trial | 100% (1/1) (gate: allPass() passed) | not reported |
 
@@ -55,13 +55,11 @@ Run `20261202T171219Z_65b4209_cursor-agent_m2z0` by cursor-agent, 2026-12-02, re
 
 `evals/adds-a-button-that-builds.eval.ts`. Task. 3 prompts, 1 coding harness, 3 trials.
 
-**67% (2/3)** (report-only)
+**67% (2/3)**
 
 Report only: ungated, never fails the run. 3 counted trials over 3 cases, 1 coding harness.
 
 ### Cell metrics
-
-Gates: report-only.
 
 | Agent | Pass Rate | Avg Score | Steps (med) | Time (med) | Cost / Pass |
 | --- | --- | --- | --- | --- | --- |
@@ -292,8 +290,6 @@ Not run.
 
 ### Cell metrics
 
-Gates: report-only.
-
 | Agent | Pass Rate | Avg Score | Steps (med) | Time (med) | Cost / Pass |
 | --- | --- | --- | --- | --- | --- |
 | fake | n/a | n/a | n/a | n/a | n/a |
@@ -309,8 +305,6 @@ with-skill against the plain baseline
 n = 4 vs 4 counted trials. 95% CI +31 pts to +100 pts.
 
 ### Cell metrics
-
-Gates: report-only.
 
 | Variant | Pass Rate | Avg Score | Steps (med) | Time (med) | Cost / Pass |
 | --- | --- | --- | --- | --- | --- |
@@ -660,8 +654,6 @@ Not run.
 
 ### Cell metrics
 
-Gates: report-only.
-
 | Agent | Pass Rate | Avg Score | Steps (med) | Time (med) | Cost / Pass |
 | --- | --- | --- | --- | --- | --- |
 | fake | n/a | n/a | n/a | n/a | n/a |
@@ -677,8 +669,6 @@ with-skill against the plain baseline
 n = 4 vs 4 counted trials. 95% CI +31 pts to +100 pts.
 
 ### Cell metrics
-
-Gates: report-only.
 
 | Variant | Pass Rate | Avg Score | pass^3 | pass@3 | Steps (med) | Time (med) | Cost / Pass |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -928,8 +918,6 @@ n = 8 vs 8 counted trials. 95% CI +7 pts to +78 pts.
 
 ### Cell metrics
 
-Gates: report-only.
-
 | Variant | Pass Rate | Avg Score | pass^3 | pass@3 | Steps (med) | Time (med) | Cost / Pass |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | learner / plain | 0% (0/4) | 0% | 0% | 0% | n/a | 158ms | n/a |
@@ -1121,13 +1109,11 @@ Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 148ms, Cost: n/a.
 
 `evals/reads-the-fixture-repo.eval.ts`. Task. 1 coding harness, 1 trial.
 
-**0% (0/1)** (report-only)
+**0% (0/1)**
 
 Report only: ungated, never fails the run. 1 counted trial, 1 coding harness.
 
 ### Cell metrics
-
-Gates: report-only.
 
 | Agent | Pass Rate | Avg Score | Steps (med) | Time (med) | Cost / Pass |
 | --- | --- | --- | --- | --- | --- |
