@@ -31,8 +31,8 @@ export type SessionPricer = (model: string) => Price | null
 /**
  * List prices for the models sessions record most, in USD per million tokens (input, cache read,
  * cache write, output), used when no listed price covers a model: on a machine that has never
- * fetched prices, or for Cursor's own models, which no public list carries. OpenAI and Cursor
- * publish no cache-write rate, so their writes bill as input.
+ * fetched prices, or for Cursor's own models, which no public list carries. Where a model has no
+ * published cache-write rate (Cursor's, OpenAI's before GPT-5.6), its writes bill as input.
  */
 export const BUNDLED_PRICES: Readonly<Record<string, Price>> = {
   'claude-fable-5-2': [8, 0.2, 10, 40],
