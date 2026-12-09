@@ -616,14 +616,17 @@ export function upsertSessionWithEvents(
         cache_read_tokens = excluded.cache_read_tokens,
         cache_write_tokens = excluded.cache_write_tokens,
         turn1_input_tokens = COALESCE(excluded.turn1_input_tokens, sessions.turn1_input_tokens),
-        -- A recorded cost is never replaced by an estimate.
+        -- A recorded cost is never replaced by an estimate. A cost stored with no source (by a
+        -- reeval without the column) was recorded.
         cost_usd = CASE
-          WHEN sessions.cost_source = 'recorded' AND excluded.cost_source IS NOT 'recorded'
+          WHEN sessions.cost_usd IS NOT NULL AND sessions.cost_source IS NOT 'estimated'
+            AND excluded.cost_source IS NOT 'recorded'
             THEN sessions.cost_usd
           ELSE COALESCE(excluded.cost_usd, sessions.cost_usd) END,
         cost_source = CASE
-          WHEN sessions.cost_source = 'recorded' AND excluded.cost_source IS NOT 'recorded'
-            THEN sessions.cost_source
+          WHEN sessions.cost_usd IS NOT NULL AND sessions.cost_source IS NOT 'estimated'
+            AND excluded.cost_source IS NOT 'recorded'
+            THEN 'recorded'
           WHEN excluded.cost_usd IS NOT NULL THEN excluded.cost_source
           ELSE sessions.cost_source END,
         bundle_hash_start = COALESCE(sessions.bundle_hash_start, excluded.bundle_hash_start),

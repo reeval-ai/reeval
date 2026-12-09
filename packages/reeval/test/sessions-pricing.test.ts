@@ -398,6 +398,15 @@ describe('sessions cost_source column', () => {
         [getSession(db, 'E')?.costUsd, getSession(db, 'E')?.costSource],
         [0.4, 'recorded'],
       )
+
+      // A reeval without the column stores its cost with no source.
+      upsertSessionWithEvents(db, row('L', { costUsd: 0.7, costSource: 'recorded' }), [])
+      db.exec("UPDATE sessions SET cost_source = NULL WHERE session_id = 'L'")
+      upsertSessionWithEvents(db, row('L', { costUsd: 0.1, costSource: 'estimated' }), [])
+      const raw = db
+        .prepare("SELECT cost_usd, cost_source FROM sessions WHERE session_id = 'L'")
+        .get() as { cost_usd: number; cost_source: string | null }
+      assert.deepEqual([raw.cost_usd, raw.cost_source], [0.7, 'recorded'])
     } finally {
       db.close()
     }
