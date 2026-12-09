@@ -29,6 +29,7 @@ import {
   pluginBuildScript,
   reevalImageKey,
   sourceTreeHash,
+  toolchainDockerfile,
   versionLabel,
 } from '../src/build-image.ts'
 import { deviceArgs, deviceGid } from '../src/devices.ts'
@@ -1653,6 +1654,36 @@ describe('image recipes', () => {
     assert.ok(Number(/^node:(\d+)-/.exec(NODE_IMAGE)?.[1]) >= 24, NODE_IMAGE)
     // Pinned, so reeval's image keys name its content.
     assert.match(NODE_IMAGE, /@sha256:[0-9a-f]{64}$/)
+  })
+
+  test('the toolchain layer clears colliding node, npm and pnpm paths before copying from NODE_IMAGE', () => {
+    const df = toolchainDockerfile('node:22-slim')
+    const lines = df.split('\n')
+    assert.equal(lines[0], 'FROM node:22-slim')
+    const rmLine = lines.findIndex((l) => l.includes('rm -rf'))
+    const copyNode = lines.indexOf(
+      `COPY --from=${NODE_IMAGE} /usr/local/bin/node /usr/local/bin/node`,
+    )
+    const copyNpm = lines.indexOf(
+      `COPY --from=${NODE_IMAGE} /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm`,
+    )
+    assert.ok(rmLine > 0 && copyNode > rmLine && copyNpm > rmLine, df)
+    for (const path of [
+      '/usr/local/bin/node',
+      '/usr/local/bin/pnpm',
+      '/usr/local/bin/pnpx',
+      '/usr/local/lib/node_modules/npm',
+      '/usr/local/lib/node_modules/pnpm',
+    ]) {
+      assert.ok(lines[rmLine]?.includes(path), `expected ${path} in ${lines[rmLine]}`)
+    }
+    assert.equal(
+      lines.includes(
+        `COPY --from=${NODE_IMAGE} /usr/local/lib/node_modules /usr/local/lib/node_modules`,
+      ),
+      false,
+      'copies only npm so unrelated global packages in /usr/local/lib/node_modules are preserved',
+    )
   })
 
   test("a CLI's version output becomes a label value that can't add instructions", () => {
