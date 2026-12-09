@@ -1,9 +1,9 @@
-// One-shot rate of checked edit turns: the share of turns with file edits, and a check after them,
-// where no file was edited again after a shell command ran in between. An edit turn nothing checked
-// is counted but left out of the rate, since otherwise not testing would score as one-shot. Each
-// turn also gets a task type, classified from metadata
-// only (tool names, programs run, file kinds), since reeval never stores prompt text. Computed at
-// read time from stored events, so the rules can change without re-recording.
+// One-shot rate of checked edit turns: of the turns that edited files and then ran a check, the
+// share where no file had to be touched again once a check had run after its previous edit. An edit
+// turn nothing checked is counted but left out of the rate, since otherwise not testing would score
+// as one-shot. Each turn also gets a task type, classified from metadata only (tool names, programs
+// run, file kinds), since reeval never stores prompt text. Computed at read time from stored
+// events, so the rules can change without re-recording.
 import { parseCommandLine } from '../shell-commands.ts'
 import { summarizeShellProgram } from './paths.ts'
 import type {
@@ -226,79 +226,96 @@ const isFailedShell = (e: NormalizedEvent): boolean =>
   (e.ok === false || (e.exitCode !== undefined && e.exitCode !== null && e.exitCode !== 0))
 
 /**
- * Retried edits in one agent's events for one turn: an edit of a file that agent already edited,
- * with a shell command that isn't read-only between the two. Editing other files across shell
- * steps is not a retry.
+ * Retried edits in one agent's events for one turn. A file is checked once a shell command that
+ * isn't read-only runs after its latest edit; editing a checked file is a retry, and leaves it
+ * unchecked until the next such command. Edits of files no check has seen since are not retries.
  */
 export function countRetries(events: readonly NormalizedEvent[]): {
   retries: number
   files: string[]
 } {
-  const lastEdit = new Map<string, number>()
-  let lastShell = -1
+  const uncheckedFiles = new Set<string>()
+  const checkedFiles = new Set<string>()
+  const retried = new Set<string>()
   let retries = 0
-  const files = new Set<string>()
-  events.forEach((e, i) => {
-    if (e.type === 'shell_exec' && !isReadOnlyShell(e)) lastShell = i
-    if (!isEdit(e)) return
-    const path = e.path as string
-    const prev = lastEdit.get(path)
-    if (prev !== undefined && lastShell > prev) {
-      retries++
-      files.add(path)
+  for (const e of events) {
+    if (e.type === 'shell_exec') {
+      if (isReadOnlyShell(e)) continue
+      for (const f of uncheckedFiles) checkedFiles.add(f)
+      uncheckedFiles.clear()
+    } else if (isEdit(e)) {
+      const path = e.path as string
+      if (checkedFiles.delete(path)) {
+        retries++
+        retried.add(path)
+      }
+      uncheckedFiles.add(path)
     }
-    lastEdit.set(path, i)
-  })
-  return { retries, files: [...files].sort() }
+  }
+  return { retries, files: [...retried].sort() }
+}
+
+/** Events the harness produced on its own (turn markers, rules, a skill's files), not the agent. */
+const isHarnessContext = (e: NormalizedEvent): boolean =>
+  e.type === 'turn_start' ||
+  e.type === 'session_start' ||
+  (e.type === 'file_read' && e.loadReason !== undefined && e.loadReason !== 'tool_read') ||
+  (e.type === 'skill_load' && e.loadReason === 'skill_file_read')
+
+/**
+ * An edit turn is docs or testing when every edited file is one, debugging when a shell command
+ * that isn't read-only failed before its first edit, and coding otherwise.
+ */
+function editTurnType(work: readonly NormalizedEvent[], edits: NormalizedEvent[]): TaskType {
+  const paths = edits.map((e) => e.path as string)
+  if (paths.every(isDocPath)) return 'docs'
+  if (paths.every(isTestPath)) return 'testing'
+  const beforeEdits = work.slice(0, work.indexOf(edits[0] as NormalizedEvent))
+  // `rg` and `grep` exit 1 when nothing matches, so a failed lookup isn't a bug found.
+  return beforeEdits.some((e) => isFailedShell(e) && !isReadOnlyShell(e)) ? 'debugging' : 'coding'
 }
 
 /**
- * The task type of one turn's events (main agent and subagents). Edit turns are docs or testing
- * when every edited file is one, debugging when a shell command that isn't read-only failed before
- * the first edit, and
- * coding otherwise. Turns without edits go by what they ran: planning tools, subagents, tests,
- * git, builds, then reads and searches. No prompt text is stored, so there are no keyword rules.
+ * The types a turn without edits can take, the strongest evidence first: steering the work
+ * (a plan, a subagent) outranks running tests, which outranks committing, then building, then
+ * only looking around.
+ */
+const NO_EDIT_PRECEDENCE: readonly TaskType[] = [
+  'planning',
+  'delegation',
+  'testing',
+  'git',
+  'build',
+  'exploration',
+]
+
+/** The task types one event of a turn without edits is evidence for. */
+function evidenceOf(e: NormalizedEvent): TaskType[] {
+  const name = e.tool?.toLowerCase() ?? ''
+  const shell = e.type === 'shell_exec'
+  const readOnly = shell && isReadOnlyShell(e)
+  const types: TaskType[] = []
+  if (PLANNING_TOOLS.has(name)) types.push('planning')
+  if (e.agentId !== undefined || SPAWN_TOOLS.has(name)) types.push('delegation')
+  if (shell && isTestRun(e)) types.push('testing')
+  if (shell && isGitOp(e)) types.push('git')
+  if (shell && !readOnly && isBuildRun(e)) types.push('build')
+  if (readOnly || e.type === 'file_read' || SEARCH_TOOLS.has(name)) types.push('exploration')
+  return types
+}
+
+/**
+ * The task type of one turn's events (main agent and subagents): conversation with no work, by
+ * the edited files when it edited, otherwise the first type in `NO_EDIT_PRECEDENCE` any event is
+ * evidence for. No prompt text is stored, so there are no keyword rules.
  */
 export function classifyTurn(events: readonly NormalizedEvent[]): TaskType {
-  // Context the harness loaded on its own (rules, a skill's files) is not the agent's work.
-  const tools = events.filter(
-    (e) =>
-      e.type !== 'turn_start' &&
-      e.type !== 'session_start' &&
-      !(e.type === 'file_read' && e.loadReason !== undefined && e.loadReason !== 'tool_read') &&
-      !(e.type === 'skill_load' && e.loadReason === 'skill_file_read'),
-  )
-  if (!tools.length) return 'conversation'
-  const edits = tools.filter(isEdit)
-  if (edits.length) {
-    const paths = edits.map((e) => e.path as string)
-    if (paths.every(isDocPath)) return 'docs'
-    if (paths.every(isTestPath)) return 'testing'
-    const firstEdit = tools.indexOf(edits[0] as NormalizedEvent)
-    // `rg` and `grep` exit 1 when nothing matches, so a failed lookup isn't a bug found.
-    if (tools.slice(0, firstEdit).some((e) => isFailedShell(e) && !isReadOnlyShell(e))) {
-      return 'debugging'
-    }
-    return 'coding'
-  }
-  const tool = (e: NormalizedEvent) => e.tool?.toLowerCase() ?? ''
-  if (tools.some((e) => PLANNING_TOOLS.has(tool(e)))) return 'planning'
-  if (tools.some((e) => e.agentId !== undefined || SPAWN_TOOLS.has(tool(e)))) return 'delegation'
-  const shells = tools.filter((e) => e.type === 'shell_exec')
-  if (shells.some(isTestRun)) return 'testing'
-  if (shells.some(isGitOp)) return 'git'
-  if (shells.some((e) => !isReadOnlyShell(e) && isBuildRun(e))) return 'build'
-  if (
-    tools.some(
-      (e) =>
-        e.type === 'file_read' ||
-        SEARCH_TOOLS.has(tool(e)) ||
-        (e.type === 'shell_exec' && isReadOnlyShell(e)),
-    )
-  ) {
-    return 'exploration'
-  }
-  return 'other'
+  const work = events.filter((e) => !isHarnessContext(e))
+  if (!work.length) return 'conversation'
+  const edits = work.filter(isEdit)
+  if (edits.length) return editTurnType(work, edits)
+  const evidence = new Set(work.flatMap(evidenceOf))
+  return NO_EDIT_PRECEDENCE.find((t) => evidence.has(t)) ?? 'other'
 }
 
 /**
