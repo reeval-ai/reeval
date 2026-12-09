@@ -19,7 +19,7 @@
 – greets-in-klingon            skipped
 – greets-in-welsh              skipped
 
-· reads-the-fixture-repo       report-only
+· reads-the-fixture-repo
   agent            pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass
   fake             0% (0/1)   0%         –            113ms       –             –
   trial  score  result  what happened                steps  tools  time   tokens  cost
@@ -38,4 +38,4 @@
   agent            pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
   fake             100% (1/1)  100%       –            88ms        –             –            PASS
 
-7 evals · 1 passed · 2 failed gates (passRate, allPass) · 1 report-only · 1 infra error · 2 skipped
+7 evals · 1 passed · 2 failed gates (passRate, allPass) · 1 infra error · 2 skipped

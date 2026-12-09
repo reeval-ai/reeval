@@ -1,4 +1,4 @@
-· learns-the-house-style-from-the-skill  report-only
+· learns-the-house-style-from-the-skill
   learner
     variant        pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
     plain          0% (0/4)    0%         0%      0%      –            158ms       –             –
@@ -16,4 +16,4 @@
   #3     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      90ms   –       –
   #4     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      148ms  –       –
 
-1 eval · 1 report-only
+1 eval

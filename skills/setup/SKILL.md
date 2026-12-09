@@ -191,13 +191,13 @@ End with a short message, not a report:
    A real Cursor run of Template A (`evals/invoice-amounts.eval.ts`), from `npx reeval show`:
 
 ```text
-· invoice-amounts            report-only
+· invoice-amounts
   variant             pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
   plain               0% (0/4)    33%        0%      0%      –            42.1s       48k           –
     error  score 0.33 below 1: total-in-cents scored 0.00; currency scored 0.00 (4 trials)
   with-billing-skill  100% (4/4)  100%       100%    100%    –            18.4s       22k           $0.04        +100 pts · helped
 
-1 eval · 1 report-only
+1 eval
 ```
 
 - Each row's `pass rate` shows passing trials out of valid trials (`0% (0/4)`, `100% (4/4)`),
@@ -221,4 +221,4 @@ End with a short message, not a report:
 - Exit 0 means no eval missed a gate (evals are report-only by default); only the
   variant is gated in a compare.
 - Details: `.reeval/runs/<run>/summary.md`, each trial's `trajectory.jsonl` and `diff.patch`;
-  `npx reeval studio` browses them; `npx reeval query effort` compares tools, time and tokens.
+  `npx reeval query effort` compares tools, time and tokens.

@@ -320,7 +320,7 @@ export const planQuestions = (
   }))
 
 /**
- *   questions (after run, report-only):
+ *   questions (after run):
  *     1. Why did trials that failed fail? · google/gemini-3.8-flash
  *     2. Which implementation is easier to maintain? (pairwise) · anthropic/claude-sonnet-5
  */
@@ -330,7 +330,7 @@ function questionLines(members: PlanRow[], questionModel: string | null): string
   const questions = planQuestions(first.plan.questions, questionModel, first.plan.skip)
   if (!questions.length) return []
   return [
-    '  questions (after run, report-only):',
+    '  questions (after run):',
     ...questions.map((q) => {
       const mode = q.pairwise ? ' (pairwise)' : ''
       const tail = q.skipped
@@ -373,7 +373,7 @@ function gateHint(units: PlanRow[][]): string[] {
   if (n === 0) return []
   const named = n > 3 ? `${ids.slice(0, 3).join(', ')} and ${n - 3} more` : ids.join(', ')
   return [
-    `${plural(n, 'eval')} can't fail CI (${named}): report-only; set gate: allPass() (or passRate(…) / minLift(…)) in the eval, suite, or config to fail on a miss`,
+    `${plural(n, 'eval')} can't fail CI (${named}): no gate set; set gate: allPass() (or passRate(…) / minLift(…)) in the eval, suite, or config to fail on a miss`,
   ]
 }
 
@@ -556,7 +556,7 @@ export function planTable(plan: RunPlan, todos: readonly string[] = []): string[
           : `${p.variants.run} of ${p.variants.of}`,
       String(p.trials),
       String(family ? trials : p.totalTrials),
-      p.gated ? gatesLabel(p.gates) : 'report-only',
+      p.gated ? gatesLabel(p.gates) : '—',
       [
         live.length === 0 && p.skip ? `skipped: ${p.skip}` : '',
         ...pooled,

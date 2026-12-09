@@ -3,6 +3,7 @@
 // per-cell rollup table, per-trial breakdown, questions (report-only), observations, and remarks.
 
 import stringWidth from 'string-width'
+import { COMMANDS } from '../cli-spec.ts'
 import { inPlayground } from '../env.ts'
 import type { RunRecord } from '../history/types.ts'
 import { clip, formatDuration, plural } from '../text.ts'
@@ -94,7 +95,7 @@ export type StatusList = {
   files: StatusFile[]
   /** Errors outside any eval: an eval file that didn't load, a stray rejection. */
   errors: string[]
-  /** `Done in 1m 05s · 3 evals · 2 passed · 1 failed gate (allPass) · 232k in · 3,026 out`. */
+  /** `Done in 1m 05s · 3 evals · 2 passed · 1 failed gate (allPass) · 232k in · 3,026 out · Total $0.42`. */
   done: string
   /** Incomplete, budget and interrupted notes, then where the results are. */
   notes: string[]
@@ -443,6 +444,7 @@ export function evalRow(
     !e.notRun &&
     e.outcome !== 'skipped' &&
     e.outcome !== 'canceled' &&
+    Boolean(gateLine) &&
     gateLine !== summary
   return {
     id: e.id,
@@ -464,11 +466,11 @@ const aligned = (
   return rows.map(([label, text]) => ({ depth, text: `${label.padEnd(w)}  ${text}` }))
 }
 
-/** Each eval-level question answer (report-only). */
+/** Each eval-level question answer. */
 function questionLines(questions: QuestionResult[]): DetailLine[] {
   if (!questions.length) return []
   return [
-    { depth: 0, text: 'Questions (report-only):', tone: 'heading' },
+    { depth: 0, text: 'Questions:', tone: 'heading' },
     ...questions.flatMap((q): DetailLine[] => {
       if (q.mode === 'freeform') {
         const head = {
@@ -614,12 +616,13 @@ export function statusList(input: ListInput): StatusList {
     ),
   }))
   const tokens = formatUsage(record.cost.usage)
+  const cost = formatCost(runCost(record.cost))
   const oracleSummary = record.oracle ? oracleTallyText(suite) : ''
   const done = [
     `Done in ${formatDuration(record.durationMs)}`,
     oracleSummary || tallyText(suite) || 'nothing ran',
     tokens,
-    formatCost(runCost(record.cost)),
+    cost && `Total ${cost}`,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -639,15 +642,15 @@ export function statusList(input: ListInput): StatusList {
   return { files, errors: suite.errors, done, notes, hiddenRemarks: hidden }
 }
 
-/** The pointers under the closing line: the studio (outside a playground) and the run's summary.md. */
+/** The pointers under the closing line: the studio (when shown and outside a playground) and the run's summary.md. */
 export const pointerLine = (
   summaryPath: string,
   host?: string,
   env: NodeJS.ProcessEnv = process.env,
 ) =>
-  inPlayground(env)
-    ? `Summary: ${onHost(summaryPath, host)}`
-    : `Browse it: reeval studio · summary ${onHost(summaryPath, host)}`
+  !COMMANDS.studio?.hidden && !inPlayground(env)
+    ? `Browse it: reeval studio · summary ${onHost(summaryPath, host)}`
+    : `Summary: ${onHost(summaryPath, host)}`
 
 /** A path the run printed, marked with the run's host when it's another one's. */
 export const onHost = (path: string, host?: string) => (host ? `${path} (on ${host})` : path)

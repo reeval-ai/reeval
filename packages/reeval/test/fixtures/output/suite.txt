@@ -1,4 +1,4 @@
-· adds-a-button-that-builds                report-only
+· adds-a-button-that-builds
   agent            pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass
   fake             67% (2/3)  67%        –            150ms       –             –
   trial    score  result  what happened    steps  tools  time   tokens  cost
@@ -34,7 +34,7 @@
 
 – greets-in-klingon                        skipped
 
-· greets-in-the-house-style-2              report-only
+· greets-in-the-house-style-2
   variant          pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
   plain            0% (0/4)    0%         –            177ms       –             –
   with-skill       100% (4/4)  100%       –            196ms       –             –            +100 pts · helped
@@ -62,7 +62,7 @@
 
 – greets-in-welsh                          skipped
 
-· greets-once                              report-only
+· greets-once
   variant          pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
   plain            0% (0/4)    0%         0%      0%      –            155ms       –             –
     error  score 0.00 below 1: succeeded:house greeting scored 0.00 (4 trials)
@@ -78,7 +78,7 @@
   #3     0%     Fail: succeeded:says hello  succeeded:says hello scored 0%  –      1      91ms   –       –
   #4     0%     Fail: succeeded:says hello  succeeded:says hello scored 0%  –      1      136ms  –       –
 
-· learns-the-house-style-from-the-skill    report-only
+· learns-the-house-style-from-the-skill
   learner
     variant        pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
     plain          0% (0/4)    0%         0%      0%      –            158ms       –             –
@@ -96,7 +96,7 @@
   #3     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      90ms   –       –
   #4     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      148ms  –       –
 
-· reads-the-fixture-repo                   report-only
+· reads-the-fixture-repo
   agent            pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass
   fake             0% (0/1)   0%         –            113ms       –             –
   trial  score  result  what happened                steps  tools  time   tokens  cost
@@ -115,4 +115,4 @@
   agent            pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
   fake             100% (1/1)  100%       –            88ms        –             –            PASS
 
-15 evals · 2 passed · 5 failed gates (passRate, allPass) · 5 report-only · 1 infra error · 2 skipped
+15 evals · 2 passed · 5 failed gates (passRate, allPass) · 1 infra error · 2 skipped

@@ -37,9 +37,9 @@ export function gateLabel(gate: Gate): string {
   }
 }
 
-/** Join a list of gates with ` · `, or `'report-only'` when empty. */
+/** Join a list of gates with ` · `, or `'none'` when empty. */
 export function gatesLabel(gates: readonly Gate[]): string {
-  return gates.length ? gates.map(gateLabel).join(' · ') : 'report-only'
+  return gates.length ? gates.map(gateLabel).join(' · ') : 'none'
 }
 
 /**

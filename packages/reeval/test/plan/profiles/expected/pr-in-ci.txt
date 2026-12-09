@@ -1,6 +1,6 @@
 suite pr (auto: CI is set) · 3 evals (1 skipped) · 4 cells · 6 trials · budget trials 5 ✗
 warning: pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
-hint: 3 evals can't fail CI (compared, plain, regression): report-only; set gate: allPass() (or passRate(…) / minLift(…)) in the eval, suite, or config to fail on a miss
+hint: 3 evals can't fail CI (compared, plain, regression): no gate set; set gate: allPass() (or passRate(…) / minLift(…)) in the eval, suite, or config to fail on a miss
 hint: 1 compare runs 2 times per cell; below 4 trials a side its lift shows only a direction and its effort can't be tested (trials: 4)
 compared    a/plain/fake    baseline         ungated  ×1  compare off (suite pr)
 own-agent   skipped: no agent left: suite pr allows a

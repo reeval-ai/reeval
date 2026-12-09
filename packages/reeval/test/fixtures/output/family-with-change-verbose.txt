@@ -1,4 +1,4 @@
-· greets-in-the-house-style-2  report-only
+· greets-in-the-house-style-2
   variant          pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
   plain            0% (0/4)    0%         –            177ms       –             –
   with-skill       100% (4/4)  100%       –            196ms       –             –            +100 pts · helped
@@ -9,4 +9,4 @@
   #Linus   100%   Pass                   –      1      160ms  –       –
   #Edsger  100%   Pass                   –      1      131ms  –       –
 
-1 eval · 1 report-only
+1 eval

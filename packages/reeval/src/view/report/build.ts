@@ -340,7 +340,7 @@ const graded = (e: EvalEntry) => e.trials.some((a) => (a.grades ?? []).some((g) 
 const STANDING_WORDS: Record<ReturnType<typeof standing>, string> = {
   pass: 'All gates passed.',
   fail: 'Failed gate.',
-  report: 'Report only: ungated, never fails the run.',
+  report: 'Ungated, never fails the run.',
   infra: 'No trial counted: each ended in an infra error.',
   skipped: 'Not run.',
 }
@@ -854,7 +854,10 @@ function headlinePrimaryText(primary: HeadlinePrimary): string {
       return `${counts}: ${primary.lead.signal}, ${primary.lead.prior} to ${primary.lead.current}`
     }
     case 'gate':
-      return primary.standing === 'skipped' || primary.result === primary.gateStatus
+      return primary.standing === 'skipped' ||
+        primary.standing === 'report' ||
+        !primary.gateStatus ||
+        primary.result === primary.gateStatus
         ? primary.result
         : `${primary.result} (${primary.gateStatus})`
   }
@@ -874,7 +877,7 @@ function gateHeadline(
     primary: {
       kind: 'gate',
       result: gateSummary(result),
-      gateStatus: gateStatusLine(result),
+      gateStatus: gateStatusLine(result) || 'report-only',
       gates: e.gates.map(reportGate),
       gated: e.gated,
       standing: s,
@@ -1167,7 +1170,7 @@ function chooseHeadline(
         leadRole: lead ? (freeforms.length > 1 ? 'representative' : 'sole') : null,
       },
       fairness: 'clear',
-      foot: 'Eval-level report-only answer.',
+      foot: 'Eval-level answer.',
       kicker,
     }
   }

@@ -617,12 +617,9 @@ export default defineEval({
     )
     assert.deepEqual(evals[0]?.scores, scores, "the eval's scores are its gated cells'")
     assert.match(r.stdout, /✓ any-one +80% \(4\/5\) +gate: anyPass\(\) passed$/m)
-    assert.match(r.stdout, /· default +80% \(4\/5\) +report-only$/m)
+    assert.match(r.stdout, /· default +80% \(4\/5\)$/m)
     assert.match(r.stdout, /✗ every-one +80% \(4\/5\) +gate: allPass\(\) failed$/m)
-    assert.match(
-      r.stdout,
-      /^Done in \S+ · 3 evals · 1 passed · 1 failed gate \(allPass\) · 1 report-only$/m,
-    )
+    assert.match(r.stdout, /^Done in \S+ · 3 evals · 1 passed · 1 failed gate \(allPass\)$/m)
   })
 
   test('a config-level gate applies to every eval', async () => {
@@ -653,7 +650,7 @@ export default defineEval({
     const r = await runCli(p.dir)
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(readRun(p.dir).evals[0]?.outcome, 'fail')
-    assert.match(r.stdout, /^└─ · never {2}0% \(0\/2\) {2}report-only$/m)
+    assert.match(r.stdout, /^└─ · never {2}0% \(0\/2\)$/m)
     // Canary: gating it fails the run.
     writeFileSync(join(p.dir, 'reeval.config.ts'), fakeConfig({ extra: 'gate: anyPass(),' }))
     assert.equal((await runCli(p.dir)).code, 1)
@@ -666,7 +663,7 @@ export default defineEval({
       'evals/blocks.eval.ts': flakyFile(', gate: passRate(0.8)'),
     })
     const hint =
-      /Hint: +1 eval can't fail CI \([^)]+\): report-only; set gate: allPass\(\) \(or passRate\(…\) \/ minLift\(…\)\) in the eval, suite, or config to fail on a miss$/m
+      /Hint: +1 eval can't fail CI \([^)]+\): no gate set; set gate: allPass\(\) \(or passRate\(…\) \/ minLift\(…\)\) in the eval, suite, or config to fail on a miss$/m
     const ci = await runCli(p.dir, ['run', '--dry-run'], { env: { CI: 'true' } })
     assert.equal(ci.code, 0, ci.stdout + ci.stderr)
     assert.match(ci.stdout, hint)

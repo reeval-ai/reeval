@@ -11,7 +11,7 @@
   #3     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      1      124ms  –       –
   #4     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      1      96ms   –       –
 
-· greets-once                report-only
+· greets-once
   variant          pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
   plain            0% (0/4)    0%         0%      0%      –            155ms       –             –
     error  score 0.00 below 1: succeeded:house greeting scored 0.00 (4 trials)
@@ -27,4 +27,4 @@
   #3     0%     Fail: succeeded:says hello  succeeded:says hello scored 0%  –      1      91ms   –       –
   #4     0%     Fail: succeeded:says hello  succeeded:says hello scored 0%  –      1      136ms  –       –
 
-3 evals · 0 passed · 2 failed gates (allPass) · 1 report-only
+3 evals · 0 passed · 2 failed gates (allPass)

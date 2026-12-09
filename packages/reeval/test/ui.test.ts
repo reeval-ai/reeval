@@ -316,7 +316,7 @@ const LIST = [
     '  answer  the name is null 1 · Docker is down 1',
   ],
   [
-    '· reads-the-fixture-repo       0% (0/1)                     report-only',
+    '· reads-the-fixture-repo       0% (0/1)',
     'agent            pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass',
     'fake             0% (0/1)   0%         –            113ms       –             –',
     'trial  score  result  what happened                steps  tools  time   tokens  cost',
@@ -347,8 +347,8 @@ const result = (glyphs: boolean) => [
     return [`${branch}${row}`, ...detail.map((line) => `${indent}${line}`)]
   }),
   '',
-  'Done in 6m 05s · 7 evals · 1 passed · 2 failed gates (allPass, passRate) · 1 report-only · 1 infra error · 2 skipped',
-  'Browse it: reeval studio · summary .reeval/runs/run-1/summary.md',
+  'Done in 6m 05s · 7 evals · 1 passed · 2 failed gates (allPass, passRate) · 1 infra error · 2 skipped',
+  'Summary: .reeval/runs/run-1/summary.md',
 ]
 
 const RESULT = result(true)
@@ -1316,7 +1316,7 @@ describe('interactive renderer', () => {
       '     fake             100% (1/1)  100%       –            88ms        –             –            PASS',
       '',
       'Done in 6m 05s · 1 eval · 1 passed',
-      'Browse it: reeval studio · summary .reeval/runs/run-1/summary.md',
+      'Summary: .reeval/runs/run-1/summary.md',
     ]
 
     const plainOut = render(singleEvents, options({ outputLogs: 'none', heartbeatMs: 0 }))
@@ -1341,7 +1341,7 @@ describe('interactive renderer', () => {
         '    fake             100% (1/1)  100%       –            88ms        –             –            PASS',
         '',
         'Done in 6m 05s · 1 eval · 1 passed',
-        'Browse it: reeval studio · summary .reeval/runs/run-1/summary.md',
+        'Summary: .reeval/runs/run-1/summary.md',
       ),
     )
 
@@ -1370,7 +1370,7 @@ describe('interactive renderer', () => {
     const mixedOut = render(mixedEvents, options({ outputLogs: 'none', heartbeatMs: 0 }))
     assert.match(
       mixedOut,
-      /^├─ · report-only-pass +100% \(1\/1\) +report-only\n│ {4}agent +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass\n│ {4}fake +100% \(1\/1\) +100% +– +88ms +– +–\n├─ – greets-in-welsh +skipped\n├─ ○ canceled-mid-run +canceled\n│ {4}agent +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +gate \(allPass\)\n│ {4}fake +1 canceled +– +– +– +– +– +n\/a\n│ {4}trial +score +result +what happened +steps +tools +time +tokens +cost\n│ {4}#1 +– +Canceled +The run was canceled +– +1 +88ms +– +–\n└─ – canceled-not-started +not run\n\nInterrupted:/m,
+      /^├─ · report-only-pass +100% \(1\/1\)\n│ {4}agent +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass\n│ {4}fake +100% \(1\/1\) +100% +– +88ms +– +–\n├─ – greets-in-welsh +skipped\n├─ ○ canceled-mid-run +canceled\n│ {4}agent +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +gate \(allPass\)\n│ {4}fake +1 canceled +– +– +– +– +– +n\/a\n│ {4}trial +score +result +what happened +steps +tools +time +tokens +cost\n│ {4}#1 +– +Canceled +The run was canceled +– +1 +88ms +– +–\n└─ – canceled-not-started +not run\n\nInterrupted:/m,
     )
   })
 
@@ -2210,10 +2210,7 @@ describe('reeval attach', () => {
     await until(() => shows('q quit'))
     await press('q')
     assert.equal(await run, 1)
-    assert.match(
-      text,
-      /^Browse it: reeval studio · summary \.reeval\/runs\/run-1\/summary\.md \(on build-7\)$/m,
-    )
+    assert.match(text, /^Summary: \.reeval\/runs\/run-1\/summary\.md \(on build-7\)$/m)
     assert.notEqual(hostname(), 'build-7')
   })
 
@@ -2302,11 +2299,11 @@ describe('REEVAL_PLAYGROUND', () => {
 
     assert.equal(
       pointerLine('.reeval/runs/run-1/summary.md', undefined, {}),
-      'Browse it: reeval studio · summary .reeval/runs/run-1/summary.md',
+      'Summary: .reeval/runs/run-1/summary.md',
     )
     assert.equal(
       pointerLine('.reeval/runs/run-1/summary.md', undefined, { [PLAYGROUND_ENV]: '0' }),
-      'Browse it: reeval studio · summary .reeval/runs/run-1/summary.md',
+      'Summary: .reeval/runs/run-1/summary.md',
     )
     assert.equal(
       pointerLine('.reeval/runs/run-1/summary.md', undefined, { [PLAYGROUND_ENV]: '1' }),
@@ -2316,6 +2313,47 @@ describe('REEVAL_PLAYGROUND', () => {
       pointerLine('.reeval/runs/run-1/summary.md', 'build-7', { [PLAYGROUND_ENV]: 'true' }),
       'Summary: .reeval/runs/run-1/summary.md (on build-7)',
     )
+  })
+
+  test('prefixes the final run cost with Total on the Done line', () => {
+    const costedEvents = interleaved.map((e) =>
+      e.type === 'run-end'
+        ? {
+            ...e,
+            record: {
+              ...e.record,
+              cost: {
+                ...e.record.cost,
+                agentUsd: { usd: 0.42, basis: 'reported' as const, source: 'fake' },
+              },
+            },
+          }
+        : e,
+    )
+    const plainOut = render(costedEvents, options({ outputLogs: 'none', heartbeatMs: 0 }))
+    assert.match(plainOut, /^Done in 6m 05s · .* · Total \$0\.42$/m)
+
+    const estimatedEvents = interleaved.map((e) =>
+      e.type === 'run-end'
+        ? {
+            ...e,
+            record: {
+              ...e.record,
+              cost: {
+                ...e.record.cost,
+                agentUsd: {
+                  usd: 0.2574,
+                  basis: 'estimated' as const,
+                  source: 'fake',
+                  unpriced: 1,
+                },
+              },
+            },
+          }
+        : e,
+    )
+    const estimatedOut = render(estimatedEvents, options({ outputLogs: 'none', heartbeatMs: 0 }))
+    assert.match(estimatedOut, /^Done in 6m 05s · .* · Total \$0\.26 \(est\., 1 unpriced\)$/m)
   })
 
   test('omits reeval studio from post-run footer in plain, agent, and interactive renderers', async () => {

@@ -276,7 +276,7 @@ describe('recording to s3()', () => {
     assert.equal(r.code, 3, r.stdout + r.stderr)
     const named = recordedIn('pending.ndjson')?.record ?? ''
     assert.ok(existsSync(join(dir, named)), 'run-end names the copy the upload left pending')
-    const summary = r.stdout.search(/summary \.reeval\/runs\//)
+    const summary = r.stdout.search(/Summary: \.reeval\/runs\//)
     assert.ok(summary >= 0 && summary < r.stdout.search(/couldn't upload/), 'the summary first')
     assert.match(
       r.stdout,

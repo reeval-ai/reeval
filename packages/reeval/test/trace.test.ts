@@ -221,17 +221,21 @@ export default defineEval({
     assert.notEqual(live.code, 0)
     assert.match(
       live.stderr,
-      new RegExp(`${liveId} is still running: .*reeval studio shows it live`),
+      new RegExp(
+        `${liveId} is still running: reeval show reads the record it writes when it ends\\.`,
+      ),
     )
+    assert.doesNotMatch(live.stderr, /reeval studio/)
     const newest = await runCli(p.dir, ['show'])
     assert.equal(newest.code, 0, newest.stderr)
     assert.match(newest.stdout, new RegExp(`^run ${run.runId}`))
     assert.match(
       newest.stderr,
       new RegExp(
-        `note: ${liveId} is still running \\(0 of 1 trials finished\\); reeval show reads the newest finished run`,
+        `note: ${liveId} is still running \\(0 of 1 trials finished\\); reeval show reads the newest finished run until it writes its record\\.`,
       ),
     )
+    assert.doesNotMatch(newest.stderr, /reeval studio/)
     assert.match((await runCli(p.dir, ['show', 'latest'])).stderr, /note: .* is still running/)
     assert.doesNotMatch((await runCli(p.dir, ['show', run.runId])).stderr, /still running/)
   })
@@ -243,9 +247,11 @@ export default defineEval({
     assert.notEqual(shown.code, 0)
     assert.match(
       shown.stderr,
-      new RegExp(`${liveId} is still running: .*reeval studio shows it live`),
+      new RegExp(
+        `${liveId} is still running: reeval show reads the record it writes when it ends\\.`,
+      ),
     )
-    assert.doesNotMatch(shown.stderr, /No runs yet|note:/)
+    assert.doesNotMatch(shown.stderr, /No runs yet|note:|reeval studio/)
 
     const playgroundShown = await runCli(p.dir, ['show'], { env: { REEVAL_PLAYGROUND: '1' } })
     assert.notEqual(playgroundShown.code, 0)

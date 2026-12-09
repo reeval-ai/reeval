@@ -1307,7 +1307,7 @@ export async function regrade(
     }
     o.out(`${pad('trials', width)}${passedBefore}/${total} → ${passedAfter}/${total} passed`)
     if (questionLines.length) {
-      o.out('\nquestions (report-only):')
+      o.out('\nquestions:')
       for (const line of questionLines) o.out(line)
     }
     for (const path of written) o.out(`wrote ${path.slice(config.root.length + 1)}`)

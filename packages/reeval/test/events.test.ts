@@ -1443,13 +1443,13 @@ export default defineEval({
     assert.equal(ran.code, 0, ran.stderr)
     assert.match(ran.stdout, /Config: +\.\.\/reeval\.config\.ts/)
     assert.match(ran.stdout, /Record: +\.\.\/\.reeval\/runs\//)
-    assert.match(ran.stdout, /summary \.\.\/\.reeval\/runs\/\S+\/summary\.md/)
+    assert.match(ran.stdout, /Summary: \.\.\/\.reeval\/runs\/\S+\/summary\.md/)
     assert.equal((readLines(stream)[0] as RunEventsHeader).cwd, 'evals')
     // Outside any project, the paths are the project's, as a run in its root prints them.
     const viewed = await runCli(away, ['attach', stream])
     assert.equal(viewed.code, 0, viewed.stderr)
     assert.match(viewed.stdout, /Record: +\.reeval\/runs\//)
-    assert.match(viewed.stdout, /summary \.reeval\/runs\/\S+\/summary\.md/)
+    assert.match(viewed.stdout, /Summary: \.reeval\/runs\/\S+\/summary\.md/)
     assert.doesNotMatch(viewed.stdout, /Config:|\.\.\//)
     // In the project, from a directory below its root, they're from there.
     mkdirSync(join(p.dir, 'evals', 'deeper'))
@@ -1461,7 +1461,7 @@ export default defineEval({
     ])
     assert.equal(below.code, 0, below.stderr)
     assert.match(below.stdout, /Config: +\.\.\/\.\.\/reeval\.config\.ts/)
-    assert.match(below.stdout, /summary \.\.\/\.\.\/\.reeval\/runs\/\S+\/summary\.md/)
+    assert.match(below.stdout, /Summary: \.\.\/\.\.\/\.reeval\/runs\/\S+\/summary\.md/)
   })
 
   test('a trial reports its sandbox up before its setup steps run, and ready after', async () => {
@@ -1595,7 +1595,7 @@ export default defineEval({
     assert.ok(existsSync(join(evals, end.recorded.files as string, 'summary.md')))
     assert.ok(existsSync(join(evals, end.recorded.archive as string)))
     // The record line still follows the run's summary.
-    const summary = ran.stdout.search(/summary \.\.\/\.reeval\/runs\//)
+    const summary = ran.stdout.search(/Summary: \.\.\/\.reeval\/runs\//)
     assert.ok(summary >= 0 && summary < ran.stdout.search(/recorded \.history\//), ran.stdout)
 
     const unrecorded = join(p.dir, 'unrecorded.ndjson')
@@ -2045,7 +2045,7 @@ export default defineEval({
         await waits('the run finishes', () => {
           const text = stripAnsi(shown)
           return (
-            text.includes('Finished.') && text.includes('report-only') && text.includes('q quit')
+            text.includes('Finished.') && text.includes('100% (1/1)') && text.includes('q quit')
           )
         })
         // Open the finished report-only eval with → and verify its trial detail renders.

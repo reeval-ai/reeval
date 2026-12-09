@@ -5502,11 +5502,8 @@ export const features: Feature[] = [
         [false, []],
         'no gate is report-only, which never blocks',
       )
-      assert.match(stdout, /^└─ · lands {2}0% \(0\/1\) {2}report-only$/m)
-      assert.match(
-        stdout,
-        /^Done in \S+ · 2 evals · 0 passed · 1 failed gate \(allPass\) · 1 report-only$/m,
-      )
+      assert.match(stdout, /^└─ · lands {2}0% \(0\/1\)$/m)
+      assert.match(stdout, /^Done in \S+ · 2 evals · 0 passed · 1 failed gate \(allPass\)$/m)
     },
   },
   {
@@ -5678,7 +5675,7 @@ export const features: Feature[] = [
         unpriced: 1,
       })
       assert.equal(run.cost.judgeUsd, undefined)
-      assert.match(stdout, /^Done in .* · \$0\.26 \(est\., 1 unpriced\)$/m)
+      assert.match(stdout, /^Done in .* · Total \$0\.26 \(est\., 1 unpriced\)$/m)
     },
   },
   {
@@ -5753,10 +5750,7 @@ export const features: Feature[] = [
       const recorded = await runCli(project, ['record'])
       assert.equal(recorded.code, 0, recorded.stdout + recorded.stderr)
       const compared = await runCli(project, ['diff'])
-      assert.match(
-        compared.stdout,
-        /^2 new evals \(0 passed · 1 failed gate \(allPass\) · 1 report-only\)$/m,
-      )
+      assert.match(compared.stdout, /^2 new evals \(0 passed · 1 failed gate \(allPass\)\)$/m)
       const history = await runCli(project, ['history'])
       assert.match(
         history.stdout,

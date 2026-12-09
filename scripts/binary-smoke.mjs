@@ -76,7 +76,7 @@ function reeval(cwd, args, env = {}) {
   console.log(args.includes('--json') ? `${out.slice(0, 300)}…` : out)
   return { ...r, out }
 }
-/** The tally on the run's `Done in …` line, e.g. `1 eval · 1 report-only` or `2 evals · 1 passed · 1 failed gate (allPass)`. */
+/** The tally on the run's `Done in …` line, e.g. `1 eval` or `2 evals · 1 passed · 1 failed gate (allPass)`. */
 const outcome = (r) =>
   stripVTControlCharacters(r.out)
     .split('\n')
@@ -102,10 +102,7 @@ try {
 } catch {}
 check(`the example plans (${evals} evals)`, plan.status === 0 && evals > 0)
 const run = reeval(example, ['run'])
-check(
-  'the example runs',
-  run.status === 0 && /^(\d+) evals? · \1 report-only$/.test(outcome(run) ?? ''),
-)
+check('the example runs', run.status === 0 && /^\d+ evals?$/.test(outcome(run) ?? ''))
 
 // follow-redirects, under @daytona/sdk, calls Error.captureStackTrace on an object that isn't an
 // Error, which Bun refuses while Babel's Error.prepareStackTrace hook is installed.

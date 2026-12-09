@@ -1,6 +1,6 @@
 no suite · 6 evals · 16 cells · 46 trials
 warning: pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
-hint: 3 evals can't fail CI (capability-reports, compare-reports, reports): report-only; set gate: allPass() (or passRate(…) / minLift(…)) in the eval, suite, or config to fail on a miss
+hint: 3 evals can't fail CI (capability-reports, compare-reports, reports): no gate set; set gate: allPass() (or passRate(…) / minLift(…)) in the eval, suite, or config to fail on a miss
 hint: 1 compare runs 2 times per cell; below 4 trials a side its lift shows only a direction and its effort can't be tested (trials: 4)
 capability-reports  a/-/docker        baseline         ungated  ×3  minScore 0.5
                     b/-/docker        baseline         ungated  ×3
