@@ -2,6 +2,7 @@
 // a period with the one before it (`--compare`, the dashboard's `c` key). Boundaries are local
 // calendar days, so "today" starts at local midnight and "this month" on the 1st.
 import { UsageError } from '../errors.ts'
+import { type CostTotalSource, costSourceNote, formatCostUsd } from './pricing.ts'
 import type { SessionsReport } from './report.ts'
 
 export const SESSION_PERIODS = ['today', '7d', '30d', 'month', 'all'] as const
@@ -157,6 +158,8 @@ export type PeriodMetric = {
   deltaPct: number | null
   /** Which direction is an improvement, or null when neither is. */
   better: 'up' | 'down' | null
+  /** For the cost, where each side's comes from (see `totalCostSource`); absent for the others. */
+  source?: { a: CostTotalSource | null; b: CostTotalSource | null }
 }
 
 /** How much each side measured, so a reader can tell a real change from a thin sample. */
@@ -223,6 +226,7 @@ function values(r: SessionsReport) {
     thrash: r.insights.thrash.length,
     tokens: t.totalTokens,
     costUsd: r.totalCostUsd,
+    costSource: r.totalCostSource,
     cacheHitPct: t.totalTokens > 0 ? t.cacheHitPct : null,
   }
 }
@@ -252,7 +256,10 @@ export function comparePeriods(
       metric('friction', 'Friction', 'count', 'down', va.friction, vb.friction),
       metric('thrash', 'Thrash', 'count', 'down', va.thrash, vb.thrash),
       metric('tokens', 'Tokens', 'count', null, va.tokens, vb.tokens),
-      metric('costUsd', 'Cost', 'usd', null, va.costUsd, vb.costUsd),
+      {
+        ...metric('costUsd', 'Cost', 'usd', null, va.costUsd, vb.costUsd),
+        source: { a: va.costSource, b: vb.costSource },
+      },
       metric('cacheHitPct', 'Cache hit', 'pct', 'up', va.cacheHitPct, vb.cacheHitPct),
     ],
   }
@@ -267,12 +274,13 @@ function formatActive(ms: number): string {
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`
 }
 
-/** A metric value for display: `—` when there is nothing to measure. */
-export function formatMetricValue(m: PeriodMetric, value: number | null): string {
+/** A side's value for display: `—` when there is nothing to measure, `~$` for an estimated cost. */
+export function formatMetricValue(m: PeriodMetric, side: 'a' | 'b'): string {
+  const value = m[side]
   if (value === null) return '—'
   if (m.unit === 'ms') return formatActive(value)
   if (m.unit === 'pct') return `${value.toFixed(1)}%`
-  if (m.unit === 'usd') return `$${value.toFixed(2)}`
+  if (m.unit === 'usd') return formatCostUsd(value, m.source?.[side], 2)
   return value.toLocaleString('en-US')
 }
 
@@ -330,6 +338,16 @@ export function activeTimeUnknownNote(c: PeriodComparison): string | null {
   return `Active time leaves out ${parts.join(' and ')} whose active time is unknown.`
 }
 
+/** Which sides' Cost is all or part estimated from tokens; null when both were recorded. */
+export function costEstimateNote(c: PeriodComparison): string | null {
+  const source = c.metrics.find((m) => m.key === 'costUsd')?.source
+  const a = costSourceNote(source?.a)
+  const b = costSourceNote(source?.b)
+  if (a && a === b) return `Cost is ${a} in A and B.`
+  const parts = [a ? `${a} in A` : null, b ? `${b} in B` : null].filter(Boolean)
+  return parts.length ? `Cost is ${parts.join(' and ')}.` : null
+}
+
 function sampleLine(s: PeriodSample): string {
   return `${formatWindowEdge(s.from)} → ${formatWindowEdge(s.to)} · ${s.sessions} sessions, ${s.turns} timed turns, ${s.toolCalls.toLocaleString('en-US')} tool calls`
 }
@@ -338,12 +356,13 @@ function sampleLine(s: PeriodSample): string {
 export function formatComparison(c: PeriodComparison): string {
   const rows = c.metrics.map((m) => [
     m.label,
-    formatMetricValue(m, m.a),
-    formatMetricValue(m, m.b),
+    formatMetricValue(m, 'a'),
+    formatMetricValue(m, 'b'),
     formatMetricDelta(m),
   ])
   const head = ['', c.a.label, c.b.label, 'Change']
   const unknown = activeTimeUnknownNote(c)
+  const estimated = costEstimateNote(c)
   const widths = head.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] as string).length)))
   const line = (cells: string[]) =>
     `  ${cells.map((cell, i) => (i === 0 ? cell.padEnd(widths[i] as number) : cell.padStart(widths[i] as number))).join('   ')}`.trimEnd()
@@ -360,6 +379,7 @@ export function formatComparison(c: PeriodComparison): string {
       ? ['  Few sessions on one side: read the changes as noise, not a trend.']
       : []),
     ...(unknown ? [`  ${unknown}`] : []),
+    ...(estimated ? [`  ${estimated}`] : []),
     `  ${COMPARE_SPAN_NOTE}`,
     `  ${COMPARE_CHANGE_NOTE}`,
   ].join('\n')
@@ -368,6 +388,7 @@ export function formatComparison(c: PeriodComparison): string {
 /** The comparison as Markdown. */
 export function formatComparisonMarkdown(c: PeriodComparison): string {
   const unknown = activeTimeUnknownNote(c)
+  const estimated = costEstimateNote(c)
   return [
     `# reeval sessions: ${c.b.label} vs ${c.a.label}`,
     '',
@@ -378,13 +399,14 @@ export function formatComparisonMarkdown(c: PeriodComparison): string {
     '| --- | ---: | ---: | ---: |',
     ...c.metrics.map(
       (m) =>
-        `| ${m.label} | ${formatMetricValue(m, m.a)} | ${formatMetricValue(m, m.b)} | ${formatMetricDelta(m)} |`,
+        `| ${m.label} | ${formatMetricValue(m, 'a')} | ${formatMetricValue(m, 'b')} | ${formatMetricDelta(m)} |`,
     ),
     '',
     ...(thinSample(c)
       ? ['Few sessions on one side: read the changes as noise, not a trend.', '']
       : []),
     ...(unknown ? [unknown, ''] : []),
+    ...(estimated ? [estimated, ''] : []),
     COMPARE_SPAN_NOTE,
     '',
     COMPARE_CHANGE_NOTE,

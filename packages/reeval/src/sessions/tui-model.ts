@@ -25,6 +25,7 @@ import {
   COMPARE_CHANGE_NOTE,
   COMPARE_SPAN_NOTE,
   comparePeriods,
+  costEstimateNote,
   cyclePeriod,
   formatMetricDelta,
   formatMetricValue,
@@ -1979,7 +1980,7 @@ function renderCompareLines(state: TuiState, width: number, c: Colors): Rendered
     return lines.map((text) => ({ text }))
   }
   const rows = cmp.metrics.map((m) => ({
-    cells: [m.label, formatMetricValue(m, m.a), formatMetricValue(m, m.b), formatMetricDelta(m)],
+    cells: [m.label, formatMetricValue(m, 'a'), formatMetricValue(m, 'b'), formatMetricDelta(m)],
     trend: metricTrend(m),
   }))
   const widthsFor = (head: string[]) =>
@@ -2013,6 +2014,8 @@ function renderCompareLines(state: TuiState, width: number, c: Colors): Rendered
   }
   const unknown = activeTimeUnknownNote(cmp)
   if (unknown) note(unknown, c.yellow)
+  const estimated = costEstimateNote(cmp)
+  if (estimated) note(estimated, c.dim)
   note(COMPARE_SPAN_NOTE, c.dim)
   note(COMPARE_CHANGE_NOTE, c.dim)
   return lines
