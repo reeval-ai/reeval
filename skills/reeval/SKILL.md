@@ -334,7 +334,7 @@ reeval explain           reeval studio          reeval image build      reeval d
 | 3 | An infra error, such as a sandbox that failed to start, a harness key the API rejected or a turn the provider stopped |
 
 `reeval run` ends with a status list: each eval file, a line per eval under it with its icon, the
-number it's judged on and its gate (`✓`/`✗` only when gated, `·` for report-only), and for a miss, a throw, a compare or an eval with remarks, the lines under it (a row
+number it's judged on and its gate (`✓`/`✗` only when gated, `·` for ungated), and for a miss, a throw, a compare or an eval with remarks, the lines under it (a row
 per run or case that cost points, with the graders and failed checks that cost it, an
 `EvalError`'s reason, meta and turn, each check's message and line, a variant's effect as `helped`,
 `made it worse` or `same`; for an agent, also the rest of each message, the snapshot and each

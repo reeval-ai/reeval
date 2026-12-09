@@ -57,7 +57,7 @@ Run `20261202T171219Z_65b4209_cursor-agent_m2z0` by cursor-agent, 2026-12-02, re
 
 **67% (2/3)**
 
-Report only: ungated, never fails the run. 3 counted trials over 3 cases, 1 coding harness.
+Ungated, never fails the run. 3 counted trials over 3 cases, 1 coding harness.
 
 ### Cell metrics
 
@@ -1111,7 +1111,7 @@ Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 148ms, Cost: n/a.
 
 **0% (0/1)**
 
-Report only: ungated, never fails the run. 1 counted trial, 1 coding harness.
+Ungated, never fails the run. 1 counted trial, 1 coding harness.
 
 ### Cell metrics
 

@@ -221,4 +221,4 @@ End with a short message, not a report:
 - Exit 0 means no eval missed a gate (evals are report-only by default); only the
   variant is gated in a compare.
 - Details: `.reeval/runs/<run>/summary.md`, each trial's `trajectory.jsonl` and `diff.patch`;
-  `npx reeval studio` browses them; `npx reeval query effort` compares tools, time and tokens.
+  `npx reeval query effort` compares tools, time and tokens.

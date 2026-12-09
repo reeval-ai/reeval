@@ -357,9 +357,9 @@ export default defineEval({
       ['reports', 'same'],
     ])
     const md = (await runCli(p.dir, ['diff', '--md'])).stdout
-    assert.match(md, /^\| reports \| outcome .* \| -100 pts \| Report only \|/m)
+    assert.match(md, /^\| reports \| outcome .* \| -100 pts \| Unchanged \| ungated \|/m)
     assert.match(md, /^\| demoted \| outcome .* \| Worse \|/m)
-    assert.doesNotMatch(md, /Unchanged/, "--md doesn't call a report-only flip unchanged")
+    assert.doesNotMatch(md, /Report only/, "--md doesn't label an ungated flip report-only")
 
     await writeFile(join(p.dir, 'evals/added.eval.ts'), flip('false'))
     assert.equal((await runCli(p.dir, ['run'], { env: { REEVAL_TEST_BREAK: '1' } })).code, 1)

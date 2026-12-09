@@ -340,7 +340,7 @@ const graded = (e: EvalEntry) => e.trials.some((a) => (a.grades ?? []).some((g) 
 const STANDING_WORDS: Record<ReturnType<typeof standing>, string> = {
   pass: 'All gates passed.',
   fail: 'Failed gate.',
-  report: 'Report only: ungated, never fails the run.',
+  report: 'Ungated, never fails the run.',
   infra: 'No trial counted: each ended in an infra error.',
   skipped: 'Not run.',
 }
