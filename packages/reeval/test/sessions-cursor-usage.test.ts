@@ -10,9 +10,8 @@ import { afterEach, describe, test } from 'node:test'
 import { sessionsCommand } from '../src/sessions/command.ts'
 import {
   type CursorUsageDownloadDeps,
-  cursorSessionCookie,
   cursorStateDbPath,
-  decryptCursorSafeStorage,
+  dashboardCookie,
   downloadCursorUsage,
   importCoverage,
   parseCursorUsageBoundary,
@@ -20,6 +19,7 @@ import {
   readCursorAccessToken,
   storeCursorUsage,
   summarizeCursorUsage,
+  unsealCursorToken,
 } from '../src/sessions/cursor-usage.ts'
 import { openSessionsDb, upsertSessionWithEvents } from '../src/sessions/db.ts'
 import { buildSessionsReport, formatSessionsReport } from '../src/sessions/report.ts'
@@ -49,17 +49,21 @@ function tempDir(): string {
 
 const b64url = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
 
-/** A JWT-shaped token with Cursor's subject; never a real one. */
-function fakeToken(exp = NOW / 1000 + 3600): string {
-  return `${b64url({ alg: 'HS256' })}.${b64url({ sub: 'auth0|user_01TEST', exp })}.c2lnbmF0dXJl`
+const jwt = (claims: object) =>
+  `${[{ typ: 'JWT', alg: 'RS256' }, claims].map(b64url).join('.')}.ZmFrZQ`
+
+/** A JWT-shaped token with a `<provider>|<user id>` subject like Cursor's; never a real one. */
+function fakeToken(exp = NOW / 1000 + 3600, sub = 'google-oauth2|user_01REEVAL'): string {
+  return jwt({ sub, exp })
 }
 
-/** A `cursor-safe-storage:v1:` blob, sealed as Chromium's v10 safe storage does. */
+/** Seals a token as Cursor stores it: Chromium's v10 safe storage, behind `cursor-safe-storage:v1:`. */
 function seal(token: string, password: string): string {
-  const key = pbkdf2Sync(Buffer.from(password, 'utf8'), 'saltysalt', 1003, 16, 'sha1')
-  const cipher = createCipheriv('aes-128-cbc', key, Buffer.alloc(16, 0x20))
-  const blob = Buffer.concat([Buffer.from('v10'), cipher.update(token, 'utf8'), cipher.final()])
-  return `cursor-safe-storage:v1:${blob.toString('base64')}`
+  const v10 = { salt: 'saltysalt', rounds: 1003, keyBytes: 16, iv: ' '.repeat(16) }
+  const key = pbkdf2Sync(password, v10.salt, v10.rounds, v10.keyBytes, 'sha1')
+  const cipher = createCipheriv('aes-128-cbc', key, v10.iv)
+  const body = [Buffer.from('v10', 'latin1'), cipher.update(Buffer.from(token)), cipher.final()]
+  return `cursor-safe-storage:v1:${Buffer.concat(body).toString('base64')}`
 }
 
 type Call = { url: string; headers: Record<string, string> }
@@ -159,16 +163,16 @@ describe('parseCursorUsageCsv', () => {
   })
 
   test('refuses a file that is not the export, and a row whose total does not add up', () => {
+    const [header, first] = readFileSync(EXPORT, 'utf8').split('\n')
     assert.throws(
-      () => parseCursorUsageCsv('Date,Model,Cost\n2026-11-01T00:00:00Z,auto,1\n'),
-      /Not a Cursor usage export: no Input \(w\/ Cache Write\)/,
+      () => parseCursorUsageCsv(`${header?.replace('Input (w/ Cache Write),', '')}\n`),
+      /Not a Cursor usage export: no Input \(w\/ Cache Write\) column/,
     )
-    const bad = readFileSync(EXPORT, 'utf8').replace('"33500"', '"33501"')
+    const bad = readFileSync(EXPORT, 'utf8').replace('"500","33500"', '"600","33500"')
     assert.throws(
       () => parseCursorUsageCsv(bad),
-      /line 2: Total Tokens is 33501 but the token columns add up to 33500/,
+      /line 2: Total Tokens is 33500 but the token columns add up to 33600/,
     )
-    const [header, first] = readFileSync(EXPORT, 'utf8').split('\n')
     const cut = `${header}\n${first?.slice(0, first.indexOf(',"$0.42"'))}\n`
     assert.throws(() => parseCursorUsageCsv(cut), /line 2: has 11 fields; the header has 12/)
     assert.throws(
@@ -187,34 +191,56 @@ describe('parseCursorUsageCsv', () => {
 })
 
 describe('import coverage', () => {
-  test('a bare date is a whole local day', () => {
-    const from = parseCursorUsageBoundary('2026-11-03', 'from')
-    const to = parseCursorUsageBoundary('2026-11-03', 'to')
-    assert.equal(to - from, 86_400_000 - 1)
-    assert.equal(parseCursorUsageBoundary('1793750400000', 'from'), 1793750400000)
+  test("--from and --to take a local day, an ISO time or the export URL's epoch milliseconds", () => {
+    assert.equal(parseCursorUsageBoundary('2026-11-03', 'from'), new Date(2026, 10, 3).getTime())
+    assert.equal(
+      parseCursorUsageBoundary(' 2026-11-03 ', 'to'),
+      new Date(2026, 10, 4).getTime() - 1,
+    )
+    assert.equal(parseCursorUsageBoundary('2026-11-06T12:00:00Z', 'to'), NOW)
+    assert.equal(parseCursorUsageBoundary(String(NOW), 'from'), NOW)
+    // Epoch seconds aren't read as milliseconds in 1970.
+    assert.throws(
+      () => parseCursorUsageBoundary(String(NOW / 1000), 'from'),
+      /--from should be a calendar day/,
+    )
     assert.throws(() => parseCursorUsageBoundary('soon', 'to'), /--to should be a calendar day/)
   })
 
-  test('infers exactly the first row to the last, and a --to ends when the file was saved', () => {
+  test('an import without --from and --to covers its first row to its last', () => {
     const rows = parseCursorUsageCsv(readFileSync(EXPORT, 'utf8'))
-    const savedAt = Date.parse('2026-11-05T13:00:00Z')
-    assert.deepEqual(importCoverage(rows, { savedAt }), {
-      start: Date.parse('2026-11-03T10:00:00.000Z'),
-      end: Date.parse('2026-11-05T12:00:00.000Z'),
+    const lastModified = Date.parse('2026-11-20T00:00:00Z')
+    assert.deepEqual(importCoverage(rows, { savedAt: lastModified }), {
+      start: Date.parse(rows[0]?.ts ?? ''),
+      end: Date.parse(rows.at(-1)?.ts ?? ''),
     })
-    const declared = importCoverage(rows, { to: Date.parse('2026-11-30T00:00:00Z'), savedAt })
-    assert.equal(declared.end, savedAt)
+  })
+
+  test("a --to later than the file's modification time stops there", async () => {
+    const dir = tempDir()
+    const file = join(dir, 'november.csv')
+    copyFileSync(EXPORT, file)
+    const lastModified = new Date('2026-11-05T18:30:00Z')
+    utimesSync(file, lastModified, lastModified)
+    const out: string[] = []
+    const io = { out: (s: string) => out.push(s), cwd: dir, dbPath: join(dir, 'sessions.db') }
+    await sessionsCommand({ json: true, to: '2026-11-30' }, ['cursor-usage', 'november.csv'], io)
+    assert.deepEqual(JSON.parse(out.join('\n')).stored.window, {
+      start: '2026-11-03T10:00:00.000Z',
+      end: lastModified.toISOString(),
+    })
   })
 
   test('refuses rows outside --from and --to, and an empty export without them', () => {
     const rows = parseCursorUsageCsv(readFileSync(EXPORT, 'utf8'))
+    assert.throws(() => importCoverage(rows, { to: Date.parse('2026-11-04T23:00:00Z') }), /outside/)
     assert.throws(
       () =>
         importCoverage(rows, {
-          from: Date.parse('2026-11-04T00:00:00Z'),
-          to: Date.parse('2026-11-10T00:00:00Z'),
+          from: Date.parse('2026-11-08T00:00:00Z'),
+          to: Date.parse('2026-11-07T00:00:00Z'),
         }),
-      /outside/,
+      /--from is later than --to/,
     )
     assert.throws(() => importCoverage([], {}), /Pass --from and --to/)
     const empty = importCoverage([], { from: 1, to: 2 })
@@ -318,14 +344,16 @@ describe('billed against recorded', () => {
 })
 
 describe('the Cursor app session', () => {
-  test('builds the session cookie from the token subject', () => {
+  test('builds the dashboard cookie from the user id that ends the token subject', () => {
     const token = fakeToken()
     assert.equal(
-      cursorSessionCookie(token, NOW),
-      `WorkosCursorSessionToken=user_01TEST%3A%3A${token}`,
+      dashboardCookie(token, NOW),
+      `WorkosCursorSessionToken=user_01REEVAL%3A%3A${token}`,
     )
-    assert.equal(cursorSessionCookie(fakeToken(NOW / 1000 + 30), NOW), null)
-    assert.equal(cursorSessionCookie('not-a-jwt', NOW), null)
+    // Refused: could expire before a download times out, has no expiry, or ends in no user id.
+    assert.equal(dashboardCookie(fakeToken(NOW / 1000 + 45), NOW), null)
+    assert.equal(dashboardCookie(jwt({ sub: 'github|user_01REEVAL' }), NOW), null)
+    assert.equal(dashboardCookie(fakeToken(NOW / 1000 + 3600, 'github|'), NOW), null)
   })
 
   test("reads the token from Cursor's state database, read-only", () => {
@@ -345,12 +373,13 @@ describe('the Cursor app session', () => {
     )
   })
 
-  test('opens a cursor-safe-storage token with the keychain password', () => {
+  test('unseals a cursor-safe-storage token with the keychain password, and only into a JWT', () => {
     const token = fakeToken()
-    const sealed = seal(token, 'keychain-secret')
-    assert.equal(decryptCursorSafeStorage(sealed, 'keychain-secret\n'), token)
-    assert.equal(decryptCursorSafeStorage(sealed, 'wrong'), null)
-    assert.equal(decryptCursorSafeStorage('cursor-safe-storage:v2:abc', 'x'), null)
+    const sealed = seal(token, 'from-the-keychain')
+    assert.equal(unsealCursorToken(sealed, 'from-the-keychain'), token)
+    assert.equal(unsealCursorToken(sealed, 'another-password'), null)
+    assert.equal(unsealCursorToken(seal('not a session', 'pw'), 'pw'), null)
+    assert.equal(unsealCursorToken(sealed.replace(':v1:', ':v9:'), 'from-the-keychain'), null)
   })
 })
 
@@ -365,7 +394,7 @@ describe('downloadCursorUsage', () => {
       d.calls[0]?.url,
       `https://cursor.com/api/dashboard/export-usage-events-csv?startDate=${window.from}&endDate=${NOW}&strategy=tokens`,
     )
-    assert.match(d.calls[0]?.headers.Cookie ?? '', /^WorkosCursorSessionToken=user_01TEST%3A%3A/)
+    assert.match(d.calls[0]?.headers.Cookie ?? '', /^WorkosCursorSessionToken=user_01REEVAL%3A%3A/)
     assert.equal(d.keychainReads, 0)
   })
 
@@ -392,7 +421,7 @@ describe('downloadCursorUsage', () => {
       'an unreadable state database',
       {
         readToken: () => {
-          throw new Error('database is locked')
+          throw new Error('file is not a database')
         },
       },
       'unreadable',
@@ -410,8 +439,8 @@ describe('downloadCursorUsage', () => {
       'rejected',
       /HTTP 302/,
     ],
-    ['HTTP 503', { respond: () => new Response('', { status: 503 }) }, 'network', /HTTP 503/],
-    ['HTTP 404', { respond: () => new Response('', { status: 404 }) }, 'export', /HTTP 404/],
+    ['HTTP 502', { respond: () => new Response('', { status: 502 }) }, 'network', /HTTP 502/],
+    ['HTTP 410', { respond: () => new Response('', { status: 410 }) }, 'export', /HTTP 410/],
     [
       'a network failure',
       {
@@ -433,19 +462,21 @@ describe('downloadCursorUsage', () => {
     })
   }
 
-  test('a 429 honors Retry-After, waiting at least a minute', async () => {
-    const result = await downloadCursorUsage(
-      window,
-      deps({ respond: () => new Response('', { status: 429, headers: { 'Retry-After': '120' } }) }),
-    )
-    assert.ok(!result.ok)
-    assert.equal(result.error.code, 'rate-limited')
-    assert.equal(result.retryAfter, NOW + 120_000)
-    const short = await downloadCursorUsage(
-      window,
-      deps({ respond: () => new Response('', { status: 429, headers: { 'Retry-After': '5' } }) }),
-    )
-    assert.equal(!short.ok && short.retryAfter, NOW + 60_000)
+  test('a 429 honors Retry-After in seconds or as a date, waiting at least a minute', async () => {
+    const retryAfter = async (header?: string) => {
+      const headers: Record<string, string> = header === undefined ? {} : { 'Retry-After': header }
+      const result = await downloadCursorUsage(
+        window,
+        deps({ respond: () => new Response('', { status: 429, headers }) }),
+      )
+      assert.ok(!result.ok)
+      assert.equal(result.error.code, 'rate-limited')
+      return result.retryAfter
+    }
+    assert.equal(await retryAfter('900'), NOW + 900_000)
+    assert.equal(await retryAfter(new Date(NOW + 30 * 60_000).toUTCString()), NOW + 30 * 60_000)
+    assert.equal(await retryAfter('5'), NOW + 60_000)
+    assert.equal(await retryAfter(), NOW + 60_000)
   })
 })
 

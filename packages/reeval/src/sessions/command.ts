@@ -282,7 +282,7 @@ async function runCursorUsage(flags: Flags, args: string[], io: SessionsIo): Pro
       const deps = io.cursorUsageDeps ?? defaultCursorUsageDownloadDeps()
       const now = deps.now()
       const window = { start: from ?? defaultCursorUsageFrom(now), end: Math.min(to ?? now, now) }
-      if (window.start > window.end) throw new UsageError('--from is after --to')
+      if (window.start > window.end) throw new UsageError('--from is later than --to')
       const previous = readCursorUsageSyncState(db)
       if (previous?.retryAfter && Date.parse(previous.retryAfter) > now) {
         io.out(

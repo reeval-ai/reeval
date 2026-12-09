@@ -27,34 +27,12 @@ const SAFE_STORAGE_ACCOUNTS = ['Cursor Key', 'Cursor'] as const
 const DOWNLOAD_TIMEOUT_MS = 60_000
 /** A macOS keychain prompt waits on the user's password. */
 const KEYCHAIN_TIMEOUT_MS = 120_000
-/** How long a 429 waits without a usable `Retry-After`, and the least it waits with one. */
-const DEFAULT_RETRY_WAIT_MS = 5 * 60_000
+/** The least a 429 waits, whatever its `Retry-After` says. */
 const MIN_RETRY_WAIT_MS = 60_000
+/** Days a download reaches back without `--from`. */
+const DEFAULT_DOWNLOAD_DAYS = 30
 
 const execFileAsync = promisify(execFile)
-
-/** The export's columns that a row needs, by header name. */
-const COLUMNS = {
-  date: 'Date',
-  kind: 'Kind',
-  model: 'Model',
-  maxMode: 'Max Mode',
-  cacheWrite: 'Input (w/ Cache Write)',
-  input: 'Input (w/o Cache Write)',
-  cacheRead: 'Cache Read',
-  output: 'Output Tokens',
-  total: 'Total Tokens',
-  cost: 'Cost',
-} as const
-const REQUIRED_COLUMNS = [
-  'date',
-  'model',
-  'cacheWrite',
-  'input',
-  'cacheRead',
-  'output',
-  'cost',
-] as const
 
 /** One billed request from the export. */
 export type CursorUsageRow = {
@@ -67,9 +45,9 @@ export type CursorUsageRow = {
   cacheWriteTokens: number
   cacheReadTokens: number
   outputTokens: number
-  /** The billed dollar amount; null for `Included`, `Free` and other rows that name none. */
+  /** The billed dollar amount; null when the `Cost` cell is a label such as `Included` or `Free`. */
   costUsd: number | null
-  /** The `Cost` cell when it names no amount, such as `Included`. */
+  /** That label, when `Cost` holds one instead of dollars. */
   costLabel: string | null
 }
 
@@ -114,7 +92,7 @@ export type CursorUsageComparison = {
   ranges: CursorUsageRange[]
   billed: CursorUsageTotals & {
     requests: number
-    /** Requests whose `Cost` names no dollar amount (`Included`, `Free`); their tokens count, unpriced. */
+    /** Requests billed under a label (`Included`, `Free`) instead of dollars; their tokens count, unpriced. */
     unpriced: { requests: number; totalTokens: number }
   }
   /** Cursor sessions started in those windows, in every project. */
@@ -190,18 +168,42 @@ function readCsv(text: string): CsvRecord[] {
   return records
 }
 
-/** A token cell: blank is none. */
-function tokenCell(cell: string, line: number, column: string): number {
+/** Reads one trimmed cell under its header; `refuse` throws the reason with the cell's line. */
+type CellReader<T> = (cell: string, header: string, refuse: (reason: string) => never) => T
+
+const readText: CellReader<string> = (cell) => cell
+const readNamed: CellReader<string> = (cell, header, refuse) => cell || refuse(`no ${header}`)
+const readInstant: CellReader<string> = (cell, header, refuse) => {
+  const ms = Date.parse(cell)
+  return Number.isFinite(ms)
+    ? new Date(ms).toISOString()
+    : refuse(`${header} "${cell}" isn't a time`)
+}
+/** Blank is no tokens. */
+const readTokens: CellReader<number> = (cell, header, refuse) => {
+  if (cell === '') return 0
   const n = /^\d+$/.test(cell) ? Number(cell) : Number.NaN
-  if (cell !== '' && !Number.isSafeInteger(n)) {
-    throw new UsageError(
-      `line ${line}: ${column} should be a whole number of tokens, not "${cell}"`,
-    )
-  }
-  return cell === '' ? 0 : n
+  return Number.isSafeInteger(n)
+    ? n
+    : refuse(`${header} should be a whole number of tokens, not "${cell}"`)
 }
 
-/** The dollars a `Cost` cell bills (`$0.42`, `$1,204.10`, `0.08`); null for `Included`, `Free` and other labels. */
+/** The export's columns a row keeps, in the export's order. All but the `optional` ones must be in the header. */
+const ROW_FIELDS = [
+  { key: 'ts', header: 'Date', read: readInstant },
+  { key: 'kind', header: 'Kind', read: readText, optional: true },
+  { key: 'model', header: 'Model', read: readNamed },
+  { key: 'maxMode', header: 'Max Mode', read: readText, optional: true },
+  { key: 'cacheWriteTokens', header: 'Input (w/ Cache Write)', read: readTokens },
+  { key: 'inputTokens', header: 'Input (w/o Cache Write)', read: readTokens },
+  { key: 'cacheReadTokens', header: 'Cache Read', read: readTokens },
+  { key: 'outputTokens', header: 'Output Tokens', read: readTokens },
+] as const
+const COST_HEADER = 'Cost'
+/** Checked against the token columns when present, never stored. */
+const TOTAL_HEADER = 'Total Tokens'
+
+/** The dollars a `Cost` cell bills (`$0.42`, `$1,204.10`, `0.08`); null for a label such as `Included`. */
 function dollars(cell: string): number | null {
   const amount = cell.replace(/^\$/, '').replaceAll(',', '')
   return /^\d+(?:\.\d+)?$/.test(amount) ? Number(amount) : null
@@ -211,53 +213,39 @@ function dollars(cell: string): number | null {
 export function parseCursorUsageCsv(text: string): CursorUsageRow[] {
   const [header, ...records] = readCsv(text.replace(/^\uFEFF/, ''))
   const names = header?.fields.map((name) => name.trim()) ?? []
-  const column = Object.fromEntries(
-    (Object.keys(COLUMNS) as Array<keyof typeof COLUMNS>).map((key) => [
-      key,
-      names.indexOf(COLUMNS[key]),
-    ]),
-  ) as Record<keyof typeof COLUMNS, number>
-  const absent = REQUIRED_COLUMNS.filter((key) => column[key] === -1)
-  if (absent.length) {
+  const required = [
+    ...ROW_FIELDS.filter((f) => !('optional' in f)).map((f) => f.header),
+    COST_HEADER,
+  ]
+  const missing = required.filter((name) => !names.includes(name))
+  if (missing.length) {
     throw new UsageError(
-      `Not a Cursor usage export: no ${absent.map((key) => COLUMNS[key]).join(', ')} column. Export it from cursor.com/dashboard/usage (Export CSV).`,
+      `Not a Cursor usage export: no ${missing.join(', ')} column. Export it from cursor.com/dashboard/usage (Export CSV).`,
     )
   }
-  return records.map(({ line, fields }) => {
-    if (fields.length !== names.length) {
-      throw new UsageError(
-        `line ${line}: has ${fields.length} fields; the header has ${names.length}`,
-      )
+  const fields = ROW_FIELDS.map((f) => ({ ...f, index: names.indexOf(f.header) }))
+  const costIndex = names.indexOf(COST_HEADER)
+  const totalIndex = names.indexOf(TOTAL_HEADER)
+  return records.map(({ line, fields: cells }) => {
+    const refuse = (reason: string): never => {
+      throw new UsageError(`line ${line}: ${reason}`)
     }
-    const cell = (key: keyof typeof COLUMNS) => fields[column[key]]?.trim() ?? ''
-    const tokens = (key: 'input' | 'cacheWrite' | 'cacheRead' | 'output' | 'total') =>
-      tokenCell(cell(key), line, COLUMNS[key])
-    const when = Date.parse(cell('date'))
-    if (!Number.isFinite(when)) {
-      throw new UsageError(`line ${line}: Date "${cell('date')}" isn't a time`)
+    if (cells.length !== names.length) {
+      refuse(`has ${cells.length} fields; the header has ${names.length}`)
     }
-    if (cell('model') === '') throw new UsageError(`line ${line}: no Model`)
-    const cost = cell('cost')
-    const billed = dollars(cost)
-    const row: CursorUsageRow = {
-      ts: new Date(when).toISOString(),
-      kind: cell('kind'),
-      model: cell('model'),
-      maxMode: cell('maxMode'),
-      inputTokens: tokens('input'),
-      cacheWriteTokens: tokens('cacheWrite'),
-      cacheReadTokens: tokens('cacheRead'),
-      outputTokens: tokens('output'),
-      costUsd: billed,
-      costLabel: billed === null && cost !== '' ? cost : null,
-    }
-    if (cell('total') !== '') {
-      const total = tokens('total')
-      if (total !== rowTokens(row)) {
-        throw new UsageError(
-          `line ${line}: Total Tokens is ${total} but the token columns add up to ${rowTokens(row)}`,
-        )
-      }
+    const cell = (index: number) => cells[index]?.trim() ?? ''
+    const cost = cell(costIndex)
+    const usd = dollars(cost)
+    const row = {
+      ...Object.fromEntries(fields.map((f) => [f.key, f.read(cell(f.index), f.header, refuse)])),
+      costUsd: usd,
+      costLabel: usd === null && cost !== '' ? cost : null,
+    } as CursorUsageRow
+    const total = cell(totalIndex)
+    if (total !== '') {
+      const stated = readTokens(total, TOTAL_HEADER, refuse)
+      const sum = rowTokens(row)
+      if (stated !== sum) refuse(`Total Tokens is ${stated} but the token columns add up to ${sum}`)
     }
     return row
   })
@@ -267,11 +255,13 @@ const rowTokens = (r: Omit<CursorUsageTotals, 'totalTokens' | 'costUsd'>): numbe
   r.inputTokens + r.cacheWriteTokens + r.cacheReadTokens + r.outputTokens
 
 const CALENDAR_DAY = /^(\d{4})-(\d{2})-(\d{2})$/
-const EPOCH_MS = /^\d{9,}$/
+/** Epoch milliseconds as the dashboard's export URL carries them: 13 digits from 2001 to 2286. */
+const EPOCH_MS = /^\d{13}$/
 
 /**
- * `2026-11-27` (a whole local day: its start for `from`, its last millisecond for `to`), an ISO
- * time, or epoch milliseconds as the dashboard's export URL carries them.
+ * A `--from` or `--to` value. A calendar day such as `2026-11-27` is the whole local day, so `from`
+ * takes its first millisecond and `to` its last. Anything else is an ISO time, or the epoch
+ * milliseconds in the dashboard's export URL.
  */
 export function parseCursorUsageBoundary(value: string, edge: 'from' | 'to'): number {
   const text = value.trim()
@@ -287,27 +277,25 @@ export function parseCursorUsageBoundary(value: string, edge: 'from' | 'to'): nu
   } else ms = EPOCH_MS.test(text) ? Number(text) : Date.parse(text)
   if (!Number.isFinite(ms)) {
     throw new UsageError(
-      `--${edge} should be a calendar day (2026-11-27), an ISO time or epoch milliseconds, not "${value}"`,
+      `--${edge} should be a calendar day such as 2026-11-27, an ISO time, or the 13-digit epoch milliseconds of the dashboard's export URL; "${value}" is none of these`,
     )
   }
   return ms
 }
 
-/** Where a download starts by default: far enough back for both `--since 30d` and this month. */
+/** Where a download starts without `--from`: local midnight, {@link DEFAULT_DOWNLOAD_DAYS} days back. */
 export function defaultCursorUsageFrom(now: number): number {
-  const monthStart = new Date(now)
-  monthStart.setDate(1)
-  monthStart.setHours(0, 0, 0, 0)
-  const thirtyDaysBack = new Date(now)
-  thirtyDaysBack.setDate(thirtyDaysBack.getDate() - 30)
-  thirtyDaysBack.setHours(0, 0, 0, 0)
-  return Math.min(monthStart.getTime(), thirtyDaysBack.getTime())
+  const start = new Date(now)
+  start.setDate(start.getDate() - DEFAULT_DOWNLOAD_DAYS)
+  start.setHours(0, 0, 0, 0)
+  return start.getTime()
 }
 
 /**
- * The window an import replaces. The file doesn't say what window it was exported for, so without
- * `--from` and `--to` it is exactly its first row to its last, never wider. A `--to` after the file
- * was saved ends at the save time: usage after the export can't be in it.
+ * The window an import replaces. The file names no window of its own, so without `--from` and
+ * `--to` it is the file's first row to its last: a wider guess would replace stored rows the file
+ * doesn't hold. A file holds no usage from after it was last modified, so a `--to` past that stops
+ * there, or at the last row if that is later.
  */
 export function importCoverage(
   rows: readonly CursorUsageRow[],
@@ -330,11 +318,11 @@ export function importCoverage(
     options.to === undefined
       ? last
       : Math.min(options.to, Math.max(options.savedAt ?? options.to, last))
-  if (start > end) throw new UsageError('--from is after --to')
+  if (start > end) throw new UsageError('--from is later than --to')
   if (first < start || last > end) {
     const iso = (ms: number) => new Date(ms).toISOString()
     throw new UsageError(
-      `The export's rows run from ${iso(first)} to ${iso(last)}, outside the window ${iso(start)} to ${iso(end)}.`,
+      `This export has rows from ${iso(first)} to ${iso(last)}, some outside --from and --to (${iso(start)} to ${iso(end)}).`,
     )
   }
   return { start, end }
@@ -377,7 +365,8 @@ function readRanges(db: DatabaseSync): CursorUsageRange[] {
 
 /**
  * Stores an export's rows for the window it covers. The newest export wins inside its window:
- * stored rows there are replaced, so a row Cursor revised is never counted twice.
+ * every stored row there is deleted first, so a later export with corrected rows replaces the
+ * earlier ones instead of adding to them.
  */
 export function storeCursorUsage(
   db: DatabaseSync,
@@ -583,9 +572,6 @@ export function readCursorAccessToken(stateDbPath: string): string | null {
   }
 }
 
-export const isCursorSafeStorageToken = (token: string): boolean =>
-  token.startsWith(SAFE_STORAGE_PREFIX)
-
 /** Chromium's v10 safe storage on macOS, which Cursor seals its session token with. */
 const CHROMIUM_V10 = {
   marker: 'v10',
@@ -613,11 +599,11 @@ const JWT_SHAPE = /^[\w-]+\.[\w-]+\.[\w-]+$/
  * Unseals a `cursor-safe-storage:v1:` token with the `Cursor Safe Storage` keychain password.
  * Null unless the token has that shape and the password turns it back into a JWT.
  */
-export function decryptCursorSafeStorage(token: string, password: string): string | null {
+export function unsealCursorToken(token: string, password: string): string | null {
   const ciphertext = sealedCiphertext(token)
   if (!ciphertext) return null
   const { salt, iterations, keyLength, iv } = CHROMIUM_V10
-  const key = pbkdf2Sync(password.trim(), salt, iterations, keyLength, 'sha1')
+  const key = pbkdf2Sync(password, salt, iterations, keyLength, 'sha1')
   let plain: string
   try {
     const decipher = createDecipheriv('aes-128-cbc', key, iv)
@@ -630,7 +616,10 @@ export function decryptCursorSafeStorage(token: string, password: string): strin
   return JWT_SHAPE.test(plain) ? plain : null
 }
 
-/** The `Cursor Safe Storage` keychain password, through `/usr/bin/security`; null on any refusal. */
+/**
+ * The `Cursor Safe Storage` keychain password, through `/usr/bin/security`, without the line
+ * break `-w` prints after it; null on any refusal.
+ */
 export async function readCursorKeychainPassword(): Promise<string | null> {
   if (process.platform !== 'darwin') return null
   for (const account of SAFE_STORAGE_ACCOUNTS) {
@@ -638,7 +627,7 @@ export async function readCursorKeychainPassword(): Promise<string | null> {
       const { stdout } = await execFileAsync(
         '/usr/bin/security',
         ['find-generic-password', '-w', '-a', account, '-s', SAFE_STORAGE_SERVICE],
-        { timeout: KEYCHAIN_TIMEOUT_MS, maxBuffer: 64 * 1024 },
+        { timeout: KEYCHAIN_TIMEOUT_MS },
       )
       const password = stdout.trim()
       if (password) return password
@@ -661,19 +650,17 @@ function jwtClaims(token: string): { sub: string; exp: number } | null {
   }
 }
 
-/** A token this close to expiring isn't worth sending. */
-const TOKEN_EXPIRY_MARGIN_MS = 60_000
-
 /**
  * The cookie cursor.com's dashboard authenticates with: `<user id>::<JWT>`, URL-encoded, where the
- * user id ends the token's `<provider>|<user id>` subject. Null for a token that isn't usable for
- * another minute.
+ * user id ends the token's `<provider>|<user id>` subject. Null when the token isn't a JWT with a
+ * subject and an expiry, could expire before a download times out, or ends in a user id that URL
+ * encoding would change.
  */
-export function cursorSessionCookie(token: string, now: number): string | null {
+export function dashboardCookie(token: string, now: number): string | null {
   const claims = jwtClaims(token)
-  if (!claims || claims.exp * 1000 <= now + TOKEN_EXPIRY_MARGIN_MS) return null
+  if (!claims || claims.exp * 1000 - now <= DOWNLOAD_TIMEOUT_MS) return null
   const userId = claims.sub.slice(claims.sub.lastIndexOf('|') + 1)
-  if (!/^[\w.-]+$/.test(userId)) return null
+  if (!userId || encodeURIComponent(userId) !== userId) return null
   return `WorkosCursorSessionToken=${encodeURIComponent(`${userId}::${token}`)}`
 }
 
@@ -730,7 +717,7 @@ async function cursorAppCookie(
   } catch {
     return fail(
       'unreadable',
-      "Cursor's state database couldn't be read; Cursor may be writing to it. Try again in a moment, or quit and reopen Cursor.",
+      "Cursor's state database couldn't be read. Run this again, or import a CSV from cursor.com/dashboard/usage.",
     )
   }
   if (!stored) {
@@ -740,41 +727,37 @@ async function cursorAppCookie(
     )
   }
   let token = stored
-  if (isCursorSafeStorageToken(stored)) {
+  if (stored.startsWith(SAFE_STORAGE_PREFIX)) {
     if (deps.platform !== 'darwin') {
       return fail(
         'locked',
-        'Cursor encrypted its session token, and reeval can decrypt it only on macOS. Import a CSV from cursor.com/dashboard/usage instead.',
+        "Cursor seals its stored session with Chromium's safe storage, and reeval can decrypt it only on macOS. Import a CSV from cursor.com/dashboard/usage instead.",
       )
     }
     const password = await deps.readKeychain()
-    const opened = password === null ? null : decryptCursorSafeStorage(stored, password)
+    const opened = password === null ? null : unsealCursorToken(stored, password)
     if (opened === null) {
       return fail(
         'locked',
-        "Cursor encrypted its session token, and the Cursor Safe Storage keychain item didn't open it. Run this again and choose Allow at the keychain prompt, or import a CSV.",
+        'The Cursor Safe Storage keychain item was refused or held another password, so the stored session stayed sealed. Run this again and choose Allow, or import a CSV.',
       )
     }
     token = opened
   }
-  const cookie = cursorSessionCookie(token, deps.now())
+  const cookie = dashboardCookie(token, deps.now())
   return cookie
     ? { cookie }
     : fail(
         'expired',
-        "Cursor's stored session has expired or isn't one reeval recognizes. Sign in to Cursor again.",
+        'The session Cursor stored has expired, is about to, or is not a session token reeval can read. Sign in to Cursor again.',
       )
 }
 
-/** When cursor.com may be asked again: its `Retry-After` (seconds or an HTTP date), never under the minimum. */
+/** When cursor.com may be asked again: after its `Retry-After` (seconds or an HTTP date), and no sooner than the minimum. */
 function retryAt(header: string | null, now: number): number {
   const value = header?.trim() ?? ''
-  const wait = /^\d+$/.test(value)
-    ? Number(value) * 1000
-    : value
-      ? Date.parse(value) - now
-      : Number.NaN
-  return now + Math.max(Number.isFinite(wait) ? wait : DEFAULT_RETRY_WAIT_MS, MIN_RETRY_WAIT_MS)
+  const wait = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - now
+  return now + Math.max(Number.isFinite(wait) ? wait : 0, MIN_RETRY_WAIT_MS)
 }
 
 /** Why a response isn't the export; null for a success. */
@@ -796,7 +779,7 @@ function exportRefusal(res: Response, now: number): CursorUsageFailure | null {
   if (status === 401 || status === 403 || (status >= 300 && status < 400)) {
     return fail(
       'rejected',
-      `cursor.com didn't accept the Cursor app's session (HTTP ${status}). Sign in to Cursor again, then rerun this.`,
+      `cursor.com turned the export request away (HTTP ${status}), so the Cursor app's session is no longer valid there. Sign in to Cursor again.`,
     )
   }
   if (status >= 500) {

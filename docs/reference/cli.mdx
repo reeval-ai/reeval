@@ -572,7 +572,7 @@ Options:
 
 The `reeval sessions cursor-usage` command stores Cursor's own billed usage, so `reeval sessions` shows billed and recorded Cursor totals with the gap (`cursorUsage` in `--json`). The export has no conversation id, so the comparison is a total over every project by session start, not a per-session match. `Included` and `Free` rows count their tokens but have no dollar amount.
 
-`--download` reads the Cursor app's session from its local state each time and sends it only as the request's cookie; reeval never stores or prints it. On macOS, an encrypted session asks to unlock the `Cursor Safe Storage` keychain item. Without `--from`, the window starts at the earlier of the start of this month and 30 days ago.
+`--download` reads the Cursor app's session from its local state each time and sends it only as the request's cookie; reeval never stores or prints it. On macOS, an encrypted session asks to unlock the `Cursor Safe Storage` keychain item. Without `--from`, the window starts at local midnight 30 days ago. `--from` and `--to` take a calendar day, an ISO time, or the 13-digit epoch milliseconds in the dashboard's export URL.
 
 A download that cursor.com refuses, redirects, rate-limits or can't be reached exits 3 with one status line, which `reeval sessions` repeats until a download succeeds. A newer export replaces the stored rows inside its window, except that a download with no rows never replaces stored ones (it exits 3 too). An imported CSV covers `--from` to `--to`, or exactly its first row to its last, and no window ends after the export was made.
 
