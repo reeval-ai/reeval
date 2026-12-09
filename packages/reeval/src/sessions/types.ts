@@ -66,6 +66,11 @@ export type NormalizedEvent = {
   detail?: string
   exitCode?: number | null
   ok?: boolean | null
+  /**
+   * For a failed call, a scrubbed one-line error template with every literal value replaced by a
+   * placeholder (see `scrubErrorSignature`); never raw tool output.
+   */
+  errorSig?: string
   skillName?: string
   loadReason?: string
   lineOffset?: number
@@ -159,6 +164,21 @@ export type SessionRecord = {
   /** Whether `inputTokens` … `costUsd` count those subagents; null when it spawned none. */
   subagentUsage?: SessionSubagentUsage | null
   updatedAt: string
+}
+
+/**
+ * One user turn of a session's main agent: when it started, how long the agent was active, and
+ * the tokens it used. Tokens of subagents the turn spawned are folded into it.
+ */
+export type SessionTurnRecord = {
+  turn: number
+  startedAt: string | null
+  /** Prompt to the turn's last response or tool result, excluding human idle time. */
+  activeMs: number | null
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
 }
 
 /** Path-to-slice rule in a telemetry spec, evaluated in declared precedence order. */

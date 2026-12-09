@@ -16,6 +16,7 @@ import type {
   SessionHarness,
   SessionRecord,
   SessionSubagentUsage,
+  SessionTurnRecord,
 } from './types.ts'
 
 const SESSIONS_DB_SCHEMA_VERSION = '1'
@@ -138,7 +139,21 @@ CREATE TABLE IF NOT EXISTS events (
   est_tokens INTEGER,
   is_lazy_doc INTEGER NOT NULL DEFAULT 0,
   duration_ms INTEGER,
-  agent_id TEXT
+  agent_id TEXT,
+  error_sig TEXT
+);
+
+CREATE TABLE IF NOT EXISTS session_turns (
+  session_id TEXT NOT NULL,
+  repo_root TEXT NOT NULL,
+  turn INTEGER NOT NULL,
+  started_at TEXT,
+  active_ms INTEGER,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (session_id, turn)
 );
 
 CREATE TABLE IF NOT EXISTS session_agents (
@@ -189,7 +204,8 @@ function isSessionsSchemaCurrent(db: DatabaseSync): boolean {
   return (
     hasAll('sessions', ['title', 'worktree_path', 'subagent_count', 'subagent_usage']) &&
     hasAll('session_agents', ['tokens_reported']) &&
-    hasAll('events', ['detail', 'agent_id'])
+    hasAll('events', ['detail', 'agent_id', 'error_sig']) &&
+    hasAll('session_turns', ['active_ms'])
   )
 }
 
@@ -231,6 +247,9 @@ export function openSessionsDb(dbPath = sessionsDbPath()): DatabaseSync {
     }
     if (!eventCols.some((c) => c.name === 'agent_id')) {
       db.exec('ALTER TABLE events ADD COLUMN agent_id TEXT')
+    }
+    if (!eventCols.some((c) => c.name === 'error_sig')) {
+      db.exec('ALTER TABLE events ADD COLUMN error_sig TEXT')
     }
     db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
       'schema_version',
@@ -401,6 +420,7 @@ function rowToEvent(r: Record<string, unknown>): NormalizedEvent {
     ...(typeof r.detail === 'string' ? { detail: r.detail } : {}),
     ...(r.exit_code !== null && r.exit_code !== undefined ? { exitCode: Number(r.exit_code) } : {}),
     ...(r.ok !== null && r.ok !== undefined ? { ok: Number(r.ok) === 1 } : {}),
+    ...(typeof r.error_sig === 'string' ? { errorSig: r.error_sig } : {}),
     ...(typeof r.skill_name === 'string' ? { skillName: r.skill_name } : {}),
     ...(typeof r.load_reason === 'string' ? { loadReason: r.load_reason } : {}),
     ...(typeof r.line_offset === 'number' ? { lineOffset: r.line_offset } : {}),
@@ -480,7 +500,7 @@ export function findSessionByIdOrPrefix(
 function deleteSessionsInTx(db: DatabaseSync, sessionIds: readonly string[]): void {
   if (!sessionIds.length) return
   const placeholders = sessionIds.map(() => '?').join(', ')
-  for (const table of ['events', 'session_agents', 'sessions']) {
+  for (const table of ['events', 'session_agents', 'session_turns', 'sessions']) {
     db.prepare(`DELETE FROM ${table} WHERE session_id IN (${placeholders})`).run(...sessionIds)
   }
 }
@@ -489,7 +509,8 @@ function deleteSessionsInTx(db: DatabaseSync, sessionIds: readonly string[]): vo
  * Atomically upserts a session and replaces its normalized events (idempotent on re-parse). With
  * `agents`, the session's subagent rows are replaced too; without, they're left as they are. With
  * `deleteOrphanIds`, any listed orphan session rows (and their events/subagents) are removed in the
- * same transaction.
+ * same transaction. With a non-empty `turns`, the session's per-turn rows are replaced; otherwise
+ * they're left as they are.
  */
 export function upsertSessionWithEvents(
   db: DatabaseSync,
@@ -497,6 +518,7 @@ export function upsertSessionWithEvents(
   events: readonly NormalizedEvent[],
   agents?: readonly SessionAgentRecord[],
   deleteOrphanIds?: readonly string[],
+  turns?: readonly SessionTurnRecord[],
 ): void {
   db.exec('BEGIN IMMEDIATE')
   try {
@@ -584,8 +606,8 @@ export function upsertSessionWithEvents(
       `INSERT INTO events (
         session_id, repo_root, seq, type, ts, turn, path, tool, command, program, detail,
         exit_code, ok, skill_name, load_reason, line_offset, line_limit,
-        est_tokens, is_lazy_doc, duration_ms, agent_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        est_tokens, is_lazy_doc, duration_ms, agent_id, error_sig
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     for (let i = 0; i < events.length; i++) {
       const e = events[i] as NormalizedEvent
@@ -611,7 +633,30 @@ export function upsertSessionWithEvents(
         e.isLazyDoc ? 1 : 0,
         e.durationMs ?? null,
         e.agentId ?? null,
+        e.errorSig ?? null,
       )
+    }
+    if (turns?.length) {
+      db.prepare('DELETE FROM session_turns WHERE session_id = ?').run(session.sessionId)
+      const insertTurn = db.prepare(
+        `INSERT INTO session_turns (
+          session_id, repo_root, turn, started_at, active_ms,
+          input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      for (const t of turns) {
+        insertTurn.run(
+          session.sessionId,
+          session.repoRoot,
+          t.turn,
+          t.startedAt,
+          t.activeMs,
+          t.inputTokens,
+          t.outputTokens,
+          t.cacheReadTokens,
+          t.cacheWriteTokens,
+        )
+      }
     }
     if (agents) {
       db.prepare('DELETE FROM session_agents WHERE session_id = ?').run(session.sessionId)
@@ -744,4 +789,49 @@ export function listAgentsForSessions(
     out.get(String(row.session_id))?.push(rowToAgent(row))
   }
   return out
+}
+
+/** Each session's per-turn rows, in turn order, keyed by session id. */
+export function listTurnsForSessions(
+  db: DatabaseSync,
+  sessionIds: readonly string[],
+): Map<string, SessionTurnRecord[]> {
+  const out = new Map<string, SessionTurnRecord[]>()
+  for (const id of sessionIds) out.set(id, [])
+  if (!sessionIds.length) return out
+  const placeholders = sessionIds.map(() => '?').join(', ')
+  const rows = db
+    .prepare(
+      `SELECT * FROM session_turns WHERE session_id IN (${placeholders}) ORDER BY session_id, turn`,
+    )
+    .all(...sessionIds) as Array<Record<string, unknown>>
+  for (const r of rows) {
+    out.get(String(r.session_id))?.push({
+      turn: Number(r.turn),
+      startedAt: optionalString(r.started_at),
+      activeMs: typeof r.active_ms === 'number' ? r.active_ms : null,
+      inputTokens: Number(r.input_tokens ?? 0),
+      outputTokens: Number(r.output_tokens ?? 0),
+      cacheReadTokens: Number(r.cache_read_tokens ?? 0),
+      cacheWriteTokens: Number(r.cache_write_tokens ?? 0),
+    })
+  }
+  return out
+}
+
+/** Repo roots that have recorded sessions, most recently active first. */
+export function listRepoRoots(
+  db: DatabaseSync,
+): Array<{ repoRoot: string; sessions: number; lastStartedAt: string }> {
+  const rows = db
+    .prepare(
+      `SELECT repo_root, COUNT(*) AS n, MAX(started_at) AS last
+       FROM sessions GROUP BY repo_root ORDER BY last DESC`,
+    )
+    .all() as Array<Record<string, unknown>>
+  return rows.map((r) => ({
+    repoRoot: String(r.repo_root),
+    sessions: Number(r.n ?? 0),
+    lastStartedAt: String(r.last ?? ''),
+  }))
 }

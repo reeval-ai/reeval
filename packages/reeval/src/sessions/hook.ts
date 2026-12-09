@@ -20,6 +20,7 @@ import {
   getSession,
   listAgentsForSessions,
   listSessionEvents,
+  listTurnsForSessions,
   openSessionsDb,
   readSnapshotFiles,
   saveContextSnapshot,
@@ -40,7 +41,7 @@ import {
   summarizeToolDetail,
 } from './paths.ts'
 import { harnessLazyTokens, snapshotContext, snapshotLazyTokensForHarness } from './snapshot.ts'
-import { parseClaudeSubagents } from './subagents.ts'
+import { foldSubagentTokensIntoTurns, parseClaudeSubagents } from './subagents.ts'
 import { normalizeToolCall, parseTranscriptJsonl } from './transcript.ts'
 import type {
   ContextFileSnapshot,
@@ -50,6 +51,7 @@ import type {
   SessionRecord,
   SessionSpec,
   SessionSubagentUsage,
+  SessionTurnRecord,
 } from './types.ts'
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -1078,7 +1080,8 @@ function ingestClaudeCode(
         subagentUsage: subagentUsageOf(agents),
         updatedAt: ts,
       }
-      upsertSessionWithEvents(db, session, events, agents)
+      const turns = foldSubagentTokensIntoTurns(parsed.turnStats, subagents)
+      upsertSessionWithEvents(db, session, events, agents, undefined, turns)
       if (lower === 'sessionend') deleteSpool(sessionRepoRoot, 'claude-code', sessionId)
     }
   } finally {
@@ -1754,20 +1757,49 @@ function materializeCursorSession(
   const subagentStarts = new Map<string, SubagentStartEntry>()
   const subagentStops = new Map<string, SubagentStopEntry>()
   let currentTurn = prevHasEndedTurn ? prevMaxTurn : 0
+  // Per-turn start, end and tokens from the spool's turn markers and per-stop usage.
+  const turnStats = new Map<number, SessionTurnRecord & { endedAt: string | null }>()
+  const turnStat = (turn: number, startedAt: string | null = null) => {
+    let stat = turnStats.get(turn)
+    if (!stat) {
+      stat = {
+        turn,
+        startedAt,
+        endedAt: null,
+        activeMs: null,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      }
+      turnStats.set(turn, stat)
+    }
+    return stat
+  }
+  const subagentTurn = new Map<string, number>()
 
   for (const entry of spool) {
     if (entry.kind === 'turn') {
       spoolTurns++
       currentTurn++
+      turnStat(currentTurn, entry.ts ?? null)
       if (entry.ts) {
         spoolEvents.push({ type: 'turn_start', ts: entry.ts, turn: currentTurn })
       }
+    } else if (entry.kind === 'turn_end') {
+      if (currentTurn > 0) turnStat(currentTurn).endedAt = entry.ts
     } else if (entry.kind === 'title') {
       if (spoolTitle === null) spoolTitle = entry.title
     } else if (entry.kind === 'subagent_start') {
       subagentStarts.set(entry.subagentId, entry)
+      subagentTurn.set(entry.subagentId, Math.max(currentTurn, 1))
     } else if (entry.kind === 'subagent_stop') {
       subagentStops.set(entry.subagentId, entry)
+      const stat = turnStat(subagentTurn.get(entry.subagentId) ?? Math.max(currentTurn, 1))
+      stat.inputTokens += entry.input ?? 0
+      stat.outputTokens += entry.output ?? 0
+      stat.cacheReadTokens += entry.cacheRead ?? 0
+      stat.cacheWriteTokens += entry.cacheWrite ?? 0
     } else if (entry.kind === 'pre_compact') preCompacts++
     else if (entry.kind === 'tool_call') {
       spoolToolCalls++
@@ -1775,9 +1807,11 @@ function materializeCursorSession(
     } else if (entry.kind === 'event') {
       if (prevHasEndedTurn && currentTurn === prevMaxTurn) {
         currentTurn = prevMaxTurn + 1
+        turnStat(currentTurn, entry.event.ts)
         spoolEvents.push({ type: 'turn_start', ts: entry.event.ts, turn: currentTurn })
       } else if (currentTurn === 0) {
         currentTurn = 1
+        turnStat(currentTurn, entry.event.ts)
       }
       spoolEvents.push({ ...entry.event, turn: entry.event.turn ?? currentTurn })
     } else if (entry.kind === 'usage') {
@@ -1789,6 +1823,11 @@ function materializeCursorSession(
       outputTokens += entry.output ?? 0
       cacheReadTokens += cr
       cacheWriteTokens += cw
+      const stat = turnStat(Math.max(currentTurn, 1))
+      stat.inputTokens += inp
+      stat.outputTokens += entry.output ?? 0
+      stat.cacheReadTokens += cr
+      stat.cacheWriteTokens += cw
       if (turn1InputTokens === null && inp + cr + cw > 0) {
         turn1InputTokens = inp + cr + cw
       }
@@ -2003,7 +2042,48 @@ function materializeCursorSession(
         (id) => getSession(db, id)?.harness === 'cursor',
       )
     : []
-  upsertSessionWithEvents(db, session, events, agents, orphans)
+  upsertSessionWithEvents(
+    db,
+    session,
+    events,
+    agents,
+    orphans,
+    cursorTurns(
+      turnStats,
+      events,
+      parsed?.turnStats ?? [],
+      prevHasEndedTurn ? prevMaxTurn : 0,
+      () => listTurnsForSessions(db, [sessionId]).get(sessionId) ?? [],
+    ),
+  )
+}
+
+/**
+ * A Cursor session's turns: from the spool's turn markers when it has them (a turn without a
+ * `stop` ends at its last event), else from the transcript. A resumed session keeps the turns
+ * recorded before it.
+ */
+function cursorTurns(
+  fromSpool: ReadonlyMap<number, SessionTurnRecord & { endedAt: string | null }>,
+  events: readonly NormalizedEvent[],
+  fromTranscript: readonly SessionTurnRecord[],
+  priorTurns: number,
+  readPrior: () => SessionTurnRecord[],
+): SessionTurnRecord[] {
+  if (!fromSpool.size) return [...fromTranscript]
+  const lastEventTs = new Map<number, string>()
+  for (const e of events) {
+    if (e.turn === undefined) continue
+    const prev = lastEventTs.get(e.turn)
+    if (!prev || e.ts > prev) lastEventTs.set(e.turn, e.ts)
+  }
+  const fresh = [...fromSpool.values()].map(({ endedAt, ...t }) => {
+    const end = endedAt ?? lastEventTs.get(t.turn) ?? null
+    const ms = t.startedAt && end ? Date.parse(end) - Date.parse(t.startedAt) : Number.NaN
+    return { ...t, activeMs: Number.isFinite(ms) && ms >= 0 ? ms : null }
+  })
+  const prior = priorTurns > 0 ? readPrior().filter((t) => t.turn <= priorTurns) : []
+  return [...prior, ...fresh.filter((t) => t.turn > priorTurns)].sort((a, b) => a.turn - b.turn)
 }
 
 export type LiveSpoolFile = {

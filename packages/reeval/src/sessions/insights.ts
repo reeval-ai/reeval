@@ -1,0 +1,714 @@
+// Read-time insights over recorded sessions: friction (the same failure recurring across
+// sessions), thrash (retry loops, edit/fail cycles, unchanged re-reads), long turns, and token
+// usage. Pure functions over stored metadata, so heuristics can change without re-recording.
+import { parseCommandLine } from '../shell-commands.ts'
+import type { NormalizedEvent, SessionRecord, SessionTurnRecord } from './types.ts'
+
+/** A long turn needs at least this many recorded turns to use the repo's own baseline. */
+export const MIN_TURNS_FOR_RELATIVE = 20
+/** Long-turn threshold when the repo has too few turns for a baseline. */
+export const FALLBACK_LONG_TURN_MS = 120_000
+/** A relative long-turn threshold is never below this. */
+export const MIN_LONG_TURN_MS = 30_000
+/** Percentile of the repo's turn durations that marks a turn as long. */
+export const LONG_TURN_PERCENTILE = 0.9
+/** Same command run this many times in one turn, with a failure among them, is a retry loop. */
+export const RETRY_LOOP_MIN_RUNS = 3
+/** A file edited this many times in one turn, with failures in between, is an edit/fail cycle. */
+export const EDIT_CYCLE_MIN_EDITS = 3
+/** An unchanged file read this many times in one session is a re-read. */
+export const REREAD_MIN_READS = 3
+/** A failure seen in this many sessions, or this many times overall, counts as friction. */
+export const FRICTION_MIN_SESSIONS = 2
+export const FRICTION_MIN_FAILURES = 3
+
+const LIST_CAP = 25
+
+export type FrictionItem = {
+  kind: 'shell' | 'tool'
+  /** Normalized command (`gh issue view <arg> --repo <arg>`) or tool name. */
+  fingerprint: string
+  /** Scrubbed error template shared by the failures; null when none was captured. */
+  errorSig: string | null
+  failures: number
+  sessions: number
+  /** Distinct calendar days (UTC) the failure was seen on. */
+  days: number
+  lastSeen: string
+  /** One redacted command line that failed this way, for context. */
+  sampleCommand: string | null
+  /** Most recent first, capped. */
+  sessionIds: string[]
+  hint: string
+}
+
+export type ThrashKind = 'retry_loop' | 'edit_fail_cycle' | 'reread'
+
+export type ThrashItem = {
+  kind: ThrashKind
+  /** Command fingerprint for `retry_loop`, repo-relative path otherwise. */
+  target: string
+  sessions: number
+  /** Number of loops, cycles or re-read runs found across sessions. */
+  occurrences: number
+  /** Most runs, edits or reads in one occurrence. */
+  maxRepeats: number
+  sessionIds: string[]
+  hint: string
+}
+
+export type LongTurnItem = {
+  sessionId: string
+  title: string | null
+  turn: number
+  startedAt: string | null
+  activeMs: number
+  /**
+   * Wall time the main agent spent in tool calls, overlapping calls counted once. A subagent's
+   * time counts as its spawning call's.
+   */
+  toolMs: number
+  /** `activeMs - toolMs`: time the model spent generating between tool calls. */
+  modelMs: number
+  toolCalls: number
+  toolErrors: number
+  /** The single slowest call in the turn. */
+  slowest: { label: string; durationMs: number } | null
+  tokens: number
+}
+
+export type TokenSessionItem = {
+  sessionId: string
+  title: string | null
+  model: string | null
+  costUsd: number | null
+  tokens: number
+  turns: number
+  subagentCount: number
+}
+
+export type TokenTurnItem = {
+  sessionId: string
+  title: string | null
+  turn: number
+  tokens: number
+  outputTokens: number
+  cacheReadTokens: number
+}
+
+export type TokenInsights = {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  totalTokens: number
+  costUsd: number | null
+  /** Share of input-side tokens served from the prompt cache. */
+  cacheHitPct: number
+  /** Median tokens of the first model call: the fixed context every session starts with. */
+  medianTurn1InputTokens: number | null
+  /** Sessions that hit at least one context compaction. */
+  sessionsWithCompaction: number
+  byModel: Array<{ model: string; sessions: number; tokens: number; costUsd: number | null }>
+  topSessions: TokenSessionItem[]
+  topTurns: TokenTurnItem[]
+}
+
+export type SessionsInsights = {
+  thresholds: {
+    longTurnMs: number
+    /**
+     * `relative` when derived from the turns of the sessions in the report (so a `--since`
+     * window moves it), `fixed` when there were too few.
+     */
+    longTurnBasis: 'relative' | 'fixed'
+    turnsSampled: number
+  }
+  friction: FrictionItem[]
+  thrash: ThrashItem[]
+  longTurns: LongTurnItem[]
+  tokens: TokenInsights
+}
+
+export type InsightsInput = {
+  sessions: readonly SessionRecord[]
+  eventsBySession: ReadonlyMap<string, readonly NormalizedEvent[]>
+  turnsBySession: ReadonlyMap<string, readonly SessionTurnRecord[]>
+}
+
+const NO_SUBCOMMAND = new Set([
+  'awk',
+  'cat',
+  'cd',
+  'cp',
+  'cut',
+  'echo',
+  'find',
+  'grep',
+  'head',
+  'jq',
+  'ls',
+  'mkdir',
+  'mv',
+  'nm',
+  'rg',
+  'rm',
+  'sed',
+  'sleep',
+  'sort',
+  'tail',
+  'test',
+  'touch',
+  'tr',
+  'uniq',
+  'wc',
+  'xargs',
+])
+const SUBCOMMAND_RE = /^[a-z][a-z0-9:_-]*$/
+const MAX_SUBCOMMANDS = 2
+/** Programs whose first word is the only subcommand (`pnpm test`, `git log`, `cargo build`). */
+const ONE_SUBCOMMAND = new Set(['bun', 'cargo', 'git', 'go', 'make', 'npm', 'pnpm', 'yarn'])
+/** Words that take the next word as a second subcommand (`pnpm run lint`). */
+const RUN_WORDS = new Set(['run', 'exec', 'dlx', 'workspace'])
+
+function subcommandLimit(program: string, first: string | undefined): number {
+  if (NO_SUBCOMMAND.has(program)) return 0
+  if (ONE_SUBCOMMAND.has(program)) return first && RUN_WORDS.has(first) ? 2 : 1
+  return MAX_SUBCOMMANDS
+}
+
+/** Interpreters whose first positional argument is the script, kept by its file name. */
+const INTERPRETERS = new Set(['bash', 'deno', 'node', 'python', 'python3', 'ruby', 'sh', 'tsx'])
+
+/**
+ * Reduces a shell command line to a stable fingerprint: each segment's program, its subcommands
+ * (`gh issue view`, `pnpm --filter <arg> build`), an interpreter's script name, and its flags,
+ * with every other argument as `<arg>`. The word after a flag is taken as the flag's value.
+ * `cd` segments are dropped. Two runs of the same command with different paths, ids or patterns
+ * share a fingerprint.
+ */
+export function fingerprintCommand(command: string): string {
+  const parts: string[] = []
+  for (const seg of parseCommandLine(command)) {
+    if (!seg.program || seg.program === 'cd') continue
+    const program = seg.program.split('/').pop() ?? seg.program
+    const words = [program]
+    const interpreter = INTERPRETERS.has(program)
+    const firstWord = seg.args.find((a) => !a.startsWith('-'))
+    const limit = subcommandLimit(program, firstWord)
+    let subcommands = 0
+    let script = false
+    let flagValue = false
+    const pushArg = () => {
+      if (words[words.length - 1] !== '<arg>') words.push('<arg>')
+    }
+    for (const arg of seg.args) {
+      if (arg.startsWith('-')) {
+        const flag = arg.split('=')[0] as string
+        words.push(/^-\d+$/.test(flag) ? '-<n>' : flag)
+        flagValue = !arg.includes('=') && !interpreter
+      } else if (interpreter && !script) {
+        words.push(arg.split('/').pop() ?? arg)
+        script = true
+      } else if (flagValue) {
+        pushArg()
+        flagValue = false
+      } else if (subcommands < limit && SUBCOMMAND_RE.test(arg)) {
+        words.push(arg)
+        subcommands++
+      } else {
+        subcommands = limit
+        pushArg()
+      }
+    }
+    parts.push(words.join(' '))
+  }
+  const out = parts.join(' ; ')
+  return out.length > 160 ? `${out.slice(0, 159)}…` : out || command.trim().slice(0, 160)
+}
+
+/** Programs whose exit code 1 means "no match" or "differs", not an error. */
+const EXIT_ONE_IS_ANSWER = new Set(['cmp', 'diff', 'egrep', 'fgrep', 'grep', 'rg', 'test', '['])
+
+function lastProgram(command: string): string | undefined {
+  const segs = parseCommandLine(command)
+  const program = segs[segs.length - 1]?.program
+  return program?.split('/').pop()
+}
+
+/** A failed call; a search that found nothing or a diff that differed is not one. */
+export function isFailed(e: NormalizedEvent): boolean {
+  if (e.type === 'shell_exec' && e.exitCode === 1 && e.command) {
+    const program = lastProgram(e.command)
+    if (program && EXIT_ONE_IS_ANSWER.has(program)) return false
+  }
+  return e.ok === false || (e.exitCode !== undefined && e.exitCode !== null && e.exitCode !== 0)
+}
+
+const isMainAgent = (e: NormalizedEvent): boolean => e.agentId === undefined
+
+const SYNTHETIC_TOOLS = new Set(['afterFileEdit'])
+
+const isToolEvent = (e: NormalizedEvent): boolean =>
+  !!e.tool &&
+  !SYNTHETIC_TOOLS.has(e.tool) &&
+  e.type !== 'session_start' &&
+  e.type !== 'session_end' &&
+  e.type !== 'turn_start' &&
+  !(e.type === 'skill_load' && e.loadReason === 'skill_file_read') &&
+  !(e.type === 'file_read' && e.loadReason !== undefined && e.loadReason !== 'tool_read')
+
+const turnTokens = (t: SessionTurnRecord): number =>
+  t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens
+
+const sessionTokens = (s: SessionRecord): number =>
+  s.inputTokens + s.outputTokens + s.cacheReadTokens + s.cacheWriteTokens
+
+function percentile(values: readonly number[], p: number): number {
+  if (!values.length) return 0
+  const sorted = [...values].sort((a, b) => a - b)
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))
+  return sorted[idx] as number
+}
+
+function median(values: readonly number[]): number | null {
+  if (!values.length) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2
+    ? (sorted[mid] as number)
+    : Math.round(((sorted[mid - 1] as number) + (sorted[mid] as number)) / 2)
+}
+
+const dayOf = (ts: string): string => ts.slice(0, 10)
+
+function frictionHint(kind: FrictionItem['kind'], fingerprint: string, sig: string | null): string {
+  const s = sig?.toLowerCase() ?? ''
+  if (/command not found|not recognized|no such file or directory.*(bin|exec)|enoent/.test(s)) {
+    return 'The tool is missing or not on PATH in agent shells. Document the setup, or point the agent at the right binary.'
+  }
+  if (/permission denied|eacces|operation not permitted|not allowed/.test(s)) {
+    return 'Blocked by permissions or a sandbox. Allowlist it, or tell the agent which command to use instead.'
+  }
+  if (/unknown (option|flag|command)|unrecognized|invalid (option|argument)|usage:/.test(s)) {
+    return 'The agent keeps guessing the wrong flags. Add the working invocation to AGENTS.md or a skill.'
+  }
+  if (/auth|login|credential|unauthori[sz]ed|forbidden|token/.test(s)) {
+    return 'Fails on auth. Document how agents should authenticate, or avoid the call.'
+  }
+  if (kind === 'tool') {
+    return `\`${fingerprint}\` keeps failing the same way. Check whether a rule or skill sends the agent down this path.`
+  }
+  return `\`${fingerprint}\` keeps failing the same way. Document the working invocation or add a script the agent can call.`
+}
+
+function thrashHint(kind: ThrashKind, target: string): string {
+  if (kind === 'retry_loop') {
+    return `The agent reruns \`${target}\` hoping for a different result. Document what it should check before retrying.`
+  }
+  if (kind === 'edit_fail_cycle') {
+    return `Edit, fail, edit loops on ${target}. A doc on how this file is validated, or a faster check, might break the loop.`
+  }
+  return `${target} is read repeatedly without changing. It may be too long to keep in context; consider splitting it or summarizing it in a rule.`
+}
+
+function computeFriction(input: InsightsInput): FrictionItem[] {
+  type Acc = {
+    kind: FrictionItem['kind']
+    fingerprint: string
+    errorSig: string | null
+    failures: number
+    sessions: Map<string, string>
+    days: Set<string>
+    lastSeen: string
+    sampleCommand: string | null
+  }
+  const groups = new Map<string, Acc>()
+  for (const s of input.sessions) {
+    for (const e of input.eventsBySession.get(s.sessionId) ?? []) {
+      if (!isToolEvent(e) || !isFailed(e)) continue
+      const kind: FrictionItem['kind'] = e.type === 'shell_exec' ? 'shell' : 'tool'
+      const fingerprint =
+        kind === 'shell' && e.command ? fingerprintCommand(e.command) : (e.tool ?? 'unknown')
+      const errorSig = e.errorSig ?? null
+      const key = `${kind}\u0000${fingerprint}\u0000${errorSig ?? ''}`
+      const acc = groups.get(key) ?? {
+        kind,
+        fingerprint,
+        errorSig,
+        failures: 0,
+        sessions: new Map<string, string>(),
+        days: new Set<string>(),
+        lastSeen: e.ts,
+        sampleCommand: null,
+      }
+      acc.failures++
+      const prev = acc.sessions.get(s.sessionId)
+      if (!prev || e.ts > prev) acc.sessions.set(s.sessionId, e.ts)
+      acc.days.add(dayOf(e.ts))
+      if (e.ts >= acc.lastSeen) {
+        acc.lastSeen = e.ts
+        if (e.command) acc.sampleCommand = e.command
+      }
+      if (acc.sampleCommand === null && e.command) acc.sampleCommand = e.command
+      groups.set(key, acc)
+    }
+  }
+  return [...groups.values()]
+    .filter((g) => g.sessions.size >= FRICTION_MIN_SESSIONS || g.failures >= FRICTION_MIN_FAILURES)
+    .map((g) => ({
+      kind: g.kind,
+      fingerprint: g.fingerprint,
+      errorSig: g.errorSig,
+      failures: g.failures,
+      sessions: g.sessions.size,
+      days: g.days.size,
+      lastSeen: g.lastSeen,
+      sampleCommand: g.sampleCommand,
+      sessionIds: [...g.sessions.entries()]
+        .sort((a, b) => b[1].localeCompare(a[1]))
+        .slice(0, 10)
+        .map(([id]) => id),
+      hint: frictionHint(g.kind, g.fingerprint, g.errorSig),
+    }))
+    .sort(
+      (a, b) =>
+        b.sessions - a.sessions ||
+        b.failures - a.failures ||
+        b.lastSeen.localeCompare(a.lastSeen) ||
+        a.fingerprint.localeCompare(b.fingerprint),
+    )
+    .slice(0, LIST_CAP)
+}
+
+type ThrashHit = { kind: ThrashKind; target: string; repeats: number }
+
+const normalizeCommand = (command: string): string => command.replace(/\s+/g, ' ').trim()
+
+/** Thrash in one agent's events (the main agent or one subagent). */
+function findAgentThrash(events: readonly NormalizedEvent[], hits: ThrashHit[]): void {
+  const calls = events.filter(isToolEvent)
+  const byTurn = new Map<number, NormalizedEvent[]>()
+  for (const e of calls) {
+    const turn = e.turn ?? 0
+    const list = byTurn.get(turn) ?? []
+    list.push(e)
+    byTurn.set(turn, list)
+  }
+
+  for (const turnEvents of byTurn.values()) {
+    // Retry loops: the exact same command run repeatedly in a turn, failing at least once.
+    const runs = new Map<string, { count: number; failed: boolean; fingerprint: string }>()
+    for (const e of turnEvents) {
+      if (e.type !== 'shell_exec' || !e.command) continue
+      const key = normalizeCommand(e.command)
+      const r = runs.get(key) ?? { count: 0, failed: false, fingerprint: fingerprintCommand(key) }
+      r.count++
+      r.failed ||= isFailed(e)
+      runs.set(key, r)
+    }
+    for (const r of runs.values()) {
+      if (r.count >= RETRY_LOOP_MIN_RUNS && r.failed) {
+        hits.push({ kind: 'retry_loop', target: r.fingerprint, repeats: r.count })
+      }
+    }
+
+    // Edit/fail cycles: a file edited repeatedly with failures (its own failed edits included)
+    // between its edits.
+    const edits = new Map<string, { count: number; failsBetween: number; pending: boolean }>()
+    for (const e of turnEvents) {
+      if (e.type === 'file_edit' && e.path) {
+        const st = edits.get(e.path) ?? { count: 0, failsBetween: 0, pending: false }
+        if (st.pending) st.failsBetween++
+        st.count++
+        st.pending = isFailed(e)
+        edits.set(e.path, st)
+      } else if (isFailed(e)) {
+        for (const st of edits.values()) st.pending = true
+      }
+    }
+    for (const [path, st] of edits) {
+      if (st.count >= EDIT_CYCLE_MIN_EDITS && st.failsBetween >= EDIT_CYCLE_MIN_EDITS - 1) {
+        hits.push({ kind: 'edit_fail_cycle', target: path, repeats: st.count })
+      }
+    }
+  }
+
+  // Unchanged re-reads across the session: the same part of a file (path, offset and limit) read
+  // again with no edit to the file in between. Any edit counts, including ones only recorded by
+  // an edit hook, so `isToolEvent` doesn't filter them here.
+  const reads = new Map<string, Map<string, number>>()
+  const flagged = new Map<string, number>()
+  for (const e of events) {
+    if (!e.path) continue
+    if (e.type === 'file_edit') {
+      reads.delete(e.path)
+    } else if (e.type === 'file_read' && isToolEvent(e)) {
+      const parts = reads.get(e.path) ?? new Map<string, number>()
+      const range = `${e.lineOffset ?? ''}:${e.lineLimit ?? ''}`
+      const n = (parts.get(range) ?? 0) + 1
+      parts.set(range, n)
+      reads.set(e.path, parts)
+      if (n >= REREAD_MIN_READS) flagged.set(e.path, Math.max(flagged.get(e.path) ?? 0, n))
+    }
+  }
+  for (const [path, n] of flagged) hits.push({ kind: 'reread', target: path, repeats: n })
+}
+
+/** Thrash found in one session's events: the main agent's, then each subagent's. */
+export function findSessionThrash(events: readonly NormalizedEvent[]): ThrashHit[] {
+  const byAgent = new Map<string, NormalizedEvent[]>()
+  for (const e of events) {
+    const key = e.agentId ?? ''
+    const list = byAgent.get(key) ?? []
+    list.push(e)
+    byAgent.set(key, list)
+  }
+  const hits: ThrashHit[] = []
+  for (const agentEvents of byAgent.values()) findAgentThrash(agentEvents, hits)
+  return hits
+}
+
+function computeThrash(input: InsightsInput): ThrashItem[] {
+  type Acc = {
+    kind: ThrashKind
+    target: string
+    sessions: Map<string, string>
+    occurrences: number
+    maxRepeats: number
+  }
+  const groups = new Map<string, Acc>()
+  for (const s of input.sessions) {
+    for (const hit of findSessionThrash(input.eventsBySession.get(s.sessionId) ?? [])) {
+      const key = `${hit.kind}\u0000${hit.target}`
+      const acc = groups.get(key) ?? {
+        kind: hit.kind,
+        target: hit.target,
+        sessions: new Map<string, string>(),
+        occurrences: 0,
+        maxRepeats: 0,
+      }
+      acc.occurrences++
+      acc.maxRepeats = Math.max(acc.maxRepeats, hit.repeats)
+      acc.sessions.set(s.sessionId, s.startedAt)
+      groups.set(key, acc)
+    }
+  }
+  const kindOrder: Record<ThrashKind, number> = { retry_loop: 0, edit_fail_cycle: 1, reread: 2 }
+  return [...groups.values()]
+    .map((g) => ({
+      kind: g.kind,
+      target: g.target,
+      sessions: g.sessions.size,
+      occurrences: g.occurrences,
+      maxRepeats: g.maxRepeats,
+      sessionIds: [...g.sessions.entries()]
+        .sort((a, b) => b[1].localeCompare(a[1]))
+        .slice(0, 10)
+        .map(([id]) => id),
+      hint: thrashHint(g.kind, g.target),
+    }))
+    .sort(
+      (a, b) =>
+        b.sessions - a.sessions ||
+        b.occurrences - a.occurrences ||
+        kindOrder[a.kind] - kindOrder[b.kind] ||
+        a.target.localeCompare(b.target),
+    )
+    .slice(0, LIST_CAP)
+}
+
+function callLabel(e: NormalizedEvent): string {
+  if (e.type === 'shell_exec') return e.program ?? e.command ?? e.tool ?? 'shell'
+  if (e.path) return `${e.tool ?? e.type} ${e.path}`
+  if (e.detail) return `${e.tool ?? e.type} ${e.detail}`
+  return e.tool ?? e.type
+}
+
+/** Wall time covered by calls that may overlap (parallel calls count once). */
+function coveredMs(intervals: Array<[number, number]>): number {
+  const sorted = intervals.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0])
+  let total = 0
+  let curStart = Number.NEGATIVE_INFINITY
+  let curEnd = Number.NEGATIVE_INFINITY
+  for (const [a, b] of sorted) {
+    if (a > curEnd) {
+      if (curEnd > curStart) total += curEnd - curStart
+      curStart = a
+      curEnd = b
+    } else {
+      curEnd = Math.max(curEnd, b)
+    }
+  }
+  if (curEnd > curStart) total += curEnd - curStart
+  return total
+}
+
+function computeLongTurns(input: InsightsInput): {
+  thresholds: SessionsInsights['thresholds']
+  longTurns: LongTurnItem[]
+} {
+  const allActive: number[] = []
+  for (const s of input.sessions) {
+    for (const t of input.turnsBySession.get(s.sessionId) ?? []) {
+      if (t.activeMs !== null && t.activeMs > 0) allActive.push(t.activeMs)
+    }
+  }
+  const relative = allActive.length >= MIN_TURNS_FOR_RELATIVE
+  const longTurnMs = relative
+    ? Math.max(MIN_LONG_TURN_MS, percentile(allActive, LONG_TURN_PERCENTILE))
+    : FALLBACK_LONG_TURN_MS
+
+  const items: LongTurnItem[] = []
+  for (const s of input.sessions) {
+    const events = input.eventsBySession.get(s.sessionId) ?? []
+    for (const t of input.turnsBySession.get(s.sessionId) ?? []) {
+      if (t.activeMs === null || t.activeMs < longTurnMs) continue
+      const intervals: Array<[number, number]> = []
+      let toolCalls = 0
+      let toolErrors = 0
+      let slowest: LongTurnItem['slowest'] = null
+      for (const e of events) {
+        if (e.turn !== t.turn || !isToolEvent(e) || !isMainAgent(e)) continue
+        toolCalls++
+        if (isFailed(e)) toolErrors++
+        const d = e.durationMs ?? 0
+        const start = Date.parse(e.ts)
+        if (d > 0 && Number.isFinite(start)) intervals.push([start, start + d])
+        if (d > 0 && (!slowest || d > slowest.durationMs)) {
+          slowest = { label: callLabel(e), durationMs: d }
+        }
+      }
+      const toolMs = Math.min(coveredMs(intervals), t.activeMs)
+      items.push({
+        sessionId: s.sessionId,
+        title: s.title ?? null,
+        turn: t.turn,
+        startedAt: t.startedAt,
+        activeMs: t.activeMs,
+        toolMs,
+        modelMs: t.activeMs - toolMs,
+        toolCalls,
+        toolErrors,
+        slowest,
+        tokens: turnTokens(t),
+      })
+    }
+  }
+  items.sort((a, b) => b.activeMs - a.activeMs || a.sessionId.localeCompare(b.sessionId))
+  return {
+    thresholds: {
+      longTurnMs,
+      longTurnBasis: relative ? 'relative' : 'fixed',
+      turnsSampled: allActive.length,
+    },
+    longTurns: items.slice(0, LIST_CAP),
+  }
+}
+
+function computeTokens(input: InsightsInput): TokenInsights {
+  let inputTokens = 0
+  let outputTokens = 0
+  let cacheReadTokens = 0
+  let cacheWriteTokens = 0
+  let cost = 0
+  let priced = false
+  const byModel = new Map<
+    string,
+    { sessions: number; tokens: number; cost: number; priced: boolean }
+  >()
+  for (const s of input.sessions) {
+    inputTokens += s.inputTokens
+    outputTokens += s.outputTokens
+    cacheReadTokens += s.cacheReadTokens
+    cacheWriteTokens += s.cacheWriteTokens
+    if (s.costUsd !== null) {
+      cost += s.costUsd
+      priced = true
+    }
+    const m = byModel.get(s.model ?? '(unknown)') ?? {
+      sessions: 0,
+      tokens: 0,
+      cost: 0,
+      priced: false,
+    }
+    m.sessions++
+    m.tokens += sessionTokens(s)
+    if (s.costUsd !== null) {
+      m.cost += s.costUsd
+      m.priced = true
+    }
+    byModel.set(s.model ?? '(unknown)', m)
+  }
+  const inputSide = inputTokens + cacheReadTokens + cacheWriteTokens
+  const round = (n: number) => Math.round(n * 1e4) / 1e4
+
+  const topSessions: TokenSessionItem[] = input.sessions
+    .map((s) => ({
+      sessionId: s.sessionId,
+      title: s.title ?? null,
+      model: s.model,
+      costUsd: s.costUsd,
+      tokens: sessionTokens(s),
+      turns: s.turns,
+      subagentCount: s.subagentCount ?? 0,
+    }))
+    .sort(
+      (a, b) =>
+        (b.costUsd ?? -1) - (a.costUsd ?? -1) ||
+        b.tokens - a.tokens ||
+        a.sessionId.localeCompare(b.sessionId),
+    )
+    .slice(0, LIST_CAP)
+
+  const topTurns: TokenTurnItem[] = input.sessions
+    .flatMap((s) =>
+      (input.turnsBySession.get(s.sessionId) ?? []).map((t) => ({
+        sessionId: s.sessionId,
+        title: s.title ?? null,
+        turn: t.turn,
+        tokens: turnTokens(t),
+        outputTokens: t.outputTokens,
+        cacheReadTokens: t.cacheReadTokens,
+      })),
+    )
+    .filter((t) => t.tokens > 0)
+    .sort((a, b) => b.tokens - a.tokens || a.sessionId.localeCompare(b.sessionId))
+    .slice(0, LIST_CAP)
+
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    totalTokens: inputSide + outputTokens,
+    costUsd: priced ? round(cost) : null,
+    cacheHitPct: inputSide > 0 ? Math.round((cacheReadTokens / inputSide) * 1000) / 10 : 0,
+    medianTurn1InputTokens: median(
+      input.sessions.map((s) => s.turn1InputTokens).filter((n): n is number => n !== null),
+    ),
+    sessionsWithCompaction: input.sessions.filter((s) => s.preCompacts > 0).length,
+    byModel: [...byModel.entries()]
+      .map(([model, m]) => ({
+        model,
+        sessions: m.sessions,
+        tokens: m.tokens,
+        costUsd: m.priced ? round(m.cost) : null,
+      }))
+      .sort((a, b) => (b.costUsd ?? -1) - (a.costUsd ?? -1) || b.tokens - a.tokens),
+    topSessions,
+    topTurns,
+  }
+}
+
+/** Computes every insight over the given sessions. */
+export function computeSessionsInsights(input: InsightsInput): SessionsInsights {
+  const { thresholds, longTurns } = computeLongTurns(input)
+  return {
+    thresholds,
+    friction: computeFriction(input),
+    thrash: computeThrash(input),
+    longTurns,
+    tokens: computeTokens(input),
+  }
+}
