@@ -60,6 +60,24 @@ function groupAlive(pid: number): boolean {
   }
 }
 
+const CLOSE_WAIT_MS = 5_000
+const CLOSE_POLL_MS = 10
+
+/**
+ * Waits for every killed process group to exit (or `timeoutMs` to elapse) so descendants that
+ * outlive their shell leader finish releasing listening sockets and open files before `close()`
+ * resolves.
+ */
+async function waitForGroupsExit(pids: readonly number[], timeoutMs = CLOSE_WAIT_MS) {
+  let remaining = pids.filter(groupAlive)
+  if (remaining.length === 0) return
+  const deadline = Date.now() + timeoutMs
+  while (remaining.length > 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, CLOSE_POLL_MS))
+    remaining = remaining.filter(groupAlive)
+  }
+}
+
 /**
  * Runs commands on this machine, as this user, with this user's permissions: an agent run on it
  * can read and change anything you can. Each command leads its own process group, so a kill
@@ -77,6 +95,7 @@ export function local(options: LocalOptions): Runner {
   const groups = new Set<number>()
   const running = new Set<Promise<ProcExit>>()
   let closed = false
+  let closing: Promise<void> | undefined
   const at = (path: string) => resolve(cwd, path)
 
   return {
@@ -180,11 +199,16 @@ export function local(options: LocalOptions): Runner {
       return { host: '127.0.0.1', port, close: async () => {} }
     },
 
-    async close() {
+    close() {
       closed = true
-      for (const pid of groups) signalGroup(pid, 'SIGKILL')
-      groups.clear()
-      await Promise.all(running)
+      closing ??= (async () => {
+        const killed = [...groups]
+        groups.clear()
+        for (const pid of killed) signalGroup(pid, 'SIGKILL')
+        await Promise.all(running)
+        await waitForGroupsExit(killed)
+      })()
+      return closing
     },
   }
 }

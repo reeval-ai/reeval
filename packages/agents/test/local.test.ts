@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -55,16 +56,34 @@ test('local() close kills a process its command left in the background', async (
   assert.equal((await proc.exited).code, 0)
   assert.doesNotThrow(() => process.kill(pid, 0))
   await runner.close()
-  const until = Date.now() + 5000
-  while (Date.now() < until) {
-    try {
-      process.kill(pid, 0)
-    } catch {
-      return
-    }
-    await new Promise((r) => setTimeout(r, 50))
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+})
+
+test('local() close waits for shell descendants to release listening sockets before resolving', async () => {
+  const runner = local({ cwd: await workspace() })
+  const script =
+    "const s = require('http').createServer((_, r) => r.end('ok')).listen(0, '0.0.0.0', () => console.log(s.address().port))"
+  const proc = runner.spawn(`node -e ${JSON.stringify(script)}`)
+  const reader = proc.stdout.getReader()
+  const decoder = new TextDecoder()
+  let out = ''
+  while (!out.includes('\n')) {
+    const { done, value } = await reader.read()
+    if (done) break
+    out += decoder.decode(value, { stream: true })
   }
-  assert.fail(`sleep ${pid} outlived close()`)
+  reader.releaseLock()
+  const port = Number(out.trim())
+  assert.ok(Number.isInteger(port) && port > 0)
+  assert.equal(await (await fetch(`http://127.0.0.1:${port}`)).text(), 'ok')
+
+  await Promise.all([runner.close(), runner.close()])
+
+  await new Promise<void>((resolveBind, rejectBind) => {
+    const probe = createServer()
+    probe.once('error', rejectBind)
+    probe.listen(port, '0.0.0.0', () => probe.close(() => resolveBind()))
+  })
 })
 
 test('local() never signals a group once it is empty, since its id can be reused', async (t) => {
