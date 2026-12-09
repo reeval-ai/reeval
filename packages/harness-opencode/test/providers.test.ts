@@ -170,7 +170,6 @@ test('a model that can’t run says why: no provider, an unknown one, or one ree
     azure: /Azure \(azure\): its API host is per account \(AZURE_RESOURCE_NAME\)/,
     lmstudio: /LMStudio \(lmstudio\): it runs on your machine/,
     perplexity: /Perplexity \(perplexity\): none of its models can call tools/,
-    amd: /AMD \(amd\): every one of its models is deprecated/,
     '302ai': /302\.AI \(302ai\): OpenCode reads its key from 302AI_API_KEY, a name a process's/,
   }
   for (const [id, why] of Object.entries(refused)) {

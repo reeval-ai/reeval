@@ -568,7 +568,7 @@ importers:
         specifier: workspace:0.1.14
         version: link:../harness-grok-build
       '@reeval/harness-opencode':
-        specifier: workspace:0.2.17
+        specifier: workspace:0.2.18
         version: link:../harness-opencode
       '@reeval/harness-pi':
         specifier: workspace:0.2.11
@@ -907,7 +907,7 @@ importers:
         specifier: workspace:0.1.14
         version: link:../harness-grok-build
       '@reeval/harness-opencode':
-        specifier: workspace:0.2.17
+        specifier: workspace:0.2.18
         version: link:../harness-opencode
       '@reeval/harness-pi':
         specifier: workspace:0.2.11
