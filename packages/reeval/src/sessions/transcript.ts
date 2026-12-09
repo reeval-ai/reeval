@@ -18,7 +18,10 @@ export type ParsedTranscript = {
   /** Short single-line, secret-scrubbed title derived from the first user prompt. */
   title: string | null
   turns: number
-  /** Sum of per-turn active durations (prompt -> last response/tool result), excluding human idle gaps. */
+  /**
+   * Sum of per-turn active durations: the gaps between a turn's rows, leaving out the gaps between
+   * turns, time spent waiting on the user inside a turn and any longer gap with no row.
+   */
   activeDurationMs: number | null
   inputTokens: number
   outputTokens: number
@@ -90,6 +93,18 @@ const EDIT_TOOLS = new Set([
 const SHELL_TOOLS = new Set(['bash', 'shell', 'run_terminal_cmd', 'terminal', 'exec'])
 const SKILL_TOOLS = new Set(['skill', 'load_skill'])
 const SPAWN_TOOLS = new Set(['agent', 'task'])
+/** Tools whose call lasts until the user answers, so their time is the user's, not the agent's. */
+const USER_INPUT_TOOLS = new Set(['askuserquestion', 'exitplanmode'])
+
+/**
+ * A gap this long between two rows of one turn, with no subagent running, is a wait on the user
+ * (a permission prompt, a machine asleep) rather than work: a model call or a foreground tool call
+ * ends well inside it.
+ */
+const TURN_IDLE_GAP_MS = 10 * 60_000
+
+/** The marker row Claude Code writes when the user stops a turn; it ends that turn, not starts one. */
+const INTERRUPT_MARKER = '[Request interrupted by user'
 
 function extractPathFromInput(input: Record<string, unknown>): string | undefined {
   return (
@@ -177,27 +192,44 @@ export function parseTranscriptJsonl(
   let toolErrors = 0
   let activeDurationTotal = 0
   let hasActiveDuration = false
-  let currentTurnStartMs: number | null = null
+  // The current turn's latest row time and the active time summed so far.
   let currentTurnLastMs: number | null = null
+  let currentTurnActiveMs = 0
+  // The current turn's tool calls still waiting on a result, by tool_use id.
+  const openTools = new Map<string, 'user' | 'spawn' | 'other'>()
   let cwd: string | null = null
   let firstTs: string | null = null
   let lastTs: string | null = null
   const spawns: Array<{ toolUseId: string; turn: number }> = []
 
   const flushTurnDuration = () => {
-    if (
-      currentTurnStartMs !== null &&
-      currentTurnLastMs !== null &&
-      currentTurnLastMs >= currentTurnStartMs
-    ) {
-      const ms = currentTurnLastMs - currentTurnStartMs
-      activeDurationTotal += ms
+    if (currentTurnLastMs !== null) {
+      activeDurationTotal += currentTurnActiveMs
       hasActiveDuration = true
       const turn = Math.max(turns, 1)
-      turnActiveMs.set(turn, (turnActiveMs.get(turn) ?? 0) + ms)
+      turnActiveMs.set(turn, (turnActiveMs.get(turn) ?? 0) + currentTurnActiveMs)
     }
-    currentTurnStartMs = null
     currentTurnLastMs = null
+    currentTurnActiveMs = 0
+    openTools.clear()
+  }
+
+  // Adds the gap since the turn's previous row, unless the agent sat idle through it: waiting on
+  // the user's answer, or a long gap with no subagent running.
+  const noteTurnActivity = (ms: number) => {
+    if (!Number.isFinite(ms)) return
+    if (currentTurnLastMs === null) {
+      currentTurnLastMs = ms
+      return
+    }
+    const gap = ms - currentTurnLastMs
+    if (gap > 0) {
+      const kinds = new Set(openTools.values())
+      const waitingOnUser = kinds.has('user')
+      const idle = gap > TURN_IDLE_GAP_MS && !kinds.has('spawn')
+      if (!waitingOnUser && !idle) currentTurnActiveMs += gap
+      currentTurnLastMs = ms
+    }
   }
 
   type PendingTool = {
@@ -271,17 +303,21 @@ export function parseTranscriptJsonl(
 
     // Count real user turns (exclude tool_result-only user messages and synthetic meta rows).
     if (role === 'user') {
-      if (row.isMeta === true) continue
+      // A compaction summary replays the conversation so far under an earlier row's timestamp;
+      // it is neither a prompt nor activity.
+      if (row.isMeta === true || row.isCompactSummary === true) continue
       const content = message?.content ?? row.content
       let hasToolResult = false
       let hasNonToolContent = false
       let firstPromptText: string | null = null
+      const resultIds: string[] = []
       if (Array.isArray(content)) {
         for (const block of content) {
           if (!isObj(block)) continue
           if (block.type === 'tool_result') {
             hasToolResult = true
             const useId = asString(block.tool_use_id)
+            if (useId) resultIds.push(useId)
             const target = useId ? toolById.get(useId) : undefined
             const isError = block.is_error === true
             if (isError) toolErrors++
@@ -295,6 +331,7 @@ export function parseTranscriptJsonl(
               if (
                 target.durationMs === null &&
                 target.startMs !== null &&
+                !USER_INPUT_TOOLS.has(target.tool.toLowerCase()) &&
                 Number.isFinite(rowMs) &&
                 rowMs >= target.startMs
               ) {
@@ -316,7 +353,8 @@ export function parseTranscriptJsonl(
         hasNonToolContent = true
         firstPromptText = content
       }
-      if (hasNonToolContent && !hasToolResult) {
+      const interrupted = firstPromptText?.trimStart().startsWith(INTERRUPT_MARKER) === true
+      if (hasNonToolContent && !hasToolResult && !interrupted) {
         flushTurnDuration()
         turns++
         timelineItems.push({ kind: 'turn_start', ts, turn: turns })
@@ -324,22 +362,16 @@ export function parseTranscriptJsonl(
         if (title === null && firstPromptText !== null) {
           title = sanitizeSessionTitle(firstPromptText)
         }
-        if (Number.isFinite(rowMs)) {
-          currentTurnStartMs = rowMs
-          currentTurnLastMs = rowMs
-        }
-      } else if (hasToolResult && Number.isFinite(rowMs)) {
-        if (currentTurnStartMs === null) currentTurnStartMs = rowMs
-        currentTurnLastMs = Math.max(currentTurnLastMs ?? rowMs, rowMs)
+        noteTurnActivity(rowMs)
+      } else if (hasToolResult || interrupted) {
+        noteTurnActivity(rowMs)
+        for (const id of resultIds) openTools.delete(id)
       }
       continue
     }
 
     if (role === 'assistant') {
-      if (Number.isFinite(rowMs)) {
-        if (currentTurnStartMs === null) currentTurnStartMs = rowMs
-        currentTurnLastMs = Math.max(currentTurnLastMs ?? rowMs, rowMs)
-      }
+      noteTurnActivity(rowMs)
       const rowModel = asString(message?.model) ?? asString(row.model)
       if (rowModel && !rowModel.startsWith('<synthetic')) {
         model = rowModel
@@ -383,6 +415,15 @@ export function parseTranscriptJsonl(
           const id = asString(block.id) ?? `tool_${timelineItems.length}`
           // Deduplicate tool_use blocks emitted across streamed assistant chunks for the same id.
           if (toolById.has(id)) continue
+          const lowerName = name.toLowerCase()
+          openTools.set(
+            id,
+            USER_INPUT_TOOLS.has(lowerName)
+              ? 'user'
+              : SPAWN_TOOLS.has(lowerName)
+                ? 'spawn'
+                : 'other',
+          )
           toolCalls++
           const entry: PendingTool = {
             id,
@@ -398,7 +439,7 @@ export function parseTranscriptJsonl(
           }
           timelineItems.push({ kind: 'tool', tool: entry })
           toolById.set(id, entry)
-          if (SPAWN_TOOLS.has(name.toLowerCase())) spawns.push({ toolUseId: id, turn: entry.turn })
+          if (SPAWN_TOOLS.has(lowerName)) spawns.push({ toolUseId: id, turn: entry.turn })
         }
       }
     }

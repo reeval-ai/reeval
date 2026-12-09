@@ -410,6 +410,136 @@ describe('transcript per-turn capture and error signatures', () => {
     assert.equal(serialized.includes('/home/me'), false)
   })
 
+  test('leaves idle gaps inside a turn out of its active time', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reeval-insights-t-'))
+    dirs.push(dir)
+    const toolUse = (timestamp: string, id: string, name: string, input: unknown) => ({
+      type: 'assistant',
+      timestamp,
+      message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
+    })
+    const toolResult = (timestamp: string, id: string) => ({
+      type: 'user',
+      timestamp,
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] },
+    })
+    const text = (timestamp: string) => ({
+      type: 'assistant',
+      timestamp,
+      message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+    })
+    const path = writeJsonl(join(dir, 't.jsonl'), [
+      {
+        type: 'user',
+        timestamp: '2026-12-07T16:00:00Z',
+        message: { role: 'user', content: 'fix it' },
+      },
+      toolUse('2026-12-07T16:00:05Z', 'b1', 'Bash', { command: 'pnpm test' }),
+      toolResult('2026-12-07T16:00:35Z', 'b1'),
+      // 90 minutes waiting on the user's answer.
+      toolUse('2026-12-07T16:00:40Z', 'q1', 'AskUserQuestion', { questions: [] }),
+      toolResult('2026-12-07T17:30:00Z', 'q1'),
+      text('2026-12-07T17:30:10Z'),
+      // Overnight with no row: a permission prompt nobody answered until morning.
+      toolUse('2026-12-07T17:30:20Z', 'b2', 'Bash', { command: 'git push' }),
+      toolResult('2026-12-08T09:00:00Z', 'b2'),
+      text('2026-12-08T09:00:20Z'),
+      {
+        type: 'user',
+        timestamp: '2026-12-08T09:00:21Z',
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }],
+        },
+      },
+      // Compaction replays the conversation under the first prompt's older timestamp.
+      {
+        type: 'user',
+        isCompactSummary: true,
+        isVisibleInTranscriptOnly: true,
+        timestamp: '2026-12-07T15:00:00Z',
+        message: { role: 'user', content: 'This session is being continued from a previous one' },
+      },
+      text('2026-12-08T09:00:30Z'),
+      // A foreground subagent works for 20 minutes with no row in this transcript.
+      {
+        type: 'user',
+        timestamp: '2026-12-08T10:00:00Z',
+        message: { role: 'user', content: 'review it' },
+      },
+      toolUse('2026-12-08T10:00:05Z', 'a1', 'Agent', { prompt: 'review' }),
+      toolResult('2026-12-08T10:20:05Z', 'a1'),
+    ])
+    const parsed = parseTranscriptJsonl(path, dir)
+    assert.equal(parsed.turns, 2, 'neither the interrupt marker nor the summary starts a turn')
+    assert.deepEqual(
+      parsed.turnStats.map((t) => [t.turn, t.startedAt, t.activeMs]),
+      [
+        [1, '2026-12-07T16:00:00Z', 90_000],
+        [2, '2026-12-08T10:00:00Z', 1_205_000],
+      ],
+    )
+    assert.equal(parsed.activeDurationMs, 1_295_000)
+    const durations = Object.fromEntries(
+      parsed.events.filter((e) => e.tool).map((e) => [e.tool, e.durationMs]),
+    )
+    assert.equal(durations.AskUserQuestion, undefined, 'the user’s wait is not a tool duration')
+    assert.equal(durations.Agent, 1_200_000)
+  })
+
+  test('times each tool call, so a long turn has a slowest call and a model share', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reeval-insights-t-'))
+    dirs.push(dir)
+    const path = writeJsonl(join(dir, 't.jsonl'), [
+      { type: 'user', timestamp: '2026-12-01T10:00:00Z', message: { role: 'user', content: 'go' } },
+      {
+        type: 'assistant',
+        timestamp: '2026-12-01T10:00:10Z',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'pnpm test' } }],
+        },
+      },
+      {
+        type: 'user',
+        timestamp: '2026-12-01T10:02:40Z',
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1' }] },
+      },
+      {
+        type: 'assistant',
+        timestamp: '2026-12-01T10:02:50Z',
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'tool_use', id: 't2', name: 'Read', input: { file_path: join(dir, 'a.ts') } },
+          ],
+        },
+      },
+      {
+        type: 'user',
+        timestamp: '2026-12-01T10:02:51Z',
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't2' }] },
+      },
+      {
+        type: 'assistant',
+        timestamp: '2026-12-01T10:03:20Z',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+      },
+    ])
+    const parsed = parseTranscriptJsonl(path, dir)
+    const { longTurns } = computeSessionsInsights({
+      sessions: [session({ sessionId: 's1' })],
+      eventsBySession: new Map([['s1', parsed.events]]),
+      turnsBySession: new Map([['s1', parsed.turnStats]]),
+    })
+    assert.equal(longTurns.length, 1)
+    const [turn] = longTurns
+    assert.equal(turn?.activeMs, 200_000)
+    assert.deepEqual(turn?.slowest, { label: 'pnpm test', durationMs: 150_000 })
+    assert.equal(turn?.toolMs, 151_000)
+    assert.equal(turn?.modelMs, 49_000)
+  })
+
   test('folds subagent tokens into the turn that spawned them', () => {
     const agent = {
       agentId: 'x',
