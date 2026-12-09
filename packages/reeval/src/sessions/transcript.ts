@@ -110,7 +110,7 @@ const USER_INPUT_TOOLS = new Set(['askuserquestion', 'exitplanmode'])
  * machine asleep) rather than work: a model call ends well inside it. A Bash call or a subagent
  * that shows it ran longer still counts (see `callGapActiveMs`).
  */
-const TURN_IDLE_GAP_MS = 10 * 60_000
+export const TURN_IDLE_GAP_MS = 10 * 60_000
 
 /** Claude Code's Bash timeout when the call names none, and the most a call can ask for. */
 const BASH_DEFAULT_TIMEOUT_MS = 120_000

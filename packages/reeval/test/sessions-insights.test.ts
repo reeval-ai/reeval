@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import {
   deleteSessions,
+  getSession,
   listRepoRoots,
   listSessionEvents,
   listTurnsForSessions,
@@ -1112,6 +1113,58 @@ describe('Cursor per-turn stats', () => {
     } finally {
       db.close()
     }
+  })
+
+  test('leave out question waits and long gaps no call or subagent ran in', () => {
+    const repo = makeRepo()
+    const id = 'cursor-waits'
+    const send = (event: string, ts: string, extra: Record<string, unknown> = {}) =>
+      ingestHookPayload('cursor', { session_id: id, cwd: repo, timestamp: ts, ...extra }, event)
+    const tool = (ts: string, tool_name: string, extra: Record<string, unknown> = {}) =>
+      send('postToolUse', ts, { tool_name, tool_input: {}, ...extra })
+    send('sessionStart', '2026-12-01T10:00:00Z')
+    send('beforeSubmitPrompt', '2026-12-01T10:00:00Z')
+    // 10s of thinking, then 19m 50s waiting on the answer.
+    tool('2026-12-01T10:20:00Z', 'AskQuestion', { duration: 1_190_000 })
+    tool('2026-12-01T10:20:30Z', 'run_terminal_cmd', { tool_input: { command: 'pnpm test' } })
+    // A 15-minute run Cursor timed.
+    tool('2026-12-01T10:35:30Z', 'run_terminal_cmd', {
+      tool_input: { command: 'pnpm e2e' },
+      duration: 900_000,
+    })
+    // 20 minutes with nothing running.
+    tool('2026-12-01T10:55:30Z', 'read_file', { tool_input: { target_file: 'a.ts' } })
+    send('subagentStart', '2026-12-01T10:56:00Z', { subagent_id: 'task-1' })
+    send('subagentStop', '2026-12-01T11:10:00Z', {
+      subagent_id: 'task-1',
+      child_conversation_id: 'child-1',
+    })
+    tool('2026-12-01T11:10:05Z', 'Task')
+    send('stop', '2026-12-01T11:10:15Z')
+    send('sessionEnd', '2026-12-01T11:11:00Z')
+
+    const db = openSessionsDb()
+    try {
+      const turns = listTurnsForSessions(db, [id]).get(id) ?? []
+      const expected = 10_000 + 30_000 + 900_000 + 0 + 840_000 + 10_000
+      assert.deepEqual(
+        turns.map((t) => [t.turn, t.activeMs]),
+        [[1, expected]],
+      )
+      assert.equal(getSession(db, id)?.durationMs, expected)
+      assert.deepEqual(
+        listSessionEvents(db, id)
+          .filter((e) => e.durationMs !== undefined)
+          .map((e) => [e.tool, e.durationMs]),
+        [['run_terminal_cmd', 900_000]],
+        'the question’s wait is not a call’s duration',
+      )
+    } finally {
+      db.close()
+    }
+    const longTurn = buildSessionsReport({ cwd: repo }).insights.longTurns[0]
+    assert.equal(longTurn?.toolMs, 900_000)
+    assert.equal(longTurn?.slowest?.durationMs, 900_000)
   })
 })
 
