@@ -17,10 +17,10 @@ export type SessionPricer = (model: string) => Price | null
 /**
  * List prices for the models sessions record most, in USD per million tokens (input, cache read,
  * cache write, output), used when no listed price covers a model: on a machine that has never
- * fetched prices, or for Cursor's own models, which no public list carries. Where a model has no
- * published cache-write rate (Cursor's, OpenAI's before GPT-5.6), its writes bill as input.
- * Cursor records its Fast variant of Composer 2.5 as plain `composer-2.5`, so those sessions are
- * priced at the standard rate.
+ * fetched prices, or for Cursor's own models, which no public list carries. A model whose maker
+ * publishes no cache-write rate (Cursor's, OpenAI's before GPT-5.6) has its input rate in that
+ * slot, as `prices.ts` gives a models.dev row without one. Cursor records its Fast variant of
+ * Composer 2.5 as plain `composer-2.5`, so those sessions are priced at the standard rate.
  */
 export const BUNDLED_PRICES: Readonly<Record<string, Price>> = {
   'claude-fable-5-2': [8, 0.2, 10, 40],
@@ -80,20 +80,24 @@ export function pricingModelId(model: string): string {
     .replace(/@.*$/, '')
 }
 
-const fiveMinuteWrites = (u: ModelUsage) => Math.max(0, u.cacheWrite - u.cacheWrite1h)
 const hasTokens = (u: ModelUsage) => u.input + u.output + u.cacheRead + u.cacheWrite > 0
 
+/** A token count to bill: a negative or non-finite one bills nothing. */
+const billable = (tokens: number) => (Number.isFinite(tokens) ? Math.max(0, tokens) : 0)
+
 /** What `usage` costs at `price`, with 1-hour cache writes at twice the input rate. */
-export function usageCostUsd(usage: ModelUsage, [input, cacheRead, cacheWrite, output]: Price) {
-  const safe = (n: number) => (Number.isFinite(n) && n > 0 ? n : 0)
-  return (
-    (safe(usage.input) * input +
-      safe(usage.output) * output +
-      safe(usage.cacheRead) * cacheRead +
-      safe(fiveMinuteWrites(usage)) * cacheWrite +
-      safe(Math.min(usage.cacheWrite1h, usage.cacheWrite)) * input * 2) /
-    1e6
-  )
+export function usageCostUsd(
+  usage: ModelUsage,
+  [input, cacheRead, cacheWrite, output]: Price,
+): number {
+  const lines: ReadonlyArray<readonly [tokens: number, usdPerMillion: number]> = [
+    [usage.input, input],
+    [usage.output, output],
+    [usage.cacheRead, cacheRead],
+    [usage.cacheWrite - usage.cacheWrite1h, cacheWrite],
+    [Math.min(usage.cacheWrite1h, usage.cacheWrite), input * 2],
+  ]
+  return lines.reduce((usd, [tokens, rate]) => usd + billable(tokens) * rate, 0) / 1e6
 }
 
 /** The model's price, at its fast speed's own price where it lists one. */
