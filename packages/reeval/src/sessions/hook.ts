@@ -41,8 +41,12 @@ import {
   summarizeToolDetail,
 } from './paths.ts'
 import { harnessLazyTokens, snapshotContext, snapshotLazyTokensForHarness } from './snapshot.ts'
-import { foldSubagentTokensIntoTurns, parseClaudeSubagents } from './subagents.ts'
-import { normalizeToolCall, parseTranscriptJsonl } from './transcript.ts'
+import {
+  foldSubagentTokensIntoTurns,
+  type ParsedSubagent,
+  parseClaudeSubagents,
+} from './subagents.ts'
+import { normalizeToolCall, type ParsedTranscript, parseTranscriptJsonl } from './transcript.ts'
 import type {
   ContextFileSnapshot,
   NormalizedEvent,
@@ -823,6 +827,25 @@ export function ingestHookPayload(
   }
 }
 
+/**
+ * The main transcript parsed again with each subagent's own active time, so a spawning call
+ * counts only what its subagent did. The spawns, and so the subagents, don't depend on times.
+ */
+function reparseWithSubagentTimes(
+  transcriptPath: string,
+  root: string,
+  parsed: ParsedTranscript,
+  subagents: readonly ParsedSubagent[],
+): ParsedTranscript {
+  const subagentActiveMs = new Map<string, number>()
+  for (const sub of subagents) {
+    const { spawnToolUseId, durationMs } = sub.agent
+    if (spawnToolUseId && durationMs !== null) subagentActiveMs.set(spawnToolUseId, durationMs)
+  }
+  if (!subagentActiveMs.size) return parsed
+  return parseTranscriptJsonl(transcriptPath, root, { subagentActiveMs })
+}
+
 function readSpecsForCheckout(worktreeRoot: string, repoRoot: string): SessionSpec[] {
   const local = readHookSpecs(worktreeRoot)
   if (local.length > 0 || worktreeRoot === repoRoot) return local
@@ -969,7 +992,7 @@ function ingestClaudeCode(
       }
 
       const transcriptPath = asString(payload.transcript_path) ?? ''
-      const parsed = parseTranscriptJsonl(transcriptPath, sessionWorktreeRoot)
+      const firstParse = parseTranscriptJsonl(transcriptPath, sessionWorktreeRoot)
       // A subagent working anywhere inside the session's checkout, including a nested repository
       // such as a mounted `.agents/`, reports paths against the session's checkout. Only one that
       // ran outside it (another worktree) resolves its own.
@@ -992,8 +1015,14 @@ function ingestClaudeCode(
       const subagents = parseClaudeSubagents(
         transcriptPath,
         sessionWorktreeRoot,
-        parsed.spawns,
+        firstParse.spawns,
         rootForCwd,
+      )
+      const parsed = reparseWithSubagentTimes(
+        transcriptPath,
+        sessionWorktreeRoot,
+        firstParse,
+        subagents,
       )
       const spool = readSpool(sessionRepoRoot, 'claude-code', sessionId)
       const spooledEvents = spool.flatMap((entry) => (entry.kind === 'event' ? [entry.event] : []))

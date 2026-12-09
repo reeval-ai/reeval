@@ -2507,7 +2507,13 @@ describe('Claude Code subagents', () => {
         false,
         'subagent prompts add no turn_start rows',
       )
-      assert.ok(events.some((e) => !e.agentId && e.tool === 'Agent'))
+      assert.equal(
+        events.find((e) => !e.agentId && e.tool === 'Agent')?.durationMs,
+        aaa.durationMs,
+        'the spawning call counts only what its subagent did (18s of the 29s it was open)',
+      )
+      assert.equal(aaa.durationMs, 18_000)
+      assert.equal(sess.durationMs, 21_000)
     } finally {
       db.close()
     }

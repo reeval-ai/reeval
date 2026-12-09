@@ -533,6 +533,71 @@ describe('transcript per-turn capture and error signatures', () => {
     assert.equal(turn?.modelMs, 200_000)
   })
 
+  test('counts what a call shows it ran, and none of a wait it shows it had', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reeval-insights-t-'))
+    dirs.push(dir)
+    const call = (timestamp: string, id: string, name: string, input: unknown) => ({
+      type: 'assistant',
+      timestamp,
+      message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
+    })
+    const result = (timestamp: string, id: string, content: string, isError = false) => ({
+      type: 'user',
+      timestamp,
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }],
+      },
+    })
+    const path = writeJsonl(join(dir, 't.jsonl'), [
+      { type: 'user', timestamp: '2026-12-01T10:00:00Z', message: { role: 'user', content: 'go' } },
+      // Runs into its 10-minute timeout: the full 10 minutes count, past the idle cutoff.
+      call('2026-12-01T10:00:00Z', 'b1', 'Bash', { command: 'pnpm e2e', timeout: 600_000 }),
+      result('2026-12-01T10:10:02Z', 'b1', 'Exit code 143\nCommand timed out after 10m 0s', true),
+      // 13 minutes on a permission prompt, then 120s running before Claude Code backgrounded it.
+      call('2026-12-01T10:10:02Z', 'b2', 'Bash', { command: 'gh pr checks --watch' }),
+      result(
+        '2026-12-01T10:25:02Z',
+        'b2',
+        'Command did not complete within its 120s timeout and was moved to the background (ID: b1)',
+      ),
+      // Rejected after four minutes on its prompt: it never ran.
+      call('2026-12-01T10:25:02Z', 'b3', 'Bash', { command: 'rm -rf build' }),
+      result(
+        '2026-12-01T10:29:02Z',
+        'b3',
+        "The user doesn't want to proceed with this tool use. The tool use was rejected.",
+        true,
+      ),
+      // Five minutes for a call that can run for two: it waited, for an unknown part of it.
+      call('2026-12-01T10:29:02Z', 'b4', 'Bash', { command: 'git push' }),
+      result('2026-12-01T10:34:02Z', 'b4', 'ok'),
+      // Nine minutes inside a nine-and-a-half-minute timeout: it could have run all of it.
+      call('2026-12-01T10:34:02Z', 'b5', 'Bash', { command: 'pnpm build', timeout: 570_000 }),
+      result('2026-12-01T10:43:02Z', 'b5', 'ok'),
+      // A subagent that worked 20 of the 2 hours its call was open.
+      call('2026-12-01T10:43:02Z', 'a1', 'Agent', { prompt: 'review' }),
+      result('2026-12-01T12:43:02Z', 'a1', 'done'),
+    ])
+    const parsed = parseTranscriptJsonl(path, dir, {
+      subagentActiveMs: new Map([['a1', 1_200_000]]),
+    })
+    const durations = Object.fromEntries(
+      parsed.events
+        .filter((e) => e.tool)
+        .map((e) => [e.type === 'shell_exec' ? e.command : e.tool, e.durationMs]),
+    )
+    assert.deepEqual(durations, {
+      'pnpm e2e': 600_000,
+      'gh pr checks --watch': 120_000,
+      'rm -rf build': 0,
+      'git push': 0,
+      'pnpm build': 540_000,
+      Agent: 1_200_000,
+    })
+    assert.equal(parsed.activeDurationMs, 600_000 + 120_000 + 540_000 + 1_200_000)
+  })
+
   test('times each tool call, so a long turn has a slowest call and a model share', () => {
     const dir = mkdtempSync(join(tmpdir(), 'reeval-insights-t-'))
     dirs.push(dir)
@@ -543,7 +608,14 @@ describe('transcript per-turn capture and error signatures', () => {
         timestamp: '2026-12-01T10:00:10Z',
         message: {
           role: 'assistant',
-          content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'pnpm test' } }],
+          content: [
+            {
+              type: 'tool_use',
+              id: 't1',
+              name: 'Bash',
+              input: { command: 'pnpm test', timeout: 300_000 },
+            },
+          ],
         },
       },
       {
@@ -1067,7 +1139,10 @@ describe('reeval sessions report insights', () => {
                 type: 'tool_use',
                 id: `${id}-a`,
                 name: 'Bash',
-                input: { command: `gh pr view ${id.length} --repo acme/private-thing` },
+                input: {
+                  command: `gh pr view ${id.length} --repo acme/private-thing`,
+                  timeout: 300_000,
+                },
               },
             ],
           },

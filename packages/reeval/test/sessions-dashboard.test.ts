@@ -75,7 +75,7 @@ function recordSession(repo: string, id: string, day: string): void {
             type: 'tool_use',
             id: `${id}-a`,
             name: 'Bash',
-            input: { command: `gh pr view ${id.length} --repo acme/thing` },
+            input: { command: `gh pr view ${id.length} --repo acme/thing`, timeout: 300_000 },
           },
         ],
       },
