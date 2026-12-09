@@ -189,6 +189,27 @@ describe('countRetries', () => {
   test('a failed edit is not an edit', () => {
     const r = countRetries([edit('a.ts', { ok: false }), shell('pnpm test'), edit('a.ts')])
     assert.equal(r.retries, 0)
+    const errored: NormalizedEvent = { ...edit('a.ts'), errorSig: 'no match' }
+    assert.equal(countRetries([errored, shell('pnpm test'), edit('a.ts')]).retries, 0)
+  })
+
+  test('each file needs a check after its own last edit, and files come back sorted', () => {
+    const r = countRetries([
+      edit('b.ts'),
+      edit('a.ts'),
+      shell('pnpm test'),
+      edit('c.ts'),
+      edit('a.ts'),
+      edit('a.ts'),
+      edit('b.ts'),
+      shell('pnpm test'),
+      edit('c.ts'),
+    ])
+    assert.deepEqual(r, { retries: 3, files: ['a.ts', 'b.ts', 'c.ts'] })
+  })
+
+  test('a check before the first edit makes no retry', () => {
+    assert.equal(countRetries([shell('pnpm test'), edit('a.ts'), edit('a.ts')]).retries, 0)
   })
 })
 
@@ -254,9 +275,30 @@ describe('classifyTurn', () => {
     assert.equal(classifyTurn([tool('mcp__linear__get_issue')]), 'other')
   })
 
+  test('a turn without edits that matches several types takes the first that applies', () => {
+    assert.equal(classifyTurn([tool('Agent'), tool('TodoWrite')]), 'planning')
+    assert.equal(classifyTurn([shell('pnpm test', { agentId: 'x' })]), 'delegation')
+    assert.equal(classifyTurn([tool('Task'), shell('pnpm test')]), 'delegation')
+    assert.equal(classifyTurn([shell('pnpm build'), shell('git push')]), 'git')
+    assert.equal(classifyTurn([shell('node --test a.test.ts'), shell('git push')]), 'testing')
+    assert.equal(classifyTurn([shell('pnpm build'), tool('WebSearch')]), 'build')
+    assert.equal(classifyTurn([shell('cat build.log')]), 'exploration')
+    assert.equal(classifyTurn([tool('web_fetch')]), 'exploration')
+    assert.equal(classifyTurn([shell('node script.js')]), 'other')
+  })
+
   test('context the harness loaded on its own is not tool use', () => {
     const rules: NormalizedEvent = { ...read('AGENTS.md'), loadReason: 'session_start' }
     assert.equal(classifyTurn([rules]), 'conversation')
+    const skillFile: NormalizedEvent = {
+      type: 'skill_load',
+      tool: 'Read',
+      ts: '2026-12-01T10:00:00Z',
+      turn: 1,
+      loadReason: 'skill_file_read',
+    }
+    assert.equal(classifyTurn([skillFile]), 'conversation')
+    assert.equal(classifyTurn([{ ...read('a.ts'), loadReason: 'tool_read' }]), 'exploration')
   })
 })
 
