@@ -71,6 +71,24 @@ Options:
 
 [//]: # (/generated:cli-help:init-hello-world)
 
+## `reeval try`
+
+The `reeval try` command pulls a shared playground eval and its companion files locally without running them. In an existing project (`reeval.config.*` or `reeval.yaml`), it leaves the config untouched; outside one, it scaffolds a minimal `reeval.config.ts`.
+
+[//]: # (generated:cli-help:try)
+
+```text
+Usage: reeval try <id|url> [options]
+
+Pull a shared playground eval and its files into a directory without running it
+
+Options:
+  --dir <path>              Target directory (default: project root or .)
+  --force                   Overwrite existing files
+```
+
+[//]: # (/generated:cli-help:try)
+
 ## `reeval doctor`
 
 The `reeval doctor` command reports one line per check. It checks Node, not npm. With `--online`, each harness, judge, and analysis credential check authenticates supported credentials. The supported variables are `CURSOR_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `OPENAI_API_KEY`, and `OPENROUTER_API_KEY`; a variable reused by separate checks may be requested more than once, and any other credential is reported as set without an authentication request. The egress check names each policy the planned trials run under, with the environments that set it, or the config's policy when the evaluations don't load.
@@ -472,26 +490,6 @@ Options:
 [//]: # (/generated:cli-help:mcp)
 
 For more information about the tools and resources, see [the history MCP server](/reference/history-mcp-server).
-
-## `reeval studio`
-
-The `reeval studio` command serves your local runs on 127.0.0.1 to the hosted studio page, which pairs with it by a one-time token.
-
-[//]: # (generated:cli-help:studio)
-
-```text
-Usage: reeval studio [run] [options]
-
-Open local runs in the studio (default: newest)
-
-Options:
-  --port <n>                First port to try (default: 4984)
-  --no-open                 Print the URL without opening a browser
-  --no-scratch              Hide unrecorded runs
-  -s, --suite <name>        Suite whose history store to use
-```
-
-[//]: # (/generated:cli-help:studio)
 
 ## `reeval report`
 

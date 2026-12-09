@@ -1,0 +1,713 @@
+// `reeval try <id|url>`: pulls a shared playground eval and companion files locally without
+// executing downloaded code. Covers target parsing, env override, existing TS/YAML projects vs
+// fresh scaffolding, --dir, pre-flight collision checks + --force, path traversal rejection,
+// HTTP/network/malformed-payload errors, and the printed `reeval run` command.
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+import { CommandError } from '../src/commands.ts'
+import { UsageError } from '../src/errors.ts'
+import {
+  DEFAULT_PLAYGROUND_URL,
+  isSafeCompanionRelPath,
+  isSafeEvalFilename,
+  minimalTryConfigSource,
+  PLAYGROUND_URL_ENV,
+  PlaygroundError,
+  parseSnapshotPayload,
+  parseTryTarget,
+  resolvePlaygroundBaseUrl,
+  tryCommand,
+} from '../src/try.ts'
+import { pkgRoot, runCli, tempDir } from './helpers.ts'
+
+const { name: pkg } = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8'))
+
+const SAMPLE_EVAL_CODE = `import { allPass, defineEval } from '${pkg}'
+import { fx } from '${pkg}/agent'
+import { hasFile } from '${pkg}/graders'
+
+export default defineEval({
+  agents: [fx({ model: 'anthropic/claude-haiku-5.5' })],
+  trials: 1,
+  gate: allPass(),
+  graders: [hasFile('hello.js', { required: true })],
+  async task(c) {
+    await c.send('Create hello.js.')
+  },
+})
+`
+
+function makeSnapshot(overrides: Record<string, unknown> = {}) {
+  const project = {
+    evalFilename: 'hello-world.eval.ts',
+    evalCode: SAMPLE_EVAL_CODE,
+    ...((overrides.project as Record<string, unknown> | undefined) ?? {}),
+  }
+  return {
+    schemaVersion: 1,
+    kind: 'share',
+    createdAt: '2026-12-08T12:00:00.000Z',
+    meta: {
+      exampleId: 'hello-world',
+      reevalVersion: '0.34.0',
+      model: 'anthropic/claude-haiku-5.5',
+      runId: null,
+      sourceHash: null,
+    },
+    artifacts: null,
+    ...overrides,
+    project,
+  }
+}
+
+async function withMockServer(
+  handler: (req: IncomingMessage, res: ServerResponse) => void,
+  fn: (baseUrl: string) => Promise<void>,
+) {
+  const server = createServer(handler)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  try {
+    await fn(`http://127.0.0.1:${port}`)
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+}
+
+/** An empty directory where `import '<pkg>'` resolves to this package, for dry-run verification. */
+async function emptyWithPkg(name: string) {
+  const dir = tempDir(name)
+  await mkdir(join(dir, 'node_modules', ...pkg.split('/').slice(0, -1)), { recursive: true })
+  await symlink(pkgRoot, join(dir, 'node_modules', pkg), 'dir')
+  return dir
+}
+
+describe('try target parsing', () => {
+  test('parses bare snapshot ids against default hosted playground URL', () => {
+    const parsed = parseTryTarget('abcDEF123456', {})
+    assert.deepEqual(parsed, {
+      id: 'abcDEF123456',
+      apiUrl: `${DEFAULT_PLAYGROUND_URL}/api/shares/abcDEF123456`,
+      origin: DEFAULT_PLAYGROUND_URL,
+    })
+  })
+
+  test('respects REEVAL_PLAYGROUND_URL override for bare ids and strips trailing slashes', () => {
+    const parsed = parseTryTarget('share_id-0123', {
+      [PLAYGROUND_URL_ENV]: 'http://127.0.0.1:8787///',
+    })
+    assert.deepEqual(parsed, {
+      id: 'share_id-0123',
+      apiUrl: 'http://127.0.0.1:8787/api/shares/share_id-0123',
+      origin: 'http://127.0.0.1:8787',
+    })
+
+    const withPrefix = parseTryTarget('share_id-0123', {
+      [PLAYGROUND_URL_ENV]: 'https://staging.example.com/playground/',
+    })
+    assert.equal(
+      withPrefix.apiUrl,
+      'https://staging.example.com/playground/api/shares/share_id-0123',
+    )
+  })
+
+  test('parses full /s/<id> and /api/shares/<id> URLs using their own origin', () => {
+    assert.deepEqual(parseTryTarget('https://try.reeval.ai/s/abcDEF123456', {}), {
+      id: 'abcDEF123456',
+      apiUrl: 'https://try.reeval.ai/api/shares/abcDEF123456',
+      origin: 'https://try.reeval.ai',
+    })
+    assert.deepEqual(parseTryTarget('https://staging.reeval.ai/s/abcDEF123456/', {}), {
+      id: 'abcDEF123456',
+      apiUrl: 'https://staging.reeval.ai/api/shares/abcDEF123456',
+      origin: 'https://staging.reeval.ai',
+    })
+    assert.deepEqual(parseTryTarget('http://127.0.0.1:8787/api/shares/abcDEF123456', {}), {
+      id: 'abcDEF123456',
+      apiUrl: 'http://127.0.0.1:8787/api/shares/abcDEF123456',
+      origin: 'http://127.0.0.1:8787',
+    })
+  })
+
+  test('rejects invalid ids, invalid URLs, path traversal slugs, and bad env overrides', () => {
+    for (const bad of [
+      '',
+      '   ',
+      'short',
+      'a'.repeat(25),
+      '../etc/passwd',
+      'abc..12345',
+      'abc/def12345',
+      'abc\\def12345',
+      'abcDEF12\u00003456',
+      'file:///s/abcDEF123456',
+      'javascript:alert(1)',
+      'https://try.reeval.ai/',
+      'https://try.reeval.ai/hello-world',
+      'https://try.reeval.ai/s/bad',
+      'https://try.reeval.ai/s/abcDEF123456/extra',
+      'https://try.reeval.ai/s/%2e%2e%2fetcpasswd',
+      'https://try.reeval.ai/s/abc%2fdef12345',
+      'https://try.reeval.ai/s/abc%00def12345',
+      'https://try.reeval.ai/foo/s/abcDEF123456',
+    ]) {
+      assert.throws(
+        () => parseTryTarget(bad, {}),
+        UsageError,
+        `should reject ${JSON.stringify(bad)}`,
+      )
+    }
+
+    for (const badEnv of [
+      'not-a-url',
+      'ftp://example.com',
+      'https://try.reeval.ai/?q=1',
+      'https://try.reeval.ai/#frag',
+      'https://try.reeval.ai/\0',
+    ]) {
+      assert.throws(
+        () => resolvePlaygroundBaseUrl({ [PLAYGROUND_URL_ENV]: badEnv }),
+        UsageError,
+        `should reject env ${JSON.stringify(badEnv)}`,
+      )
+    }
+  })
+})
+
+describe('try snapshot validation and path safety', () => {
+  test('accepts valid v1 snapshot with companion files and defaults missing evalFilename', () => {
+    const parsed = parseSnapshotPayload(
+      makeSnapshot({
+        project: {
+          evalFilename: 'skill-comparison.eval.ts',
+          evalCode: SAMPLE_EVAL_CODE,
+          files: {
+            'project/math.mjs': 'export const add = (a, b) => a + b\n',
+            'skills/changelog/SKILL.md': '# Changelog\n',
+          },
+        },
+      }),
+    )
+    assert.equal(parsed.evalFilename, 'skill-comparison.eval.ts')
+    assert.equal(parsed.evalCode, SAMPLE_EVAL_CODE)
+    assert.deepEqual(parsed.files, {
+      'project/math.mjs': 'export const add = (a, b) => a + b\n',
+      'skills/changelog/SKILL.md': '# Changelog\n',
+    })
+
+    const legacy = parseSnapshotPayload({
+      schemaVersion: 1,
+      kind: 'share',
+      createdAt: '2026-12-08T12:00:00.000Z',
+      project: { evalCode: SAMPLE_EVAL_CODE },
+    })
+    assert.equal(legacy.evalFilename, 'hello-world.eval.ts')
+    assert.deepEqual(legacy.files, {})
+  })
+
+  test('rejects malformed snapshot payloads', () => {
+    for (const bad of [
+      null,
+      'string',
+      [],
+      { schemaVersion: 2, kind: 'share', project: { evalCode: 'x' } },
+      { schemaVersion: 1, kind: 'other', project: { evalCode: 'x' } },
+      { schemaVersion: 1, kind: 'share', project: null },
+      { schemaVersion: 1, kind: 'share', project: { evalCode: 42 } },
+      { schemaVersion: 1, kind: 'share', project: { evalCode: 'x', evalFilename: 123 } },
+      { schemaVersion: 1, kind: 'share', project: { evalCode: 'x', files: ['not-object'] } },
+      {
+        schemaVersion: 1,
+        kind: 'share',
+        project: { evalCode: 'x', files: { 'project/a.txt': 99 } },
+      },
+    ]) {
+      assert.throws(() => parseSnapshotPayload(bad), CommandError)
+    }
+  })
+
+  test('rejects path traversal, absolute paths, NUL bytes, and reserved paths in snapshot files', () => {
+    for (const badEvalName of [
+      '',
+      '.',
+      '..',
+      '../escape.eval.ts',
+      'sub/file.eval.ts',
+      'sub\\file.eval.ts',
+      '/abs.eval.ts',
+      'C:file.eval.ts',
+      'bad\0name.eval.ts',
+      'bad name.eval.ts',
+    ]) {
+      assert.equal(isSafeEvalFilename(badEvalName), false, badEvalName)
+      assert.throws(
+        () =>
+          parseSnapshotPayload(
+            makeSnapshot({ project: { evalFilename: badEvalName, evalCode: SAMPLE_EVAL_CODE } }),
+          ),
+        CommandError,
+        `should reject evalFilename ${JSON.stringify(badEvalName)}`,
+      )
+    }
+
+    for (const badPath of [
+      '',
+      '.',
+      '..',
+      '../escape.txt',
+      'project/../../escape.txt',
+      '/etc/passwd',
+      '\\windows\\system32',
+      'project\\math.mjs',
+      'C:/evil.txt',
+      'C:evil.txt',
+      'project/file\0.txt',
+      'project/',
+      'project//math.mjs',
+      'project/./math.mjs',
+      'reeval.config.ts',
+      'reeval.yaml',
+      'reeval.yml',
+      'package.json',
+      'evals/sneaky.eval.ts',
+      '.reeval/runs/x.json',
+      'node_modules/pkg/index.js',
+      '.playground-active-eval',
+    ]) {
+      assert.equal(isSafeCompanionRelPath(badPath), false, badPath)
+      assert.throws(
+        () =>
+          parseSnapshotPayload(
+            makeSnapshot({
+              project: {
+                evalFilename: 'ok.eval.ts',
+                evalCode: SAMPLE_EVAL_CODE,
+                files: { [badPath]: 'evil' },
+              },
+            }),
+          ),
+        CommandError,
+        `should reject companion path ${JSON.stringify(badPath)}`,
+      )
+    }
+
+    // File vs directory prefix collision inside project.files
+    assert.throws(
+      () =>
+        parseSnapshotPayload(
+          makeSnapshot({
+            project: {
+              evalFilename: 'ok.eval.ts',
+              evalCode: SAMPLE_EVAL_CODE,
+              files: { a: 'file', 'a/b': 'nested' },
+            },
+          }),
+        ),
+      CommandError,
+    )
+  })
+})
+
+describe('reeval try command', () => {
+  test('outside a project: scaffolds minimal reeval.config.ts, evals/, companion files, and plans with dry-run', async () => {
+    const dir = await emptyWithPkg('try-fresh')
+    const snapshot = makeSnapshot({
+      project: {
+        evalFilename: 'skill-comparison.eval.ts',
+        evalCode: SAMPLE_EVAL_CODE,
+        files: {
+          'project/math.mjs': 'export const add = (a, b) => a + b\n',
+          'skills/changelog/SKILL.md': '# Changelog\n',
+        },
+      },
+    })
+
+    await withMockServer(
+      (req, res) => {
+        if (req.url === '/api/shares/abcDEF123456') {
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
+          res.end(JSON.stringify(snapshot))
+          return
+        }
+        res.writeHead(404, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: 'share_not_found' }))
+      },
+      async (baseUrl) => {
+        const r = await runCli(dir, ['try', 'abcDEF123456'], {
+          env: { [PLAYGROUND_URL_ENV]: baseUrl },
+        })
+        assert.equal(r.code, 0, r.stderr)
+        assert.match(r.stdout, /Pulled snapshot abcDEF123456 into \./)
+        assert.match(r.stdout, /reeval\.config\.ts/)
+        assert.match(r.stdout, /evals\/skill-comparison\.eval\.ts/)
+        assert.match(r.stdout, /project\/math\.mjs/)
+        assert.match(r.stdout, /skills\/changelog\/SKILL\.md/)
+        assert.match(r.stdout, /Run it with: reeval run evals\/skill-comparison\.eval\.ts/)
+
+        assert.equal(
+          readFileSync(join(dir, 'reeval.config.ts'), 'utf8'),
+          minimalTryConfigSource(pkg),
+        )
+        assert.equal(
+          readFileSync(join(dir, 'evals/skill-comparison.eval.ts'), 'utf8'),
+          SAMPLE_EVAL_CODE,
+        )
+        assert.equal(
+          readFileSync(join(dir, 'project/math.mjs'), 'utf8'),
+          'export const add = (a, b) => a + b\n',
+        )
+        assert.equal(readFileSync(join(dir, 'skills/changelog/SKILL.md'), 'utf8'), '# Changelog\n')
+
+        // The scaffolded project loads cleanly with `reeval run --dry-run`.
+        const dry = await runCli(dir, [
+          'run',
+          '--dry-run',
+          '--json',
+          'evals/skill-comparison.eval.ts',
+        ])
+        assert.equal(dry.code, 0, dry.stderr)
+        const plan = JSON.parse(dry.stdout) as { evals: Array<{ file: string }> }
+        assert.equal(plan.evals.length, 1)
+        assert.equal(plan.evals[0]?.file, 'evals/skill-comparison.eval.ts')
+      },
+    )
+  })
+
+  test('existing TS and YAML projects: leaves existing config untouched and writes eval + companions', async () => {
+    const snapshot = makeSnapshot({
+      project: {
+        evalFilename: 'oracle.eval.ts',
+        evalCode: SAMPLE_EVAL_CODE,
+        files: { 'oracle/reference/clamp.mjs': 'export const clamp = (v) => v\n' },
+      },
+    })
+
+    await withMockServer(
+      (req, res) => {
+        if (req.url === '/api/shares/tsYamlShare123') {
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify(snapshot))
+          return
+        }
+        res.writeHead(404)
+        res.end()
+      },
+      async (baseUrl) => {
+        for (const [configFile, content] of [
+          ['reeval.config.ts', '// custom ts config\nexport default {}\n'],
+          ['reeval.yaml', '# custom yaml config\ntimeout: 5m\n'],
+          ['reeval.yml', '# custom yml config\ntimeout: 5m\n'],
+        ] as const) {
+          const dir = tempDir(`try-existing-${configFile.replaceAll('.', '-')}`)
+          await writeFile(join(dir, configFile), content)
+
+          // Pass full /s/<id> URL to verify full URL parsing end-to-end as well.
+          const r = await runCli(dir, ['try', `${baseUrl}/s/tsYamlShare123`])
+          assert.equal(r.code, 0, `${configFile}: ${r.stderr}`)
+          assert.match(r.stdout, new RegExp(`kept existing ${configFile.replaceAll('.', '\\.')}`))
+          assert.match(r.stdout, /Run it with: reeval run evals\/oracle\.eval\.ts/)
+          assert.equal(readFileSync(join(dir, configFile), 'utf8'), content)
+          if (configFile !== 'reeval.config.ts') {
+            assert.equal(existsSync(join(dir, 'reeval.config.ts')), false)
+          }
+          assert.equal(readFileSync(join(dir, 'evals/oracle.eval.ts'), 'utf8'), SAMPLE_EVAL_CODE)
+          assert.equal(
+            readFileSync(join(dir, 'oracle/reference/clamp.mjs'), 'utf8'),
+            'export const clamp = (v) => v\n',
+          )
+        }
+      },
+    )
+  })
+
+  test('supports --dir from inside an existing project and prints cd + reeval run hint', async () => {
+    const parent = tempDir('try-dir-parent')
+    await writeFile(join(parent, 'reeval.config.ts'), '// parent config\n')
+    const snapshot = makeSnapshot()
+
+    await withMockServer(
+      (_req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(snapshot))
+      },
+      async (baseUrl) => {
+        const r = await runCli(parent, [
+          'try',
+          `${baseUrl}/s/dirTarget1234`,
+          '--dir',
+          'pulled-demo',
+        ])
+        assert.equal(r.code, 0, r.stderr)
+        assert.match(r.stdout, /Pulled snapshot dirTarget1234 into pulled-demo/)
+        assert.match(
+          r.stdout,
+          /Run it with: cd pulled-demo && reeval run evals\/hello-world\.eval\.ts/,
+        )
+        assert.equal(existsSync(join(parent, 'pulled-demo/reeval.config.ts')), true)
+        assert.equal(existsSync(join(parent, 'pulled-demo/evals/hello-world.eval.ts')), true)
+        assert.equal(existsSync(join(parent, 'evals/hello-world.eval.ts')), false)
+
+        // When --dir points to a directory that already has a YAML config, leave it untouched.
+        const yamlSub = join(parent, 'yaml-sub')
+        await mkdir(yamlSub, { recursive: true })
+        await writeFile(join(yamlSub, 'reeval.yaml'), 'timeout: 2m\n')
+        const r2 = await runCli(parent, ['try', `${baseUrl}/s/dirTarget1234`, '--dir', 'yaml-sub'])
+        assert.equal(r2.code, 0, r2.stderr)
+        assert.match(r2.stdout, /kept existing reeval\.yaml/)
+        assert.equal(readFileSync(join(yamlSub, 'reeval.yaml'), 'utf8'), 'timeout: 2m\n')
+        assert.equal(existsSync(join(yamlSub, 'reeval.config.ts')), false)
+        assert.equal(existsSync(join(yamlSub, 'evals/hello-world.eval.ts')), true)
+      },
+    )
+  })
+
+  test('from a subdirectory of an existing project: writes into ancestor project root', async () => {
+    const root = tempDir('try-subdir-root')
+    const sub = join(root, 'packages', 'app')
+    await mkdir(sub, { recursive: true })
+    await writeFile(join(root, 'reeval.yaml'), 'timeout: 5m\n')
+    const snapshot = makeSnapshot()
+
+    await withMockServer(
+      (_req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(snapshot))
+      },
+      async (baseUrl) => {
+        const r = await runCli(sub, ['try', 'subdirId12345'], {
+          env: { [PLAYGROUND_URL_ENV]: baseUrl },
+        })
+        assert.equal(r.code, 0, r.stderr)
+        assert.match(r.stdout, /kept existing reeval\.yaml/)
+        assert.match(r.stdout, /Run it with: reeval run evals\/hello-world\.eval\.ts/)
+        assert.equal(existsSync(join(root, 'evals/hello-world.eval.ts')), true)
+        assert.equal(existsSync(join(sub, 'evals/hello-world.eval.ts')), false)
+      },
+    )
+  })
+
+  test('refuses conflicting --dir + --config and directory/non-directory path clashes', async () => {
+    const dir = tempDir('try-dir-clash')
+    await mkdir(join(dir, 'evals', 'hello-world.eval.ts'), { recursive: true })
+    const snapshot = makeSnapshot()
+
+    await withMockServer(
+      (_req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(snapshot))
+      },
+      async (baseUrl) => {
+        const both = await runCli(dir, [
+          'try',
+          'clashId123456',
+          '--dir',
+          'out',
+          '--config',
+          'reeval.config.ts',
+        ])
+        assert.equal(both.code, 2)
+        assert.match(both.stderr, /either --dir or --config/)
+
+        // Existing directory at eval target path fails even with --force and writes nothing.
+        const dirClash = await runCli(dir, ['try', 'clashId123456', '--force'], {
+          env: { [PLAYGROUND_URL_ENV]: baseUrl },
+        })
+        assert.equal(dirClash.code, 2)
+        assert.match(dirClash.stderr, /directory already exists/)
+        assert.equal(existsSync(join(dir, 'reeval.config.ts')), false)
+      },
+    )
+  })
+
+  test('pre-flight collision check writes nothing without --force, lists all conflicts, and --force overwrites', async () => {
+    const dir = tempDir('try-collision')
+    await writeFile(join(dir, 'reeval.yaml'), 'timeout: 10m\n')
+    await mkdir(join(dir, 'evals'), { recursive: true })
+    await writeFile(join(dir, 'evals/hello-world.eval.ts'), '// original eval\n')
+    await mkdir(join(dir, 'project'), { recursive: true })
+    await writeFile(join(dir, 'project/existing.txt'), 'original companion\n')
+
+    const snapshot = makeSnapshot({
+      project: {
+        evalFilename: 'hello-world.eval.ts',
+        evalCode: '// new eval\n',
+        files: {
+          'project/existing.txt': 'new companion\n',
+          'project/brand-new.txt': 'should not be written on conflict\n',
+        },
+      },
+    })
+
+    await withMockServer(
+      (_req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(snapshot))
+      },
+      async (baseUrl) => {
+        const fail = await runCli(dir, ['try', 'collide12345'], {
+          env: { [PLAYGROUND_URL_ENV]: baseUrl },
+        })
+        assert.equal(fail.code, 2)
+        assert.match(fail.stderr, /evals\/hello-world\.eval\.ts/)
+        assert.match(fail.stderr, /project\/existing\.txt/)
+        assert.match(fail.stderr, /--force/)
+        assert.match(fail.stderr, /Nothing was written/)
+        // Pre-flight check must leave EVERY file untouched, including non-colliding files.
+        assert.equal(
+          readFileSync(join(dir, 'evals/hello-world.eval.ts'), 'utf8'),
+          '// original eval\n',
+        )
+        assert.equal(
+          readFileSync(join(dir, 'project/existing.txt'), 'utf8'),
+          'original companion\n',
+        )
+        assert.equal(existsSync(join(dir, 'project/brand-new.txt')), false)
+
+        // With --force, colliding eval + companions overwrite while existing reeval.yaml stays untouched.
+        const forced = await runCli(dir, ['try', 'collide12345', '--force'], {
+          env: { [PLAYGROUND_URL_ENV]: baseUrl },
+        })
+        assert.equal(forced.code, 0, forced.stderr)
+        assert.match(forced.stdout, /evals\/hello-world\.eval\.ts \(overwritten\)/)
+        assert.match(forced.stdout, /project\/existing\.txt \(overwritten\)/)
+        assert.equal(readFileSync(join(dir, 'reeval.yaml'), 'utf8'), 'timeout: 10m\n')
+        assert.equal(existsSync(join(dir, 'reeval.config.ts')), false)
+        assert.equal(readFileSync(join(dir, 'evals/hello-world.eval.ts'), 'utf8'), '// new eval\n')
+        assert.equal(readFileSync(join(dir, 'project/existing.txt'), 'utf8'), 'new companion\n')
+        assert.equal(
+          readFileSync(join(dir, 'project/brand-new.txt'), 'utf8'),
+          'should not be written on conflict\n',
+        )
+      },
+    )
+  })
+
+  test('never executes downloaded TypeScript (pull-only guarantee)', async () => {
+    const dir = tempDir('try-pull-only')
+    const marker = join(dir, 'executed.txt')
+    const sideEffectCode = `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(marker)}, 'ran')\nthrow new Error('should never execute')\n`
+
+    await withMockServer(
+      (_req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(
+          JSON.stringify(
+            makeSnapshot({ project: { evalFilename: 'danger.eval.ts', evalCode: sideEffectCode } }),
+          ),
+        )
+      },
+      async (baseUrl) => {
+        const r = await runCli(dir, ['try', 'pullOnly1234'], {
+          env: { [PLAYGROUND_URL_ENV]: baseUrl },
+        })
+        assert.equal(r.code, 0, r.stderr)
+        assert.equal(existsSync(marker), false)
+        assert.equal(readFileSync(join(dir, 'evals/danger.eval.ts'), 'utf8'), sideEffectCode)
+      },
+    )
+  })
+
+  test('returns clear errors and non-zero exit codes for 404, 5xx, network errors, malformed JSON, and bad args', async () => {
+    const dir = tempDir('try-errors')
+
+    // Missing arg -> exit 2
+    const missing = await runCli(dir, ['try'])
+    assert.equal(missing.code, 2)
+    assert.match(missing.stderr, /requires a snapshot id or URL/)
+
+    // Invalid ID -> exit 2
+    const invalid = await runCli(dir, ['try', '../bad'])
+    assert.equal(invalid.code, 2)
+    assert.match(invalid.stderr, /Invalid playground snapshot id/)
+
+    await withMockServer(
+      (req, res) => {
+        if (req.url === '/api/shares/missing12345') {
+          res.writeHead(404, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ error: 'share_not_found' }))
+          return
+        }
+        if (req.url === '/api/shares/serverErr123') {
+          res.writeHead(502, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ error: 'snapshot_corrupt' }))
+          return
+        }
+        if (req.url === '/api/shares/badJson12345') {
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end('{not-json')
+          return
+        }
+        if (req.url === '/api/shares/traversal123') {
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(
+            JSON.stringify(
+              makeSnapshot({
+                project: {
+                  evalFilename: 'ok.eval.ts',
+                  evalCode: SAMPLE_EVAL_CODE,
+                  files: { '../escape.txt': 'nope' },
+                },
+              }),
+            ),
+          )
+          return
+        }
+        res.writeHead(404)
+        res.end()
+      },
+      async (baseUrl) => {
+        const notFound = await runCli(dir, ['try', 'missing12345'], {
+          env: { [PLAYGROUND_URL_ENV]: baseUrl },
+        })
+        assert.equal(notFound.code, 2)
+        assert.match(notFound.stderr, /not found or has expired/)
+
+        const serverErr = await runCli(dir, ['try', 'serverErr123'], {
+          env: { [PLAYGROUND_URL_ENV]: baseUrl },
+        })
+        assert.equal(serverErr.code, 3)
+        assert.match(serverErr.stderr, /HTTP 502/)
+
+        const badJson = await runCli(dir, ['try', 'badJson12345'], {
+          env: { [PLAYGROUND_URL_ENV]: baseUrl },
+        })
+        assert.equal(badJson.code, 2)
+        assert.match(badJson.stderr, /not valid JSON/)
+
+        const traversal = await runCli(dir, ['try', 'traversal123'], {
+          env: { [PLAYGROUND_URL_ENV]: baseUrl },
+        })
+        assert.equal(traversal.code, 2)
+        assert.match(traversal.stderr, /Unsafe companion file path/)
+        assert.equal(existsSync(join(dir, 'evals/ok.eval.ts')), false)
+      },
+    )
+
+    // Network failure (unit-level with rejecting fetch) -> PlaygroundError (exit 3 via CLI)
+    await assert.rejects(
+      () =>
+        tryCommand({}, ['netFail12345'], {
+          cwd: dir,
+          out: () => {},
+          env: { [PLAYGROUND_URL_ENV]: 'http://127.0.0.1:1' },
+          fetch: async () => {
+            throw new TypeError('fetch failed: ECONNREFUSED')
+          },
+        }),
+      (err: unknown) =>
+        err instanceof PlaygroundError && /Could not reach playground/.test(err.message),
+    )
+
+    // Network failure via CLI subprocess against an unreachable loopback port -> exit 3
+    const unreachable = await runCli(dir, ['try', 'netFail12345'], {
+      env: { [PLAYGROUND_URL_ENV]: 'http://127.0.0.1:1' },
+    })
+    assert.equal(unreachable.code, 3)
+    assert.match(unreachable.stderr, /Could not reach playground/)
+  })
+})

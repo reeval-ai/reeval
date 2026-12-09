@@ -107,7 +107,7 @@ describe('cli', () => {
 
   test('hidden commands and flags stay out of help but still parse and print their own', () => {
     const help = helpText('V')
-    for (const name of ['login', 'logout', 'whoami', 'link', 'cloud', 'bundle']) {
+    for (const name of ['login', 'logout', 'whoami', 'link', 'cloud', 'bundle', 'studio']) {
       assert.ok(COMMANDS[name]?.hidden, name)
       assert.doesNotMatch(help, new RegExp(`^ {2}${name}\\b`, 'm'), name)
       assert.match(commandHelpText('V', [name]), new RegExp(`^Usage: reeval ${name}\\b`, 'm'), name)
@@ -260,7 +260,6 @@ Evaluation harness for SDKs, CLIs, MCP servers, and docs.
 Try next
   reeval run       Run the evals
   reeval show      The latest run's results
-  reeval studio    Browse your runs in the studio
   reeval doctor    Check your environment setup
 
 Run reeval --help to see every command
@@ -279,6 +278,21 @@ Run reeval --help to see every command
     assert.doesNotMatch(playground.stdout, /reeval studio/)
     assert.match(playground.stdout, /reeval run/)
     assert.match(playground.stdout, /reeval show/)
+  })
+
+  test('reeval studio is hidden from --help and home screen but remains invocable directly', async () => {
+    const p = await project('cli-studio-hidden', { 'reeval.config.ts': fakeConfig() })
+    const help = await runCli(p.dir, ['--help'])
+    assert.equal(help.code, 0, help.stderr)
+    assert.doesNotMatch(help.stdout, /\bstudio\b/i)
+
+    const studioHelp = await runCli(p.dir, ['studio', '--help'])
+    assert.equal(studioHelp.code, 0, studioHelp.stderr)
+    assert.match(studioHelp.stdout, /^Usage: reeval studio \[run\] \[options\]$/m)
+
+    const studioRun = await runCli(p.dir, ['studio'], { env: { REEVAL_PLAYGROUND: '1' } })
+    assert.equal(studioRun.code, 0, studioRun.stderr)
+    assert.match(studioRun.stdout, /reeval studio/)
   })
 
   test('--version entry point stays free of static third-party imports', () => {

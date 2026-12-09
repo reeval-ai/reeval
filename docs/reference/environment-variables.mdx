@@ -187,6 +187,10 @@ A `typesafe-ai/` `judge.model` uses `TYPESAFE_AI_API_KEY` directly when it is se
 
 A non-empty `REEVAL_NO_HOST_WARNING` other than `0` or `false` hides the `host()` sandbox plan warning and the harness credential-forwarding fallback warning. It does not bypass `--allow-host` or `REEVAL_ALLOW_HOST_SANDBOX=1`.
 
+## `REEVAL_PLAYGROUND_URL`
+
+`REEVAL_PLAYGROUND_URL` sets the base URL `reeval try <id>` fetches bare snapshot ids from (default `https://try.reeval.ai`). Full snapshot URLs use their own origin.
+
 ## `AWS_REGION`
 
 `AWS_REGION` fills the hosts of an `opencode` model on `amazon-bedrock/`. With no value, the region is `us-east-1`. Any other `opencode` provider reads the variable in the [OpenCode providers table](/reference/options#opencode-providers).
