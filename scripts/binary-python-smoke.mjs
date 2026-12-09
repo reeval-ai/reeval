@@ -296,8 +296,8 @@ const stopped = sh(
   stop,
   { ...pureEnv, SMOKE_PYTHON: last },
 )
-// `summary <run dir>/summary.md`, with the record at `<run dir>.json`.
-const summary = stopped.out.match(/summary (\S+)summary\.md/)?.[1]
+// `Summary: <run dir>/summary.md` (or `summary <run dir>/summary.md`), with the record at `<run dir>.json`.
+const summary = stopped.out.match(/summary:?\s+(\S+)summary\.md/i)?.[1]
 let status
 try {
   const record = `${resolve(stop, summary).replace(/[\\/]$/, '')}.json`
