@@ -3,6 +3,8 @@ title: "Evaluate"
 description: "Declare a task that gives an agent one instruction and checks the final state."
 ---
 
+A task is the unit reeval runs: the starting workspace, the user request and the success criteria.
+
 Declare each task in its own `*.eval.ts` file with `defineEval()`: an instruction for the agent and the graders that check the final state. For the definition, see [Task](/reference/glossary#task).
 
 reeval loads every `*.eval.ts` and `*.eval.py` file under the `evals/` folder. The example task adds a feature to `sindresorhus/camelcase`, a real npm package, checked out at a release tag.

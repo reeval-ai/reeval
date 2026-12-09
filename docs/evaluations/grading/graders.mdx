@@ -3,6 +3,8 @@ title: "Graders"
 description: "Score a trial with code, a model, or a comparison of two sides."
 ---
 
+A grader scores a trial's final state or trajectory.
+
 You list graders in the task's `graders`. Each reports a score from 0 to 1 on every trial, and the trial's score is their weighted mean. A grader with `required: true` that scores below 1 makes the trial's score 0. For more information about how a grader's score becomes a [grade](/reference/glossary#grade), see [Grader](/reference/glossary#grader).
 
 A [deterministic grader](/reference/glossary#deterministic-grader) verifies code and state, a [model grader](/reference/glossary#model-grader) asks a model, and a [comparative grader](/reference/glossary#comparative-grader) compares two sides.
