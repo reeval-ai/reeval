@@ -1,0 +1,24 @@
+---
+title: "Project structure"
+description: "Which file holds the config, the environment, the task and its graders."
+---
+
+`npx reeval init` writes one config file at the root of the project and an `evals/` directory with one environment and one eval. Each eval is a `*.eval.ts` file under `evals/`, and its path without `.eval.ts` is its id. The config's `include` option, `['evals/**/*.eval.ts']`, is how `reeval run` finds them:
+
+```text
+reeval.config.ts       # agents, the explain model, the timeout and the suites (pr, nightly)
+evals/
+  environments.ts      # environment: greeter, the files and rules each trial starts with
+  greet.eval.ts        # task: the prompt, the c.exec check, and the graders hasFile and succeeded
+package.json           # the eval script (reeval run) and the {{ pkg }} devDependency
+tsconfig.json          # type-checks reeval.config.ts and evals/
+.gitignore             # .reeval/ (scratch runs and debug data) and .env* (local keys)
+```
+
+## What to read next
+
+- [Quickstart](/getting-started/quickstart): run the scaffolded eval.
+- [Task](/evaluations/evaluate): what goes in a `*.eval.ts` file.
+- [Environment](/configuration/environments): what goes in `evals/environments.ts`.
+- [Graders](/evaluations/grading/graders): how a trial gets its score.
+- [Configuration](/reference/configuration): every key in `reeval.config.ts`.
