@@ -207,8 +207,11 @@ export function parseCursorUsageCsv(text: string): CursorUsageRow[] {
     const line = lines[i] as string
     if (line.trim() === '') continue
     const f = parseCsvLine(line)
-    const at = (k: keyof typeof COLUMNS) => (index[k] >= 0 ? (f[index[k]] ?? '').trim() : '')
     const n = i + 1
+    if (f.length !== header.length) {
+      throw new UsageError(`line ${n}: expected ${header.length} fields, got ${f.length}`)
+    }
+    const at = (k: keyof typeof COLUMNS) => (index[k] >= 0 ? (f[index[k]] ?? '').trim() : '')
     const date = at('date')
     const ms = Date.parse(date)
     if (Number.isNaN(ms)) throw new UsageError(`line ${n}: Date is not a timestamp: "${date}"`)
@@ -282,7 +285,7 @@ function localDayEnd(ms: number): number {
 
 /**
  * The window an import covers: `--from`/`--to` when given, else the local days of its first and
- * last row, ending no later than the file was saved (usage after the export isn't in it).
+ * last row. Either way it ends no later than the file was saved: usage after the export isn't in it.
  */
 export function importCoverage(
   rows: readonly CursorUsageRow[],
@@ -298,9 +301,7 @@ export function importCoverage(
   const last = times.length ? Math.max(...times) : Number.NEGATIVE_INFINITY
   const start = options.from ?? localDayStart(first)
   let end = options.to ?? localDayEnd(last)
-  if (options.to === undefined && options.savedAt !== undefined) {
-    end = Math.min(end, Math.max(options.savedAt, last))
-  }
+  if (options.savedAt !== undefined) end = Math.min(end, Math.max(options.savedAt, last))
   if (start > end) throw new UsageError('--from is after --to')
   if (first < start || last > end) {
     throw new UsageError(

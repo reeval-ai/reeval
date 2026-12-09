@@ -165,6 +165,9 @@ describe('parseCursorUsageCsv', () => {
     )
     const bad = readFileSync(EXPORT, 'utf8').replace('"33500"', '"33501"')
     assert.throws(() => parseCursorUsageCsv(bad), /line 2: Total Tokens does not equal/)
+    const [header, first] = readFileSync(EXPORT, 'utf8').split('\n')
+    const cut = `${header}\n${first?.slice(0, first.indexOf(',"$0.42"'))}\n`
+    assert.throws(() => parseCursorUsageCsv(cut), /line 2: expected 12 fields, got 11/)
   })
 })
 
@@ -183,6 +186,9 @@ describe('import coverage', () => {
     const { start, end } = importCoverage(rows, { savedAt })
     assert.ok(start <= Date.parse('2026-11-03T10:00:00Z'))
     assert.equal(end, savedAt)
+    // A --to past the save time still ends there.
+    const declared = importCoverage(rows, { to: Date.parse('2026-11-30T00:00:00Z'), savedAt })
+    assert.equal(declared.end, savedAt)
   })
 
   test('refuses rows outside --from and --to, and an empty export without them', () => {
@@ -468,6 +474,22 @@ describe('reeval sessions cursor-usage', () => {
     const overview = frame.body.map((l) => l.text).join('\n')
     assert.match(overview, /Cursor billed vs recorded/)
     assert.match(overview, /Gap {7}no \$ {2}· {2}\+47,950 tok/)
+  })
+
+  test('a download with --to in the future covers up to now', async () => {
+    const dir = tempDir()
+    const d = deps({})
+    const { out, io: sessionIo } = io(join(dir, 'sessions.db'), dir, d)
+    const code = await sessionsCommand(
+      { download: true, json: true, from: '2026-11-01', to: '2026-11-30' },
+      ['cursor-usage'],
+      sessionIo,
+    )
+    assert.equal(code, 0)
+    assert.match(d.calls[0]?.url ?? '', new RegExp(`&endDate=${NOW}&`))
+    const json = JSON.parse(out.join('\n'))
+    assert.equal(json.stored.window.end, new Date(NOW).toISOString())
+    assert.equal(json.cursorUsage.comparison.ranges[0].end, new Date(NOW).toISOString())
   })
 
   test('a failed download exits 3 with one status line that the report repeats', async () => {
