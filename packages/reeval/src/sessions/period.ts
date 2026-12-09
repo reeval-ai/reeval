@@ -147,7 +147,7 @@ export type PeriodMetric = {
   key: PeriodMetricKey
   label: string
   unit: 'count' | 'ms' | 'pct' | 'usd'
-  /** The previous (reference) period's value; null when it has nothing to measure. */
+  /** The earlier window's value, the change's starting point; null with nothing to measure. */
   a: number | null
   /** The selected period's value. */
   b: number | null
@@ -170,9 +170,9 @@ export type PeriodSample = PeriodWindow & {
 }
 
 export type PeriodComparison = {
-  /** The previous period: the reference. */
+  /** The window just before the selected one, cut to the same elapsed time. */
   a: PeriodSample
-  /** The selected period. Deltas are `b - a`. */
+  /** The selected window; each metric's change is how far it moved from `a`. */
   b: PeriodSample
   metrics: PeriodMetric[]
 }
