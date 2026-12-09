@@ -119,21 +119,35 @@ const READ_ONLY_PROGRAMS = new Set([
   'which',
 ])
 const READ_ONLY_GIT = new Set(['blame', 'diff', 'log', 'rev-parse', 'show', 'status'])
+/** Segments that change only the shell's own state, so they neither read nor check anything. */
+const SHELL_STATE = new Set(['cd', 'pushd', 'popd', 'export', 'unset', 'set', 'true'])
 
 const programOf = (e: NormalizedEvent): string =>
   e.program ?? (e.command ? summarizeShellProgram(e.command) : '')
 
-/** A shell command that only reads (`rg`, `cat`, `git diff`); `sed -i` writes, so it isn't one. */
-export function isReadOnlyShell(e: NormalizedEvent): boolean {
-  const program = programOf(e)
-  const [first, sub] = program.split(' ')
-  if (!first) return false
-  if (first === 'git') return sub !== undefined && READ_ONLY_GIT.has(sub)
-  if (first === 'sed') {
-    const seg = e.command ? parseCommandLine(e.command).find((s) => s.program === 'sed') : undefined
-    return !!seg && !seg.args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith('--in-place'))
+const isReadOnlySegment = (program: string, args: readonly string[]): boolean => {
+  if (SHELL_STATE.has(program) || READ_ONLY_PROGRAMS.has(program)) return true
+  if (program === 'git') {
+    const sub = args.find((a) => !a.startsWith('-'))
+    return sub !== undefined && READ_ONLY_GIT.has(sub)
   }
-  return READ_ONLY_PROGRAMS.has(first)
+  if (program === 'sed') {
+    return !args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith('--in-place'))
+  }
+  return false
+}
+
+/**
+ * A shell command that only reads (`rg`, `cat`, `git diff`): every program on its command line
+ * does, so `rg foo && pnpm test` is a check. `sed -i` writes, so it isn't one.
+ */
+export function isReadOnlyShell(e: NormalizedEvent): boolean {
+  if (e.command) {
+    const segments = parseCommandLine(e.command)
+    return segments.length > 0 && segments.every((s) => isReadOnlySegment(s.program, s.args))
+  }
+  const [first, ...rest] = programOf(e).split(' ')
+  return !!first && first !== 'sed' && isReadOnlySegment(first, rest)
 }
 
 const TEST_PATH_RE =
@@ -227,7 +241,8 @@ export function countRetries(events: readonly NormalizedEvent[]): {
 
 /**
  * The task type of one turn's events (main agent and subagents). Edit turns are docs or testing
- * when every edited file is one, debugging when a shell command failed before the first edit, and
+ * when every edited file is one, debugging when a shell command that isn't read-only failed before
+ * the first edit, and
  * coding otherwise. Turns without edits go by what they ran: planning tools, subagents, tests,
  * git, builds, then reads and searches. No prompt text is stored, so there are no keyword rules.
  */
@@ -247,7 +262,10 @@ export function classifyTurn(events: readonly NormalizedEvent[]): TaskType {
     if (paths.every(isDocPath)) return 'docs'
     if (paths.every(isTestPath)) return 'testing'
     const firstEdit = tools.indexOf(edits[0] as NormalizedEvent)
-    if (tools.slice(0, firstEdit).some(isFailedShell)) return 'debugging'
+    // `rg` and `grep` exit 1 when nothing matches, so a failed lookup isn't a bug found.
+    if (tools.slice(0, firstEdit).some((e) => isFailedShell(e) && !isReadOnlyShell(e))) {
+      return 'debugging'
+    }
     return 'coding'
   }
   const tool = (e: NormalizedEvent) => e.tool?.toLowerCase() ?? ''

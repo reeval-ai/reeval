@@ -201,6 +201,16 @@ describe('isReadOnlyShell', () => {
       assert.equal(isReadOnlyShell(shell(c)), false, c)
     }
   })
+
+  test('every program on the command line must only read', () => {
+    for (const c of ['cd pkg && rg foo | head', 'git status && git diff', "bash -lc 'cat a'"]) {
+      assert.equal(isReadOnlyShell(shell(c)), true, c)
+    }
+    for (const c of ['rg foo && pnpm test', 'echo start; pnpm build', 'cat a.ts | node x.js']) {
+      assert.equal(isReadOnlyShell(shell(c)), false, c)
+    }
+    assert.equal(countRetries([edit('a.ts'), shell('ls && pnpm test'), edit('a.ts')]).retries, 1)
+  })
 })
 
 describe('classifyTurn', () => {
@@ -222,6 +232,11 @@ describe('classifyTurn', () => {
     assert.equal(
       classifyTurn([shell('pnpm test', { ok: false }), read('src/a.ts'), edit('src/a.ts')]),
       'debugging',
+    )
+    assert.equal(
+      classifyTurn([shell('rg missing', { ok: false }), edit('src/a.ts')]),
+      'coding',
+      'a search with no match is not a failure',
     )
     assert.equal(classifyTurn([edit('src/a.ts'), shell('pnpm test', { ok: false })]), 'coding')
     assert.equal(classifyTurn([edit('src/a.ts'), edit('test/a.test.ts')]), 'coding')
