@@ -481,7 +481,8 @@ export function summarizeCursorUsage(
      FROM cursor_usage_rows WHERE ts >= ? AND ts <= ?`,
   )
   const sessionRows = db.prepare(
-    `SELECT input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, cost_usd,
+    `SELECT input_tokens, cache_write_tokens, cache_read_tokens, output_tokens,
+       CASE WHEN cost_source IS 'estimated' THEN NULL ELSE cost_usd END AS cost_usd,
        subagent_usage FROM sessions WHERE harness = 'cursor' AND started_at >= ? AND started_at <= ?`,
   )
   const add = (t: CursorUsageTotals, r: Record<string, unknown>) => {
