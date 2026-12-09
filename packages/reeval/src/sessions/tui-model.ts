@@ -1890,9 +1890,36 @@ export function renderTuiFrame(
       : `↑↓ move  ·  ${stepHint}  ·  ← close  ·  / search  ·  p project  ·  Tab overview  ·  r refresh  ·  q quit`
   }
 
-  const footer = [c.dim('─'.repeat(Math.min(width, 120))), `  ${c.dim(footerHint)}`]
+  const footer = [
+    c.dim('─'.repeat(Math.min(width, 120))),
+    `  ${c.dim(fitHints(footerHint, width - 2))}`,
+  ]
 
   return { header, body, footer }
+}
+
+const HINT_SEP = '  ·  '
+
+/** Key hints a narrow footer drops, in this order, so the ones left (and `q quit`) aren't cut. */
+const OPTIONAL_HINTS = [
+  '1-6 box',
+  '1-4 section',
+  'g/G top/end',
+  'r refresh',
+  'Tab threads',
+  'Tab overview',
+  'Tab dashboard',
+  'PgUp/PgDn scroll',
+  'p project',
+]
+
+function fitHints(hint: string, room: number): string {
+  let parts = hint.split(HINT_SEP)
+  for (const drop of OPTIONAL_HINTS) {
+    if (parts.join(HINT_SEP).length <= room) break
+    parts = parts.filter((p) => p !== drop)
+  }
+  return parts.join(HINT_SEP)
 }
 
 const PERIOD_TABS: Record<SessionPeriod, string> = {

@@ -410,8 +410,9 @@ describe('periods in the TUI', () => {
       assert.ok(text.some((l) => /^ {2}Sessions +1 +2 +\+1 \(\+100%\)/.test(l)))
       assert.ok(text.some((l) => l.startsWith('  A covers the same elapsed time as B.')))
       assert.ok(text.some((l) => l.includes('c/Esc close compare')))
-      const body = frame.body.map((l) => stripAnsi(l.text))
-      for (const line of body) assert.ok(line.length <= width, `fits ${width}: ${line}`)
+      assert.ok(text.at(-1)?.endsWith('q quit'), 'the footer keeps q quit')
+      const below = [...frame.body.map((l) => l.text), ...frame.footer].map((l) => stripAnsi(l))
+      for (const line of below) assert.ok(line.length <= width, `fits ${width}: ${line}`)
     })
   }
 
@@ -428,6 +429,18 @@ describe('periods in the TUI', () => {
       frame.footer[1] ?? '',
       /1-6 box {2}· {2}t\/T period {2}· {2}c compare {2}· {2}p project/,
     )
+  })
+
+  test('a narrow dashboard footer drops the minor keys before q quit is cut', () => {
+    const snap = loadTuiSnapshot({ cwd: recordedRepo(), nowMs: NOW })
+    const footer = (width: number) =>
+      stripAnsi(renderTuiFrame(createInitialTuiState(snap), width, colors(false)).footer[1] ?? '')
+    assert.equal(
+      footer(100),
+      '  ↑↓←→ move  ·  Enter open  ·  t/T period  ·  c compare  ·  p project  ·  Tab threads  ·  q quit',
+    )
+    assert.match(footer(120), /Tab threads {2}· {2}r refresh {2}· {2}q quit$/)
+    assert.doesNotMatch(footer(120), /1-6 box/)
   })
 })
 
