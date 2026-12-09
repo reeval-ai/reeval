@@ -186,9 +186,10 @@ async function runSessionsView(flags: Flags, io: SessionsIo): Promise<number> {
     })
 
   if (compare && previous) {
+    // Both sides print closed bounds, so the span A was cut to can be read against B's.
     const comparison = comparePeriods(
       { window: previous, report: reportFor(previous) },
-      { window: current, report: reportFor(current) },
+      { window: { ...current, to: now.toISOString() }, report: reportFor(current) },
     )
     if (flags.json) io.out(JSON.stringify(comparison, null, 2))
     else if (flags.markdown) io.out(formatComparisonMarkdown(comparison))

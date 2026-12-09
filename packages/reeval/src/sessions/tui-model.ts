@@ -20,6 +20,8 @@ import {
   synthesizeFallbackTitle,
 } from './paths.ts'
 import {
+  COMPARE_CHANGE_NOTE,
+  COMPARE_SPAN_NOTE,
   comparePeriods,
   cyclePeriod,
   formatMetricDelta,
@@ -1925,24 +1927,40 @@ function renderCompareLines(state: TuiState, width: number, c: Colors): Rendered
       { text: `  ${c.dim('Press t to pick today, 7d, 30d or this month.')}` },
     ]
   }
-  const narrow = width < 76
-  const sampleLine = (tag: string, s: PeriodComparison['a']) =>
-    `  ${c.bold(tag)}  ${c.bold(s.label)}  ${c.muted(`${formatWindowEdge(s.from)} → ${formatWindowEdge(s.to)}`)}  ${c.dim(`${plural(s.sessions, 'session')} · ${plural(s.turns, 'turn')} · ${s.toolCalls.toLocaleString('en-US')} tool calls`)}`
-  const head = ['', narrow ? 'A' : cmp.a.label, narrow ? 'B' : cmp.b.label, 'Change']
+  // A sample's label, range and counts share a line while they fit, then wrap onto their own.
+  const sampleLines = (tag: string, s: PeriodComparison['a']): RenderedLine[] => {
+    const parts = [
+      c.bold(s.label),
+      c.muted(`${formatWindowEdge(s.from)} → ${formatWindowEdge(s.to)}`),
+      c.dim(
+        `${plural(s.sessions, 'session')} · ${plural(s.turns, 'turn')} · ${s.toolCalls.toLocaleString('en-US')} tool calls`,
+      ),
+    ]
+    const lines = [`  ${c.bold(tag)}  ${parts[0]}`]
+    for (const part of parts.slice(1)) {
+      const joined = `${lines.at(-1)}  ${part}`
+      if (stripAnsi(joined).length <= width) lines[lines.length - 1] = joined
+      else lines.push(`     ${part}`)
+    }
+    return lines.map((text) => ({ text }))
+  }
   const rows = cmp.metrics.map((m) => ({
     cells: [m.label, formatMetricValue(m, m.a), formatMetricValue(m, m.b), formatMetricDelta(m)],
     trend: metricTrend(m),
   }))
-  const widths = head.map((h, i) =>
-    Math.max(h.length, ...rows.map((r) => (r.cells[i] ?? '').length)),
-  )
+  const widthsFor = (head: string[]) =>
+    head.map((h, i) => Math.max(h.length, ...rows.map((r) => (r.cells[i] ?? '').length)))
+  const named = ['', cmp.a.label, cmp.b.label, 'Change']
+  const fits = widthsFor(named).reduce((sum, w) => sum + w + 3, -1) <= width
+  const head = fits ? named : ['', 'A', 'B', 'Change']
+  const widths = widthsFor(head)
   const cell = (text: string, i: number) =>
     i === 0 ? text.padEnd(widths[i] ?? 0) : text.padStart(widths[i] ?? 0)
   const lines: RenderedLine[] = [
     { text: '' },
     { text: `  ${c.bold(c.brand(`${cmp.b.label} vs ${cmp.a.label}`))}` },
-    { text: sampleLine('A', cmp.a) },
-    { text: sampleLine('B', cmp.b) },
+    ...sampleLines('A', cmp.a),
+    ...sampleLines('B', cmp.b),
     { text: '' },
     { text: `  ${c.dim(head.map(cell).join('   '))}` },
   ]
@@ -1953,14 +1971,14 @@ function renderCompareLines(state: TuiState, width: number, c: Colors): Rendered
     lines.push({ text: `  ${label}   ${c.muted(a)}   ${c.bold(b)}   ${tinted}` })
   }
   lines.push({ text: '' })
-  if (thinSample(cmp)) {
-    lines.push({
-      text: `  ${c.yellow('⚠ Few sessions on one side: read the changes as noise, not a trend.')}`,
-    })
+  const note = (text: string, tint: (s: string) => string) => {
+    for (const line of wrapText(text, width - 2)) lines.push({ text: `  ${tint(line)}` })
   }
-  lines.push({
-    text: `  ${c.dim('Change is B − A; pp is percentage points. — means nothing to measure.')}`,
-  })
+  if (thinSample(cmp)) {
+    note('⚠ Few sessions on one side: read the changes as noise, not a trend.', c.yellow)
+  }
+  note(COMPARE_SPAN_NOTE, c.dim)
+  note(COMPARE_CHANGE_NOTE, c.dim)
   return lines
 }
 

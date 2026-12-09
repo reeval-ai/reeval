@@ -481,8 +481,8 @@ Inspect recorded Claude Code and Cursor sessions (opens interactive TUI on TTY, 
 
 Options:
   --since <duration>        Only sessions in the last duration, e.g. 7d
-  --period <name>           Only sessions in today, 7d, 30d, month (local days) or all (default)
-  --compare                 Compare the period (default 7d) or --since window with the one before it
+  --period <name>           Only sessions started in today, 7d, 30d, month (local days) or all (default)
+  --compare                 Compare the period (default 7d) or --since window with the one before, cut to the same elapsed time
   --harness <name>          Only claude-code or cursor
   --spec <name|path>        Evaluate sessions against a telemetry spec
   --plain                   Print the static text report instead of the live TUI
@@ -510,6 +510,18 @@ Active time leaves out the time between turns, a question or plan waiting on you
 Neither agent records how long a call waited on a permission prompt you approved. So a Claude Code Bash call counts no more than it says it ran, or its timeout, and a Cursor gap over 10 minutes counts only the call's reported duration.
 
 A session an older reeval recorded is measured again the next time you read it. A Claude Code session whose transcript is gone shows `active time unknown` (`null` in JSON).
+
+`--compare` (or `c` in the dashboard) puts the period beside the one before it, cut to the same elapsed time, so counts compare like for like:
+
+| Period | Compared with |
+|---|---|
+| `today` | Yesterday to this time: yesterday from midnight up to this time yesterday |
+| `7d` | Previous 7 days to the same time: the 7 days before, up to this time a week ago |
+| `30d` | Previous 30 days to the same time: the 30 days before, up to this time 30 days ago |
+| `month` | Last month to the same day and time: from the 1st, up to this day and time last month (or the end of a shorter month) |
+| `--since 2d` | previous 2d: the 2 days just before the window |
+
+Sessions are bucketed by their start time: a session counts in the window it started in, even when it runs on past that window's end. `--json` prints each side's `from` and `to` as ISO times.
 
 ## `reeval sessions init`
 

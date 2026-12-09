@@ -61,7 +61,7 @@ describe('period windows', () => {
       to: null,
     })
     assert.deepEqual(previousWindow({ period: 'today' }, now), {
-      label: 'Yesterday',
+      label: 'Yesterday to this time',
       from: local(2026, 12, 8),
       to: local(2026, 12, 8, 15, 30),
     })
@@ -70,25 +70,29 @@ describe('period windows', () => {
   test('7d and 30d count today as their last local day', () => {
     assert.equal(scopeWindow({ period: '7d' }, now).from, local(2026, 12, 3))
     assert.deepEqual(previousWindow({ period: '7d' }, now), {
-      label: 'Previous 7 days',
+      label: 'Previous 7 days to the same time',
       from: local(2026, 11, 26),
       to: local(2026, 12, 2, 15, 30),
     })
     assert.equal(scopeWindow({ period: '30d' }, now).from, local(2026, 11, 10))
-    assert.equal(previousWindow({ period: '30d' }, now)?.from, local(2026, 10, 11))
+    assert.deepEqual(previousWindow({ period: '30d' }, now), {
+      label: 'Previous 30 days to the same time',
+      from: local(2026, 10, 11),
+      to: local(2026, 11, 9, 15, 30),
+    })
   })
 
   test('this month starts on the 1st, and last month is cut to the same span', () => {
     assert.equal(scopeWindow({ period: 'month' }, now).from, local(2026, 12, 1))
     assert.deepEqual(previousWindow({ period: 'month' }, now), {
-      label: 'Last month',
+      label: 'Last month to the same day and time',
       from: local(2026, 11, 1),
       to: local(2026, 11, 9, 15, 30),
     })
     // March 31 reaches past the end of February: the previous span stops at March 1.
     const lateMarch = new Date(2026, 2, 31, 12)
     assert.deepEqual(previousWindow({ period: 'month' }, lateMarch), {
-      label: 'Last month',
+      label: 'Last month to the same day and time',
       from: local(2026, 2, 1),
       to: local(2026, 3, 1),
     })
@@ -167,7 +171,7 @@ const win = (label: string): PeriodWindow => ({ label, from: null, to: null })
 describe('compare math', () => {
   const cmp = comparePeriods(
     {
-      window: win('Previous 7 days'),
+      window: win('Previous 7 days to the same time'),
       report: report({
         sessions: 4,
         medianTurns: 6,
@@ -250,7 +254,14 @@ describe('compare math', () => {
       [4, 20, 100, 6, 30],
     )
     const text = formatComparison(cmp)
-    assert.match(text, /A {2}Previous 7 days: now → now · 4 sessions, 20 turns, 100 tool calls/)
+    assert.match(
+      text,
+      /A {2}Previous 7 days to the same time: now → now · 4 sessions, 20 turns, 100 tool calls/,
+    )
+    assert.match(
+      text,
+      /A covers the same elapsed time as B\. Sessions count in the window they started in\./,
+    )
     assert.match(text, /Few sessions on one side/)
   })
 
@@ -352,7 +363,7 @@ describe('periods in the TUI', () => {
     })
     const sessions = snap.comparison?.metrics.find((m) => m.key === 'sessions')
     assert.deepEqual([sessions?.a, sessions?.b], [1, 2])
-    assert.equal(snap.comparison?.a.label, 'Previous 7 days')
+    assert.equal(snap.comparison?.a.label, 'Previous 7 days to the same time')
   })
 
   test('t and T change the period, and c opens and closes the compare view', () => {
@@ -376,7 +387,7 @@ describe('periods in the TUI', () => {
     assert.deepEqual(st.scope, { period: 'month' })
   })
 
-  for (const width of [60, 140]) {
+  for (const width of [60, 100, 120, 140]) {
     test(`the header and compare view show the period at ${width} columns`, () => {
       const snap = loadTuiSnapshot({
         cwd: recordedRepo(),
@@ -391,10 +402,16 @@ describe('periods in the TUI', () => {
       )
       assert.match(text[0] ?? '', /reeval sessions \(Last 7 days\)/)
       assert.match(text[1] ?? '', /\[7d\]/)
-      assert.ok(text.some((l) => l.includes('Last 7 days vs Previous 7 days')))
-      assert.ok(text.some((l) => /B {2}Last 7 days .*2 sessions · 2 turns/.test(l)))
+      assert.ok(text.some((l) => l.includes('Last 7 days vs Previous 7 days to the same time')))
+      assert.ok(text.some((l) => /^ {2}A {2}Previous 7 days to the same time\b/.test(l)))
+      assert.ok(text.some((l) => /^ {2}B {2}Last 7 days\b/.test(l)))
+      assert.ok(text.some((l) => /\d{4}-\d\d-\d\d 00:00 → \d{4}-\d\d-\d\d \d\d:\d\d/.test(l)))
+      assert.ok(text.some((l) => l.includes('2 sessions · 2 turns')))
       assert.ok(text.some((l) => /^ {2}Sessions +1 +2 +\+1 \(\+100%\)/.test(l)))
+      assert.ok(text.some((l) => l.startsWith('  A covers the same elapsed time as B.')))
       assert.ok(text.some((l) => l.includes('c/Esc close compare')))
+      const body = frame.body.map((l) => stripAnsi(l.text))
+      for (const line of body) assert.ok(line.length <= width, `fits ${width}: ${line}`)
     })
   }
 
@@ -445,8 +462,19 @@ describe('--period and --compare', () => {
     assert.equal(JSON.parse(out).period, 'today')
     const cmp = JSON.parse((await run({ compare: true, json: true })).out)
     assert.equal(cmp.b.label, 'Last 7 days')
-    assert.equal(cmp.a.label, 'Previous 7 days')
+    assert.equal(cmp.a.label, 'Previous 7 days to the same time')
+    // Both sides carry closed ISO bounds, and A spans as long as B so far.
+    for (const side of [cmp.a, cmp.b]) {
+      assert.ok(!Number.isNaN(Date.parse(side.from)) && !Number.isNaN(Date.parse(side.to)))
+    }
+    const span = (s: { from: string; to: string }) => Date.parse(s.to) - Date.parse(s.from)
+    assert.ok(Math.abs(span(cmp.a) - span(cmp.b)) <= 3_600_000, 'a daylight-saving hour at most')
     assert.equal(cmp.metrics.length, 9)
-    assert.match((await run({ compare: true, markdown: true })).out, /^# reeval sessions: Last 7/)
+    const md = (await run({ compare: true, markdown: true })).out
+    assert.match(md, /^# reeval sessions: Last 7 days vs Previous 7 days to the same time/)
+    assert.match(md, /\| Metric \| Previous 7 days to the same time \| Last 7 days \| Change \|/)
+    const plain = (await run({ compare: true, plain: true })).out
+    assert.match(plain, /A {2}Previous 7 days to the same time: \S+ \S+ → \S+ \S+ · /)
+    assert.match(plain, /Sessions count in the window they started in/)
   })
 })

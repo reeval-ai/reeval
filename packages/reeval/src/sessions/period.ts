@@ -15,11 +15,12 @@ const PERIOD_LABELS: Record<SessionPeriod, string> = {
   all: 'All time',
 }
 
+/** The previous window stops at the current one's elapsed time, and each label says so. */
 const PREVIOUS_LABELS: Record<Exclude<SessionPeriod, 'all'>, string> = {
-  today: 'Yesterday',
-  '7d': 'Previous 7 days',
-  '30d': 'Previous 30 days',
-  month: 'Last month',
+  today: 'Yesterday to this time',
+  '7d': 'Previous 7 days to the same time',
+  '30d': 'Previous 30 days to the same time',
+  month: 'Last month to the same day and time',
 }
 
 export function isSessionPeriod(value: string): value is SessionPeriod {
@@ -54,7 +55,7 @@ export function sameScope(a: SessionsScope, b: SessionsScope): boolean {
   return 'sinceMs' in b && a.sinceMs === b.sinceMs
 }
 
-/** A half-open time range `[from, to)`; null ends are unbounded. */
+/** A half-open time range `[from, to)` of session start times; null ends are unbounded. */
 export type PeriodWindow = {
   label: string
   from: string | null
@@ -303,6 +304,12 @@ export function formatWindowEdge(iso: string | null): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
+/** How the two sides line up, under every rendering of a comparison. */
+export const COMPARE_SPAN_NOTE =
+  'A covers the same elapsed time as B. Sessions count in the window they started in.'
+export const COMPARE_CHANGE_NOTE =
+  'Change is B − A; pp is percentage points. — means nothing to measure.'
+
 function sampleLine(s: PeriodSample): string {
   return `${formatWindowEdge(s.from)} → ${formatWindowEdge(s.to)} · ${s.sessions} sessions, ${s.turns} turns, ${s.toolCalls.toLocaleString('en-US')} tool calls`
 }
@@ -331,7 +338,8 @@ export function formatComparison(c: PeriodComparison): string {
     ...(thinSample(c)
       ? ['  Few sessions on one side: read the changes as noise, not a trend.']
       : []),
-    '  Change is B − A; pp is percentage points. — means nothing to measure.',
+    `  ${COMPARE_SPAN_NOTE}`,
+    `  ${COMPARE_CHANGE_NOTE}`,
   ].join('\n')
 }
 
@@ -353,7 +361,9 @@ export function formatComparisonMarkdown(c: PeriodComparison): string {
     ...(thinSample(c)
       ? ['Few sessions on one side: read the changes as noise, not a trend.', '']
       : []),
-    'Change is B − A; pp is percentage points. — means nothing to measure.',
+    COMPARE_SPAN_NOTE,
+    '',
+    COMPARE_CHANGE_NOTE,
   ].join('\n')
 }
 

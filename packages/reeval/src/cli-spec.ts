@@ -778,11 +778,11 @@ export const COMMANDS: Record<string, CommandSpec> = {
       { flags: '--since <duration>', help: 'Only sessions in the last duration, e.g. 7d' },
       {
         flags: '--period <name>',
-        help: 'Only sessions in today, 7d, 30d, month (local days) or all (default)',
+        help: 'Only sessions started in today, 7d, 30d, month (local days) or all (default)',
       },
       {
         flags: '--compare',
-        help: 'Compare the period (default 7d) or --since window with the one before it',
+        help: 'Compare the period (default 7d) or --since window with the one before, cut to the same elapsed time',
       },
       { flags: '--harness <name>', help: 'Only claude-code or cursor' },
       { flags: '--spec <name|path>', help: 'Evaluate sessions against a telemetry spec' },
