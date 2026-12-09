@@ -574,7 +574,7 @@ The `reeval sessions cursor-usage` command stores Cursor's own billed usage, so 
 
 `--download` reads the Cursor app's session from its local state each time and sends it only as the request's cookie; reeval never stores or prints it. On macOS, an encrypted session asks to unlock the `Cursor Safe Storage` keychain item. Without `--from`, the window starts at the earlier of the start of this month and 30 days ago.
 
-A download that cursor.com refuses, rate-limits or can't be reached exits 3 with one status line, which `reeval sessions` repeats until a download succeeds. A newer export replaces the stored rows inside its window. An imported CSV covers `--from` to `--to`, or the local days of its first and last row, and no window ends after the export was made.
+A download that cursor.com refuses, redirects, rate-limits or can't be reached exits 3 with one status line, which `reeval sessions` repeats until a download succeeds. A newer export replaces the stored rows inside its window, except that a download with no rows never replaces stored ones (it exits 3 too). An imported CSV covers `--from` to `--to`, or exactly its first row to its last, and no window ends after the export was made.
 
 [//]: # (generated:cli-help:sessions-cursor-usage)
 

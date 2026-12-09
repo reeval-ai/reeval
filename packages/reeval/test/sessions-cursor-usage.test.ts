@@ -164,10 +164,25 @@ describe('parseCursorUsageCsv', () => {
       /Not a Cursor usage export: no Input \(w\/ Cache Write\)/,
     )
     const bad = readFileSync(EXPORT, 'utf8').replace('"33500"', '"33501"')
-    assert.throws(() => parseCursorUsageCsv(bad), /line 2: Total Tokens does not equal/)
+    assert.throws(
+      () => parseCursorUsageCsv(bad),
+      /line 2: Total Tokens is 33501 but the token columns add up to 33500/,
+    )
     const [header, first] = readFileSync(EXPORT, 'utf8').split('\n')
     const cut = `${header}\n${first?.slice(0, first.indexOf(',"$0.42"'))}\n`
-    assert.throws(() => parseCursorUsageCsv(cut), /line 2: expected 12 fields, got 11/)
+    assert.throws(() => parseCursorUsageCsv(cut), /line 2: has 11 fields; the header has 12/)
+    assert.throws(
+      () => parseCursorUsageCsv(`${header}\n"2026-11-03T10:00:00.000Z,"","",\n`),
+      /line 2: a field has a stray or unclosed quote/,
+    )
+  })
+
+  test('reads a quoted line break and a dollar amount with a thousands separator', () => {
+    const [header, first] = readFileSync(EXPORT, 'utf8').split('\n')
+    const text = `${header}\n${first?.replace('"Usage-based"', '"Usage-\nbased"').replace('"$0.42"', '"$1,204.10"')}\n`
+    const [row] = parseCursorUsageCsv(text)
+    assert.equal(row?.kind, 'Usage-\nbased')
+    assert.equal(row?.costUsd, 1204.1)
   })
 })
 
@@ -177,16 +192,16 @@ describe('import coverage', () => {
     const to = parseCursorUsageBoundary('2026-11-03', 'to')
     assert.equal(to - from, 86_400_000 - 1)
     assert.equal(parseCursorUsageBoundary('1793750400000', 'from'), 1793750400000)
-    assert.throws(() => parseCursorUsageBoundary('soon', 'to'), /--to takes a date/)
+    assert.throws(() => parseCursorUsageBoundary('soon', 'to'), /--to should be a calendar day/)
   })
 
-  test('infers the local days of the first and last row, ending when the file was saved', () => {
+  test('infers exactly the first row to the last, and a --to ends when the file was saved', () => {
     const rows = parseCursorUsageCsv(readFileSync(EXPORT, 'utf8'))
     const savedAt = Date.parse('2026-11-05T13:00:00Z')
-    const { start, end } = importCoverage(rows, { savedAt })
-    assert.ok(start <= Date.parse('2026-11-03T10:00:00Z'))
-    assert.equal(end, savedAt)
-    // A --to past the save time still ends there.
+    assert.deepEqual(importCoverage(rows, { savedAt }), {
+      start: Date.parse('2026-11-03T10:00:00.000Z'),
+      end: Date.parse('2026-11-05T12:00:00.000Z'),
+    })
     const declared = importCoverage(rows, { to: Date.parse('2026-11-30T00:00:00Z'), savedAt })
     assert.equal(declared.end, savedAt)
   })
@@ -367,12 +382,12 @@ describe('downloadCursorUsage', () => {
 
     const linux = deps({ readToken: () => sealed, platform: 'linux' })
     const onLinux = await downloadCursorUsage(window, linux)
-    assert.match(!onLinux.ok ? onLinux.error.message : '', /can't unlock on this platform/)
+    assert.match(!onLinux.ok ? onLinux.error.message : '', /decrypt it only on macOS/)
     assert.equal(linux.keychainReads, 0)
   })
 
   const failures: Array<[string, Partial<Parameters<typeof deps>[0]>, string, RegExp]> = [
-    ['no login', { readToken: () => null }, 'no-login', /not signed in/],
+    ['no login', { readToken: () => null }, 'no-login', /No signed-in Cursor app/],
     [
       'an unreadable state database',
       {
@@ -381,11 +396,20 @@ describe('downloadCursorUsage', () => {
         },
       },
       'unreadable',
-      /Couldn't read/,
+      /state database couldn't be read/,
     ],
     ['an expired session', { readToken: () => fakeToken(NOW / 1000 - 10) }, 'expired', /expired/],
     ['HTTP 401', { respond: () => new Response('', { status: 401 }) }, 'rejected', /HTTP 401/],
     ['HTTP 403', { respond: () => new Response('', { status: 403 }) }, 'rejected', /HTTP 403/],
+    [
+      'a redirect to sign in',
+      {
+        respond: () =>
+          new Response('', { status: 302, headers: { Location: 'https://cursor.com/login' } }),
+      },
+      'rejected',
+      /HTTP 302/,
+    ],
     ['HTTP 503', { respond: () => new Response('', { status: 503 }) }, 'network', /HTTP 503/],
     ['HTTP 404', { respond: () => new Response('', { status: 404 }) }, 'export', /HTTP 404/],
     [
@@ -396,7 +420,7 @@ describe('downloadCursorUsage', () => {
         },
       },
       'network',
-      /Couldn't reach cursor.com \(ENOTFOUND\)/,
+      /The request to cursor.com failed \(ENOTFOUND\)/,
     ],
   ]
   for (const [name, overrides, code, message] of failures) {
@@ -502,7 +526,7 @@ describe('reeval sessions cursor-usage', () => {
     )
     assert.equal(await sessionsCommand({ download: true }, ['cursor-usage'], sessionIo), 3)
     assert.deepEqual(out.length, 1)
-    assert.match(out[0] ?? '', /^Last cursor.com download failed: cursor.com rate-limited/)
+    assert.match(out[0] ?? '', /^Last cursor.com download failed: cursor.com is rate-limiting/)
 
     // Still inside Retry-After: no request is made.
     const again = deps({})
@@ -516,10 +540,42 @@ describe('reeval sessions cursor-usage', () => {
     assert.match(formatSessionsReport(report), /Last cursor.com download failed/)
   })
 
+  test('an empty download keeps the stored rows in its window and exits 3', async () => {
+    const dir = tempDir()
+    const dbPath = join(dir, 'sessions.db')
+    const first = io(dbPath, dir, deps({}))
+    assert.equal(
+      await sessionsCommand({ download: true, from: '2026-11-01' }, ['cursor-usage'], first.io),
+      0,
+    )
+    const [header] = readFileSync(EXPORT, 'utf8').split('\n')
+    const empty = io(dbPath, dir, deps({ respond: () => new Response(`${header}\n`) }))
+    assert.equal(
+      await sessionsCommand({ download: true, from: '2026-11-01' }, ['cursor-usage'], empty.io),
+      3,
+    )
+    assert.match(empty.out[0] ?? '', /no rows for a window that has 4 stored requests/)
+    const report = buildSessionsReport({ cwd: dir, dbPath })
+    assert.equal(report.cursorUsage?.comparison?.billed.requests, 4)
+    assert.equal(report.cursorUsage?.sync?.error?.code, 'export')
+
+    // With nothing stored in the window, an empty download records a window with no usage.
+    const fresh = tempDir()
+    const quiet = io(
+      join(fresh, 'sessions.db'),
+      fresh,
+      deps({ respond: () => new Response(`${header}\n`) }),
+    )
+    assert.equal(
+      await sessionsCommand({ download: true, json: true }, ['cursor-usage'], quiet.io),
+      0,
+    )
+    assert.equal(JSON.parse(quiet.out.join('\n')).stored.rows, 0)
+  })
+
   test('imports a CSV file, and --remove deletes it', async () => {
     const dir = tempDir()
     const dbPath = join(dir, 'sessions.db')
-    // The file was saved after its last row, so inferred coverage runs to then.
     const file = join(dir, 'usage.csv')
     copyFileSync(EXPORT, file)
     utimesSync(file, new Date(NOW), new Date(NOW))

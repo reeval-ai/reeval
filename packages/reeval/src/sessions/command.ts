@@ -8,6 +8,7 @@ import { fromCwd } from '../ids.ts'
 import { colors } from '../ui/colors.ts'
 import {
   type CursorUsageDownloadDeps,
+  type CursorUsageSyncError,
   cursorUsageStatusLine,
   defaultCursorUsageDownloadDeps,
   defaultCursorUsageFrom,
@@ -20,6 +21,7 @@ import {
   readCursorUsageSyncState,
   removeCursorUsage,
   storeCursorUsage,
+  storedCursorUsageRows,
   summarizeCursorUsage,
   writeCursorUsageSyncState,
 } from './cursor-usage.ts'
@@ -291,42 +293,33 @@ async function runCursorUsage(flags: Flags, args: string[], io: SessionsIo): Pro
         return EXIT_INFRA
       }
       const attempt = new Date(now).toISOString()
-      const result = await downloadCursorUsage({ from: window.start, to: window.end }, deps)
-      if (!result.ok) {
+      const failed = (error: CursorUsageSyncError, retryAfter?: number): number => {
         const state = {
           lastAttemptAt: attempt,
           lastSuccessAt: previous?.lastSuccessAt ?? null,
-          error: result.error,
-          retryAfter: result.retryAfter ? new Date(result.retryAfter).toISOString() : null,
+          error,
+          retryAfter: retryAfter ? new Date(retryAfter).toISOString() : null,
         }
         writeCursorUsageSyncState(db, state)
         io.out(
-          flags.json
-            ? JSON.stringify({ error: result.error }, null, 2)
-            : (cursorUsageStatusLine(state) ?? ''),
+          flags.json ? JSON.stringify({ error }, null, 2) : (cursorUsageStatusLine(state) ?? ''),
         )
         return EXIT_INFRA
       }
+      const result = await downloadCursorUsage({ from: window.start, to: window.end }, deps)
+      if (!result.ok) return failed(result.error, result.retryAfter)
       let rows: ReturnType<typeof parseCursorUsageCsv>
       try {
         rows = parseCursorUsageCsv(result.csv)
       } catch {
-        const state = {
-          lastAttemptAt: attempt,
-          lastSuccessAt: previous?.lastSuccessAt ?? null,
-          error: {
-            code: 'export' as const,
-            message: "cursor.com's response wasn't a usage export.",
-          },
-          retryAfter: null,
-        }
-        writeCursorUsageSyncState(db, state)
-        io.out(
-          flags.json
-            ? JSON.stringify({ error: state.error }, null, 2)
-            : (cursorUsageStatusLine(state) ?? ''),
-        )
-        return EXIT_INFRA
+        return failed({ code: 'export', message: "cursor.com's response wasn't a usage export." })
+      }
+      const kept = rows.length === 0 ? storedCursorUsageRows(db, window) : 0
+      if (kept > 0) {
+        return failed({
+          code: 'export',
+          message: `cursor.com sent an export with no rows for a window that has ${kept.toLocaleString('en-US')} stored requests, so they were kept. Run the download again later, or import a CSV to replace them.`,
+        })
       }
       stored = { rows: storeCursorUsage(db, rows, window).rows, window: isoWindow(window) }
       writeCursorUsageSyncState(db, {
