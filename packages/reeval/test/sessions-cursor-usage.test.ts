@@ -128,7 +128,7 @@ describe('parseCursorUsageCsv', () => {
     assert.deepEqual(rows[0], {
       ts: '2026-11-03T10:00:00.000Z',
       kind: 'Usage-based',
-      model: 'claude-4.5-sonnet-thinking',
+      model: 'claude-sonnet-5-5-thinking',
       maxMode: 'No',
       inputTokens: 2000,
       cacheWriteTokens: 1000,
