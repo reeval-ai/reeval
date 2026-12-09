@@ -13,6 +13,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import picomatch from 'picomatch'
@@ -20,10 +21,14 @@ import {
   getSession,
   listAgentsForSessions,
   listSessionEvents,
+  listSessionsWithStaleTimes,
   listTurnsForSessions,
   openSessionsDb,
   readSnapshotFiles,
+  type SessionTimes,
   saveContextSnapshot,
+  sessionTimesAreStale,
+  updateSessionTimes,
   upsertSessionWithEvents,
 } from './db.ts'
 import {
@@ -767,22 +772,49 @@ export function ingestHookPayload(
 }
 
 /**
- * The main transcript parsed again with each subagent's own active time, so a spawning call
- * counts only what its subagent did. The spawns, and so the subagents, don't depend on times.
+ * A Claude Code session's main transcript and its subagents' transcripts. The main one is parsed
+ * again with each subagent's own active time, so a spawning call counts only what its subagent
+ * did; the spawns, and so the subagents, don't depend on times.
  */
-function reparseWithSubagentTimes(
+function parseClaudeSession(
   transcriptPath: string,
-  root: string,
-  parsed: ParsedTranscript,
-  subagents: readonly ParsedSubagent[],
-): ParsedTranscript {
+  worktreeRoot: string,
+): { parsed: ParsedTranscript; subagents: ParsedSubagent[] } {
+  const firstParse = parseTranscriptJsonl(transcriptPath, worktreeRoot)
+  // A subagent working anywhere inside the session's checkout, including a nested repository
+  // such as a mounted `.agents/`, reports paths against the session's checkout. Only one that
+  // ran outside it (another worktree) resolves its own.
+  const rootByCwd = new Map<string, string>()
+  const rootForCwd = (dir: string): string => {
+    let root = rootByCwd.get(dir)
+    if (root === undefined) {
+      let realDir: string | null = null
+      try {
+        if (existsSync(dir)) realDir = realpathSync(dir)
+      } catch {}
+      root =
+        !realDir || isWithin(worktreeRoot, realDir)
+          ? worktreeRoot
+          : resolveCheckout(realDir).worktreeRoot
+      rootByCwd.set(dir, root)
+    }
+    return root
+  }
+  const subagents = parseClaudeSubagents(
+    transcriptPath,
+    worktreeRoot,
+    firstParse.spawns,
+    rootForCwd,
+  )
   const subagentActiveMs = new Map<string, number>()
   for (const sub of subagents) {
     const { spawnToolUseId, durationMs } = sub.agent
     if (spawnToolUseId && durationMs !== null) subagentActiveMs.set(spawnToolUseId, durationMs)
   }
-  if (!subagentActiveMs.size) return parsed
-  return parseTranscriptJsonl(transcriptPath, root, { subagentActiveMs })
+  const parsed = subagentActiveMs.size
+    ? parseTranscriptJsonl(transcriptPath, worktreeRoot, { subagentActiveMs })
+    : firstParse
+  return { parsed, subagents }
 }
 
 function readSpecsForCheckout(worktreeRoot: string, repoRoot: string): SessionSpec[] {
@@ -931,38 +963,8 @@ function ingestClaudeCode(
       }
 
       const transcriptPath = asString(payload.transcript_path) ?? ''
-      const firstParse = parseTranscriptJsonl(transcriptPath, sessionWorktreeRoot)
-      // A subagent working anywhere inside the session's checkout, including a nested repository
-      // such as a mounted `.agents/`, reports paths against the session's checkout. Only one that
-      // ran outside it (another worktree) resolves its own.
-      const rootByCwd = new Map<string, string>()
-      const rootForCwd = (dir: string): string => {
-        let root = rootByCwd.get(dir)
-        if (root === undefined) {
-          let realDir: string | null = null
-          try {
-            if (existsSync(dir)) realDir = realpathSync(dir)
-          } catch {}
-          root =
-            !realDir || isWithin(sessionWorktreeRoot, realDir)
-              ? sessionWorktreeRoot
-              : resolveCheckout(realDir).worktreeRoot
-          rootByCwd.set(dir, root)
-        }
-        return root
-      }
-      const subagents = parseClaudeSubagents(
-        transcriptPath,
-        sessionWorktreeRoot,
-        firstParse.spawns,
-        rootForCwd,
-      )
-      const parsed = reparseWithSubagentTimes(
-        transcriptPath,
-        sessionWorktreeRoot,
-        firstParse,
-        subagents,
-      )
+      const hasTranscript = transcriptPath !== '' && existsSync(transcriptPath)
+      const { parsed, subagents } = parseClaudeSession(transcriptPath, sessionWorktreeRoot)
       const spool = readSpool(sessionRepoRoot, 'claude-code', sessionId)
       const spooledEvents = spool.flatMap((entry) => (entry.kind === 'event' ? [entry.event] : []))
       const spoolTitle =
@@ -1003,18 +1005,6 @@ function ingestClaudeCode(
 
       const startedAt = existing?.startedAt ?? ts
       const endedAt = lower === 'sessionend' ? ts : (existing?.endedAt ?? null)
-      const wallDurationMs =
-        endedAt !== null
-          ? Math.max(0, Date.parse(endedAt) - Date.parse(startedAt))
-          : Math.max(0, Date.parse(ts) - Date.parse(startedAt))
-      // Prefer active per-turn duration from the transcript when available so human idle gaps
-      // between follow-up prompts do not distort session duration.
-      const durationMs =
-        parsed.activeDurationMs !== null && parsed.activeDurationMs > 0
-          ? parsed.activeDurationMs
-          : Number.isFinite(wallDurationMs)
-            ? wallDurationMs
-            : 0
 
       const session: SessionRecord = {
         sessionId,
@@ -1025,10 +1015,12 @@ function ingestClaudeCode(
         title: existing?.title ?? spoolTitle ?? parsed.title ?? null,
         startedAt,
         endedAt,
-        durationMs: Number.isFinite(durationMs) ? durationMs : null,
+        // The transcript's active time and turns; never the span from start to end, which counts
+        // the waits between turns.
+        durationMs: hasTranscript ? parsed.activeDurationMs : (existing?.durationMs ?? null),
         gitSha,
         gitBranch,
-        turns: Math.max(parsed.turns, existing?.turns ?? 0),
+        turns: hasTranscript ? parsed.turns : (existing?.turns ?? 0),
         inputTokens: parsed.inputTokens + sumAgents((a) => a.inputTokens),
         outputTokens: parsed.outputTokens + sumAgents((a) => a.outputTokens),
         cacheReadTokens: parsed.cacheReadTokens + sumAgents((a) => a.cacheReadTokens),
@@ -1635,6 +1627,9 @@ function materializeCursorSession(
   },
 ): void {
   const { specs, ts, isEnd, payload, checkout } = options
+  // A resumed session keeps its earlier turns, so they're measured by the current rules first.
+  const stale = sessionTimesAreStale(db, sessionId) ? getSession(db, sessionId) : null
+  if (stale) updateSessionTimes(db, sessionId, cursorSessionTimes(db, stale))
   const existing = getSession(db, sessionId)
   const sessionRepoRoot = existing?.repoRoot ?? repoRoot
   const spoolWorktree =
@@ -2239,6 +2234,123 @@ export function drainPendingSpools(repoRoot: string, dbPath = sessionsDbPath()):
     }
   } finally {
     db.close()
+  }
+}
+
+/**
+ * Measures again the times of this repository's sessions that an older reeval measured, by the
+ * current rules. A Claude Code session is measured from its transcript, found under
+ * `$CLAUDE_CONFIG_DIR/projects` (`~/.claude/projects`); when that's gone (Claude Code deletes old
+ * transcripts), its times can't be measured again, so they're cleared and show as unknown, while
+ * its turn count stays. A Cursor session is measured from the events and turns it stored, each
+ * turn ending where its stored time ended.
+ */
+export function recomputeStaleSessionTimes(
+  repoRoot: string,
+  dbPath = sessionsDbPath(),
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  if (!existsSync(dbPath)) return
+  const db = openSessionsDb(dbPath)
+  try {
+    const stale = listSessionsWithStaleTimes(db).filter((s) => s.repoRoot === repoRoot)
+    if (!stale.length) return
+    const projects = claudeProjectDirs(env)
+    for (const s of stale) {
+      let times = UNKNOWN_TIMES
+      try {
+        times =
+          s.harness === 'cursor'
+            ? cursorSessionTimes(db, s)
+            : claudeSessionTimes(s, claudeTranscriptPath(projects, s.sessionId))
+      } catch {}
+      updateSessionTimes(db, s.sessionId, times)
+    }
+  } finally {
+    db.close()
+  }
+}
+
+/** Claude Code's per-project transcript directories. */
+function claudeProjectDirs(env: NodeJS.ProcessEnv): string[] {
+  const projects = join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects')
+  try {
+    return readdirSync(projects, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => join(projects, d.name))
+  } catch {
+    return []
+  }
+}
+
+function claudeTranscriptPath(projects: readonly string[], sessionId: string): string | null {
+  for (const dir of projects) {
+    const path = join(dir, `${sessionId}.jsonl`)
+    if (existsSync(path)) return path
+  }
+  return null
+}
+
+/** Times that can't be measured again: every duration is cleared, so it shows as unknown. */
+const UNKNOWN_TIMES: SessionTimes = {
+  durationMs: null,
+  turnActiveMs: new Map(),
+  eventDurationMs: (e) => (e.durationMs !== undefined ? null : undefined),
+  agentDurationMs: (a) => (a.durationMs !== null ? null : undefined),
+}
+
+/**
+ * A Claude Code session's times from its transcript, as its `Stop` hook measures them. A stored
+ * event takes the duration of the transcript's event it was made from; one with none to match
+ * loses its duration rather than keep an old one.
+ */
+function claudeSessionTimes(s: SessionRecord, transcriptPath: string | null): SessionTimes {
+  if (!transcriptPath) return UNKNOWN_TIMES
+  const { parsed, subagents } = parseClaudeSession(transcriptPath, s.worktreePath ?? s.repoRoot)
+  const byKey = new Map<string, number | null>()
+  for (const e of [...parsed.events, ...subagents.flatMap((sub) => sub.events)]) {
+    byKey.set(eventDedupKey(e), e.durationMs ?? null)
+  }
+  const agentMs = new Map(subagents.map((sub) => [sub.agent.agentId, sub.agent.durationMs]))
+  return {
+    durationMs: parsed.activeDurationMs,
+    turns: parsed.turns,
+    turnActiveMs: new Map(parsed.turnStats.map((t) => [t.turn, t.activeMs])),
+    eventDurationMs: (e) => {
+      const key = eventDedupKey(e)
+      if (byKey.has(key)) return byKey.get(key) ?? null
+      return e.durationMs !== undefined ? null : undefined
+    },
+    agentDurationMs: (a) => {
+      if (agentMs.has(a.agentId)) return agentMs.get(a.agentId) ?? null
+      return a.durationMs !== null ? null : undefined
+    },
+  }
+}
+
+/**
+ * A Cursor session's times from what it stored. An older reeval stored each turn's time as its
+ * span from its start to its `stop` (or its last event), which gives the turn's end.
+ */
+function cursorSessionTimes(db: DatabaseSync, s: SessionRecord): SessionTimes {
+  const events = listSessionEvents(db, s.sessionId)
+  const spans = subagentSpans(listAgentsForSessions(db, [s.sessionId]).get(s.sessionId) ?? [])
+  const turns = (listTurnsForSessions(db, [s.sessionId]).get(s.sessionId) ?? []).map((t) => {
+    const startMs = t.startedAt ? Date.parse(t.startedAt) : Number.NaN
+    const endedAt =
+      Number.isFinite(startMs) && t.activeMs !== null
+        ? new Date(startMs + t.activeMs).toISOString()
+        : null
+    return { ...t, activeMs: cursorTurnActive(t, endedAt, events, spans) }
+  })
+  const hasTurnMarkers = events.some((e) => e.type === 'turn_start' && e.turn === 1)
+  return {
+    durationMs:
+      (hasTurnMarkers ? sumActiveMs(turns) : null) ??
+      computeActiveDurationFromEvents(events, spans),
+    turnActiveMs: new Map(turns.map((t) => [t.turn, t.activeMs])),
+    eventDurationMs: (e) => (withoutUserWait(e) === e ? undefined : null),
+    agentDurationMs: () => undefined,
   }
 }
 

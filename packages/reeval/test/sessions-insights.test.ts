@@ -14,6 +14,7 @@ import {
   listSessionEvents,
   listTurnsForSessions,
   openSessionsDb,
+  SESSION_TIME_RULES,
   upsertSessionWithEvents,
 } from '../src/sessions/db.ts'
 import { ingestHookPayload } from '../src/sessions/hook.ts'
@@ -1165,6 +1166,134 @@ describe('Cursor per-turn stats', () => {
     const longTurn = buildSessionsReport({ cwd: repo }).insights.longTurns[0]
     assert.equal(longTurn?.toolMs, 900_000)
     assert.equal(longTurn?.slowest?.durationMs, 900_000)
+  })
+})
+
+describe('sessions an older reeval measured', () => {
+  /** Puts back the times an older reeval stored, start to end, and marks them measured by it. */
+  const ageTimes = (id: string, ms: number, turns?: number) => {
+    const db = new DatabaseSync(process.env.REEVAL_SESSIONS_DB as string)
+    db.prepare(
+      'UPDATE sessions SET time_rules = NULL, duration_ms = ?, turns = COALESCE(?, turns) WHERE session_id = ?',
+    ).run(ms, turns ?? null, id)
+    db.close()
+  }
+  const claudeHome = () => {
+    const home = mkdtempSync(join(tmpdir(), 'reeval-claude-home-'))
+    dirs.push(home)
+    mkdirSync(join(home, 'projects', 'repo'), { recursive: true })
+    return home
+  }
+  const recordClaude = (repo: string, transcript: string, id: string) => {
+    writeJsonl(transcript, [
+      { type: 'user', timestamp: '2026-12-01T10:00:00Z', message: { role: 'user', content: 'go' } },
+      {
+        type: 'assistant',
+        requestId: 'r1',
+        timestamp: '2026-12-01T10:00:05Z',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 'q', name: 'AskUserQuestion', input: {} }],
+        },
+      },
+      {
+        type: 'user',
+        timestamp: '2026-12-01T10:30:00Z',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: 'q', content: 'a' }],
+        },
+      },
+      {
+        type: 'assistant',
+        requestId: 'r2',
+        timestamp: '2026-12-01T10:30:10Z',
+        message: { role: 'assistant', content: [] },
+      },
+    ])
+    ingestHookPayload(
+      'claude-code',
+      { session_id: id, cwd: repo, transcript_path: transcript, timestamp: '2026-12-01T10:31:00Z' },
+      'SessionEnd',
+    )
+  }
+
+  test('are measured again from the Claude Code transcript, or cleared without it', () => {
+    const repo = makeRepo()
+    const home = claudeHome()
+    recordClaude(repo, join(home, 'projects', 'repo', 'kept.jsonl'), 'kept')
+    recordClaude(repo, join(repo, 'gone.jsonl'), 'gone')
+    rmSync(join(repo, 'gone.jsonl'))
+    const db0 = openSessionsDb()
+    const fresh = getSession(db0, 'kept')
+    const freshTurns = listTurnsForSessions(db0, ['kept']).get('kept')
+    db0.close()
+    assert.equal(fresh?.durationMs, 15_000, 'the 30-minute answer wait is left out')
+    ageTimes('kept', 1_860_000, 4)
+    ageTimes('gone', 1_860_000, 4)
+
+    buildSessionsReport({ cwd: repo, env: { ...process.env, CLAUDE_CONFIG_DIR: home } })
+    const db = openSessionsDb()
+    try {
+      const kept = getSession(db, 'kept')
+      assert.equal(kept?.durationMs, 15_000)
+      assert.equal(kept?.turns, 1, 'the turn count is the transcript’s, not the larger stored one')
+      assert.deepEqual(listTurnsForSessions(db, ['kept']).get('kept'), freshTurns)
+      const gone = getSession(db, 'gone')
+      assert.equal(gone?.durationMs, null, 'no transcript: the time is unknown, not the old one')
+      assert.equal(gone?.turns, 4)
+      assert.deepEqual(
+        listTurnsForSessions(db, ['gone'])
+          .get('gone')
+          ?.map((t) => t.activeMs),
+        [null],
+      )
+      assert.ok(listSessionEvents(db, 'gone').every((e) => e.durationMs === undefined))
+      const rules = db.prepare('SELECT DISTINCT time_rules AS v FROM sessions').all()
+      assert.deepEqual(
+        rules.map((r) => r.v),
+        [SESSION_TIME_RULES],
+      )
+    } finally {
+      db.close()
+    }
+  })
+
+  test('a Cursor session is measured again from the events and turns it stored', () => {
+    const repo = makeRepo()
+    const id = 'cursor-old'
+    const send = (event: string, ts: string, extra: Record<string, unknown> = {}) =>
+      ingestHookPayload('cursor', { session_id: id, cwd: repo, timestamp: ts, ...extra }, event)
+    send('sessionStart', '2026-12-01T10:00:00Z')
+    send('beforeSubmitPrompt', '2026-12-01T10:00:00Z')
+    send('postToolUse', '2026-12-01T10:20:00Z', { tool_name: 'AskQuestion', duration: 1_190_000 })
+    send('stop', '2026-12-01T10:20:10Z')
+    send('sessionEnd', '2026-12-01T10:21:00Z')
+    // An older reeval stored the turn's span, the session's and the question's wait.
+    const old = new DatabaseSync(process.env.REEVAL_SESSIONS_DB as string)
+    old.prepare('UPDATE session_turns SET active_ms = 1210000 WHERE session_id = ?').run(id)
+    old
+      .prepare(
+        "UPDATE events SET duration_ms = 1190000 WHERE session_id = ? AND tool = 'AskQuestion'",
+      )
+      .run(id)
+    old.close()
+    ageTimes(id, 1_260_000)
+
+    buildSessionsReport({ cwd: repo })
+    const db = openSessionsDb()
+    try {
+      assert.equal(getSession(db, id)?.durationMs, 20_000)
+      assert.deepEqual(
+        listTurnsForSessions(db, [id])
+          .get(id)
+          ?.map((t) => t.activeMs),
+        [20_000],
+      )
+      assert.ok(listSessionEvents(db, id).every((e) => e.durationMs === undefined))
+    } finally {
+      db.close()
+    }
   })
 })
 

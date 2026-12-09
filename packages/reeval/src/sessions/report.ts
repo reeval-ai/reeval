@@ -12,7 +12,7 @@ import {
   readLatestSnapshotHash,
   readSnapshotFiles,
 } from './db.ts'
-import { drainPendingSpools } from './hook.ts'
+import { drainPendingSpools, recomputeStaleSessionTimes } from './hook.ts'
 import {
   computeSessionsInsights,
   MIN_TURNS_FOR_RELATIVE,
@@ -510,6 +510,7 @@ export function buildSessionsReport(options: {
 
   // Flush any pending/active Cursor spools before querying SQLite.
   drainPendingSpools(repoRoot, dbPath)
+  recomputeStaleSessionTimes(repoRoot, dbPath, options.env)
 
   if (!existsSync(dbPath)) {
     return emptyReport(
