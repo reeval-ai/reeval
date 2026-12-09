@@ -60,6 +60,15 @@ function groupAlive(pid: number): boolean {
   }
 }
 
+function waitableGroupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
 const CLOSE_WAIT_MS = 5_000
 const CLOSE_POLL_MS = 10
 
@@ -69,12 +78,12 @@ const CLOSE_POLL_MS = 10
  * resolves.
  */
 async function waitForGroupsExit(pids: readonly number[], timeoutMs = CLOSE_WAIT_MS) {
-  let remaining = pids.filter(groupAlive)
+  let remaining = pids.filter(waitableGroupAlive)
   if (remaining.length === 0) return
   const deadline = Date.now() + timeoutMs
   while (remaining.length > 0 && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, CLOSE_POLL_MS))
-    remaining = remaining.filter(groupAlive)
+    remaining = remaining.filter(waitableGroupAlive)
   }
 }
 
@@ -204,9 +213,20 @@ export function local(options: LocalOptions): Runner {
       closing ??= (async () => {
         const killed = [...groups]
         groups.clear()
-        for (const pid of killed) signalGroup(pid, 'SIGKILL')
+        const signaled: number[] = []
+        let failure: unknown
+        for (const pid of killed) {
+          try {
+            process.kill(-pid, 'SIGKILL')
+            signaled.push(pid)
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code
+            if (code !== 'ESRCH' && code !== 'EPERM' && failure === undefined) failure = error
+          }
+        }
         await Promise.all(running)
-        await waitForGroupsExit(killed)
+        await waitForGroupsExit(signaled)
+        if (failure !== undefined) throw failure
       })()
       return closing
     },
