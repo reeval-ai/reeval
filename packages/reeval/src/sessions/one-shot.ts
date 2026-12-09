@@ -1,0 +1,430 @@
+// One-shot rate of edit turns: the share of turns with file edits where no file was edited again
+// after a shell command ran in between. Each turn also gets a task type, classified from metadata
+// only (tool names, programs run, file kinds), since reeval never stores prompt text. Computed at
+// read time from stored events, so the rules can change without re-recording.
+import { parseCommandLine } from '../shell-commands.ts'
+import { summarizeShellProgram } from './paths.ts'
+import type {
+  NormalizedEvent,
+  SessionAgentRecord,
+  SessionRecord,
+  SessionTurnRecord,
+} from './types.ts'
+
+export type TaskType =
+  | 'coding'
+  | 'debugging'
+  | 'testing'
+  | 'docs'
+  | 'git'
+  | 'build'
+  | 'exploration'
+  | 'planning'
+  | 'delegation'
+  | 'conversation'
+  | 'other'
+
+export const TASK_TYPES: readonly TaskType[] = [
+  'coding',
+  'debugging',
+  'testing',
+  'docs',
+  'git',
+  'build',
+  'exploration',
+  'planning',
+  'delegation',
+  'conversation',
+  'other',
+]
+
+/** Model name used when neither the session nor the subagent recorded one. */
+export const UNKNOWN_MODEL = '(unknown)'
+
+/** One turn of a session's main agent, with the work its subagents did for it. */
+export type TurnOneShot = {
+  turn: number
+  taskType: TaskType
+  /** At least one successful file edit, by the main agent or a subagent the turn spawned. */
+  hasEdits: boolean
+  /** Edits of a file already edited before a shell command that ran after that edit. */
+  retries: number
+  /** Edited files that were retried. */
+  retriedFiles: string[]
+  /** Models of the agents that made the turn's edits; more than one is a mixed-model turn. */
+  models: string[]
+}
+
+export type OneShotRate = {
+  editTurns: number
+  oneShotTurns: number
+  /** `oneShotTurns / editTurns` as a percentage with one decimal, null with no edit turns. */
+  ratePct: number | null
+}
+
+export type OneShotModelRow = OneShotRate & { model: string }
+
+export type OneShotTaskTypeRow = OneShotRate & {
+  taskType: TaskType
+  /** Every turn of this type, with or without edits. */
+  turns: number
+}
+
+export type OneShotSessionRow = OneShotRate & {
+  sessionId: string
+  title: string | null
+  model: string | null
+}
+
+export type RetriedTurnItem = {
+  sessionId: string
+  title: string | null
+  turn: number
+  taskType: TaskType
+  retries: number
+  files: string[]
+}
+
+export type OneShotInsights = OneShotRate & {
+  /** Edit turns whose edits all came from one model. */
+  byModel: OneShotModelRow[]
+  /** Edit turns whose edits came from agents on different models, left out of `byModel`. */
+  mixedModelTurns: number
+  byTaskType: OneShotTaskTypeRow[]
+  /** Every session with at least one edit turn, lowest rate first. */
+  sessions: OneShotSessionRow[]
+  /** Retried turns, most retries first, capped. */
+  retriedTurns: RetriedTurnItem[]
+}
+
+const RETRIED_TURNS_CAP = 25
+
+/** Programs that only look at files or state, so running one between edits verifies nothing. */
+const READ_ONLY_PROGRAMS = new Set([
+  'cat',
+  'echo',
+  'file',
+  'find',
+  'grep',
+  'head',
+  'jq',
+  'less',
+  'ls',
+  'pwd',
+  'rg',
+  'stat',
+  'tail',
+  'tree',
+  'wc',
+  'which',
+])
+const READ_ONLY_GIT = new Set(['blame', 'diff', 'log', 'rev-parse', 'show', 'status'])
+
+const programOf = (e: NormalizedEvent): string =>
+  e.program ?? (e.command ? summarizeShellProgram(e.command) : '')
+
+/** A shell command that only reads (`rg`, `cat`, `git diff`); `sed -i` writes, so it isn't one. */
+export function isReadOnlyShell(e: NormalizedEvent): boolean {
+  const program = programOf(e)
+  const [first, sub] = program.split(' ')
+  if (!first) return false
+  if (first === 'git') return sub !== undefined && READ_ONLY_GIT.has(sub)
+  if (first === 'sed') {
+    const seg = e.command ? parseCommandLine(e.command).find((s) => s.program === 'sed') : undefined
+    return !!seg && !seg.args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith('--in-place'))
+  }
+  return READ_ONLY_PROGRAMS.has(first)
+}
+
+const TEST_PATH_RE =
+  /(?:^|\/)(?:__tests__|__mocks__|tests?|spec|e2e)\/|\.(?:test|spec)\.[a-z0-9]+$|_test\.[a-z0-9]+$|(?:^|\/)test_[^/]+\.py$/i
+const DOC_PATH_RE = /\.(?:md|mdx|rst|txt|adoc)$|(?:^|\/)docs?\//i
+
+/** A test, spec or fixture file, by path alone. */
+export const isTestPath = (path: string): boolean => TEST_PATH_RE.test(path)
+/** A documentation file, by path alone. Tests win: `test/fixtures/README.md` is a test file. */
+export const isDocPath = (path: string): boolean => !isTestPath(path) && DOC_PATH_RE.test(path)
+
+const TEST_PROGRAM_RE =
+  /\b(?:test|tests|vitest|jest|pytest|mocha|playwright|ava|tap|rspec|phpunit)\b|^(?:go|cargo) test\b/
+const BUILD_PROGRAM_RE =
+  /\b(?:build|install|ci|compile|tsc|make|docker|podman|deploy|publish|pack|bundle|lint|typecheck|format|check|images)\b/
+const GIT_WRITE = new Set([
+  'add',
+  'checkout',
+  'cherry-pick',
+  'commit',
+  'fetch',
+  'merge',
+  'pull',
+  'push',
+  'rebase',
+  'reset',
+  'restore',
+  'stash',
+  'switch',
+  'tag',
+])
+
+/** Runs tests: a test script, a test runner or `node --test`. */
+export function isTestRun(e: NormalizedEvent): boolean {
+  const program = programOf(e)
+  if (TEST_PROGRAM_RE.test(program)) return true
+  return program === 'node' && !!e.command && /(?:^|\s)--test\b/.test(e.command)
+}
+
+function isGitOp(e: NormalizedEvent): boolean {
+  const [first, sub] = programOf(e).split(' ')
+  return first === 'gh' || (first === 'git' && sub !== undefined && GIT_WRITE.has(sub))
+}
+
+const isBuildRun = (e: NormalizedEvent): boolean => BUILD_PROGRAM_RE.test(programOf(e))
+
+const PLANNING_TOOLS = new Set([
+  'enterplanmode',
+  'exitplanmode',
+  'todowrite',
+  'todo_write',
+  'taskcreate',
+  'taskupdate',
+  'create_plan',
+])
+const SPAWN_TOOLS = new Set(['agent', 'task'])
+const SEARCH_TOOLS = new Set(['glob', 'grep', 'websearch', 'webfetch', 'web_search', 'web_fetch'])
+
+const isEdit = (e: NormalizedEvent): boolean =>
+  e.type === 'file_edit' && !!e.path && e.ok !== false && !e.errorSig
+const isFailedShell = (e: NormalizedEvent): boolean =>
+  e.type === 'shell_exec' &&
+  (e.ok === false || (e.exitCode !== undefined && e.exitCode !== null && e.exitCode !== 0))
+
+/**
+ * Retried edits in one agent's events for one turn: an edit of a file that agent already edited,
+ * with a shell command that isn't read-only between the two. Editing other files across shell
+ * steps is not a retry.
+ */
+export function countRetries(events: readonly NormalizedEvent[]): {
+  retries: number
+  files: string[]
+} {
+  const lastEdit = new Map<string, number>()
+  let lastShell = -1
+  let retries = 0
+  const files = new Set<string>()
+  events.forEach((e, i) => {
+    if (e.type === 'shell_exec' && !isReadOnlyShell(e)) lastShell = i
+    if (!isEdit(e)) return
+    const path = e.path as string
+    const prev = lastEdit.get(path)
+    if (prev !== undefined && lastShell > prev) {
+      retries++
+      files.add(path)
+    }
+    lastEdit.set(path, i)
+  })
+  return { retries, files: [...files].sort() }
+}
+
+/**
+ * The task type of one turn's events (main agent and subagents). Edit turns are docs or testing
+ * when every edited file is one, debugging when a shell command failed before the first edit, and
+ * coding otherwise. Turns without edits go by what they ran: planning tools, subagents, tests,
+ * git, builds, then reads and searches. No prompt text is stored, so there are no keyword rules.
+ */
+export function classifyTurn(events: readonly NormalizedEvent[]): TaskType {
+  // Context the harness loaded on its own (rules, a skill's files) is not the agent's work.
+  const tools = events.filter(
+    (e) =>
+      e.type !== 'turn_start' &&
+      e.type !== 'session_start' &&
+      !(e.type === 'file_read' && e.loadReason !== undefined && e.loadReason !== 'tool_read') &&
+      !(e.type === 'skill_load' && e.loadReason === 'skill_file_read'),
+  )
+  if (!tools.length) return 'conversation'
+  const edits = tools.filter(isEdit)
+  if (edits.length) {
+    const paths = edits.map((e) => e.path as string)
+    if (paths.every(isDocPath)) return 'docs'
+    if (paths.every(isTestPath)) return 'testing'
+    const firstEdit = tools.indexOf(edits[0] as NormalizedEvent)
+    if (tools.slice(0, firstEdit).some(isFailedShell)) return 'debugging'
+    return 'coding'
+  }
+  const tool = (e: NormalizedEvent) => e.tool?.toLowerCase() ?? ''
+  if (tools.some((e) => PLANNING_TOOLS.has(tool(e)))) return 'planning'
+  if (tools.some((e) => e.agentId !== undefined || SPAWN_TOOLS.has(tool(e)))) return 'delegation'
+  const shells = tools.filter((e) => e.type === 'shell_exec')
+  if (shells.some(isTestRun)) return 'testing'
+  if (shells.some(isGitOp)) return 'git'
+  if (shells.some((e) => !isReadOnlyShell(e) && isBuildRun(e))) return 'build'
+  if (
+    tools.some(
+      (e) =>
+        e.type === 'file_read' ||
+        SEARCH_TOOLS.has(tool(e)) ||
+        (e.type === 'shell_exec' && isReadOnlyShell(e)),
+    )
+  ) {
+    return 'exploration'
+  }
+  return 'other'
+}
+
+/**
+ * Every turn of one session, with its task type and one-shot result.
+ *
+ * A subagent's edits count toward the main-agent turn that spawned it: the turn delivered them,
+ * and on Claude Code most edits in a delegating turn are a subagent's. Retries are found per agent,
+ * though, so parallel subagents editing the same file, or a subagent's shell command landing
+ * between two of the main agent's edits, are not taken for a retry. A subagent with no recorded
+ * model is taken to run on the session's model.
+ */
+export function analyzeSessionTurns(
+  session: Pick<SessionRecord, 'model'>,
+  events: readonly NormalizedEvent[],
+  agents: readonly Pick<SessionAgentRecord, 'agentId' | 'model'>[] = [],
+  turns: readonly Pick<SessionTurnRecord, 'turn'>[] = [],
+): TurnOneShot[] {
+  const mainModel = session.model ?? UNKNOWN_MODEL
+  const agentModel = new Map(agents.map((a) => [a.agentId, a.model ?? mainModel]))
+  const byTurn = new Map<number, NormalizedEvent[]>()
+  for (const t of turns) byTurn.set(t.turn, [])
+  for (const e of events) {
+    if (e.turn === undefined || e.type === 'session_end') continue
+    const list = byTurn.get(e.turn) ?? []
+    list.push(e)
+    byTurn.set(e.turn, list)
+  }
+  return [...byTurn.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([turn, turnEvents]) => {
+      const byAgent = new Map<string, NormalizedEvent[]>()
+      for (const e of turnEvents) {
+        const key = e.agentId ?? ''
+        const list = byAgent.get(key) ?? []
+        list.push(e)
+        byAgent.set(key, list)
+      }
+      let retries = 0
+      const retriedFiles = new Set<string>()
+      const models = new Set<string>()
+      for (const [agentId, agentEvents] of byAgent) {
+        const r = countRetries(agentEvents)
+        retries += r.retries
+        for (const f of r.files) retriedFiles.add(f)
+        if (agentEvents.some(isEdit)) {
+          models.add(agentId ? (agentModel.get(agentId) ?? mainModel) : mainModel)
+        }
+      }
+      return {
+        turn,
+        taskType: classifyTurn(turnEvents),
+        hasEdits: models.size > 0,
+        retries,
+        retriedFiles: [...retriedFiles].sort(),
+        models: [...models].sort(),
+      }
+    })
+}
+
+const rate = (editTurns: number, oneShotTurns: number): OneShotRate => ({
+  editTurns,
+  oneShotTurns,
+  ratePct: editTurns > 0 ? Math.round((oneShotTurns / editTurns) * 1000) / 10 : null,
+})
+
+export type OneShotInput = {
+  sessions: readonly SessionRecord[]
+  eventsBySession: ReadonlyMap<string, readonly NormalizedEvent[]>
+  turnsBySession: ReadonlyMap<string, readonly SessionTurnRecord[]>
+  agentsBySession?: ReadonlyMap<string, readonly SessionAgentRecord[]>
+}
+
+/** The one-shot rate overall, by model, by task type and by session. */
+export function computeOneShot(input: OneShotInput): OneShotInsights {
+  let editTurns = 0
+  let oneShotTurns = 0
+  let mixedModelTurns = 0
+  const byModel = new Map<string, { edit: number; oneShot: number }>()
+  const byType = new Map<TaskType, { turns: number; edit: number; oneShot: number }>()
+  const sessions: OneShotSessionRow[] = []
+  const retried: RetriedTurnItem[] = []
+  for (const s of input.sessions) {
+    const turns = analyzeSessionTurns(
+      s,
+      input.eventsBySession.get(s.sessionId) ?? [],
+      input.agentsBySession?.get(s.sessionId) ?? [],
+      input.turnsBySession.get(s.sessionId) ?? [],
+    )
+    let sEdit = 0
+    let sOneShot = 0
+    for (const t of turns) {
+      const type = byType.get(t.taskType) ?? { turns: 0, edit: 0, oneShot: 0 }
+      type.turns++
+      byType.set(t.taskType, type)
+      if (!t.hasEdits) continue
+      const oneShot = t.retries === 0
+      sEdit++
+      type.edit++
+      if (oneShot) {
+        sOneShot++
+        type.oneShot++
+      } else {
+        retried.push({
+          sessionId: s.sessionId,
+          title: s.title ?? null,
+          turn: t.turn,
+          taskType: t.taskType,
+          retries: t.retries,
+          files: t.retriedFiles,
+        })
+      }
+      if (t.models.length > 1) {
+        mixedModelTurns++
+      } else {
+        const model = t.models[0] ?? UNKNOWN_MODEL
+        const m = byModel.get(model) ?? { edit: 0, oneShot: 0 }
+        m.edit++
+        if (oneShot) m.oneShot++
+        byModel.set(model, m)
+      }
+    }
+    editTurns += sEdit
+    oneShotTurns += sOneShot
+    if (sEdit > 0) {
+      sessions.push({
+        sessionId: s.sessionId,
+        title: s.title ?? null,
+        model: s.model,
+        ...rate(sEdit, sOneShot),
+      })
+    }
+  }
+  return {
+    ...rate(editTurns, oneShotTurns),
+    byModel: [...byModel.entries()]
+      .map(([model, m]) => ({ model, ...rate(m.edit, m.oneShot) }))
+      .sort((a, b) => b.editTurns - a.editTurns || a.model.localeCompare(b.model)),
+    mixedModelTurns,
+    byTaskType: [...byType.entries()]
+      .map(([taskType, t]) => ({ taskType, turns: t.turns, ...rate(t.edit, t.oneShot) }))
+      .sort(
+        (a, b) =>
+          b.editTurns - a.editTurns ||
+          b.turns - a.turns ||
+          TASK_TYPES.indexOf(a.taskType) - TASK_TYPES.indexOf(b.taskType),
+      ),
+    sessions: sessions.sort(
+      (a, b) =>
+        (a.ratePct ?? 100) - (b.ratePct ?? 100) ||
+        b.editTurns - a.editTurns ||
+        a.sessionId.localeCompare(b.sessionId),
+    ),
+    retriedTurns: retried
+      .sort(
+        (a, b) =>
+          b.retries - a.retries || a.sessionId.localeCompare(b.sessionId) || a.turn - b.turn,
+      )
+      .slice(0, RETRIED_TURNS_CAP),
+  }
+}

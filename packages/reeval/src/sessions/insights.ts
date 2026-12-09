@@ -2,7 +2,13 @@
 // sessions), thrash (retry loops, edit/fail cycles, unchanged re-reads), long turns, and token
 // usage. Pure functions over stored metadata, so heuristics can change without re-recording.
 import { parseCommandLine } from '../shell-commands.ts'
-import type { NormalizedEvent, SessionRecord, SessionTurnRecord } from './types.ts'
+import { computeOneShot, type OneShotInsights } from './one-shot.ts'
+import type {
+  NormalizedEvent,
+  SessionAgentRecord,
+  SessionRecord,
+  SessionTurnRecord,
+} from './types.ts'
 
 /** A long turn needs at least this many recorded turns to use the repo's own baseline. */
 export const MIN_TURNS_FOR_RELATIVE = 20
@@ -128,12 +134,16 @@ export type SessionsInsights = {
   thrash: ThrashItem[]
   longTurns: LongTurnItem[]
   tokens: TokenInsights
+  /** One-shot rate of edit turns, overall, by model and by task type (see `one-shot.ts`). */
+  oneShot: OneShotInsights
 }
 
 export type InsightsInput = {
   sessions: readonly SessionRecord[]
   eventsBySession: ReadonlyMap<string, readonly NormalizedEvent[]>
   turnsBySession: ReadonlyMap<string, readonly SessionTurnRecord[]>
+  /** Subagents per session, for the model of each subagent's edits. */
+  agentsBySession?: ReadonlyMap<string, readonly SessionAgentRecord[]>
 }
 
 const NO_SUBCOMMAND = new Set([
@@ -712,5 +722,6 @@ export function computeSessionsInsights(input: InsightsInput): SessionsInsights 
     thrash: computeThrash(input),
     longTurns,
     tokens: computeTokens(input),
+    oneShot: computeOneShot(input),
   }
 }

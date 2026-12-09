@@ -556,12 +556,10 @@ export function buildSessionsReport(options: {
       db,
       sessions.map((s) => s.sessionId),
     )
-    const agentsBySession = options.verbose
-      ? listAgentsForSessions(
-          db,
-          sessions.map((s) => s.sessionId),
-        )
-      : new Map<string, SessionAgentRecord[]>()
+    const agentsBySession = listAgentsForSessions(
+      db,
+      sessions.map((s) => s.sessionId),
+    )
 
     // Latest context snapshot (from DB, falling back to live disk snapshot if DB has none).
     const latestHash = readLatestSnapshotHash(db, repoRoot)
@@ -970,7 +968,12 @@ export function buildSessionsReport(options: {
       outliers,
       totalActiveMs,
       activeTimeUnknown,
-      insights: computeSessionsInsights({ sessions, eventsBySession, turnsBySession }),
+      insights: computeSessionsInsights({
+        sessions,
+        eventsBySession,
+        turnsBySession,
+        agentsBySession,
+      }),
       sessions: sessionItems,
       spec: specSummary,
     }
@@ -1152,6 +1155,46 @@ function tokenSummaryLine(i: SessionsInsights): string {
   return parts.join('  |  ')
 }
 
+const ONE_SHOT_HEADING =
+  'One-shot rate (edit turns with no file edited again after a shell command)'
+
+function oneShotSummaryLine(i: SessionsInsights): string {
+  const o = i.oneShot
+  const parts = [
+    `${o.ratePct}% of ${plural(o.editTurns, 'edit turn')} (${formatNum(o.oneShotTurns)} one-shot)`,
+  ]
+  if (o.mixedModelTurns > 0) {
+    parts.push(`${plural(o.mixedModelTurns, 'mixed-model turn')} left out of the by-model rows`)
+  }
+  return parts.join('  |  ')
+}
+
+/** The by-model rows, then the by-task-type rows, with their sample counts. */
+function oneShotTableRows(i: SessionsInsights, code: (s: string) => string): string[][] {
+  const pct = (n: number | null) => (n === null ? '—' : `${n}%`)
+  return [
+    ...i.oneShot.byModel.map((m) => [
+      'model',
+      code(m.model),
+      pct(m.ratePct),
+      formatNum(m.oneShotTurns),
+      formatNum(m.editTurns),
+    ]),
+    ...i.oneShot.byTaskType
+      .filter((t) => t.editTurns > 0)
+      .map((t) => [
+        'task',
+        t.taskType,
+        pct(t.ratePct),
+        formatNum(t.oneShotTurns),
+        formatNum(t.editTurns),
+      ]),
+  ]
+}
+
+const ONE_SHOT_HEADERS = ['By', 'Name', 'Rate', 'One-shot', 'Edit turns']
+const ONE_SHOT_ALIGN: TableAlign[] = ['left', 'left', 'right', 'right', 'right']
+
 function insightsPlainLines(i: SessionsInsights): string[] {
   const lines: string[] = []
   if (i.friction.length > 0) {
@@ -1225,6 +1268,16 @@ function insightsPlainLines(i: SessionsInsights): string[] {
         ),
       )
     }
+  }
+  if (i.oneShot.editTurns > 0) {
+    lines.push('', ONE_SHOT_HEADING, `  ${oneShotSummaryLine(i)}`)
+    lines.push(
+      ...renderPlainTable(
+        ONE_SHOT_HEADERS,
+        oneShotTableRows(i, (x) => x),
+        ONE_SHOT_ALIGN,
+      ),
+    )
   }
   return lines
 }
@@ -1304,6 +1357,16 @@ function insightsMarkdownLines(i: SessionsInsights): string[] {
         ),
       )
     }
+  }
+  if (i.oneShot.editTurns > 0) {
+    lines.push('', `## ${ONE_SHOT_HEADING}`, '', oneShotSummaryLine(i), '')
+    lines.push(
+      ...renderMarkdownTable(
+        ONE_SHOT_HEADERS,
+        oneShotTableRows(i, (x) => `\`${x}\``),
+        ONE_SHOT_ALIGN,
+      ),
+    )
   }
   return lines
 }

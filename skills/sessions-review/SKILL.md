@@ -31,6 +31,7 @@ The JSON is large. Read the parts you need, with `jq`:
 |---|---|
 | `.insights.friction[]` | A failure seen in 2+ sessions or 3+ times: `fingerprint` (the command with arguments as `<arg>`, or the tool name), `errorSig`, `failures`, `sessions`, `days`, `sampleCommand`, `sessionIds`, `hint` |
 | `.insights.thrash[]` | Loops: `retry_loop` (the exact same command rerun after failing), `edit_fail_cycle` (a file edited between failures), `reread` (the same part of an unchanged file read 3+ times); `target`, `sessions`, `occurrences`, `maxRepeats`, `sessionIds`, `hint` |
+| `.insights.oneShot` | Edit turns with no file edited again after a shell command: `ratePct`, `editTurns`, `oneShotTurns`, `byModel` (`mixedModelTurns` left out), `byTaskType`, `sessions`, `retriedTurns` |
 | `.insights.longTurns[]` | Turns past `.insights.thresholds.longTurnMs`: `activeMs`, `toolMs` vs `modelMs`, `slowest` call, `tokens` |
 | `.insights.tokens` | `cacheHitPct`, `medianTurn1InputTokens`, `sessionsWithCompaction`, `byModel`, `topSessions`, `topTurns` |
 | `.contextTokens` | `medianEagerClaude` / `medianEagerCursor`: the repo's own always-loaded context; lazy tokens available and read |

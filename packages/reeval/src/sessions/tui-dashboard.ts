@@ -1,17 +1,25 @@
 // Dashboard tab of the `reeval sessions` TUI: a grid of summary boxes (session log, friction,
-// thrash, long turns, token usage, context), each opening into a full list. Pure: builds rows from
-// a snapshot and renders lines, with no React or Ink imports.
+// thrash, one-shot rate, long turns, token usage, context), each opening into a full list. Pure:
+// builds rows from a snapshot and renders lines, with no React or Ink imports.
 import stringWidth from 'string-width'
 import { formatDuration, plural } from '../text.ts'
 import { type Colors, stripAnsi } from '../ui/colors.ts'
 import type { SessionsReport } from './report.ts'
 
-export type DashboardBoxId = 'sessions' | 'friction' | 'thrash' | 'longTurns' | 'tokens' | 'context'
+export type DashboardBoxId =
+  | 'sessions'
+  | 'friction'
+  | 'thrash'
+  | 'oneShot'
+  | 'longTurns'
+  | 'tokens'
+  | 'context'
 
 export const DASHBOARD_BOXES: readonly DashboardBoxId[] = [
   'sessions',
   'friction',
   'thrash',
+  'oneShot',
   'longTurns',
   'tokens',
   'context',
@@ -213,6 +221,68 @@ function thrashBox(r: SessionsReport): DashboardBox {
   }
 }
 
+function oneShotBox(r: SessionsReport): DashboardBox {
+  const o = r.insights.oneShot
+  const pct = (n: number | null) => (n === null ? '—' : `${n}%`)
+  const rateRows: DashboardRow[] = [
+    ...o.byModel.map((m) => ({
+      key: `model:${m.model}`,
+      cells: [pct(m.ratePct), formatNum(m.editTurns), 'model', m.model],
+      detail: [`${formatNum(m.oneShotTurns)} of ${plural(m.editTurns, 'edit turn')} one-shot`],
+      sessionId: null,
+      share: (m.ratePct ?? 0) / 100,
+    })),
+    ...o.byTaskType
+      .filter((t) => t.editTurns > 0)
+      .map((t) => ({
+        key: `task:${t.taskType}`,
+        cells: [pct(t.ratePct), formatNum(t.editTurns), 'task', t.taskType],
+        detail: [
+          `${formatNum(t.oneShotTurns)} of ${plural(t.editTurns, 'edit turn')} one-shot, ${plural(t.turns, 'turn')} of this type in all`,
+        ],
+        sessionId: null,
+        share: (t.ratePct ?? 0) / 100,
+      })),
+  ]
+  return {
+    id: 'oneShot',
+    title: 'One-shot rate',
+    summary: o.editTurns
+      ? [
+          `${pct(o.ratePct)} of ${plural(o.editTurns, 'edit turn')}`,
+          o.mixedModelTurns ? `${formatNum(o.mixedModelTurns)} mixed-model left out` : null,
+        ]
+          .filter(Boolean)
+          .join('  ·  ')
+      : 'edit turns with no file edited again after a shell command',
+    headers: ['Rate', 'Turns', 'By', 'Name'],
+    numeric: [true, true, false, false],
+    rows: rateRows,
+    list: {
+      headers: ['Rate', 'Turns', 'By', 'Name'],
+      numeric: [true, true, false, false],
+      rows: [
+        ...rateRows,
+        ...o.retriedTurns.map((t) => ({
+          key: `retried:${t.sessionId}#${t.turn}`,
+          cells: [
+            `${t.retries}×`,
+            '—',
+            'retried',
+            `${shortId(t.sessionId)}#${t.turn} ${t.taskType}: ${t.files.join(', ')}`,
+          ],
+          detail: [
+            `Edited again after a shell command: ${t.files.join(', ')}`,
+            ...(t.title ? [`Session: ${t.title}`] : []),
+          ],
+          sessionId: t.sessionId,
+        })),
+      ],
+    },
+    empty: 'No edit turns recorded.',
+  }
+}
+
 function longTurnsBox(r: SessionsReport): DashboardBox {
   const { longTurns, thresholds } = r.insights
   const basis =
@@ -329,6 +399,7 @@ export function buildDashboardBoxes(r: SessionsReport): DashboardBox[] {
     sessionsBox(r),
     frictionBox(r),
     thrashBox(r),
+    oneShotBox(r),
     longTurnsBox(r),
     tokensBox(r),
     contextBox(r),
