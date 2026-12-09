@@ -712,15 +712,20 @@ test("on a Chat Completions provider, a turn's finish goes out once the ledger h
 
 test("a command's result is its streamed output and exit code, not fx's clipped summary", () => {
   const t = new FxStreamTranslator()
-  const update = (status: string, extra: Record<string, unknown>) =>
+  const update = (extra: Record<string, unknown>, id = 'c1') =>
     t.push({
       type: 'raw',
-      rawValue: { sessionUpdate: 'tool_call_update', toolCallId: 'c1', status, ...extra },
+      rawValue: { sessionUpdate: 'tool_call_update', toolCallId: id, ...extra },
     })
   const text = (value: string) => [{ type: 'content', content: { type: 'text', text: value } }]
-  update('in_progress', { content: text('contract-') })
-  update('in_progress', { content: text('42\n') })
-  update('completed', { content: text('{"session_id":null,"st'), command_result: { exit_code: 0 } })
+  // fx <= 0.0.18: streamed chunks carry status: 'in_progress'.
+  update({ status: 'in_progress', content: text('contract-') })
+  update({ status: 'in_progress', content: text('42\n') })
+  update({
+    status: 'completed',
+    content: text('{"session_id":null,"st'),
+    command_result: { exit_code: 0 },
+  })
   assert.deepEqual(
     t.push({ type: 'tool-result', toolCallId: 'c1', toolName: 'bash', result: text('{"s') }),
     {
@@ -728,6 +733,52 @@ test("a command's result is its streamed output and exit code, not fx's clipped 
       toolCallId: 'c1',
       toolName: 'bash',
       result: { output: 'contract-42\n', exitCode: 0 },
+    },
+  )
+  // fx >= 0.0.19: streamed chunks omit status (content-only updates).
+  update({ status: 'in_progress' }, 'c3')
+  update({ title: 'Running' }, 'c3')
+  update({ content: text('contract-') }, 'c3')
+  update({ content: text('42\n') }, 'c3')
+  update(
+    { status: 'completed', content: text('contract-42\n'), command_result: { exit_code: 0 } },
+    'c3',
+  )
+  assert.deepEqual(
+    t.push({
+      type: 'tool-result',
+      toolCallId: 'c3',
+      toolName: 'bash',
+      result: text('contract-42\n'),
+    }),
+    {
+      type: 'tool-result',
+      toolCallId: 'c3',
+      toolName: 'bash',
+      result: { output: 'contract-42\n', exitCode: 0 },
+    },
+  )
+  // Failed command with statusless output chunks preserves output and non-zero exit code.
+  update({ status: 'in_progress' }, 'c4')
+  update({ content: text('curl: (56) failed\n') }, 'c4')
+  update(
+    { status: 'failed', content: text('curl: (56) failed\n'), command_result: { exit_code: 56 } },
+    'c4',
+  )
+  assert.deepEqual(
+    t.push({
+      type: 'tool-result',
+      toolCallId: 'c4',
+      toolName: 'bash',
+      isError: true,
+      result: text('curl: (56) failed\n'),
+    }),
+    {
+      type: 'tool-result',
+      toolCallId: 'c4',
+      toolName: 'bash',
+      isError: true,
+      result: { output: 'curl: (56) failed\n', exitCode: 56 },
     },
   )
   const other = { type: 'tool-result', toolCallId: 'c2', toolName: 'bash', result: 'x' }

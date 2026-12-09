@@ -1494,7 +1494,7 @@ describe('host() + fx() model-call telemetry', () => {
     try {
       // Pre-populate a stub fx binary so install: 'auto' stays offline and fast.
       await mkdir(join(box.home, '.local', 'bin'), { recursive: true })
-      await writeFile(join(box.home, '.local', 'bin', 'fx'), '#!/bin/sh\necho 0.0.18\n', {
+      await writeFile(join(box.home, '.local', 'bin', 'fx'), '#!/bin/sh\necho 0.0.19\n', {
         mode: 0o755,
       })
       await writeFile(join(box.home, '.local', 'bin', 'fx-acp'), '#!/bin/sh\nexit 1\n', {
