@@ -2,3 +2,36 @@
 title: "Overview"
 description: "reeval tests whether coding agents can use your product reliably."
 ---
+
+This is a structure preview. Every page is empty on purpose: the sidebar and the headings on the primitive pages are the proposal.
+
+## Why the sidebar is laid out this way
+
+The sidebar follows the order a reader works in, with the primitives in two tiers.
+
+| Section | What is in it | Why it is here |
+| --- | --- | --- |
+| Get started | Overview, Quickstart, Project structure, Eval-driven workflow | Install to first run, before any concepts |
+| Build an eval | Task, Agents, Environment, Graders | The four primitives every eval needs, in the order you write them |
+| Go further | Compare, Gates, Suites, Oracles, Sandboxes | The five primitives you add once an eval runs |
+| Run and inspect | Running, Results, Studio, Recording, CI, Hosted, Gateways, Export | Operating reeval; none of these are primitives |
+| Recipes | Ten complete evals, grouped Discover, Prove, Protect | One acme surface each, end to end |
+| Reference | API, CLI, configuration, run record, glossary | Lookup, not reading |
+
+## What changed from the current sidebar
+
+- **Evaluations, Configuration and Results are gone as sections.** They grouped pages by kind; the new sections group them by what the reader is doing.
+- **The four core primitives sit together.** Task and Graders came from Evaluations; Agents and Environment came from Configuration.
+- **The five further primitives sit together.** They were spread across Results, Runs, Task and Configuration.
+- **Each primitive is one top-level page.** Its variants (harnesses, sandbox providers, environment parts) are its children.
+- **No URL has changed.** Pages moved in the sidebar only.
+
+## The shape of a primitive page
+
+The nine primitive pages share one set of headings, so a reader who knows one knows where to look on the others. Open [Graders](/evaluations/grading/graders) to see it.
+
+## Questions
+
+1. Is the primitive list right, including the names and the two tiers?
+2. Are Results and Gateways right to sit under Run and inspect, not as primitives?
+3. Are the section names right? "Build an eval", "Go further" and "Run and inspect" are placeholders.
