@@ -10,10 +10,10 @@ description: "Read the outcomes, the tally, and the remarks that reeval run and 
 ```text
 with-reeval-mcp.eval.ts
 └─ ✗ with-reeval-mcp  0% (0/1)  gate: allPass() failed
-     agent          pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)
-     claude-code:…  0% (0/1)   0%         –            1.8s        –            FAIL
-     trial  score  result                       what happened                    steps  tools  time  cost
-     #1     0%     Fail: succeeded:node --test  succeeded:node --test scored 0%  –      4      1.8s  –
+     agent          pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
+     claude-code:…  0% (0/1)   0%         –            1.8s        24k           –            FAIL
+     trial  score  result                       what happened                    steps  tools  time  tokens  cost
+     #1     0%     Fail: succeeded:node --test  succeeded:node --test scored 0%  –      4      1.8s  24k     –
 
 Done in 2s · 1 eval · 0 passed · 1 failed gate (allPass)
 Browse it: reeval studio · summary .reeval/runs/…/summary.md
@@ -39,9 +39,9 @@ A remark looks like this:
 
 ```text
 └─ ✓ with-rules-ab  100% (1/1)  gate: allPass() passed
-     variant         pass rate   avg score  steps (med)  time (med)  cost / pass  gate (allPass)  vs baseline
-     short-rules     0% (0/1)    50%        –            14.2s       –            n/a
-     detailed-rules  100% (1/1)  100%       –            12.1s       $0.03        PASS            +100 pts · helped
+     variant         pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)  vs baseline
+     short-rules     0% (0/1)    50%        –            14.2s       18k           –            n/a
+     detailed-rules  100% (1/1)  100%       –            12.1s       15k           $0.03        PASS            +100 pts · helped
      grader           short-rules  detailed-rules
      changelog entry  0 of 1       1 of 1
        expected CHANGELOG.md to match /## Unreleased\s+- feat: /

@@ -1,12 +1,12 @@
 · greets-in-the-house-style-2  report-only
-  variant          pass rate   avg score  steps (med)  time (med)  cost / pass  vs baseline
-  plain            0% (0/4)    0%         –            177ms       –
-  with-skill       100% (4/4)  100%       –            196ms       –            +100 pts · helped
+  variant          pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
+  plain            0% (0/4)    0%         –            177ms       –             –
+  with-skill       100% (4/4)  100%       –            196ms       –             –            +100 pts · helped
     paired over 4 cases, 95% interval +31…+100 points
-  trial    score  result  what happened  steps  tools  time   cost
-  #Ada     100%   Pass                   –      1      231ms  –
-  #Grace   100%   Pass                   –      1      237ms  –
-  #Linus   100%   Pass                   –      1      160ms  –
-  #Edsger  100%   Pass                   –      1      131ms  –
+  trial    score  result  what happened  steps  tools  time   tokens  cost
+  #Ada     100%   Pass                   –      1      231ms  –       –
+  #Grace   100%   Pass                   –      1      237ms  –       –
+  #Linus   100%   Pass                   –      1      160ms  –       –
+  #Edsger  100%   Pass                   –      1      131ms  –       –
 
 1 eval · 1 report-only

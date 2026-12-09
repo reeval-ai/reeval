@@ -17,7 +17,7 @@ import type {
   TrialRecord,
   UpstreamCount,
 } from '../history/types.ts'
-import { COMPARE_TRIALS, DEFAULT_PASS_ESTIMATOR, DEFAULT_PASS_K } from '../stats.ts'
+import { COMPARE_TRIALS, DEFAULT_PASS_ESTIMATOR, DEFAULT_PASS_K, median } from '../stats.ts'
 import type {
   ErrorKind,
   GateResult,
@@ -28,6 +28,7 @@ import type {
   QuestionAnswer,
   TrialFailure,
 } from '../types.ts'
+import { totalTokens } from '../usage.ts'
 import { cellEffort } from './effort.ts'
 import { caseLabel } from './family.ts'
 import { cellIsGated, evalCellMetrics, targetCells, trialCostUsd } from './gate.ts'
@@ -197,6 +198,8 @@ export type TrialSummary = {
   toolCalls: number
   /** Wall-clock trial duration in ms (`trial.durationMs`). */
   durationMs: number
+  /** Total agent tokens (`input + cacheRead + cacheWrite + output`); null when unreported. */
+  tokens: number | null
   /** Total known USD cost (agent + judge) for this trial; null when unknown. */
   costUsd: number | null
   /** What the task threw. */
@@ -235,6 +238,8 @@ export type ScoredTrial = {
   toolCalls: number
   /** Wall-clock trial duration in ms. */
   durationMs: number
+  /** Total agent tokens (`input + cacheRead + cacheWrite + output`); null when unreported. */
+  tokens: number | null
   /** Total known USD cost (agent + judge) for this trial; null when unknown. */
   costUsd: number | null
 }
@@ -300,6 +305,8 @@ export type CellResult = {
   skipped: number
   /** Per-cell pass, pass@k, pass^k, passing/all-trial effort, and cost metrics. */
   metrics: CellMetrics
+  /** Median total agent tokens across counted non-aborted trials; null when unreported. */
+  tokens: number | null
   /** Per-trial breakdown rows for this cell's non-skipped trials, in trial order. */
   trialRows: TrialSummary[]
   fingerprint: string
@@ -783,6 +790,11 @@ function cellsOf(
       infraError: cell.infraError,
       skipped: cell.skipped,
       metrics: evalCellMetrics(e, cell, ran, { passK, estimator }),
+      tokens: median(
+        trialRows.flatMap((tr) =>
+          (tr.outcome === 'pass' || tr.outcome === 'fail') && tr.tokens !== null ? [tr.tokens] : [],
+        ),
+      ),
       trialRows,
       fingerprint: cell.fingerprint,
       context: contextOf(record, cell),
@@ -949,6 +961,7 @@ function trialSummaryOf(a: TrialRecord, minScore = 1): TrialSummary {
     steps: a.activity.llmCalls ?? null,
     toolCalls: a.activity.tools,
     durationMs: a.durationMs,
+    tokens: a.usage ? totalTokens(a.usage) : null,
     costUsd: trialCostUsd(a),
     failure: a.failure ?? null,
     failedChecks,
@@ -991,6 +1004,7 @@ function targetOf(
         steps: a.activity.llmCalls ?? null,
         toolCalls: a.activity.tools,
         durationMs: a.durationMs,
+        tokens: a.usage ? totalTokens(a.usage) : null,
         costUsd: trialCostUsd(a),
       }
     })

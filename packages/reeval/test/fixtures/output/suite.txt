@@ -1,33 +1,33 @@
 · adds-a-button-that-builds                report-only
-  agent            pass rate  avg score  steps (med)  time (med)  cost / pass
-  fake             67% (2/3)  67%        –            150ms       –
-  trial    score  result  what happened    steps  tools  time   cost
-  #reset   100%   Pass                     –      1      148ms  –
-  #double  0%     Fail    the build fails  –      1      150ms  –
+  agent            pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass
+  fake             67% (2/3)  67%        –            150ms       –             –
+  trial    score  result  what happened    steps  tools  time   tokens  cost
+  #reset   100%   Pass                     –      1      148ms  –       –
+  #double  0%     Fail    the build fails  –      1      150ms  –       –
     button: double
     exitCode: 1
     after turn 1
-  #clear   100%   Pass                     –      1      151ms  –
+  #clear   100%   Pass                     –      1      151ms  –       –
 
 ✓ choose                                   gate: passRate(0.6) passed
-  agent            pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  gate (>= 60%)
-  advisor          67% (4/6)  83%        n/a     n/a     –            92ms        –            PASS
+  agent            pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  gate (>= 60%)
+  advisor          67% (4/6)  83%        n/a     n/a     –            92ms        –             –            PASS
   pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
 
 ✗ explains-why-greet-js-fails              gate: passRate(0.8) failed
-  agent            pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  gate (>= 80%)
-  fake             50% (1/2)  67%        n/a     n/a     –            123ms       –            FAIL
+  agent            pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  gate (>= 80%)
+  fake             50% (1/2)  67%        n/a     n/a     –            123ms       –             –            FAIL
   pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
-  trial  score  result                             what happened  steps  tools  time   cost
-  #1     83%    Pass                                              –      1      140ms  –
-  #2     50%    Fail: judge:How clearly does the…  partly         –      1      106ms  –
+  trial  score  result                             what happened  steps  tools  time   tokens  cost
+  #1     83%    Pass                                              –      1      140ms  –       –
+  #2     50%    Fail: judge:How clearly does the…  partly         –      1      106ms  –       –
   observed         answer  the name is null 1 · Docker is down 1
 
 ✗ greets-in-french                         gate: allPass() failed
-  agent            pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)
-  fake             0% (0/1)   0%         –            133ms       –            FAIL
-  trial  score  result  what happened                    steps  tools  time   cost
-  #1     0%     Fail    greet.js has no French greeting  –      1      133ms  –
+  agent            pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
+  fake             0% (0/1)   0%         –            133ms       –             –            FAIL
+  trial  score  result  what happened                    steps  tools  time   tokens  cost
+  #1     0%     Fail    greet.js has no French greeting  –      1      133ms  –       –
     file: greet.js
     exitCode: 1
     after turn 1
@@ -35,84 +35,84 @@
 – greets-in-klingon                        skipped
 
 · greets-in-the-house-style-2              report-only
-  variant          pass rate   avg score  steps (med)  time (med)  cost / pass  vs baseline
-  plain            0% (0/4)    0%         –            177ms       –
-  with-skill       100% (4/4)  100%       –            196ms       –            +100 pts · helped
+  variant          pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
+  plain            0% (0/4)    0%         –            177ms       –             –
+  with-skill       100% (4/4)  100%       –            196ms       –             –            +100 pts · helped
 
 ✗ greets-in-the-house-style-on-each-agent  gate: allPass() failed
-  agent            pass rate   avg score  steps (med)  time (med)  cost / pass  gate (allPass)
-  skilled          100% (1/1)  100%       –            193ms       –            PASS
-  terse            0% (0/1)    0%         –            202ms       –            FAIL
+  agent            pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
+  skilled          100% (1/1)  100%       –            193ms       –             –            PASS
+  terse            0% (0/1)    0%         –            202ms       –             –            FAIL
   trials · terse
-  trial  score  result                          what happened                       steps  tools  time   cost
-  #1     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      202ms  –
+  trial  score  result                          what happened                       steps  tools  time   tokens  cost
+  #1     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      202ms  –       –
 
 ✗ greets-in-the-house-style                gate: allPass() failed
-  variant          pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  gate (allPass)  vs baseline
-  plain            0% (0/4)    0%         0%      0%      –            188ms       –            n/a
+  variant          pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)  vs baseline
+  plain            0% (0/4)    0%         0%      0%      –            188ms       –             –            n/a
     error  score 0.00 below 1: succeeded:house greeting (required) scored 0.00; succeeded:exclaims errored: the task ran no c.exec labeled or running "exclaims" (it ran… (4 trials)
-  with-skill       100% (4/4)  100%       100%    100%    –            175ms       –            PASS            +100 pts · helped
-  with-doc         0% (0/4)    0%         0%      0%      –            158ms       –            FAIL            same
+  with-skill       100% (4/4)  100%       100%    100%    –            175ms       –             –            PASS            +100 pts · helped
+  with-doc         0% (0/4)    0%         0%      0%      –            158ms       –             –            FAIL            same
   trials · with-doc
-  trial  score  result                          what happened                       steps  tools  time   cost
-  #1     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      1      285ms  –
-  #2     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      1      191ms  –
-  #3     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      1      124ms  –
-  #4     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      1      96ms   –
+  trial  score  result                          what happened                       steps  tools  time   tokens  cost
+  #1     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      1      285ms  –       –
+  #2     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      1      191ms  –       –
+  #3     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      1      124ms  –       –
+  #4     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      1      96ms   –       –
 
 – greets-in-welsh                          skipped
 
 · greets-once                              report-only
-  variant          pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  vs baseline
-  plain            0% (0/4)    0%         0%      0%      –            155ms       –
+  variant          pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
+  plain            0% (0/4)    0%         0%      0%      –            155ms       –             –
     error  score 0.00 below 1: succeeded:house greeting scored 0.00 (4 trials)
-  with-skill       100% (4/4)  100%       100%    100%    –            159ms       –            +100 pts · helped
+  with-skill       100% (4/4)  100%       100%    100%    –            159ms       –             –            +100 pts · helped
 
 ✗ keeps-the-plain-greeting                 gate: allPass() failed
-  variant          pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  gate (allPass)  vs baseline
-  plain            100% (4/4)  100%       100%    100%    –            134ms       –            n/a
-  with-skill       0% (0/4)    0%         0%      0%      –            158ms       –            FAIL            −100 pts · made it worse
-  trial  score  result                      what happened                   steps  tools  time   cost
-  #1     0%     Fail: succeeded:says hello  succeeded:says hello scored 0%  –      1      187ms  –
-  #2     0%     Fail: succeeded:says hello  succeeded:says hello scored 0%  –      1      180ms  –
-  #3     0%     Fail: succeeded:says hello  succeeded:says hello scored 0%  –      1      91ms   –
-  #4     0%     Fail: succeeded:says hello  succeeded:says hello scored 0%  –      1      136ms  –
+  variant          pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)  vs baseline
+  plain            100% (4/4)  100%       100%    100%    –            134ms       –             –            n/a
+  with-skill       0% (0/4)    0%         0%      0%      –            158ms       –             –            FAIL            −100 pts · made it worse
+  trial  score  result                      what happened                   steps  tools  time   tokens  cost
+  #1     0%     Fail: succeeded:says hello  succeeded:says hello scored 0%  –      1      187ms  –       –
+  #2     0%     Fail: succeeded:says hello  succeeded:says hello scored 0%  –      1      180ms  –       –
+  #3     0%     Fail: succeeded:says hello  succeeded:says hello scored 0%  –      1      91ms   –       –
+  #4     0%     Fail: succeeded:says hello  succeeded:says hello scored 0%  –      1      136ms  –       –
 
 · learns-the-house-style-from-the-skill    report-only
   learner
-    variant        pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  vs baseline
-    plain          0% (0/4)    0%         0%      0%      –            158ms       –
+    variant        pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
+    plain          0% (0/4)    0%         0%      0%      –            158ms       –             –
       error  score 0.00 below 1: succeeded:house greeting scored 0.00 (4 trials)
-    with-skill     100% (4/4)  100%       100%    100%    –            162ms       –            +100 pts · helped
+    with-skill     100% (4/4)  100%       100%    100%    –            162ms       –             –            +100 pts · helped
   terse
-    variant        pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  cost / pass  vs baseline
-    plain          0% (0/4)   0%         0%      0%      –            139ms       –
+    variant        pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
+    plain          0% (0/4)   0%         0%      0%      –            139ms       –             –
       error  score 0.00 below 1: succeeded:house greeting scored 0.00 (4 trials)
-    with-skill     0% (0/4)   0%         0%      0%      –            132ms       –            same
+    with-skill     0% (0/4)   0%         0%      0%      –            132ms       –             –            same
   trials · terse
-  trial  score  result                          what happened                       steps  tools  time   cost
-  #1     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      181ms  –
-  #2     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      115ms  –
-  #3     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      90ms   –
-  #4     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      148ms  –
+  trial  score  result                          what happened                       steps  tools  time   tokens  cost
+  #1     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      181ms  –       –
+  #2     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      115ms  –       –
+  #3     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      90ms   –       –
+  #4     0%     Fail: succeeded:house greeting  succeeded:house greeting scored 0%  –      0      148ms  –       –
 
 · reads-the-fixture-repo                   report-only
-  agent            pass rate  avg score  steps (med)  time (med)  cost / pass
-  fake             0% (0/1)   0%         –            113ms       –
-  trial  score  result  what happened                steps  tools  time   cost
-  #1     0%     Fail    the fixture repo is missing  –      1      113ms  –
+  agent            pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass
+  fake             0% (0/1)   0%         –            113ms       –             –
+  trial  score  result  what happened                steps  tools  time   tokens  cost
+  #1     0%     Fail    the fixture repo is missing  –      1      113ms  –       –
     after turn 1
     at task (evals/reads-the-fixture-repo.eval.ts:9:13)
 
 · starts-its-sandbox                       infra error
-  agent            pass rate  avg score  steps (med)  time (med)  cost / pass  gate (allPass)
-  broken           n/a        n/a        –            –           –            FAIL
+  agent            pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
+  broken           n/a        n/a        –            –           –             –            FAIL
   All 1 trials crashed. See logs.
-  trial  score  result       what happened               steps  tools  time  cost
-  #1     –      Infra error  the fake sandbox fell over  –      0      66ms  –
+  trial  score  result       what happened               steps  tools  time  tokens  cost
+  #1     –      Infra error  the fake sandbox fell over  –      0      66ms  –       –
 
 ✓ writes-greet-js                          gate: allPass() passed
-  agent            pass rate   avg score  steps (med)  time (med)  cost / pass  gate (allPass)
-  fake             100% (1/1)  100%       –            88ms        –            PASS
+  agent            pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
+  fake             100% (1/1)  100%       –            88ms        –             –            PASS
 
 15 evals · 2 passed · 5 failed gates (passRate, allPass) · 5 report-only · 1 infra error · 2 skipped
