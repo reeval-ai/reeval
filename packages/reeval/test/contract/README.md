@@ -79,7 +79,7 @@ that closes fails until its cell says so.
 | Main-call tokens per turn | captured? [1] | captured | captured | captured | captured | captured [2] | captured | captured | captured |
 | Fresh input vs cache read | captured? [1] | captured | captured | captured | captured | captured | captured | captured | captured |
 | Cache write | captured? [1] | captured | captured | n/p | captured [3] | captured | n/p | n/p | n/p |
-| Reasoning tokens | n/p | captured | captured | captured | captured | **dropped** [4] | captured | captured | captured |
+| Reasoning tokens | captured? [1] | captured | captured | captured | captured | **dropped** [4] | captured | captured | captured |
 | Reasoning text | captured | captured | captured [5] | captured [6] | captured [7] | captured | captured | n/p | captured |
 | Per-call usage | **dropped** [8] | **dropped** [9] | **dropped** [10] | **dropped** [11] | **dropped** [12] | **dropped** [13] | **dropped** [9] | **dropped** [4] | **dropped** [14] |
 | Side-call usage (titles, search) | **dropped**? [15] | **dropped** [16] | n/p [17] | **dropped** [18] | **dropped** [19] | **dropped** [20] | n/p | n/p | **dropped** [21] |

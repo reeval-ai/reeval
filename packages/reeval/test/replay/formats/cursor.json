@@ -42,6 +42,7 @@
   "event/usage .event.usage.cacheWriteTokens",
   "event/usage .event.usage.inputTokens",
   "event/usage .event.usage.outputTokens",
+  "event/usage .event.usage.reasoningTokens",
   "event/usage .event.usage.totalTokens",
   "event/usage .type",
   "init .agentId",
@@ -67,5 +68,6 @@
   "result .usage.cacheWriteTokens",
   "result .usage.inputTokens",
   "result .usage.outputTokens",
+  "result .usage.reasoningTokens",
   "result .usage.totalTokens"
 ]

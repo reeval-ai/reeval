@@ -114,7 +114,10 @@ export function toUsage(usage: CursorSdkUsage | undefined): Usage {
     },
     outputTokens: {
       total: output,
-      text: output !== undefined && reasoning !== undefined ? output - reasoning : undefined,
+      text:
+        output !== undefined && reasoning !== undefined
+          ? Math.max(output - reasoning, 0)
+          : undefined,
       reasoning,
     },
     raw: { ...usage },
