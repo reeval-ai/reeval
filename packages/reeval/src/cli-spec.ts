@@ -97,6 +97,8 @@ export const FLAGS = {
   revoke: { type: 'string' },
   grader: { type: 'string', multiple: true },
   since: { type: 'string' },
+  period: { type: 'string' },
+  compare: { type: 'boolean' },
   at: { type: 'string' },
   original: { type: 'boolean' },
   regrades: { type: 'boolean' },
@@ -754,7 +756,18 @@ export const COMMANDS: Record<string, CommandSpec> = {
     },
   },
   sessions: {
-    flags: ['since', 'harness', 'spec', 'plain', 'no-interactive', 'markdown', 'json', 'verbose'],
+    flags: [
+      'since',
+      'period',
+      'compare',
+      'harness',
+      'spec',
+      'plain',
+      'no-interactive',
+      'markdown',
+      'json',
+      'verbose',
+    ],
     positionals: 0,
     group: 'Studio and agents',
     usage: 'sessions',
@@ -763,6 +776,14 @@ export const COMMANDS: Record<string, CommandSpec> = {
       'Inspect recorded Claude Code and Cursor sessions (opens interactive TUI on TTY, or static report non-TTY)',
     options: [
       { flags: '--since <duration>', help: 'Only sessions in the last duration, e.g. 7d' },
+      {
+        flags: '--period <name>',
+        help: 'Only sessions in today, 7d, 30d, month (local days) or all (default)',
+      },
+      {
+        flags: '--compare',
+        help: 'Compare the period (default 7d) or --since window with the one before it',
+      },
       { flags: '--harness <name>', help: 'Only claude-code or cursor' },
       { flags: '--spec <name|path>', help: 'Evaluate sessions against a telemetry spec' },
       { flags: '--plain', help: 'Print the static text report instead of the live TUI' },

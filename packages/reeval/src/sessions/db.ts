@@ -828,13 +828,17 @@ export function deleteSessions(db: DatabaseSync, sessionIds: readonly string[]):
 export function listSessions(
   db: DatabaseSync,
   repoRoot: string,
-  options: { sinceIso?: string; harness?: SessionHarness } = {},
+  options: { sinceIso?: string; untilIso?: string; harness?: SessionHarness } = {},
 ): SessionRecord[] {
   const clauses = ['repo_root = ?']
   const params: Array<string> = [repoRoot]
   if (options.sinceIso) {
     clauses.push('started_at >= ?')
     params.push(options.sinceIso)
+  }
+  if (options.untilIso) {
+    clauses.push('started_at < ?')
+    params.push(options.untilIso)
   }
   if (options.harness) {
     clauses.push('harness = ?')

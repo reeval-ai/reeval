@@ -481,6 +481,8 @@ Inspect recorded Claude Code and Cursor sessions (opens interactive TUI on TTY, 
 
 Options:
   --since <duration>        Only sessions in the last duration, e.g. 7d
+  --period <name>           Only sessions in today, 7d, 30d, month (local days) or all (default)
+  --compare                 Compare the period (default 7d) or --since window with the one before it
   --harness <name>          Only claude-code or cursor
   --spec <name|path>        Evaluate sessions against a telemetry spec
   --plain                   Print the static text report instead of the live TUI
