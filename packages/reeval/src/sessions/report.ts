@@ -178,7 +178,7 @@ export type SessionReportItem = {
 export type SessionsReport = {
   repoRoot: string
   since: string | null
-  /** The `--period` the report covers, or null for a `--since` window or every session. */
+  /** The period the report covers (`all` with no `--period`), or null for a `--since` window. */
   period: SessionPeriod | null
   harnessFilter: SessionHarness | null
   totalSessions: number
