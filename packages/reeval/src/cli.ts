@@ -165,7 +165,13 @@ const EXPECTED_ERRORS = [
   'NewerSchemaError',
 ]
 /** Errors that exit 3: reeval couldn't reach what the run needs, not a mistake in the command. */
-const INFRA_ERRORS = ['PreflightInfraError', 'StoreError', 'EventStreamError', 'CloudError']
+const INFRA_ERRORS = [
+  'PreflightInfraError',
+  'StoreError',
+  'EventStreamError',
+  'CloudError',
+  'PlaygroundError',
+]
 
 const EXIT = {
   ok: 0,
@@ -289,6 +295,13 @@ async function run(argv: string[]): Promise<number> {
       return initHelloWorldCommand(values, filters.slice(1), io)
     }
     return initCommand(values, filters, io)
+  }
+  if (command === 'try') {
+    const { tryCommand } = await import('./try.ts')
+    return tryCommand(values, filters, {
+      out: (s: string) => console.log(s),
+      cwd: process.cwd(),
+    })
   }
   if (command === 'doctor') {
     const { doctorCommand } = await import('./doctor.ts')
@@ -3466,7 +3479,7 @@ run(process.argv.slice(2))
     (error: unknown) => {
       const name = (error as Error).name
       const infra = INFRA_ERRORS.includes(name)
-      if (name === 'StoreError') invocation.machineState = true
+      if (name === 'StoreError' || name === 'PlaygroundError') invocation.machineState = true
       const expected = error instanceof UsageError || EXPECTED_ERRORS.includes(name) || infra
       console.error(red(`reeval: ${redactSecrets((error as Error).message)}`))
       if (!expected && process.env.REEVAL_DEBUG) console.error(redactSecrets(inspect(error)))

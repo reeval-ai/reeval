@@ -2917,4 +2917,10 @@ export const inventory: InventoryFeature[] = [
     plan: ['python/hello', 'python/dataclass-future', 'builtin-graders/builtin-graders'],
     unit: ['reeval/test/python-sdk.test.ts'],
   },
+  {
+    id: 'cli.try',
+    area: 'CLI and runner',
+    name: '`reeval try <id|url>`: pull a shared playground eval and companion files locally without running them',
+    unit: ['reeval/test/try.test.ts'],
+  },
 ]

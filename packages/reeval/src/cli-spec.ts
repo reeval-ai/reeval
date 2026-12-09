@@ -102,6 +102,7 @@ export const FLAGS = {
   regrades: { type: 'boolean' },
   questions: { type: 'boolean' },
   oracle: { type: 'string', optional: true },
+  dir: { type: 'string' },
 } as const satisfies Record<string, FlagSpec>
 
 export type FlagName = keyof typeof FLAGS
@@ -241,6 +242,18 @@ export const COMMANDS: Record<string, CommandSpec> = {
         ],
       },
     },
+  },
+  try: {
+    flags: ['dir', 'force'],
+    positionals: 1,
+    group: 'Get started',
+    usage: 'try <id|url>',
+    summary: 'Pull a shared playground eval locally',
+    description: 'Pull a shared playground eval and its files into a directory without running it',
+    options: [
+      { flags: '--dir <path>', help: 'Target directory (default: project root or .)' },
+      { flags: '--force', help: 'Overwrite existing files' },
+    ],
   },
   doctor: {
     flags: ['online', 'json'],
@@ -706,7 +719,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   mcp: {
     flags: ['http', 'port', 'host', 'token', 'suite', 'offline', 'all-branches'],
     positionals: 0,
-    group: 'Studio and agents',
+    group: 'Agents',
     usage: 'mcp',
     summary: 'Serve run history over MCP',
     description: 'Serve run history over MCP (stdio)',
@@ -719,10 +732,11 @@ export const COMMANDS: Record<string, CommandSpec> = {
     ],
   },
   studio: {
+    hidden: true,
     flags: ['port', 'no-open', 'no-scratch', 'suite'],
     positionals: 1,
     runRef: true,
-    group: 'Studio and agents',
+    group: 'Agents',
     usage: 'studio [run]',
     summary: 'Open runs in the studio',
     description: 'Open local runs in the studio (default: newest)',

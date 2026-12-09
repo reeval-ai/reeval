@@ -73,9 +73,9 @@ export function homeScreen(
     ? [
         ['reeval run', 'Run the evals'],
         ['reeval show', "The latest run's results"],
-        ...(inPlayground(env)
-          ? []
-          : [['reeval studio', 'Browse your runs in the studio'] as [string, string]]),
+        ...(shown('studio') && !inPlayground(env)
+          ? [['reeval studio', 'Browse your runs in the studio'] as [string, string]]
+          : []),
         doctor,
       ]
     : [

@@ -4,6 +4,7 @@ Usage: reeval <command> [options]
 
 Get started:
   init [dir]                Create a reeval project
+  try <id|url>              Pull a shared playground eval locally
   doctor                    Check your setup and print fixes
 
 Run evals:
@@ -24,9 +25,8 @@ Results:
   explain [run]             Explain a run with an LLM
   report [run]              Collect a redacted bug report
 
-Studio and agents:
+Agents:
   mcp                       Serve run history over MCP
-  studio [run]              Open runs in the studio
 
 Images:
   image                     Build, list and clean sandbox images
