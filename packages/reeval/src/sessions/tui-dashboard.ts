@@ -133,7 +133,7 @@ function sessionsBox(r: SessionsReport): DashboardBox {
     title: 'Session log',
     summary: [
       plural(r.totalSessions, 'session'),
-      r.medianDurationMs !== null ? `median ${formatDuration(r.medianDurationMs)}` : null,
+      r.medianDurationMs !== null ? `median ${formatDuration(r.medianDurationMs)} active` : null,
       r.totalCostUsd !== null ? money(r.totalCostUsd) : null,
     ]
       .filter(Boolean)

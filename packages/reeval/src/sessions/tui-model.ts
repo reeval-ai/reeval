@@ -103,6 +103,11 @@ export type TuiThread = {
   endedAt: string | null
   updatedAt: string
   durationMs: number | null
+  /**
+   * `active` when `durationMs` is the session's active time, `elapsed` for a live session not yet
+   * recorded, whose time is its wall-clock span so far.
+   */
+  durationKind: 'active' | 'elapsed'
   gitBranch: string | null
   gitSha: string | null
   turns: number
@@ -655,6 +660,7 @@ function buildThreadFromRecord(
     endedAt: isLive ? null : session.endedAt,
     updatedAt,
     durationMs: session.durationMs,
+    durationKind: 'active',
     gitBranch: session.gitBranch,
     gitSha: session.gitSha,
     turns,
@@ -749,7 +755,10 @@ function buildThreadFromSpoolOnly(
     preCompacts: 0,
     updatedAt: mtimeIso,
   }
-  return buildThreadFromRecord(syntheticRecord, deduped, snapshotByPath, true)
+  return {
+    ...buildThreadFromRecord(syntheticRecord, deduped, snapshotByPath, true),
+    durationKind: 'elapsed',
+  }
 }
 
 /**
@@ -1634,6 +1643,10 @@ function reduceTuiKeyInner(state: TuiState, key: TuiKeyEvent): TuiState {
 
 const formatNum = (n: number) => n.toLocaleString('en-US')
 
+/** A thread's duration with what it measures: `4m 10s active`, or `—` when it's unknown. */
+const threadDuration = (t: TuiThread): string =>
+  t.durationMs === null ? '—' : `${formatShortDuration(t.durationMs)} ${t.durationKind}`
+
 export const formatShortDuration = (ms: number | null): string => {
   if (ms === null || ms < 0) return '—'
   if (ms < 1000) return `${Math.round(ms)}ms`
@@ -1857,7 +1870,7 @@ function renderThreadsLines(
       const meta = [
         plural(t.turns, 'turn'),
         plural(t.toolCalls, 'tool'),
-        formatShortDuration(t.durationMs),
+        threadDuration(t),
         t.lazyTokensRead > 0 ? `~${formatNum(t.lazyTokensRead)} tok read` : null,
       ]
         .filter(Boolean)
@@ -2221,7 +2234,7 @@ function renderExpandedThread(t: TuiThread, width: number, c: Colors): RenderedL
 
   if (entries.length > 0) {
     const startClock = formatClockHHMM(t.startedAt)
-    const durPart = t.durationMs !== null ? ` · ${formatShortDuration(t.durationMs)} total` : ''
+    const durPart = t.durationMs !== null ? ` · ${threadDuration(t)}` : ''
     out.push({ text: '', itemId: t.sessionId })
     out.push({
       text: `${pad}${c.bold('Timeline')} ${c.dim(`(${plural(eventCount, 'event')}${durPart} · started ${startClock})`)}`,
@@ -2266,7 +2279,7 @@ function renderThreadDetailView(
   const liveTag = t.isLive ? ` ${c.green('LIVE')}` : ''
   const out: RenderedLine[] = [
     {
-      text: `${pad}${harnessBadge}${liveTag} ${c.bold(clip(t.title, Math.max(20, width - 26)))}  ${c.dim(`${plural(t.turns, 'turn')} · ${plural(t.toolCalls, 'tool')} · ${formatShortDuration(t.durationMs)}`)}`,
+      text: `${pad}${harnessBadge}${liveTag} ${c.bold(clip(t.title, Math.max(20, width - 26)))}  ${c.dim(`${plural(t.turns, 'turn')} · ${plural(t.toolCalls, 'tool')} · ${threadDuration(t)}`)}`,
     },
     ...renderThreadMetaLines(t, `${pad}  `, width, c, {
       unreadCap: bodyHeight >= 28 ? DETAIL_UNREAD_CAP : 0,
@@ -2278,7 +2291,7 @@ function renderThreadDetailView(
   const entries = buildTimelineEntries(t)
   const eventCount = entries.filter((e) => e.kind === 'event').length
   const startClock = formatClockHHMM(t.startedAt)
-  const durPart = t.durationMs !== null ? ` · ${formatShortDuration(t.durationMs)} total` : ''
+  const durPart = t.durationMs !== null ? ` · ${threadDuration(t)}` : ''
 
   if (entries.length === 0) {
     out.push({
@@ -2387,7 +2400,7 @@ function renderOverviewLines(state: TuiState, width: number, c: Colors): Rendere
       ? `  ${c.dim('·')}  ${c.dim('Cost')} ${c.green(`$${r.totalCostUsd.toFixed(3)}`)}`
       : ''
   push(
-    `  ${c.bold(c.brand('Summary'))}   ${c.dim('Sessions')} ${c.bold(String(r.totalSessions))}${harnessLine ? `  ${c.dim('[')}${harnessLine}${c.dim(']')}` : ''}  ${c.dim('·')}  ${c.dim('Median')} ${c.bold(plural(r.medianTurns, 'turn'))}${r.medianDurationMs !== null ? `, ${c.bold(formatDuration(r.medianDurationMs))}` : ''}`,
+    `  ${c.bold(c.brand('Summary'))}   ${c.dim('Sessions')} ${c.bold(String(r.totalSessions))}${harnessLine ? `  ${c.dim('[')}${harnessLine}${c.dim(']')}` : ''}  ${c.dim('·')}  ${c.dim('Median')} ${c.bold(plural(r.medianTurns, 'turn'))}${r.medianDurationMs !== null ? `, ${c.bold(formatDuration(r.medianDurationMs))} active` : ''}`,
   )
   push(
     `            ${c.dim('Tools')} ${c.bold(formatNum(r.totalToolCalls))}  ${errPctColor(`(${plural(r.totalToolErrors, 'error')}, ${r.toolErrorRatePct}%)`)}${costPart}  ${c.dim('·')}  ${c.dim('Bundles')} ${c.muted(`${r.contextTokens.distinctBundleHashes} distinct`)}${r.contextTokens.midSessionBundleEdits > 0 ? c.yellow(`, ${r.contextTokens.midSessionBundleEdits} edited`) : ''}`,

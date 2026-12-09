@@ -3558,6 +3558,21 @@ describe('sessions title, live TUI model, and agent selection', () => {
     assert.equal(fallback, 'feat/auth · packages/auth, packages/app')
   })
 
+  test('labels a live session not yet recorded with its elapsed time, not active time', () => {
+    const repo = makeTempRepo({ 'AGENTS.md': '# Agents\n' })
+    ingestHookPayload(
+      'claude-code',
+      { session_id: 'live-cc', cwd: repo, prompt: 'Fix it', timestamp: '2026-12-03T10:00:00Z' },
+      'UserPromptSubmit',
+    )
+    const snap = loadTuiSnapshot({ cwd: repo, nowMs: Date.parse('2026-12-03T10:05:00Z') })
+    assert.equal(snap.active[0]?.durationKind, 'elapsed')
+    const frame = renderTuiFrame(createInitialTuiState(snap, 'threads'), 100, colors(false))
+    const row = frame.body.find((l) => l.text.includes('Fix it'))?.text ?? ''
+    assert.match(row, /elapsed/)
+    assert.doesNotMatch(row, /active/)
+  })
+
   test('merges live spools + historic SQLite into TUI snapshot, supports expand/collapse, search filter, and overview toggle', () => {
     const repo = makeTempRepo({
       'AGENTS.md': '# Agents\n',
@@ -3670,6 +3685,7 @@ describe('sessions title, live TUI model, and agent selection', () => {
     const expandedFrame = renderTuiFrame(st, 100, colors(false))
     assert.ok(expandedFrame.body.some((l) => l.text.includes('Shell failures:')))
     assert.ok(expandedFrame.body.some((l) => l.text.includes('Slow calls:')))
+    assert.ok(expandedFrame.body.some((l) => l.text.includes('13.0s active')))
 
     st = reduceTuiKey(st, { input: ' ' })
     assert.equal(st.expandedIds.has('live-cur-1'), false)

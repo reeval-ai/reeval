@@ -1232,7 +1232,18 @@ describe('sessions an older reeval measured', () => {
     ageTimes('kept', 1_860_000, 4)
     ageTimes('gone', 1_860_000, 4)
 
-    buildSessionsReport({ cwd: repo, env: { ...process.env, CLAUDE_CONFIG_DIR: home } })
+    const report = buildSessionsReport({
+      cwd: repo,
+      verbose: true,
+      env: { ...process.env, CLAUDE_CONFIG_DIR: home },
+    })
+    for (const text of [
+      formatSessionsReport(report, { verbose: true }),
+      formatSessionsMarkdown(report, { verbose: true }),
+    ]) {
+      assert.match(text, /15s active/)
+      assert.match(text, /active time unknown/)
+    }
     const db = openSessionsDb()
     try {
       const kept = getSession(db, 'kept')
