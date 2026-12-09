@@ -41,6 +41,19 @@ A child merges `files`, `env`, `skills`, `plugins`, and `mcp` with its parent's 
 
 For more information about the merge rules, see [`extend`](/reference/environment-helpers#extend).
 
+For example, add a test file to a copy of `starter` and list only the new file:
+
+```ts title="evals/environments.ts"
+export const starterWithTests = starter.extend(
+  'starter-with-tests',
+  ({ file }) => ({
+    files: { 'test/checkout.test.ts': file('./fixtures/checkout.test.ts') },
+  }),
+)
+```
+
+For more information, see [`.extend()`](/reference/environment-helpers#extend).
+
 </Step>
 <Step title="Use an environment in a task">
 
@@ -99,6 +112,127 @@ export default defineConfig({ environment: page })
 ```
 
 A suite's or a task's `environment` replaces the config's.
+
+## Files
+
+`files` maps workspace paths to a host directory, a host file or inline content:
+
+```ts title="evals/environments.ts"
+export const starter = defineEnvironment('starter', ({ directory, file }) => ({
+  files: {
+    ...directory('./fixtures/starter'),                // a whole directory
+    'src/checkout.ts': file('./fixtures/checkout.ts'), // one host file
+    '.env.example': 'ACME_API_KEY=\n',                // inline content
+  },
+}))
+```
+
+For more information, see [Files](/configuration/environments/files).
+
+## Repositories
+
+`workspace` starts the workspace from a git repository at a pinned ref:
+
+```ts title="evals/environments.ts"
+export const starter = defineEnvironment('starter', ({ git }) => ({
+  workspace: git('github:sindresorhus/camelcase', { ref: 'v2.0.0' }),
+}))
+```
+
+For more information, see [Repositories](/configuration/environments/repositories).
+
+## Skills
+
+`skills` places skills for the agent, such as a skill directory on the host:
+
+```ts title="evals/environments.ts"
+export const withSkill = starter.extend('starter-with-skill', ({ skill }) => ({
+  skills: [skill.local('./skills/acme-sdk')],
+}))
+```
+
+For more information, see [Skills](/configuration/environments/skills).
+
+## Rules
+
+`rules` writes project rules where the agent harness reads them:
+
+```ts title="evals/environments.ts"
+export const withRules = starter.extend('starter-with-rules', {
+  rules: `# Acme
+Call the Acme API through @acme/sdk.
+Do not call fetch directly.
+`,
+})
+```
+
+For more information, see [Rules](/configuration/environments/rules).
+
+## MCP servers
+
+`mcp` gives the agent MCP servers by name, such as a script that serves MCP over stdio:
+
+```ts title="evals/environments.ts"
+export const withMcp = starter.extend('starter-with-mcp', ({ mcp }) => ({
+  mcp: { acme: mcp.stdio('node', ['mcp/acme.mjs']) },
+}))
+```
+
+For more information, see [MCP servers](/configuration/environments/mcp-servers).
+
+## Toolchains
+
+A `docker()` sandbox with `install` adds tools to the image the trial runs in:
+
+```ts title="evals/environments.ts"
+import { docker } from '{{ pkg }}/sandbox'
+
+export const withJq = starter.extend('starter-with-jq', {
+  sandbox: docker({ install: ['apt-get update && apt-get install -y jq'] }),
+})
+```
+
+For more information, see [Toolchains](/configuration/environments/toolchains).
+
+## Setup commands
+
+`setup` runs commands in every trial before the agent starts, after the parent's:
+
+```ts title="evals/environments.ts"
+export const seeded = starter.extend('starter-seeded', {
+  setup: [{ run: 'npx tsx seed.ts', cwd: 'db', timeout: '10m' }],
+})
+```
+
+For more information, see [Setup commands](/configuration/environments/setup-commands).
+
+## Secrets
+
+`secret.fromEnv()` reads a host variable and brokers it only on the hosts you list:
+
+```ts title="evals/environments.ts"
+export const withApi = starter.extend('starter-with-api', ({ secret }) => ({
+  env: {
+    ACME_API_KEY: secret.fromEnv('ACME_API_KEY', {
+      hosts: ['acme-api.invertase.workers.dev'],
+    }),
+  },
+}))
+```
+
+For more information, see [Secrets](/configuration/environments/secrets).
+
+## Egress
+
+`egress` limits where the sandbox may connect, here to one host:
+
+```ts title="evals/environments.ts"
+export const lockedDown = starter.extend('starter-locked-down', {
+  egress: { allow: ['acme-api.invertase.workers.dev'] },
+})
+```
+
+For more information, see [Egress](/configuration/environments/egress).
 
 ## Reference
 
