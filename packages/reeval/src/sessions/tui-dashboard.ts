@@ -258,7 +258,7 @@ function oneShotBox(r: SessionsReport): DashboardBox {
         ]
           .filter(Boolean)
           .join('  ·  ')
-      : 'checked edit turns with no file edited again after a shell command',
+      : 'checked edit turns where no file needed touching again after a check',
     headers: ['Rate', 'Turns', 'By', 'Name'],
     numeric: [true, true, false, false],
     rows: rateRows,
@@ -276,7 +276,7 @@ function oneShotBox(r: SessionsReport): DashboardBox {
             `${shortId(t.sessionId)}#${t.turn} ${t.taskType}: ${t.files.join(', ')}`,
           ],
           detail: [
-            `Edited again after a shell command: ${t.files.join(', ')}`,
+            `Touched again after a check: ${t.files.join(', ')}`,
             ...(t.title ? [`Session: ${t.title}`] : []),
           ],
           sessionId: t.sessionId,

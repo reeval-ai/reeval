@@ -54,7 +54,7 @@ export type TurnOneShot = {
    * turn. An edit turn with none is left out of the rate: nothing showed its edits worked.
    */
   checked: boolean
-  /** Edits of a file already edited before a shell command that ran after that edit. */
+  /** Edits of a file that a check had already followed. */
   retries: number
   /** Edited files that were retried. */
   retriedFiles: string[]

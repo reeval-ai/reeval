@@ -141,7 +141,7 @@ describe('countRetries', () => {
     assert.deepEqual(r, { retries: 0, files: [] })
   })
 
-  test('the same file edited again after a shell command is a retry', () => {
+  test('touching a file again after a check has run on it is a retry', () => {
     const r = countRetries([
       edit('src/a.ts'),
       shell('pnpm test', { ok: false }),
@@ -156,7 +156,7 @@ describe('countRetries', () => {
     assert.equal(countRetries([edit('a.ts'), shell('pnpm build'), edit('a.ts')]).retries, 1)
   })
 
-  test('different files across shell steps are not a retry', () => {
+  test('moving on to other files after each check is not a retry', () => {
     const r = countRetries([
       edit('src/a.ts'),
       shell('pnpm test'),
@@ -167,11 +167,11 @@ describe('countRetries', () => {
     assert.equal(r.retries, 0)
   })
 
-  test('editing a file twice with no shell command between is not a retry', () => {
+  test('editing a file twice before any check runs is not a retry', () => {
     assert.equal(countRetries([edit('a.ts'), read('a.ts'), edit('a.ts')]).retries, 0)
   })
 
-  test('a read-only shell command between edits is research, not a check', () => {
+  test('lookups like rg, git diff and sed -n between edits do not count as a check', () => {
     const r = countRetries([
       edit('a.ts'),
       shell('rg foo src'),

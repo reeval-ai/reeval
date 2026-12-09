@@ -1156,7 +1156,7 @@ function tokenSummaryLine(i: SessionsInsights): string {
 }
 
 const ONE_SHOT_HEADING =
-  'One-shot rate (checked edit turns with no file edited again after a shell command)'
+  'One-shot rate (checked edit turns where no file needed touching again after a check)'
 
 function oneShotSummaryLine(i: SessionsInsights): string {
   const o = i.oneShot
