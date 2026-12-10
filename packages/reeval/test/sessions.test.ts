@@ -78,20 +78,21 @@ delete process.env.REEVAL_PRICES
 const savedEnv: Record<string, string | undefined> = {}
 /** The temporary home every test's sessions are written under and read from. */
 let h: SessionsHome
+const HOME_ENV = ['HOME', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIRS', 'XDG_CONFIG_HOME', 'APPDATA']
 
 beforeEach(() => {
-  for (const key of ['REEVAL_SESSIONS_DB', 'HOME', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIRS']) {
-    savedEnv[key] = process.env[key]
-  }
+  for (const key of ['REEVAL_SESSIONS_DB', ...HOME_ENV]) savedEnv[key] = process.env[key]
   const dbDir = mkdtempSync(join(tmpdir(), 'reeval-sessions-db-'))
   dirs.push(dbDir)
   process.env.REEVAL_SESSIONS_DB = join(dbDir, 'sessions.db')
-  delete process.env.CLAUDE_CONFIG_DIRS
   h = sessionsHome()
   dirs.push(h.home)
   // Code under test that reads `process.env` finds this home, never the machine's own sessions.
-  process.env.HOME = h.home
-  process.env.CLAUDE_CONFIG_DIR = h.env.CLAUDE_CONFIG_DIR
+  for (const key of HOME_ENV) {
+    const value = h.env[key]
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
 })
 
 afterEach(() => {
@@ -149,8 +150,7 @@ function runSessionsCli(cwd: string, args: string[]) {
   return runCli(cwd, args, {
     env: {
       REEVAL_SESSIONS_DB: process.env.REEVAL_SESSIONS_DB,
-      HOME: h.home,
-      CLAUDE_CONFIG_DIR: h.env.CLAUDE_CONFIG_DIR,
+      ...Object.fromEntries(HOME_ENV.map((key) => [key, h.env[key]])),
     },
   })
 }
