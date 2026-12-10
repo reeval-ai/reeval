@@ -680,6 +680,19 @@ function buildThreadFromRecord(
 }
 
 /**
+ * The last versions report built, by the sessions, snapshots and filters it was built from: the
+ * TUI reloads every second, and the report only changes when one of those does.
+ */
+let versionsCache: { key: string; report: VersionsReport } | null = null
+
+function countSnapshots(db: ReturnType<typeof openSessionsDb>, repoRoot: string): number {
+  const row = db
+    .prepare('SELECT COUNT(*) AS n FROM context_snapshots WHERE repo_root = ?')
+    .get(repoRoot) as { n?: number } | undefined
+  return Number(row?.n ?? 0)
+}
+
+/**
  * Loads the TUI snapshot from the global `sessions.db` rows for this canonical repository and the
  * aggregate `SessionsReport`. A session whose transcript changed within the active window is live.
  */
@@ -719,22 +732,11 @@ export function loadTuiSnapshot(options: {
   const comparison = previous
     ? comparePeriods({ window: previous, report: reportFor(previous) }, { window, report })
     : null
-  // The report above just read new sessions from disk.
-  const versions = options.versions
-    ? buildVersionsReport({
-        cwd: repoRoot,
-        dbPath,
-        ...(options.env ? { env: options.env } : {}),
-        ...windowReportOptions(scope, window),
-        ...(options.harness ? { harness: options.harness } : {}),
-        scan: false,
-      })
-    : null
-
   const spec = resolveSpec(repoRoot, options.specRef)
   let sessions: SessionRecord[] = []
   let eventsBySession = new Map<string, NormalizedEvent[]>()
   let snapshotFiles: ContextFileSnapshot[] = []
+  let snapshotCount = 0
   let projects: TuiProject[] = []
 
   if (existsSync(dbPath)) {
@@ -751,9 +753,35 @@ export function loadTuiSnapshot(options: {
       )
       const latestHash = readLatestSnapshotHash(db, repoRoot)
       snapshotFiles = latestHash ? readSnapshotFiles(db, repoRoot, latestHash) : []
+      if (options.versions) snapshotCount = countSnapshots(db, repoRoot)
     } finally {
       db.close()
     }
+  }
+  // `sessions` is the versions report's input: the window's sessions (it has no end) for the
+  // harness. The report above just read new sessions from disk.
+  let versions: VersionsReport | null = null
+  if (options.versions) {
+    const key = JSON.stringify([
+      repoRoot,
+      dbPath,
+      scope,
+      options.harness ?? null,
+      snapshotCount,
+      sessions.map((s) => [s.sessionId, s.updatedAt, s.costUsd]),
+    ])
+    if (versionsCache?.key !== key) {
+      const report = buildVersionsReport({
+        cwd: repoRoot,
+        dbPath,
+        ...(options.env ? { env: options.env } : {}),
+        ...windowReportOptions(scope, window),
+        ...(options.harness ? { harness: options.harness } : {}),
+        scan: false,
+      })
+      versionsCache = { key, report }
+    }
+    versions = versionsCache.report
   }
   if (!snapshotFiles.length) {
     const snap = snapshotContext(repoRoot, spec ? [spec] : loadRepoSpecs(repoRoot))

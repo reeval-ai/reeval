@@ -159,6 +159,9 @@ async function runSessionsView(flags: Flags, io: SessionsIo): Promise<number> {
   }
 
   const verbose = Boolean(flags.verbose?.length)
+  if (versions && (flags.spec || verbose)) {
+    throw new UsageError('--versions takes no --spec or --verbose outside the TUI; drop them')
+  }
   await pricesRefreshed
   const current = scopeWindow(scope, now)
   const reportFor = (window: typeof current) =>
@@ -334,7 +337,10 @@ function runToEval(flags: Flags, args: string[], io: SessionsIo): number {
   if (!sessionRef) {
     throw new UsageError('reeval sessions to-eval requires a <session-id> argument.')
   }
-  if (flags.against) return runVersionsEval(flags, sessionRef, flags.against, io)
+  if (flags.against !== undefined) {
+    if (!flags.against.trim()) throw new UsageError('--against needs a bundle hash.')
+    return runVersionsEval(flags, sessionRef, flags.against, io)
+  }
   const result = generateSessionEval({
     cwd: io.cwd,
     sessionRef,
@@ -374,11 +380,12 @@ function runVersionsEval(
     io.out(result.source.trimEnd())
     return 0
   }
-  const placed = result.baseline.files.length + result.variant.files.length
+  const placed =
+    result.shared.files.length + result.baseline.files.length + result.variant.files.length
   io.out(
     [
       `Wrote ${fromCwd(result.outPath)} from session ${result.sessionId}`,
-      `  Baseline ${result.baseline.hash.slice(0, 12)}  |  Variant ${result.variant.hash.slice(0, 12)}  |  Changed context files: ${result.changedFiles.length} (${placed} copied)`,
+      `  Baseline ${result.baseline.hash.slice(0, 12)}  |  Variant ${result.variant.hash.slice(0, 12)}  |  Context files: ${result.changedFiles.length} changed, ${result.shared.files.length + result.shared.unreadable.length} shared (${placed} copied)`,
       `  Fill in the task, then run it: reeval run ${basename(result.outPath).replace(/\.eval\.ts$/, '')}`,
     ].join('\n'),
   )

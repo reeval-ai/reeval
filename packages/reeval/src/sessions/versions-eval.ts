@@ -1,6 +1,7 @@
 // `reeval sessions to-eval <session-id> --against <bundle-hash>`: scaffolds a controlled eval that
-// runs one session's task on two context bundle versions, the older as the baseline. The context
-// files that differ are copied from each version's commit with `git show`; nothing comes from the
+// runs one session's task on two context bundle versions, the older as the baseline. Every context
+// file of each version is copied from its commit with `git show`: the unchanged ones into a shared
+// environment both sides extend, the differing ones into each side. Nothing comes from the
 // sessions database but paths, hashes and commits.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -19,15 +20,18 @@ import { escapeSingle, selectValidationCommands } from './to-eval.ts'
 import type { NormalizedEvent } from './types.ts'
 import { diffBundleFiles, type VersionFileChange } from './versions.ts'
 
-/** One side of the comparison: a bundle version and the context files placed for it. */
-export type EvalBundleSide = {
+/** Context files copied for an environment: each workspace path and its copy, from the eval file. */
+export type PlacedContextFiles = {
+  files: Array<{ path: string; source: string }>
+  /** Paths `git show` couldn't read at the commit. */
+  unreadable: string[]
+}
+
+/** One side of the comparison: a bundle version and the context files that differ on it. */
+export type EvalBundleSide = PlacedContextFiles & {
   hash: string
   gitSha: string | null
   firstSeen: string
-  /** Context files that differ from the other side and exist on this one. */
-  files: Array<{ path: string; source: string }>
-  /** Paths `git show` couldn't read at this version's commit. */
-  unreadable: string[]
 }
 
 export type VersionsEvalResult = {
@@ -36,6 +40,8 @@ export type VersionsEvalResult = {
   dryRun: boolean
   baseline: EvalBundleSide
   variant: EvalBundleSide
+  /** The context files both versions have unchanged, read at the baseline's commit. */
+  shared: PlacedContextFiles
   changedFiles: VersionFileChange[]
   source: string
 }
@@ -95,14 +101,18 @@ function gitShow(repoRoot: string, sha: string, path: string): Buffer | null {
   }
 }
 
-/** Renders the eval: two environments that place each version's differing context files. */
+/**
+ * Renders the eval: a shared environment with the unchanged context files, extended by one per
+ * version with the files that differ.
+ */
 export function renderVersionsEvalSource(options: {
   sessionId: string
   events: readonly NormalizedEvent[]
   baseline: EvalBundleSide
   variant: EvalBundleSide
+  shared: PlacedContextFiles
 }): string {
-  const { sessionId, events, baseline, variant } = options
+  const { sessionId, events, baseline, variant, shared } = options
   const touched = [
     ...new Set(events.filter((e) => e.type === 'file_edit' && e.path).map((e) => e.path as string)),
   ].sort((a, b) => a.localeCompare(b))
@@ -116,38 +126,42 @@ export function renderVersionsEvalSource(options: {
     ...(checks.length ? ['succeeded'] : []),
   ]
 
-  const env = (name: string, side: EvalBundleSide): string[] => {
-    const id = `bundle-${side.hash.slice(0, 8)}`
-    const head = `const ${name} = defineEnvironment('${id}'`
-    const missing = side.unreadable.map(
-      (p) =>
-        `// TODO: ${p} couldn't be read at ${side.gitSha?.slice(0, 7) ?? 'an unknown commit'}.`,
+  const env = (head: string, placed: PlacedContextFiles, gitSha: string | null): string[] => {
+    const missing = placed.unreadable.map(
+      (p) => `// TODO: ${p} couldn't be read at ${gitSha?.slice(0, 7) ?? 'an unknown commit'}.`,
     )
-    if (!side.files.length) return [...missing, `${head}, {})`]
+    if (!placed.files.length) return [...missing, `${head}, {})`]
     return [
       ...missing,
       `${head}, ({ file }) => ({`,
       '  files: {',
-      ...side.files.map((f) => `    '${escapeSingle(f.path)}': file('${escapeSingle(f.source)}'),`),
+      ...placed.files.map(
+        (f) => `    '${escapeSingle(f.path)}': file('${escapeSingle(f.source)}'),`,
+      ),
       '  },',
       '}))',
     ]
   }
+  const side = (name: string, v: EvalBundleSide) =>
+    env(`const ${name} = context.extend('bundle-${v.hash.slice(0, 8)}'`, v, v.gitSha)
 
   const lines = [
     `// Compares context bundle ${short(baseline.hash)} (baseline) with ${short(variant.hash)} (variant),`,
     `// scaffolded from reeval session ${sessionId}.`,
     `// Baseline commit: ${baseline.gitSha ?? 'unknown'}. Variant commit: ${variant.gitSha ?? 'unknown'}.`,
-    '// Each environment places only the context files that differ between the versions. Add the',
-    '// project files the task needs to both, so the context is the only difference.',
+    '// `context` places the context files both versions share; each version adds the ones that',
+    '// differ. Add the project files the task needs to `context`, so the context files are the only',
+    '// difference.',
     `import { defineEnvironment, defineEval } from 'reeval'`,
     ...(graderImports.length
       ? [`import { ${graderImports.join(', ')} } from 'reeval/graders'`]
       : []),
     '',
-    ...env('baseline', baseline),
+    ...env(`const context = defineEnvironment('bundle-context'`, shared, baseline.gitSha),
     '',
-    ...env('variant', variant),
+    ...side('baseline', baseline),
+    '',
+    ...side('variant', variant),
     '',
     'export default defineEval({',
     `  name: 'bundles-${baseline.hash.slice(0, 8)}-${variant.hash.slice(0, 8)}',`,
@@ -173,8 +187,9 @@ export function renderVersionsEvalSource(options: {
 }
 
 /**
- * Writes `evals/bundles-<a>-<b>.eval.ts` and each version's differing context files under
- * `evals/bundles/<hash>/`, so `reeval run` can show whether the newer version helped.
+ * Writes `evals/bundles-<a>-<b>.eval.ts` and each version's context files under
+ * `evals/bundles/<hash>/` (the shared ones under the baseline's), so `reeval run` can show whether
+ * the newer version helped.
  */
 export function generateVersionsEval(options: {
   cwd: string
@@ -245,27 +260,38 @@ export function generateVersionsEval(options: {
     }
 
     const writes: Array<{ to: string; data: Buffer }> = []
-    const side = (v: typeof a, present: (f: VersionFileChange) => boolean): EvalBundleSide => {
-      const result: EvalBundleSide = {
-        hash: v.hash,
-        gitSha: v.gitSha,
-        firstSeen: v.firstSeen,
-        files: [],
-        unreadable: [],
-      }
-      for (const f of changedFiles.filter(present)) {
-        const data = gitShow(repoRoot, v.gitSha as string, f.path)
+    const place = (v: typeof a, paths: readonly string[]): PlacedContextFiles => {
+      const result: PlacedContextFiles = { files: [], unreadable: [] }
+      for (const path of paths) {
+        const data = gitShow(repoRoot, v.gitSha as string, path)
         if (!data) {
-          result.unreadable.push(f.path)
+          result.unreadable.push(path)
           continue
         }
-        const to = join(bundlesDir, short(v.hash), f.path)
+        const to = join(bundlesDir, short(v.hash), path)
         const rel = relative(dirname(outPath), to).split('\\').join('/')
-        result.files.push({ path: f.path, source: rel.startsWith('.') ? rel : `./${rel}` })
+        result.files.push({ path, source: rel.startsWith('.') ? rel : `./${rel}` })
         writes.push({ to, data })
       }
       return result
     }
+    const side = (v: typeof a, present: (f: VersionFileChange) => boolean): EvalBundleSide => ({
+      hash: v.hash,
+      gitSha: v.gitSha,
+      firstSeen: v.firstSeen,
+      ...place(
+        v,
+        changedFiles.filter(present).map((f) => f.path),
+      ),
+    })
+    const changed = new Set(changedFiles.map((f) => f.path))
+    const shared = place(
+      a,
+      a.files
+        .map((f) => f.path)
+        .filter((p) => !changed.has(p))
+        .sort((x, y) => x.localeCompare(y)),
+    )
     const baseline = side(a, (f) => f.change !== 'added')
     const variant = side(b, (f) => f.change !== 'removed')
     const source = renderVersionsEvalSource({
@@ -273,6 +299,7 @@ export function generateVersionsEval(options: {
       events: listSessionEvents(db, session.sessionId),
       baseline,
       variant,
+      shared,
     })
 
     if (!options.dryRun) {
@@ -289,6 +316,7 @@ export function generateVersionsEval(options: {
       dryRun: !!options.dryRun,
       baseline,
       variant,
+      shared,
       changedFiles,
       source,
     }

@@ -55,15 +55,29 @@ const METRICS: ReadonlyArray<{
   label: string
   unit: MetricUnit
   better: 'up' | 'down' | null
+  /** A change smaller than this, in the metric's own unit, counts as noise (even from 0). */
+  floor: number
 }> = [
-  { key: 'medianTurns', label: 'Median turns', unit: 'count', better: null },
-  { key: 'turnActiveMs', label: 'Active time / turn', unit: 'ms', better: 'down' },
-  { key: 'toolErrorRatePct', label: 'Tool error rate', unit: 'pct', better: 'down' },
-  { key: 'frictionPerSession', label: 'Friction / session', unit: 'rate', better: 'down' },
-  { key: 'thrashPerSession', label: 'Thrash / session', unit: 'rate', better: 'down' },
-  { key: 'tokensPerTurn', label: 'Tokens / turn', unit: 'count', better: 'down' },
-  { key: 'costPerSession', label: 'Cost / session', unit: 'usd', better: 'down' },
-  { key: 'cacheHitPct', label: 'Cache hit', unit: 'pct', better: 'up' },
+  { key: 'medianTurns', label: 'Median turns', unit: 'count', better: null, floor: 1 },
+  { key: 'turnActiveMs', label: 'Active time / turn', unit: 'ms', better: 'down', floor: 1000 },
+  {
+    key: 'toolErrorRatePct',
+    label: 'Tool error rate',
+    unit: 'pct',
+    better: 'down',
+    floor: NOISE_PP,
+  },
+  {
+    key: 'frictionPerSession',
+    label: 'Friction / session',
+    unit: 'rate',
+    better: 'down',
+    floor: 0.1,
+  },
+  { key: 'thrashPerSession', label: 'Thrash / session', unit: 'rate', better: 'down', floor: 0.1 },
+  { key: 'tokensPerTurn', label: 'Tokens / turn', unit: 'count', better: 'down', floor: 100 },
+  { key: 'costPerSession', label: 'Cost / session', unit: 'usd', better: 'down', floor: 0.01 },
+  { key: 'cacheHitPct', label: 'Cache hit', unit: 'pct', better: 'up', floor: NOISE_PP },
 ]
 
 /** A version's metrics; null where there is nothing to measure. */
@@ -256,23 +270,27 @@ function versionValues(input: VersionsInput, sessions: readonly SessionRecord[])
   }
 }
 
+/**
+ * A change is noise under the metric's absolute floor, and for a metric that isn't a percentage,
+ * also under {@link NOISE_PCT} of the earlier value. The floor alone judges a change from 0.
+ */
 function trendOf(
   unit: MetricUnit,
   better: 'up' | 'down' | null,
+  floor: number,
   from: number | null,
   to: number | null,
 ): VersionMetric['trend'] {
   if (better === null || from === null || to === null || from === to) return null
-  if (unit === 'pct') {
-    if (Math.abs(to - from) < NOISE_PP) return null
-  } else if (from !== 0 && (Math.abs(to - from) / Math.abs(from)) * 100 < NOISE_PCT) {
+  if (Math.abs(to - from) < floor) return null
+  if (unit !== 'pct' && from !== 0 && (Math.abs(to - from) / Math.abs(from)) * 100 < NOISE_PCT) {
     return null
   }
   return to > from === (better === 'up') ? 'good' : 'bad'
 }
 
 function compareValues(a: VersionValues, b: VersionValues): VersionMetric[] {
-  return METRICS.map(({ key, label, unit, better }) => {
+  return METRICS.map(({ key, label, unit, better, floor }) => {
     const from = a[key]
     const to = b[key]
     const raw = from === null || to === null ? null : to - from
@@ -290,7 +308,7 @@ function compareValues(a: VersionValues, b: VersionValues): VersionMetric[] {
       delta,
       deltaPct,
       better,
-      trend: trendOf(unit, better, from, to),
+      trend: trendOf(unit, better, floor, from, to),
       ...(key === 'costPerSession' ? { source: { from: a.costSource, to: b.costSource } } : {}),
     }
   })
@@ -526,7 +544,8 @@ export const VERDICT_LABELS: Record<VersionVerdict, string> = {
 export const VERSIONS_NOTES = [
   "A version is the context files (rules, skills, docs) at the commit a session started on, so an edit shows up as a new version only once it's committed.",
   "Sessions aren't controlled: the tasks differ between versions. Prove a difference with the to-eval command, which runs one task on both versions.",
-  `A verdict needs ${MIN_VERSION_SESSIONS} sessions on each side; under ${CONFIDENT_VERSION_SESSIONS} it's low confidence. Changes under ${NOISE_PCT}% (${NOISE_PP}pp for rates) count as noise.`,
+  `A verdict needs ${MIN_VERSION_SESSIONS} sessions on each side; under ${CONFIDENT_VERSION_SESSIONS} it's low confidence. Changes under ${NOISE_PCT}% (${NOISE_PP}pp for rates), or too small to matter (such as under $0.01 a session), count as noise.`,
+  'Versions are ordered by their first session, and each compares with the one before it. A session on a version seen before (after a revert, or on another branch) joins that version rather than starting a new one.',
 ]
 
 const fmtInt = (n: number) => Math.round(n).toLocaleString('en-US')
@@ -836,7 +855,11 @@ export function formatVersionsMarkdown(r: VersionsReport): string {
     }
     const estimate = estimateLine(cmp)
     if (estimate) lines.push('', estimate)
-    if (cmp.files?.length) {
+    if (cmp.files === null) {
+      lines.push('', 'Changed files unknown: a snapshot is not stored.')
+    } else if (cmp.files.length === 0) {
+      lines.push('', 'No context file differs (same files, new hash).')
+    } else {
       lines.push('', 'Changed files:', '')
       for (const f of cmp.files) lines.push(`- \`${fileLine(f, cmp.estimate?.harness)}\``)
     }

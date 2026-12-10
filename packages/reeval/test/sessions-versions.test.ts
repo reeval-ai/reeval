@@ -23,6 +23,7 @@ import {
   loadTuiSnapshot,
   reduceTuiKey,
   renderTuiFrame,
+  type TuiState,
 } from '../src/sessions/tui-model.ts'
 import type {
   ContextFileSnapshot,
@@ -33,6 +34,7 @@ import type {
 import {
   compareBundleVersions,
   diffBundleFiles,
+  formatVersionsMarkdown,
   formatVersionsReport,
   renderVersionsView,
   type VersionsInput,
@@ -288,6 +290,48 @@ describe('compareBundleVersions', () => {
     assert.deepEqual(cmp?.regressed, [])
     assert.equal(cmp?.verdict, 'did-not-help')
   })
+
+  test('a rise from 0 under the metric floor is noise, and one over it is a regression', () => {
+    const v1 = batch('a', HASH_A, '2026-12-01', 25, { costUsd: 0, toolErrors: 0 })
+    // One session in 25 cost a cent: $0.0004 a session.
+    const v2 = batch('b', HASH_B, '2026-12-02', 25, { costUsd: 0, toolErrors: 0 }).map((s, i) =>
+      i === 0 ? { ...s, costUsd: 0.01 } : s,
+    )
+    const small = compareBundleVersions(input([...v1, ...v2], {}, new Map())).comparisons[0]
+    const cost = small?.metrics.find((m) => m.key === 'costPerSession')
+    assert.equal(cost?.from, 0)
+    assert.equal(cost?.to, 0.0004)
+    assert.equal(cost?.deltaPct, null)
+    assert.equal(cost?.trend, null)
+    assert.deepEqual(small?.regressed, [])
+
+    const v3 = batch('b', HASH_B, '2026-12-02', 25, { costUsd: 0.05, toolErrors: 0 })
+    const big = compareBundleVersions(input([...v1, ...v3], {}, new Map())).comparisons[0]
+    assert.equal(big?.metrics.find((m) => m.key === 'costPerSession')?.trend, 'bad')
+    assert.deepEqual(big?.regressed, ['costPerSession'])
+  })
+
+  test('a version seen again after another joins its first group', () => {
+    const r = compareBundleVersions(
+      input(
+        [
+          ...batch('a', HASH_A, '2026-12-01', 2),
+          ...batch('b', HASH_B, '2026-12-02', 2),
+          ...batch('r', HASH_A, '2026-12-03', 2),
+        ],
+        {},
+        new Map(),
+      ),
+    )
+    assert.deepEqual(
+      r.versions.map((v) => [v.hash, v.sessions]),
+      [
+        [HASH_A, 4],
+        [HASH_B, 2],
+      ],
+    )
+    assert.equal(r.comparisons.length, 1)
+  })
 })
 
 test('diffBundleFiles lists added, removed and modified files by token change', () => {
@@ -338,6 +382,31 @@ test('the plain report shows each sample, says when it is too small, and hands o
   assert.match(text, /M CLAUDE\.md {2}\+200 eager/)
   assert.match(text, /Prove it: reeval sessions to-eval b5 --against aaaa00000000/)
   assert.match(text, /only once it's committed/)
+  assert.match(text, /joins that version rather than starting a new one/)
+})
+
+test('the Markdown report has a table per comparison and says when files are unknown', () => {
+  const report = sampleReport()
+  let md = formatVersionsMarkdown(report)
+  assert.match(md, /^## Context versions/)
+  assert.match(md, /\| v1 \| `aaaa00000000` \| `abcdef1` \| .* \| 3 \| 0 \|/)
+  assert.match(md, /### v2 vs v1/)
+  assert.match(md, /\*\*… too few sessions to judge\*\* \(\d+ better, \d+ worse\)\. n=3 vs 6/)
+  assert.match(md, /\| Cost \/ session \| /)
+  assert.match(md, /Changed files:\n\n- `M CLAUDE\.md {2}\+200 eager`/)
+  assert.match(md, /Prove it: `reeval sessions to-eval b5 --against aaaa00000000`/)
+  assert.match(md, /- A version is the context files/)
+
+  const cmp = report.comparisons[0]
+  assert.ok(cmp)
+  md = formatVersionsMarkdown({ ...report, comparisons: [{ ...cmp, files: null }] })
+  assert.match(md, /Changed files unknown: a snapshot is not stored\./)
+  md = formatVersionsMarkdown({ ...report, comparisons: [{ ...cmp, files: [] }] })
+  assert.match(md, /No context file differs/)
+  assert.match(
+    formatVersionsMarkdown({ ...report, versions: [], comparisons: [] }),
+    /No session in this period started on a recorded context bundle\./,
+  )
 })
 
 test('the TUI view shows the selected comparison', () => {
@@ -474,7 +543,98 @@ test('reeval sessions --versions --json and the TUI read versions from the datab
   assert.equal(reduceTuiKey(state, { input: '', escape: true }).versions, false)
 })
 
-test('to-eval --against scaffolds a baseline/variant eval with each version’s changed files', () => {
+test('reeval sessions --versions refuses --spec and --verbose in the printed report', async () => {
+  const dbPath = process.env.REEVAL_SESSIONS_DB as string
+  const io = { cwd: gitRepo(), out: () => {}, dbPath }
+  await assert.rejects(
+    sessionsCommand({ versions: true, plain: true, spec: 'x' }, [], io),
+    /--versions takes no --spec or --verbose/,
+  )
+  await assert.rejects(
+    sessionsCommand({ versions: true, json: true, verbose: [true] }, [], io),
+    /--versions takes no --spec or --verbose/,
+  )
+})
+
+/** A report with `count` comparisons, one version a day. */
+function chainReport(count: number): VersionsReport {
+  const hashes = Array.from({ length: count + 1 }, (_, i) => `${i}`.padStart(64, 'f'))
+  return {
+    repoRoot: '/repo',
+    since: null,
+    period: 'all',
+    harnessFilter: null,
+    ...compareBundleVersions(
+      input(
+        hashes.flatMap((h, i) => batch(`s${i}-`, h, `2026-12-0${i + 1}`, 1)),
+        {},
+        new Map(),
+      ),
+    ),
+  }
+}
+
+test('the TUI versions view moves between comparisons and clamps after a reload with fewer', () => {
+  const repo = gitRepo()
+  const dbPath = process.env.REEVAL_SESSIONS_DB as string
+  const loaded = loadTuiSnapshot({ cwd: repo, dbPath, versions: true })
+  let state: TuiState = createInitialTuiState({ ...loaded, versions: chainReport(3) })
+  assert.equal(state.versionCursor, null)
+  const pointed = (s: TuiState) =>
+    renderTuiFrame(s, 120, colors(false), 0, 60)
+      .body.map((l) => l.text)
+      .join('\n')
+      .match(/▸ (v\d)/)?.[1]
+  assert.equal(pointed(state), 'v4')
+
+  state = reduceTuiKey(state, { input: '', upArrow: true })
+  assert.equal(state.versionCursor, 1)
+  state = reduceTuiKey(state, { input: 'k' })
+  assert.equal(state.versionCursor, 0)
+  state = reduceTuiKey(state, { input: 'k' })
+  assert.equal(state.versionCursor, 0)
+  assert.equal(pointed(state), 'v2')
+  state = reduceTuiKey(state, { input: 'j' })
+  state = reduceTuiKey(state, { input: '', downArrow: true })
+  state = reduceTuiKey(state, { input: '', downArrow: true })
+  assert.equal(state.versionCursor, 2)
+  assert.equal(pointed(state), 'v4')
+
+  // A reload with one comparison: the view shows it, and the next key moves from it.
+  state = { ...state, snapshot: { ...state.snapshot, versions: chainReport(1) } }
+  assert.equal(pointed(state), 'v2')
+  state = reduceTuiKey(state, { input: 'j' })
+  assert.equal(state.versionCursor, 0)
+  state = reduceTuiKey(state, { input: 'k' })
+  assert.equal(state.versionCursor, 0)
+
+  // No comparison: keys leave the cursor alone.
+  state = { ...state, snapshot: { ...state.snapshot, versions: chainReport(0) } }
+  assert.equal(reduceTuiKey(state, { input: 'j' }).versionCursor, 0)
+})
+
+test('the TUI reuses the versions report until the sessions change', () => {
+  const repo = gitRepo()
+  const dbPath = process.env.REEVAL_SESSIONS_DB as string
+  const { two } = recordVersions(repo, dbPath)
+  const first = loadTuiSnapshot({ cwd: repo, dbPath, versions: true })
+  const again = loadTuiSnapshot({ cwd: repo, dbPath, versions: true })
+  assert.ok(first.versions)
+  assert.equal(again.versions, first.versions)
+  saveSessions(dbPath, [
+    session('later', {
+      repoRoot: repo,
+      bundleHashStart: two.hash,
+      bundleHashEnd: two.hash,
+      startedAt: '2026-12-03T10:00:00.000Z',
+    }),
+  ])
+  const changed = loadTuiSnapshot({ cwd: repo, dbPath, versions: true })
+  assert.notEqual(changed.versions, first.versions)
+  assert.equal(changed.versions?.versions[1]?.sessions, 6)
+})
+
+test('to-eval --against scaffolds a baseline/variant eval over a shared context', () => {
   const repo = gitRepo()
   const dbPath = process.env.REEVAL_SESSIONS_DB as string
   const { one, two } = recordVersions(repo, dbPath)
@@ -495,6 +655,26 @@ test('to-eval --against scaffolds a baseline/variant eval with each version’s 
   assert.equal(result.outPath, evalPath)
   const source = readFileSync(evalPath, 'utf8')
   assert.match(source, /compare: \{ baseline, variants: \[variant\] \}/)
+  // AGENTS.md didn't change: both sides get it from the shared environment they extend.
+  assert.deepEqual(
+    result.shared.files.map((f) => f.path),
+    ['AGENTS.md'],
+  )
+  assert.ok(
+    source.includes(
+      [
+        "const context = defineEnvironment('bundle-context', ({ file }) => ({",
+        '  files: {',
+        `    'AGENTS.md': file('./bundles/${one.hash.slice(0, 12)}/AGENTS.md'),`,
+      ].join('\n'),
+    ),
+  )
+  assert.ok(source.includes(`const baseline = context.extend('bundle-${one.hash.slice(0, 8)}'`))
+  assert.ok(source.includes(`const variant = context.extend('bundle-${two.hash.slice(0, 8)}'`))
+  assert.equal(
+    readFileSync(join(repo, 'evals/bundles', one.hash.slice(0, 12), 'AGENTS.md'), 'utf8'),
+    '# Agents\n',
+  )
   assert.match(
     source,
     new RegExp(`'CLAUDE.md': file\\('./bundles/${one.hash.slice(0, 12)}/CLAUDE.md'\\)`),
@@ -545,4 +725,75 @@ test('to-eval --against scaffolds a baseline/variant eval with each version’s 
   // The older version is the baseline whichever side the session ran on.
   assert.equal(dry.baseline.hash, one.hash)
   assert.equal(existsSync(join(repo, 'evals/dry.eval.ts')), false)
+})
+
+test('to-eval --against refuses a bad, ambiguous, unknown or unstored bundle', async () => {
+  const repo = gitRepo()
+  const dbPath = process.env.REEVAL_SESSIONS_DB as string
+  const { one } = recordVersions(repo, dbPath)
+  // Two versions with no snapshot stored, whose hashes share a prefix.
+  const fake1 = `ffff1${'0'.repeat(59)}`
+  const fake2 = `ffff2${'0'.repeat(59)}`
+  saveSessions(dbPath, [
+    session('fake1', { repoRoot: repo, bundleHashStart: fake1, bundleHashEnd: fake1 }),
+    session('fake2', { repoRoot: repo, bundleHashStart: fake2, bundleHashEnd: fake2 }),
+  ])
+  const run = (against: string, sessionRef = 'new4') =>
+    generateVersionsEval({ cwd: repo, sessionRef, against, dbPath, dryRun: true })
+
+  assert.throws(() => run('zzzz'), /at least 4 hex characters \(got "zzzz"\)/)
+  assert.throws(() => run('abc'), /at least 4 hex characters/)
+  assert.throws(() => run('ffff'), /matches 2 versions: ffff10000000, ffff20000000/)
+  assert.throws(() => run('dead0'), /No session in .* started on a bundle matching "dead0"/)
+  assert.throws(() => run('ffff1'), /Bundle ffff10000000 has no stored snapshot with a commit/)
+  assert.throws(
+    () => run(one.hash.slice(0, 8), 'fake2'),
+    /Bundle ffff20000000 has no stored snapshot with a commit/,
+  )
+
+  const io = { cwd: repo, out: () => {}, dbPath }
+  await assert.rejects(
+    sessionsCommand({ against: '' }, ['to-eval', 'new4'], io),
+    /--against needs a bundle hash/,
+  )
+  await assert.rejects(
+    sessionsCommand({ against: '  ' }, ['to-eval', 'new4'], io),
+    /--against needs a bundle hash/,
+  )
+})
+
+test('to-eval --against leaves a TODO for a context file git cannot read', () => {
+  const repo = gitRepo()
+  const dbPath = process.env.REEVAL_SESSIONS_DB as string
+  const { one, two } = recordVersions(repo, dbPath)
+  // The newer version's snapshot lists a file its commit doesn't have.
+  const db = openSessionsDb(dbPath)
+  try {
+    db.prepare('DELETE FROM context_snapshots WHERE hash = ?').run(two.hash)
+    saveContextSnapshot(
+      db,
+      {
+        ...two,
+        files: [...two.files, file('docs/ghost.md', 'g', 50)],
+        fileCount: two.fileCount + 1,
+      },
+      '2026-12-02T09:00:00.000Z',
+    )
+  } finally {
+    db.close()
+  }
+  const result = generateVersionsEval({
+    cwd: repo,
+    sessionRef: 'new4',
+    against: one.hash.slice(0, 8),
+    dbPath,
+    dryRun: true,
+  })
+  assert.deepEqual(result.variant.unreadable, ['docs/ghost.md'])
+  assert.ok(!result.variant.files.some((f) => f.path === 'docs/ghost.md'))
+  assert.ok(
+    result.source.includes(
+      `// TODO: docs/ghost.md couldn't be read at ${two.gitSha?.slice(0, 7)}.`,
+    ),
+  )
 })
