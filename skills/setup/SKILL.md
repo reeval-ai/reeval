@@ -54,10 +54,14 @@ however clear the choice looks from the repo. Your first reply is the proposal a
 question, with nothing installed or written yet: end your turn there and wait for the answer.
 
 **In a project,** say in two or three sentences what you found and what you propose, then ask
-and stop. For example: "This repo has two skills. I'd set up reeval with one eval that runs Cursor
-on a billing task with and without `acme-billing`, to show what the skill changes. Shall I set
-up evals for this project?" With no skills, propose the rules file or a task in the code
-instead.
+and stop. Name the one rule you'd test and why an agent without the skill would likely miss it:
+that's what makes the proposal about this project. For example: "This repo has two skills.
+`acme-billing` says money is stored in cents with a currency beside it, which nothing in the
+code shows. I'd set up reeval with one eval that runs Cursor on a billing task with and without
+the skill, to show whether it changes that. Shall I set up evals for this project?" With no
+skills, propose the rules file or a task in the code instead. When the user asks what their
+skills or rules change across the project, rather than for a first setup, the audit skill
+(`skills/audit/SKILL.md`) is the one to follow.
 
 **In an empty directory, or when the user says no,** ask what they want to evaluate (an SDK, an
 API, a library, docs or a skill they're writing, a kind of task) and stop. When they answer,
@@ -174,12 +178,19 @@ npx reeval doctor               # Docker, image, keys; exit 1 names each fix
   seconds each. A canary that passes means a check isn't checking; an oracle that fails means a
   check is too narrow. Fix the check.
 
-Only start a real `npx reeval run` if the user asked for it or agrees: it runs a real agent on
-their key. One compare (8 trials) on Cursor is several minutes.
+When `doctor` exits 0, offer the real run with its price: `--dry-run` prints the scope,
+`Est. Time` and a `cost` line, so quote those three and ask whether to run it. Only start a
+real `npx reeval run` if the user asked for it or agrees: it runs a real agent on their key.
+One compare (8 trials) on Cursor is several minutes. When they agree, run it and hand over with
+the result (step 6), not with the command.
 
 ## 6. Hand over
 
-End with a short message, not a report:
+End with a short message, not a report. If a real run finished, its first line is the result in
+the project's words, with the run's own counts ("Without `acme-billing`, 0 of 4 trials stored the
+total in cents; with it, 4 of 4"), then the points below. Close with what keeps the answer
+true: `npx reeval diff --fail-on-regression` in CI, and a rerun when the model or the skill
+changes.
 
 1. What you added, one line per file, and what each eval asks.
 2. Each key the config needs by name (`CURSOR_API_KEY`, the analysis key) and whether `doctor`
