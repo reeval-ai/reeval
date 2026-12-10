@@ -686,6 +686,8 @@ export function upsertSessionWithEvents(
         subagent_count = excluded.subagent_count,
         subagent_usage = excluded.subagent_usage,
         updated_at = excluded.updated_at,
+        source = excluded.source,
+        usage_source = excluded.usage_source,
         time_rules = CASE WHEN ? THEN excluded.time_rules ELSE sessions.time_rules END`,
     ).run(
       session.sessionId,

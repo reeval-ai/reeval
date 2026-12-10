@@ -297,6 +297,51 @@ describe('Claude Code transcripts', () => {
     assert.equal(s.inputTokens, 999)
   })
 
+  test('a session stored again takes the new source and usage source', () => {
+    const repo = makeRepo()
+    const db = openSessionsDb(dbPath)
+    const session: SessionRecord = {
+      sessionId: 'sess-restored',
+      repoRoot: repo,
+      harness: 'cursor',
+      model: null,
+      startedAt: '2026-12-01T10:00:00Z',
+      endedAt: null,
+      durationMs: null,
+      gitSha: null,
+      gitBranch: 'main',
+      turns: 1,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      turn1InputTokens: null,
+      costUsd: null,
+      bundleHashStart: null,
+      bundleHashEnd: null,
+      bundleModified: false,
+      eagerTokens: 0,
+      lazyTokensAvailable: 0,
+      lazyTokensRead: 0,
+      toolCalls: 0,
+      toolErrors: 0,
+      preCompacts: 0,
+      source: 'transcript',
+      usageSource: 'none',
+      updatedAt: '2026-12-01T10:00:00Z',
+    }
+    try {
+      upsertSessionWithEvents(db, session, [])
+      upsertSessionWithEvents(db, { ...session, usageSource: 'usage_export', inputTokens: 50 }, [])
+    } finally {
+      db.close()
+    }
+    const s = stored('sess-restored') as SessionRecord
+    assert.equal(s.source, 'transcript')
+    assert.equal(s.usageSource, 'usage_export')
+    assert.equal(s.inputTokens, 50)
+  })
+
   test('marks a bundle changed during the session, and leaves the snapshot unknown without git', () => {
     const repo = makeRepo()
     writeClaudeSession(h, repo, 'sess-edit', [
