@@ -74,11 +74,6 @@ const shellText = (line: string) =>
 
 const word = (token: string) => token.replaceAll(LINE_BREAK, '\n').replaceAll('\\#', '#')
 
-/**
- * The command line's words, a list per segment, as shell-quote reads them: variables stay as
- * written, a glob is its pattern, a redirection drops its target, and a comment runs to the end
- * of its line.
- */
 /** shell-quote's tokens, or null for a line it rejects (whitespace inside `${...}`). */
 function tokensOf(text: string) {
   try {
@@ -88,6 +83,11 @@ function tokensOf(text: string) {
   }
 }
 
+/**
+ * The command line's words, a list per segment, as shell-quote reads them: variables stay as
+ * written, a glob is its pattern, a redirection drops its target, and a comment runs to the end
+ * of its line.
+ */
 function words(text: string): string[][] {
   const tokens = tokensOf(text)
   // A line shell-quote rejects is read as plain whitespace-separated words.
