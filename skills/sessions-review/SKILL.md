@@ -50,7 +50,7 @@ by design.
 ## 2. Confirm, then diagnose each finding
 
 Read the repo's agent context first: `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`,
-`.claude/rules/`, skills in `.agents/skills/`, `.claude/skills/` and `.cursor/skills/`, and the
+`.claude/rules/`, skills in `.agents/skills`, `.claude/skills` and `.cursor/skills`, and the
 scripts in `package.json` (or the build files).
 
 Then go through every friction and thrash item, and the top long turns and token items. The
