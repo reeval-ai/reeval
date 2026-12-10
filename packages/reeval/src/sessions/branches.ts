@@ -1,9 +1,11 @@
 // Spend and friction by git branch for `reeval sessions`, and yield: which sessions made commits
 // that shipped to the default branch. Reads local git only (no GitHub API).
 import { execFileSync } from 'node:child_process'
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { formatDuration, plural } from '../text.ts'
 import { findSessionThrash, type ThrashKind } from './insights.ts'
-import { type CostTotalSource, formatCostUsd, totalCostSource } from './pricing.ts'
+import { type CostTotalSource, costWithNote, formatCostUsd, totalCostSource } from './pricing.ts'
 import type { NormalizedEvent, SessionCostSource, SessionRecord } from './types.ts'
 
 /** A session's yield window runs from its start to its last activity plus this. */
@@ -20,7 +22,7 @@ export const YIELD_CATEGORIES: readonly YieldCategory[] = [
 
 /**
  * Whether a branch's work reached the default branch: `default_branch`, it is the default
- * branch; `squash_merged`, its tip's tree matches a commit on the default branch;
+ * branch; `squash_merged`, its net change matches a commit on the default branch by patch id;
  * `shipped`, a session on it made commits now on the default branch; `reverted`, its shipped
  * commits were reverted; `not_shipped`, none of that; `unknown`, no branch or no git history.
  */
@@ -48,8 +50,11 @@ export type BranchStat = {
   tokens: number
   /** Sessions whose tokens are unknown (Cursor without its usage export), left out of `tokens`. */
   tokensUnknown: number
+  /** Sum over the priced sessions. */
   costUsd: number | null
   costSource: CostTotalSource | null
+  /** Sessions with no cost, which `costUsd` leaves out. */
+  costUnknown: number
   toolCalls: number
   /** Friction: failed tool calls. */
   toolErrors: number
@@ -85,8 +90,11 @@ export type SessionYield = {
 
 export type YieldBucket = {
   sessions: number
+  /** Sum over the priced sessions. */
   costUsd: number | null
   costSource: CostTotalSource | null
+  /** Sessions with no cost, which `costUsd` leaves out. */
+  costUnknown: number
   /** Share of the priced sessions' cost; 0 when none is priced. */
   costPct: number
 }
@@ -115,7 +123,9 @@ export type BranchesReport = {
 }
 
 export const YIELD_RULES: readonly string[] = [
-  'Commits on any local or remote-tracking branch are matched to sessions by author time.',
+  'Only your commits count: the author or committer email is `git config user.email`, or a local reflog records the commit being made.',
+  "Your commits on local and remote-tracking branches, and on deleted branches up to their last tip in HEAD's reflog, are matched to sessions by author time.",
+  'Copies of a commit with the same patch id and author time (a rebase merge or a cherry-pick) count once, as the copy on the default branch.',
   `A session's window runs from its start to its last activity plus ${formatDuration(YIELD_WINDOW_PAD_MS)}.`,
   'Each commit is credited to at most one session: the tightest window holding it, then the earlier start, then the lower session id.',
   "When a branch's reflog shows the commit was made on it, sessions that started on that branch are preferred.",
@@ -123,7 +133,7 @@ export const YIELD_RULES: readonly string[] = [
   'reverted: at least half of the credited commits on the default branch were reverted ("This reverts commit <sha>").',
   'ambiguous: no commits, but its window held a commit another session was credited with.',
   'abandoned: otherwise.',
-  "A squash merge counts as shipped: an abandoned or ambiguous session is productive when its branch has commits of its own, the branch tip's tree matches a commit on the default branch, and one of the branch's own commits was made in the session's window.",
+  "A squash merge counts as shipped: an abandoned or ambiguous session is productive when its branch has commits of your own, the branch's net change since its merge base has the patch id of a commit on the default branch, and one of those own commits was made in the session's window. A deleted branch is read at its last tip in HEAD's reflog.",
 ]
 
 export const BRANCH_RECORDED_NOTE =
@@ -137,39 +147,41 @@ export type YieldCommit = {
   authoredMs: number
   onDefault: boolean
   reverted: boolean
-  /** The branch whose reflog recorded the commit being made on it, when one did. */
+  /** The branch a local reflog recorded the commit being made on, when one did. */
   madeOn: string | null
 }
 
-/** What a ref of a session's branch shows about its work landing as a squash merge. */
+/** What one tip of a session's branch shows about its work landing as a squash merge. */
 export type BranchTip = {
+  /** The ref, or the commit HEAD's reflog last recorded on the branch when no local ref is left. */
   ref: string
-  tree: string
-  /** The tree of its merge base with the default branch. */
-  baseTree: string | null
-  /** Author times of its commits not on the default branch. */
+  /** Patch id of the tip's net change since its merge base with the default branch; null when it changes nothing. */
+  netPatchId: string | null
+  /** Author times of your commits on it that are not on the default branch. */
   ownCommitMs: number[]
 }
 
 export type YieldGit = {
   defaultBranch: string
+  /** Your commits in the window, one per change (see {@link YIELD_RULES}). */
   commits: YieldCommit[]
-  /** Trees of the default branch's commits in the window. */
-  defaultTrees: ReadonlySet<string>
-  /** Refs per session branch name, local and remote-tracking. */
+  /** Patch ids of the default branch's commits in the window. */
+  defaultPatchIds: ReadonlySet<string>
+  /** Tips per session branch name: local, remote-tracking, and a deleted branch's last reflog tip. */
   tips: ReadonlyMap<string, BranchTip[]>
 }
 
 const GIT_MAX_BUFFER = 256 * 1024 * 1024
 
-function runGit(cwd: string, args: readonly string[]): string | null {
+function runGit(cwd: string, args: readonly string[], input?: string): string | null {
   try {
     return execFileSync('git', args, {
       cwd,
       encoding: 'utf8',
       timeout: 30_000,
       maxBuffer: GIT_MAX_BUFFER,
-      stdio: ['ignore', 'pipe', 'ignore'],
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'],
+      ...(input === undefined ? {} : { input }),
     }).trim()
   } catch {
     return null
@@ -199,10 +211,113 @@ function branchOfRef(ref: string): string | null {
   return remote?.[1] && remote[1] !== 'HEAD' ? remote[1] : null
 }
 
+/** A reflog subject for a commit made locally. */
+const MADE_SUBJECT = /^(commit|cherry-pick)\b/
+
+/** Patch ids by commit sha, or by `<base>..<tip>` for a net change; null when there is no diff. */
+const patchIdCache = new Map<string, string | null>()
+const PATCH_ID_CACHE_SIZE = 50_000
+
+function cachePatchId(key: string, id: string | null): void {
+  if (patchIdCache.size >= PATCH_ID_CACHE_SIZE) patchIdCache.clear()
+  patchIdCache.set(key, id)
+}
+
+/** Diffs without context lines, so a change's patch id holds after nearby lines move on. */
+const DIFF_ARGS = ['-U0', '--no-color', '--no-ext-diff', '--no-renames']
+
+/** `git patch-id --stable` of each of `shas`, computing only the ones not seen before. */
+function commitPatchIds(cwd: string, shas: readonly string[]): Map<string, string> {
+  const missing = [...new Set(shas)].filter((sha) => !patchIdCache.has(sha))
+  if (missing.length) {
+    const log = runGit(
+      cwd,
+      ['log', '--no-walk=unsorted', '--stdin', '--format=commit %H', '-p', ...DIFF_ARGS],
+      `${missing.join('\n')}\n`,
+    )
+    const found = new Map<string, string>()
+    if (log) {
+      for (const line of lines(runGit(cwd, ['patch-id', '--stable'], `${log}\n`))) {
+        const [id, sha] = line.split(' ')
+        if (id && sha) found.set(sha, id)
+      }
+    }
+    for (const sha of missing) cachePatchId(sha, found.get(sha) ?? null)
+  }
+  const out = new Map<string, string>()
+  for (const sha of shas) {
+    const id = patchIdCache.get(sha)
+    if (id) out.set(sha, id)
+  }
+  return out
+}
+
+/** `git patch-id --stable` of the change from `base` to `tip`; null when there is none. */
+function netPatchId(cwd: string, base: string, tip: string): string | null {
+  const key = `${base}..${tip}`
+  if (!patchIdCache.has(key)) {
+    const diff = runGit(cwd, ['diff', ...DIFF_ARGS, base, tip])
+    const out = diff ? runGit(cwd, ['patch-id', '--stable'], `${diff}\n`) : null
+    cachePatchId(key, out?.split(' ')[0] || null)
+  }
+  return patchIdCache.get(key) ?? null
+}
+
+/** The HEADs whose reflogs to read: this checkout's and each linked worktree's. */
+function headRefs(cwd: string): string[] {
+  const common = runGit(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  let ids: string[] = []
+  try {
+    ids = common ? readdirSync(join(common, 'worktrees')) : []
+  } catch {
+    ids = []
+  }
+  return ['HEAD', ...ids.map((id) => `worktrees/${id}/HEAD`)]
+}
+
+const DETACHED = /^[0-9a-f]{7,64}$/
+
 /**
- * Reads what yield needs from the repository at `cwd`: commits authored since `sinceMs`, the
- * default branch's trees, reverts, reflog branches, and the tips of `branches`. Null when `cwd`
- * isn't in a git repository or no default branch is found.
+ * Walks each HEAD's reflog newest first from the branch it is on now, so every entry gets the
+ * branch HEAD was on: the commits made on each branch, and each branch's last recorded tip.
+ */
+function readHeadReflogs(cwd: string): {
+  madeOn: Map<string, string>
+  made: Set<string>
+  lastTip: Map<string, string>
+} {
+  const madeOn = new Map<string, string>()
+  const made = new Set<string>()
+  const lastTip = new Map<string, string>()
+  for (const head of headRefs(cwd)) {
+    let current = runGit(cwd, ['symbolic-ref', '--quiet', '--short', head]) || null
+    let rebasing: string | null = null
+    for (const line of lines(runGit(cwd, ['log', '-g', head, '--format=%H%x1f%gs']))) {
+      const [sha, subject] = line.split('\x1f')
+      if (!sha || subject === undefined) continue
+      const finish = /^rebase(?: -i)? \(finish\): returning to refs\/heads\/(.+)$/.exec(subject)
+      if (finish?.[1]) current = finish[1]
+      if (current !== null && !lastTip.has(current)) lastTip.set(current, sha)
+      if (MADE_SUBJECT.test(subject)) {
+        made.add(sha)
+        if (current !== null && !madeOn.has(sha)) madeOn.set(sha, current)
+      }
+      // Older entries belong to the branch HEAD was on before this one.
+      const checkout = /^checkout: moving from (.+) to .+$/.exec(subject)
+      if (checkout?.[1]) current = DETACHED.test(checkout[1]) ? null : checkout[1]
+      else if (finish) {
+        rebasing = current
+        current = null
+      } else if (/^rebase(?: -i)? \(start\)/.test(subject)) current = rebasing
+    }
+  }
+  return { madeOn, made, lastTip }
+}
+
+/**
+ * Reads what yield needs from the repository at `cwd`: your commits authored since `sinceMs`,
+ * the default branch's patch ids, reverts, reflog branches, and the tips of `branches`. Null when
+ * `cwd` isn't in a git repository or no default branch is found.
  */
 export function readYieldGit(
   cwd: string,
@@ -213,16 +328,26 @@ export function readYieldGit(
   const def = findDefaultBranch(cwd)
   if (!def) return null
   const since = `--since=${new Date(sinceMs).toISOString()}`
+  const me = runGit(cwd, ['config', 'user.email'])?.toLowerCase() || null
+
+  const head = readHeadReflogs(cwd)
+  const made = head.made
+  const madeOn = new Map<string, string>()
+  for (const line of lines(runGit(cwd, ['log', '-g', '--branches', '--format=%H%x1f%gD%x1f%gs']))) {
+    const [sha, selector, subject] = line.split('\x1f')
+    if (!sha || !selector || !subject || !MADE_SUBJECT.test(subject)) continue
+    made.add(sha)
+    const branch = selector.replace(/@\{\d+\}$/, '').replace(/^refs\/heads\//, '')
+    if (!madeOn.has(sha)) madeOn.set(sha, branch)
+  }
+  for (const [sha, branch] of head.madeOn) if (!madeOn.has(sha)) madeOn.set(sha, branch)
+  const isMine = (sha: string, authorEmail = '', committerEmail = ''): boolean =>
+    made.has(sha) ||
+    (me !== null && (authorEmail.toLowerCase() === me || committerEmail.toLowerCase() === me))
 
   // Committer time is at or after author time, so `--since` (committer time) keeps every commit
   // authored in the window.
-  const defaultShas = new Set<string>()
-  const defaultTrees = new Set<string>()
-  for (const line of lines(runGit(cwd, ['log', since, '--format=%H %T', ...def.refs]))) {
-    const [sha, tree] = line.split(' ')
-    if (sha) defaultShas.add(sha)
-    if (tree) defaultTrees.add(tree)
-  }
+  const defaultShas = new Set(lines(runGit(cwd, ['log', since, '--format=%H', ...def.refs])))
 
   const revertedShas = new Set<string>()
   const bodies = runGit(cwd, [
@@ -240,23 +365,26 @@ export function readYieldGit(
     revertedShas.has(sha) ||
     [...revertedShas].some((r) => r.length < sha.length && sha.startsWith(r))
 
-  const madeOn = new Map<string, string>()
-  for (const line of lines(runGit(cwd, ['log', '-g', '--branches', '--format=%H%x1f%gD%x1f%gs']))) {
-    const [sha, selector, subject] = line.split('\x1f')
-    if (!sha || !selector || !subject) continue
-    if (!/^(commit|cherry-pick)/.test(subject)) continue
-    const branch = selector.replace(/@\{\d+\}$/, '').replace(/^refs\/heads\//, '')
-    if (!madeOn.has(sha)) madeOn.set(sha, branch)
-  }
+  const localBranches = new Set(
+    lines(runGit(cwd, ['for-each-ref', 'refs/heads', '--format=%(refname:short)'])),
+  )
+  // A deleted branch's commits stay reachable from its last tip in HEAD's reflog.
+  const goneTips = new Map(
+    [...head.lastTip].filter(([branch]) => !localBranches.has(branch) && branch !== def.name),
+  )
 
-  const commits: YieldCommit[] = []
-  for (const line of lines(
-    runGit(cwd, ['log', '--branches', '--remotes', since, '--format=%H %at']),
-  )) {
-    const [sha, at] = line.split(' ')
+  const found: YieldCommit[] = []
+  const commitLog = runGit(
+    cwd,
+    ['log', '--branches', '--remotes', '--stdin', since, '--format=%H%x1f%at%x1f%ae%x1f%ce'],
+    `${[...new Set(goneTips.values())].join('\n')}\n`,
+  )
+  for (const line of lines(commitLog)) {
+    const [sha, at, authorEmail, committerEmail] = line.split('\x1f')
     const authoredMs = Number(at) * 1000
     if (!sha || !Number.isFinite(authoredMs) || authoredMs < sinceMs) continue
-    commits.push({
+    if (!isMine(sha, authorEmail, committerEmail)) continue
+    found.push({
       sha,
       authoredMs,
       onDefault: defaultShas.has(sha),
@@ -265,30 +393,89 @@ export function readYieldGit(
     })
   }
 
-  const tips = new Map<string, BranchTip[]>()
-  const refLines = lines(
-    runGit(cwd, ['for-each-ref', 'refs/heads', 'refs/remotes', '--format=%(refname) %(tree)']),
+  const patchIds = commitPatchIds(cwd, [...found.map((c) => c.sha), ...defaultShas])
+  const defaultPatchIds = new Set(
+    [...defaultShas].map((sha) => patchIds.get(sha)).filter((id): id is string => !!id),
   )
-  for (const line of refLines) {
-    const [ref, tree] = line.split(' ')
+
+  const candidates: Array<{ branch: string; ref: string; tip: string }> = []
+  for (const line of lines(
+    runGit(cwd, [
+      'for-each-ref',
+      'refs/heads',
+      'refs/remotes',
+      '--format=%(refname) %(objectname)',
+    ]),
+  )) {
+    const [ref, tip] = line.split(' ')
     const branch = ref ? branchOfRef(ref) : null
-    if (!ref || !tree || !branch || branch === def.name || !branches.has(branch)) continue
-    const ownCommitMs = lines(runGit(cwd, ['log', '--format=%at', ref, '--not', ...def.refs])).map(
-      (at) => Number(at) * 1000,
+    if (ref && tip && branch) candidates.push({ branch, ref, tip })
+  }
+  for (const [branch, tip] of goneTips) candidates.push({ branch, ref: tip, tip })
+
+  const tips = new Map<string, BranchTip[]>()
+  for (const { branch, ref, tip } of candidates) {
+    if (branch === def.name || !branches.has(branch)) continue
+    const ownCommitMs = lines(
+      runGit(cwd, ['log', '--format=%H%x1f%at%x1f%ae%x1f%ce', tip, '--not', ...def.refs]),
     )
+      .map((l) => l.split('\x1f'))
+      .filter(([sha, , ae, ce]) => !!sha && isMine(sha, ae, ce))
+      .map(([, at]) => Number(at) * 1000)
     if (!ownCommitMs.length) continue
-    const base = runGit(cwd, ['merge-base', def.refs[0] as string, ref])
-    const baseTree = base ? runGit(cwd, ['rev-parse', `${base}^{tree}`]) : null
+    const base = runGit(cwd, ['merge-base', tip, ...def.refs])
     const list = tips.get(branch) ?? []
-    list.push({ ref, tree, baseTree, ownCommitMs })
+    list.push({ ref, netPatchId: base ? netPatchId(cwd, base, tip) : null, ownCommitMs })
     tips.set(branch, list)
   }
 
-  return { defaultBranch: def.name, commits, defaultTrees, tips }
+  return {
+    defaultBranch: def.name,
+    commits: dedupeCopies(found, patchIds),
+    defaultPatchIds,
+    tips,
+  }
 }
 
-/** Recent yield reads per repository and window, reused while the refs stay the same. */
-const yieldGitCache = new Map<string, { refs: string; git: YieldGit | null }>()
+/**
+ * Keeps one commit per change: copies with the same patch id and author time (a rebase merge or a
+ * cherry-pick) become the default branch's copy, keeping the reflog branch of the original.
+ */
+function dedupeCopies(
+  commits: readonly YieldCommit[],
+  patchIds: ReadonlyMap<string, string>,
+): YieldCommit[] {
+  const out: YieldCommit[] = []
+  const groups = new Map<string, YieldCommit[]>()
+  for (const c of commits) {
+    const id = patchIds.get(c.sha)
+    if (!id) {
+      out.push(c)
+      continue
+    }
+    const key = `${id} ${c.authoredMs}`
+    const group = groups.get(key) ?? []
+    group.push(c)
+    groups.set(key, group)
+  }
+  for (const group of groups.values()) {
+    const onDefault = group.filter((c) => c.onDefault)
+    const kept = onDefault[0]
+    if (!kept || onDefault.length === group.length) {
+      out.push(...group)
+      continue
+    }
+    out.push({
+      ...kept,
+      madeOn: group.find((c) => !c.onDefault && c.madeOn)?.madeOn ?? kept.madeOn,
+      reverted: onDefault.some((c) => c.reverted),
+    })
+  }
+  return out
+}
+
+/** Recent yield reads per repository and window, reused while refs and HEADs stay the same. */
+const yieldGitCache = new Map<string, { state: string; git: YieldGit | null }>()
 const YIELD_GIT_CACHE_SIZE = 4
 
 function readYieldGitCached(
@@ -303,12 +490,13 @@ function readYieldGitCached(
     '--format=%(refname) %(objectname)',
   ])
   if (refs === null) return null
+  const state = `${refs}\n${runGit(cwd, ['worktree', 'list', '--porcelain']) ?? ''}`
   const key = JSON.stringify([cwd, sinceMs, [...branches].sort()])
   const cached = yieldGitCache.get(key)
-  if (cached?.refs === refs) return cached.git
+  if (cached?.state === state) return cached.git
   const git = readYieldGit(cwd, sinceMs, branches)
   yieldGitCache.delete(key)
-  yieldGitCache.set(key, { refs, git })
+  yieldGitCache.set(key, { state, git })
   if (yieldGitCache.size > YIELD_GIT_CACHE_SIZE) {
     yieldGitCache.delete(yieldGitCache.keys().next().value as string)
   }
@@ -368,9 +556,9 @@ function categorize(commits: readonly YieldCommit[], lost: boolean): YieldCatego
   return onDefault.length > 0 ? 'productive' : 'abandoned'
 }
 
-/** Whether a branch tip shows a squash merge: own commits, a changed tree, and that tree on the default branch. */
+/** Whether a branch tip shows a squash merge: your own commits, and its net change as one commit on the default branch. */
 const squashMerged = (tip: BranchTip, git: YieldGit): boolean =>
-  tip.ownCommitMs.length > 0 && tip.tree !== tip.baseTree && git.defaultTrees.has(tip.tree)
+  tip.ownCommitMs.length > 0 && tip.netPatchId !== null && git.defaultPatchIds.has(tip.netPatchId)
 
 function shippedBySquash(w: Window, git: YieldGit): boolean {
   if (!w.branch || w.branch === git.defaultBranch) return false
@@ -388,6 +576,7 @@ function bucket(sessions: readonly SessionYield[], pricedTotal: number): YieldBu
     sessions: sessions.length,
     costUsd: priced.length ? round4(cost) : null,
     costSource: totalCostSource(priced.map((s) => s.costSource)),
+    costUnknown: sessions.length - priced.length,
     costPct: pricedTotal > 0 ? Math.round((cost / pricedTotal) * 1000) / 10 : 0,
   }
 }
@@ -532,6 +721,7 @@ export function buildBranchesReport(input: {
       tokensUnknown: list.length - known.length,
       costUsd: priced.length ? round4(priced.reduce((acc, s) => acc + (s.costUsd ?? 0), 0)) : null,
       costSource: totalCostSource(priced.map((s) => s.costSource ?? 'recorded')),
+      costUnknown: list.length - priced.length,
       toolCalls,
       toolErrors,
       toolErrorRatePct: toolCalls > 0 ? Math.round((toolErrors / toolCalls) * 1000) / 10 : 0,
@@ -575,9 +765,39 @@ const compactNum = (n: number): string =>
 
 export const branchLabel = (branch: string | null): string => branch ?? '(no branch)'
 
-/** `$1.234` (`~` when estimated), or `—` with no cost. */
-export const branchCost = (usd: number | null, source: CostTotalSource | null): string =>
-  usd === null ? '—' : formatCostUsd(usd, source === 'mixed' ? 'recorded' : source)
+/** A total's cost, its source, and how many sessions it leaves out for having no cost. */
+type CostTotal = {
+  costUsd: number | null
+  costSource: CostTotalSource | null
+  costUnknown?: number
+}
+
+/**
+ * A cost for a table cell: `$1.234`, `~` in front when estimated, `*` after when part estimated,
+ * `+` after when sessions with no cost are left out; `—` with no cost. {@link costMarkNotes} says
+ * what the marks mean.
+ */
+export const branchCost = (t: CostTotal): string =>
+  t.costUsd === null
+    ? '—'
+    : `${formatCostUsd(t.costUsd, t.costSource)}${t.costSource === 'mixed' ? '*' : ''}${t.costUnknown ? '+' : ''}`
+
+/** A cost in words: `$1.234 (part estimated from tokens), 1 session with no cost left out`. */
+export const branchCostWithNote = (t: CostTotal): string =>
+  `${t.costUsd === null ? 'no cost' : costWithNote(t.costUsd, t.costSource)}${
+    t.costUsd !== null && t.costUnknown
+      ? `, ${plural(t.costUnknown, 'session')} with no cost left out`
+      : ''
+  }`
+
+/** What the `*` and `+` of {@link branchCost} mean, for the marks `costs` use. */
+export function costMarkNotes(costs: readonly CostTotal[]): string[] {
+  const priced = costs.filter((t) => t.costUsd !== null)
+  return [
+    ...(priced.some((t) => t.costSource === 'mixed') ? ['* part estimated from tokens'] : []),
+    ...(priced.some((t) => t.costUnknown) ? ['+ leaves out sessions with no cost'] : []),
+  ]
+}
 
 export const thrashTotal = (b: BranchStat): number =>
   b.thrash.retry_loop + b.thrash.edit_fail_cycle + b.thrash.reread
@@ -587,8 +807,11 @@ export function branchTable(r: BranchesReport): {
   headers: string[]
   rows: string[][]
   align: Array<'left' | 'right'>
+  /** What the cost marks in `rows` mean. */
+  notes: string[]
 } {
   return {
+    notes: costMarkNotes(r.branches),
     headers: [
       'Branch',
       'Sessions',
@@ -607,7 +830,7 @@ export function branchTable(r: BranchesReport): {
       b.turns.toLocaleString('en-US'),
       formatDuration(b.activeMs),
       `${compactNum(b.tokens)}${b.tokensUnknown ? '+' : ''}`,
-      branchCost(b.costUsd, b.costSource),
+      branchCost(b),
       `${b.toolErrors} (${b.toolErrorRatePct}%)`,
       String(thrashTotal(b)),
       SHIP_LABELS[b.shipped],
@@ -628,8 +851,9 @@ export function yieldLines(y: YieldReport): string[] {
       const b = y.summary[c]
       const rescued =
         c === 'productive' ? y.sessions.filter((s) => s.rescuedBy === 'squash_merge').length : 0
-      return `${c.padEnd(11)} ${branchCost(b.costUsd, b.costSource).padStart(9)} (${b.costPct}%)  ${plural(b.sessions, 'session')} ${label[c]}${rescued ? `, ${rescued} through a squash merge` : ''}`
+      return `${c.padEnd(11)} ${branchCost(b).padStart(9)} (${b.costPct}%)  ${plural(b.sessions, 'session')} ${label[c]}${rescued ? `, ${rescued} through a squash merge` : ''}`
     }),
+    ...costMarkNotes(YIELD_CATEGORIES.map((c) => y.summary[c])),
     `Method: timestamp window against ${y.defaultBranch}, local git only (see yield.method in --json).`,
   ]
 }

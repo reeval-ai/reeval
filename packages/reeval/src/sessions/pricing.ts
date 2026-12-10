@@ -212,6 +212,12 @@ export function costSourceNote(source: CostTotalSource | null | undefined): stri
   return null
 }
 
+/** `$1.234`, `~$1.234 (estimated from tokens)` or `$1.234 (part estimated from tokens)`. */
+export function costWithNote(usd: number, source: CostTotalSource | null): string {
+  const note = costSourceNote(source)
+  return `${formatCostUsd(usd, source)}${note ? ` (${note})` : ''}`
+}
+
 /**
  * The prices sessions are estimated at, read from disk only: a `REEVAL_PRICES` file's, then
  * models.dev's cached copy, then {@link BUNDLED_PRICES}. `REEVAL_PRICES=none` prices nothing. A

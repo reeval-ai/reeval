@@ -41,8 +41,8 @@ import {
 import { periodLabel, type SessionPeriod } from './period.ts'
 import {
   type CostTotalSource,
-  costSourceNote,
   totalCostSource as costSourceOf,
+  costWithNote,
   formatCostUsd,
 } from './pricing.ts'
 import { scanSessions } from './scan.ts'
@@ -1216,12 +1216,6 @@ function longTurnHeading(i: SessionsInsights): string {
     : `Long turns (>= ${formatSlowDuration(t.longTurnMs)}; fewer than ${MIN_TURNS_FOR_RELATIVE} turns recorded, so a fixed threshold)`
 }
 
-/** `$1.234`, `~$1.234 (estimated from tokens)` or `$1.234 (part estimated from tokens)`. */
-function costWithNote(usd: number, source: CostTotalSource | null): string {
-  const note = costSourceNote(source)
-  return `${formatCostUsd(usd, source)}${note ? ` (${note})` : ''}`
-}
-
 function tokenSummaryLine(i: SessionsInsights): string {
   const t = i.tokens
   const parts = [
@@ -1603,7 +1597,12 @@ function branchesPlainLines(r: SessionsReport): string[] {
   const b = r.branches
   if (!b.branches.length) return []
   const t = branchTable(b)
-  const out = ['', 'By branch', ...renderPlainTable(t.headers, t.rows, t.align)]
+  const out = [
+    '',
+    'By branch',
+    ...renderPlainTable(t.headers, t.rows, t.align),
+    ...t.notes.map((n) => `  ${n}`),
+  ]
   if (b.yield) out.push('', 'Yield', ...yieldLines(b.yield).map((l) => `  ${l}`))
   out.push(...b.notes.map((n) => `  Note: ${n}`))
   return out
@@ -1614,6 +1613,7 @@ function branchesMarkdownLines(r: SessionsReport): string[] {
   if (!b.branches.length) return []
   const t = branchTable(b)
   const out = ['', '## By branch', '', ...renderMarkdownTable(t.headers, t.rows, t.align)]
+  if (t.notes.length) out.push('', ...t.notes.map((n) => `- ${n}`))
   if (b.yield) out.push('', '## Yield', '', ...yieldLines(b.yield).map((l) => `- ${l}`))
   out.push('', ...b.notes.map((n) => `> ${n}`))
   return out

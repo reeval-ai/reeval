@@ -1,5 +1,6 @@
 // Tests for `reeval sessions` by-branch totals and yield: sessions matched to commits in a
-// fixture git repository, squash merges, reverts, and the reflog branch preference.
+// fixture git repository, squash merges, reverts, deleted branches, teammates' commits, copies of
+// one commit, and the reflog branch preference.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -8,13 +9,20 @@ import { join } from 'node:path'
 import { after, afterEach, beforeEach, describe, test } from 'node:test'
 import {
   BRANCH_RECORDED_NOTE,
+  branchCost,
+  branchCostWithNote,
+  branchTable,
   buildBranchesReport,
   computeYield,
   readYieldGit,
   YIELD_WINDOW_PAD_MS,
   type YieldGit,
 } from '../src/sessions/branches.ts'
-import { buildSessionsReport, formatSessionsReport } from '../src/sessions/report.ts'
+import {
+  buildSessionsReport,
+  formatSessionsMarkdown,
+  formatSessionsReport,
+} from '../src/sessions/report.ts'
 import { buildDashboardBoxes } from '../src/sessions/tui-dashboard.ts'
 import type { NormalizedEvent, SessionRecord } from '../src/sessions/types.ts'
 import { type SessionsHome, scan, sessionsHome, writeClaudeSession } from './support/sessions.ts'
@@ -31,13 +39,16 @@ function tempDir(prefix: string): string {
   return dir
 }
 
-function git(repo: string, args: readonly string[], date?: string): string {
+const ME = 'test@example.com'
+const TEAMMATE = 'mate@example.com'
+
+function git(repo: string, args: readonly string[], date?: string, email = ME): string {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     GIT_AUTHOR_NAME: 'Test',
-    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_AUTHOR_EMAIL: email,
     GIT_COMMITTER_NAME: 'Test',
-    GIT_COMMITTER_EMAIL: 'test@example.com',
+    GIT_COMMITTER_EMAIL: email,
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: '/dev/null',
   }
@@ -53,11 +64,20 @@ function git(repo: string, args: readonly string[], date?: string): string {
   }).trim()
 }
 
-function commit(repo: string, file: string, date: string): string {
+function commit(repo: string, file: string, date: string, email = ME): string {
   writeFileSync(join(repo, file), `${file} ${date}\n`)
   git(repo, ['add', file])
-  git(repo, ['commit', '-m', `add ${file}`], date)
+  git(repo, ['commit', '-m', `add ${file}`], date, email)
   return git(repo, ['rev-parse', 'HEAD'])
+}
+
+/** A repository on `main` with one base commit, whose `user.email` is {@link ME}. */
+function initRepo(prefix: string): string {
+  const repo = tempDir(prefix)
+  git(repo, ['init', '-b', 'main'])
+  git(repo, ['config', 'user.email', ME])
+  commit(repo, 'base.txt', '2026-11-01T09:00:00Z')
+  return repo
 }
 
 function session(
@@ -112,9 +132,7 @@ afterEach(() => {
  * feat/c left unmerged, a commit on main reverted, and two parallel sessions on feat/f and feat/g.
  */
 function fixture() {
-  const repo = tempDir('reeval-branches-repo-')
-  git(repo, ['init', '-b', 'main'])
-  commit(repo, 'base.txt', '2026-11-01T09:00:00Z')
+  const repo = initRepo('reeval-branches-repo-')
 
   git(repo, ['checkout', '-b', 'feat/a'])
   const a = commit(repo, 'a.txt', '2026-11-02T10:10:00Z')
@@ -208,7 +226,7 @@ describe('yield', () => {
           madeOn: null,
         },
       ],
-      defaultTrees: new Set(),
+      defaultPatchIds: new Set(),
       tips: new Map(),
     }
     const y = computeYield(
@@ -221,6 +239,102 @@ describe('yield', () => {
     const byId = new Map(y.sessions.map((s) => [s.sessionId, s]))
     assert.equal(byId.get('gggg')?.commits, 1)
     assert.equal(byId.get('ffff')?.category, 'ambiguous')
+  })
+
+  test("a teammate's fetched commit in the window doesn't make a session productive", () => {
+    const origin = initRepo('reeval-branches-origin-')
+    const parent = tempDir('reeval-branches-clone-')
+    git(parent, ['clone', origin, 'repo'])
+    const repo = join(parent, 'repo')
+    git(repo, ['config', 'user.email', ME])
+    const theirs = commit(origin, 'theirs.txt', '2026-11-02T10:10:00Z', TEAMMATE)
+    // Your own commit, pushed from another clone, still counts.
+    const mine = commit(origin, 'mine.txt', '2026-11-03T10:10:00Z')
+    git(repo, ['fetch', 'origin'])
+
+    const y = computeYield(
+      [
+        session(repo, 'aaaa', 'feat/a', '2026-11-02T10:00:00Z', '2026-11-02T10:30:00Z'),
+        session(repo, 'bbbb', 'feat/b', '2026-11-03T10:00:00Z', '2026-11-03T10:30:00Z'),
+      ],
+      readYieldGit(
+        repo,
+        Date.parse('2026-11-02T00:00:00Z'),
+        new Set(['feat/a', 'feat/b']),
+      ) as YieldGit,
+    )
+    const byId = new Map(y.sessions.map((s) => [s.sessionId, s]))
+    assert.equal(byId.get('aaaa')?.category, 'abandoned')
+    assert.equal(byId.get('aaaa')?.commits, 0)
+    assert.ok(!y.sessions.some((s) => s.commitShas.includes(theirs)))
+    assert.equal(byId.get('bbbb')?.category, 'productive')
+    assert.deepEqual(byId.get('bbbb')?.commitShas, [mine])
+    assert.ok(y.method.rules[0]?.includes('user.email'))
+  })
+
+  test('a squash merge counts after the default branch moved on', () => {
+    const repo = initRepo('reeval-branches-squash-')
+    git(repo, ['checkout', '-b', 'feat/x'])
+    commit(repo, 'x1.txt', '2026-11-02T10:05:00Z')
+    commit(repo, 'x2.txt', '2026-11-02T10:10:00Z')
+    git(repo, ['checkout', 'main'])
+    commit(repo, 'other.txt', '2026-11-02T13:00:00Z')
+    git(repo, ['merge', '--squash', 'feat/x'])
+    git(repo, ['commit', '-m', 'squash feat/x'], '2026-11-03T09:00:00Z')
+
+    const report = buildBranchesReport({
+      repoRoot: repo,
+      sessions: [session(repo, 'aaaa', 'feat/x', '2026-11-02T10:00:00Z', '2026-11-02T10:30:00Z')],
+      eventsBySession: new Map(),
+    })
+    const s = report.yield?.sessions[0]
+    assert.equal(s?.category, 'productive')
+    assert.equal(s?.rescuedBy, 'squash_merge')
+    assert.equal(s?.commits, 2)
+    assert.equal(report.branches[0]?.shipped, 'squash_merged')
+  })
+
+  test("a squash-merged branch that was deleted is read from HEAD's reflog", () => {
+    const repo = initRepo('reeval-branches-deleted-')
+    git(repo, ['checkout', '-b', 'feat/x'])
+    const x = commit(repo, 'x.txt', '2026-11-02T10:10:00Z')
+    git(repo, ['checkout', 'main'])
+    commit(repo, 'other.txt', '2026-11-02T13:00:00Z')
+    git(repo, ['merge', '--squash', 'feat/x'])
+    git(repo, ['commit', '-m', 'squash feat/x'], '2026-11-03T09:00:00Z')
+    git(repo, ['branch', '-D', 'feat/x'])
+
+    const report = buildBranchesReport({
+      repoRoot: repo,
+      sessions: [session(repo, 'aaaa', 'feat/x', '2026-11-02T10:00:00Z', '2026-11-02T10:30:00Z')],
+      eventsBySession: new Map(),
+    })
+    const s = report.yield?.sessions[0]
+    assert.equal(s?.category, 'productive')
+    assert.equal(s?.rescuedBy, 'squash_merge')
+    assert.deepEqual(s?.commitShas, [x])
+    assert.equal(report.branches[0]?.shipped, 'squash_merged')
+  })
+
+  test('a cherry-picked commit counts once, as the copy on the default branch', () => {
+    const repo = initRepo('reeval-branches-pick-')
+    git(repo, ['checkout', '-b', 'feat/x'])
+    const x = commit(repo, 'x.txt', '2026-11-02T10:10:00Z')
+    git(repo, ['checkout', 'main'])
+    commit(repo, 'other.txt', '2026-11-02T13:00:00Z')
+    git(repo, ['cherry-pick', x], '2026-11-03T09:00:00Z')
+    const copy = git(repo, ['rev-parse', 'HEAD'])
+    assert.notEqual(copy, x)
+
+    const y = computeYield(
+      [session(repo, 'aaaa', 'feat/x', '2026-11-02T10:00:00Z', '2026-11-02T10:30:00Z')],
+      readYieldGit(repo, Date.parse('2026-11-02T00:00:00Z'), new Set(['feat/x'])) as YieldGit,
+    )
+    const s = y.sessions[0]
+    assert.equal(s?.category, 'productive')
+    assert.equal(s?.rescuedBy, null)
+    assert.deepEqual(s?.commitShas, [copy])
+    assert.equal(s?.commitsOnDefault, 1)
   })
 
   test('reads nothing outside a git repository', () => {
@@ -286,6 +400,48 @@ describe('by branch', () => {
   })
 })
 
+describe('branch cost', () => {
+  test('marks part-estimated and partly priced branch costs, and says why', () => {
+    const report = buildBranchesReport({
+      repoRoot: '/r',
+      sessions: [
+        session('/r', 'aaaa', 'feat/a', '2026-11-02T10:00:00Z', '2026-11-02T10:30:00Z'),
+        session('/r', 'bbbb', 'feat/a', '2026-11-02T11:00:00Z', '2026-11-02T11:30:00Z', {
+          costSource: 'estimated',
+        }),
+        session('/r', 'cccc', 'feat/a', '2026-11-02T12:00:00Z', '2026-11-02T12:30:00Z', {
+          costUsd: null,
+          costSource: null,
+        }),
+        session('/r', 'dddd', 'feat/b', '2026-11-03T10:00:00Z', '2026-11-03T10:30:00Z', {
+          costSource: 'estimated',
+        }),
+      ],
+      eventsBySession: new Map(),
+      readGit: () => null,
+    })
+    const by = new Map(report.branches.map((b) => [b.branch, b]))
+    const a = by.get('feat/a')
+    assert.ok(a)
+    assert.equal(a.costUsd, 2)
+    assert.equal(a.costSource, 'mixed')
+    assert.equal(a.costUnknown, 1)
+    assert.equal(branchCost(a), '$2.000*+')
+    assert.equal(
+      branchCostWithNote(a),
+      '$2.000 (part estimated from tokens), 1 session with no cost left out',
+    )
+    const b = by.get('feat/b')
+    assert.ok(b)
+    assert.equal(b.costUnknown, 0)
+    assert.equal(branchCost(b), '~$1.000')
+    assert.deepEqual(branchTable(report).notes, [
+      '* part estimated from tokens',
+      '+ leaves out sessions with no cost',
+    ])
+  })
+})
+
 describe('sessions report', () => {
   let saved: string | undefined
   let h: SessionsHome
@@ -343,6 +499,13 @@ describe('sessions report', () => {
     assert.match(text, /feat\/x/)
     assert.match(text, /Method: timestamp window against main/)
     assert.match(text, /started on/)
+
+    const md = formatSessionsMarkdown(report)
+    assert.match(md, /## By branch/)
+    assert.match(md, /\| feat\/x \|/)
+    assert.match(md, /## Yield/)
+    assert.match(md, /- productive .*1 session shipped to the default branch/)
+    assert.match(md, /> reeval records the branch each session started on/)
 
     const boxes = buildDashboardBoxes(report)
     const byBranch = boxes.find((b) => b.id === 'branches')

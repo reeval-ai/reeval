@@ -4,7 +4,14 @@
 import stringWidth from 'string-width'
 import { formatDuration, plural } from '../text.ts'
 import { type Colors, stripAnsi } from '../ui/colors.ts'
-import { branchCost, branchLabel, SHIP_LABELS, thrashTotal, YIELD_CATEGORIES } from './branches.ts'
+import {
+  branchCost,
+  branchCostWithNote,
+  branchLabel,
+  SHIP_LABELS,
+  thrashTotal,
+  YIELD_CATEGORIES,
+} from './branches.ts'
 import type { OneShotRate } from './one-shot.ts'
 import { type CostTotalSource, costSourceNote, totalCostSource } from './pricing.ts'
 import type { SessionsReport } from './report.ts'
@@ -444,13 +451,9 @@ function branchesBox(r: SessionsReport): DashboardBox {
     numeric: [true, true, false, false],
     rows: b.branches.map((x) => ({
       key: `branch:${x.branch ?? ''}`,
-      cells: [
-        branchCost(x.costUsd, x.costSource),
-        formatNum(x.sessions),
-        SHIP_LABELS[x.shipped],
-        branchLabel(x.branch),
-      ],
+      cells: [branchCost(x), formatNum(x.sessions), SHIP_LABELS[x.shipped], branchLabel(x.branch)],
       detail: [
+        `Cost: ${branchCostWithNote(x)}`,
         `${plural(x.sessions, 'session')}${x.worktreeSessions ? ` (${x.worktreeSessions} in worktrees)` : ''}, ${plural(x.turns, 'turn')}, ${formatDuration(x.activeMs)} active`,
         `${compactNum(x.tokens)} tok${x.tokensUnknown ? ` (+${plural(x.tokensUnknown, 'session')} unknown)` : ''}  ·  ${plural(x.toolErrors, 'failed call')} of ${formatNum(x.toolCalls)} (${x.toolErrorRatePct}%)  ·  ${plural(thrashTotal(x), 'loop')}`,
         `Yield: ${
@@ -482,14 +485,17 @@ function yieldBox(r: SessionsReport): DashboardBox {
       ? YIELD_CATEGORIES.map((c) => ({
           key: `yield:${c}`,
           cells: [
-            branchCost(y.summary[c].costUsd, y.summary[c].costSource),
+            branchCost(y.summary[c]),
             `${y.summary[c].costPct}%`,
             formatNum(y.summary[c].sessions),
             c,
           ],
-          detail: y.sessions
-            .filter((s) => s.category === c)
-            .map((s) => `${shortId(s.sessionId)}  ${shortTitle(s)}`),
+          detail: [
+            `Cost: ${branchCostWithNote(y.summary[c])}`,
+            ...y.sessions
+              .filter((s) => s.category === c)
+              .map((s) => `${shortId(s.sessionId)}  ${shortTitle(s)}`),
+          ],
           sessionId: null,
           share: y.summary[c].costPct / 100,
         }))
@@ -501,7 +507,7 @@ function yieldBox(r: SessionsReport): DashboardBox {
         key: s.sessionId,
         cells: [
           s.category,
-          branchCost(s.costUsd, s.costSource),
+          branchCost(s),
           formatNum(s.commits),
           `${branchLabel(s.branch)}  ${shortTitle(s)}`,
         ],
