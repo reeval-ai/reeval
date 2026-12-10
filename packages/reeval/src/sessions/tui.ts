@@ -8,6 +8,7 @@ import { createElement as h, useCallback, useEffect, useState } from 'react'
 import { redactSecrets } from '../redact.ts'
 import { colors, depthOf } from '../ui/colors.ts'
 import { resolveRepoRoot, sessionsDbPath, sessionsSpoolDir } from './paths.ts'
+import { type SessionsScope, sameScope } from './period.ts'
 import { buildDashboardBoxes, dashboardFocusId } from './tui-dashboard.ts'
 import {
   applyTuiSnapshot,
@@ -27,8 +28,9 @@ const WATCH_DEBOUNCE_MS = 120
 export type SessionsTuiOptions = {
   cwd: string
   dbPath?: string
-  sinceIso?: string
-  sinceLabel?: string
+  scope: SessionsScope
+  /** Open on the compare view. */
+  compare?: boolean
   harness?: SessionHarness
   specRef?: string
   stdout?: NodeJS.WriteStream
@@ -51,10 +53,21 @@ function masking(stdout: NodeJS.WriteStream): NodeJS.WriteStream {
   })
 }
 
+type Load = (repoRoot: string, scope: SessionsScope, compare: boolean) => TuiSnapshot
+
 type AppProps = {
   initial: TuiSnapshot
-  load: (repoRoot: string) => TuiSnapshot
+  load: Load
   dbPath: string
+}
+
+/** Whether a snapshot was loaded for what the state now asks for. */
+function loadedFor(state: TuiState, snapshot: TuiSnapshot): boolean {
+  return (
+    state.snapshot.repoRoot === snapshot.repoRoot &&
+    sameScope(state.scope, snapshot.scope) &&
+    state.compare === snapshot.compare
+  )
 }
 
 function SessionsTuiApp({ initial, load, dbPath }: AppProps) {
@@ -64,17 +77,22 @@ function SessionsTuiApp({ initial, load, dbPath }: AppProps) {
   const [pulse, setPulse] = useState(0)
   const [repoRoot, setRepoRoot] = useState(initial.repoRoot)
 
+  const { scope, compare } = state
   const doRefresh = useCallback(() => {
     try {
-      const next = load(repoRoot)
-      // A refresh started before a project switch must not bring the old project back.
-      setState((prev) =>
-        prev.snapshot.repoRoot === next.repoRoot ? applyTuiSnapshot(prev, next) : prev,
-      )
+      const next = load(repoRoot, scope, compare)
+      // A refresh started before a project or period switch must not bring the old one back.
+      setState((prev) => (loadedFor(prev, next) ? applyTuiSnapshot(prev, next) : prev))
     } catch {
       // Keep previous snapshot on transient read contention.
     }
-  }, [load, repoRoot])
+  }, [load, repoRoot, scope, compare])
+
+  // Switch period or open the compare view: reload what the state now asks for.
+  const stale = !sameScope(scope, state.snapshot.scope) || compare !== state.snapshot.compare
+  useEffect(() => {
+    if (stale) doRefresh()
+  }, [stale, doRefresh])
 
   useEffect(() => {
     if (state.quit) exit()
@@ -85,13 +103,13 @@ function SessionsTuiApp({ initial, load, dbPath }: AppProps) {
     const target = state.requestedRepoRoot
     if (!target) return
     try {
-      const next = load(target)
+      const next = load(target, state.scope, state.compare)
       setRepoRoot(next.repoRoot)
       setState(createInitialTuiState(next))
     } catch {
       setState((prev) => ({ ...prev, requestedRepoRoot: null }))
     }
-  }, [state.requestedRepoRoot, load])
+  }, [state.requestedRepoRoot, state.scope, state.compare, load])
 
   // Watch the repo's spool dir and the global sessions DB dir for live updates + poll fallback.
   useEffect(() => {
@@ -208,17 +226,17 @@ export async function runSessionsTui(options: SessionsTuiOptions): Promise<numbe
   const dbPath = options.dbPath ?? sessionsDbPath()
 
   // `--spec` names a spec in the repo the TUI started in; another project loads without it.
-  const load = (root: string) =>
+  const load: Load = (root, scope, compare) =>
     loadTuiSnapshot({
       cwd: root,
       dbPath,
-      ...(options.sinceIso ? { sinceIso: options.sinceIso } : {}),
-      ...(options.sinceLabel ? { sinceLabel: options.sinceLabel } : {}),
+      scope,
+      compare,
       ...(options.harness ? { harness: options.harness } : {}),
       ...(options.specRef && root === repoRoot ? { specRef: options.specRef } : {}),
     })
 
-  const initial = load(repoRoot)
+  const initial = load(repoRoot, options.scope, !!options.compare)
   let altScreenEntered = false
   const leaveAltScreen = () => {
     if (!altScreenEntered) return

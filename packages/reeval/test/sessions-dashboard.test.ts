@@ -210,7 +210,12 @@ describe('dashboard rendering', () => {
 })
 
 describe('reduceDashboardKey', () => {
-  const boxes = buildDashboardBoxes(loadTuiSnapshot({ cwd: makeRepo() }).report)
+  // The suite body runs before `beforeEach` sets REEVAL_SESSIONS_DB, so name a DB of its own.
+  const dbDir = mkdtempSync(join(tmpdir(), 'reeval-dashboard-db-'))
+  dirs.push(dbDir)
+  const boxes = buildDashboardBoxes(
+    loadTuiSnapshot({ cwd: makeRepo(), dbPath: join(dbDir, 'sessions.db') }).report,
+  )
   const step = (s: DashboardState, key: Parameters<typeof reduceDashboardKey>[2]) => {
     const a = reduceDashboardKey(s, boxes, key)
     assert.equal(a.kind, 'state')

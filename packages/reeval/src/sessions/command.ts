@@ -12,6 +12,16 @@ import {
   uninstallSessionHooks,
 } from './init.ts'
 import { resolveWorktreeRoot } from './paths.ts'
+import {
+  comparePeriods,
+  formatComparison,
+  formatComparisonMarkdown,
+  parseSessionPeriod,
+  previousWindow,
+  type SessionsScope,
+  scopeWindow,
+  windowReportOptions,
+} from './period.ts'
 import { buildSessionsReport, formatSessionsMarkdown, formatSessionsReport } from './report.ts'
 import { generateSessionEval } from './to-eval.ts'
 import { isSessionHarness, SESSION_HARNESSES, type SessionHarness } from './types.ts'
@@ -40,8 +50,8 @@ export type SessionsIo = {
   /** Injectable TUI launcher for tests; defaults to the live Ink TUI. */
   launchTui?: (options: {
     cwd: string
-    sinceIso?: string
-    sinceLabel?: string
+    scope: SessionsScope
+    compare?: boolean
     harness?: SessionHarness
     specRef?: string
     stdout?: NodeJS.WriteStream
@@ -131,10 +141,23 @@ async function runSessionsView(flags: Flags, io: SessionsIo): Promise<number> {
     harness = flags.harness
   }
 
-  let sinceIso: string | undefined
-  if (flags.since !== undefined) {
-    const ms = sinceMs(flags.since)
-    sinceIso = new Date(Date.now() - ms).toISOString()
+  if (flags.since !== undefined && flags.period !== undefined) {
+    throw new UsageError('--since and --period both set the window; use one')
+  }
+  const compare = !!flags.compare
+  const scope: SessionsScope =
+    flags.since !== undefined
+      ? { sinceMs: sinceMs(flags.since), sinceLabel: flags.since }
+      : {
+          period:
+            flags.period !== undefined ? parseSessionPeriod(flags.period) : compare ? '7d' : 'all',
+        }
+  const now = new Date()
+  const previous = previousWindow(scope, now)
+  if (compare && !previous) {
+    throw new UsageError(
+      '--compare needs a period with one before it: --period today, 7d, 30d or month, or --since',
+    )
   }
 
   const isTTY = Boolean(io.stdout?.isTTY && io.stdin?.isTTY)
@@ -142,7 +165,8 @@ async function runSessionsView(flags: Flags, io: SessionsIo): Promise<number> {
     const launch = io.launchTui ?? (await import('./tui.ts')).runSessionsTui
     return launch({
       cwd: io.cwd,
-      ...(sinceIso ? { sinceIso, sinceLabel: flags.since } : {}),
+      scope,
+      ...(compare ? { compare } : {}),
       ...(harness ? { harness } : {}),
       ...(flags.spec ? { specRef: flags.spec } : {}),
       ...(io.stdout ? { stdout: io.stdout } : {}),
@@ -151,13 +175,29 @@ async function runSessionsView(flags: Flags, io: SessionsIo): Promise<number> {
   }
 
   const verbose = Boolean(flags.verbose?.length)
-  const report = buildSessionsReport({
-    cwd: io.cwd,
-    ...(sinceIso ? { sinceIso, sinceLabel: flags.since } : {}),
-    ...(harness ? { harness } : {}),
-    ...(flags.spec ? { specRef: flags.spec } : {}),
-    verbose,
-  })
+  const current = scopeWindow(scope, now)
+  const reportFor = (window: typeof current) =>
+    buildSessionsReport({
+      cwd: io.cwd,
+      ...windowReportOptions(scope, window),
+      ...(harness ? { harness } : {}),
+      ...(flags.spec ? { specRef: flags.spec } : {}),
+      verbose,
+    })
+
+  if (compare && previous) {
+    // Both sides print closed bounds, so the span A was cut to can be read against B's.
+    const comparison = comparePeriods(
+      { window: previous, report: reportFor(previous) },
+      { window: { ...current, to: now.toISOString() }, report: reportFor(current) },
+    )
+    if (flags.json) io.out(JSON.stringify(comparison, null, 2))
+    else if (flags.markdown) io.out(formatComparisonMarkdown(comparison))
+    else io.out(formatComparison(comparison))
+    return 0
+  }
+
+  const report = reportFor(current)
   if (flags.json) {
     io.out(JSON.stringify(report, null, 2))
   } else if (flags.markdown) {

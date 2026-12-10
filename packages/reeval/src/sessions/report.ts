@@ -25,6 +25,7 @@ import {
   summarizeShellProgram,
   synthesizeFallbackTitle,
 } from './paths.ts'
+import { periodLabel, type SessionPeriod } from './period.ts'
 import { snapshotContext } from './snapshot.ts'
 import { evaluateSpec, loadRepoSpecs, resolveSpec, type SpecEvaluationSummary } from './spec.ts'
 import type {
@@ -177,6 +178,8 @@ export type SessionReportItem = {
 export type SessionsReport = {
   repoRoot: string
   since: string | null
+  /** The period the report covers (`all` with no `--period`), or null for a `--since` window. */
+  period: SessionPeriod | null
   harnessFilter: SessionHarness | null
   totalSessions: number
   harnessSplit: Record<SessionHarness, { count: number; pct: number }>
@@ -188,6 +191,10 @@ export type SessionsReport = {
   totalToolErrors: number
   toolErrorRatePct: number
   totalCostUsd: number | null
+  /** Sum of the sessions' active times, over those whose time is known. */
+  totalActiveMs: number
+  /** Sessions whose active time is unknown, which `totalActiveMs` leaves out. */
+  activeTimeUnknown: number
   toolBreakdown: ToolBreakdownStat[]
   topShellPrograms: ShellProgramStat[]
   slowToolCalls: SlowToolCallStat[]
@@ -510,7 +517,10 @@ export function buildSessionsReport(options: {
   dbPath?: string
   env?: NodeJS.ProcessEnv
   sinceIso?: string
+  /** Exclusive end of the window, for a previous period. */
+  untilIso?: string
   sinceLabel?: string
+  period?: SessionPeriod
   harness?: SessionHarness
   specRef?: string
   verbose?: boolean
@@ -524,18 +534,22 @@ export function buildSessionsReport(options: {
   recomputeStaleSessionTimes(repoRoot, dbPath, options.env)
 
   if (!existsSync(dbPath)) {
-    return emptyReport(
-      repoRoot,
-      options.sinceLabel ?? null,
-      options.harness ?? null,
-      spec?.name ?? null,
-    )
+    return {
+      ...emptyReport(
+        repoRoot,
+        options.sinceLabel ?? null,
+        options.harness ?? null,
+        spec?.name ?? null,
+      ),
+      period: options.period ?? null,
+    }
   }
 
   const db = openSessionsDb(dbPath)
   try {
     const sessions = listSessions(db, repoRoot, {
       ...(options.sinceIso ? { sinceIso: options.sinceIso } : {}),
+      ...(options.untilIso ? { untilIso: options.untilIso } : {}),
       ...(options.harness ? { harness: options.harness } : {}),
     })
     const eventsBySession = listEventsForSessions(
@@ -912,10 +926,17 @@ export function buildSessionsReport(options: {
     const outliers = detectOutliers(sessions, medianTurns, medianDurationMs, median(lazyReads))
 
     const specSummary = spec ? evaluateSpec(sessions, eventsBySession, spec) : null
+    const turnsBySession = listTurnsForSessions(
+      db,
+      sessions.map((s) => s.sessionId),
+    )
+    const totalActiveMs = durations.reduce((acc, d) => acc + d, 0)
+    const activeTimeUnknown = totalSessions - durations.length
 
     return {
       repoRoot,
       since: options.sinceLabel ?? null,
+      period: options.period ?? null,
       harnessFilter: options.harness ?? null,
       totalSessions,
       harnessSplit: {
@@ -947,14 +968,9 @@ export function buildSessionsReport(options: {
       topFailingCommands,
       thrashFiles,
       outliers,
-      insights: computeSessionsInsights({
-        sessions,
-        eventsBySession,
-        turnsBySession: listTurnsForSessions(
-          db,
-          sessions.map((s) => s.sessionId),
-        ),
-      }),
+      totalActiveMs,
+      activeTimeUnknown,
+      insights: computeSessionsInsights({ sessions, eventsBySession, turnsBySession }),
       sessions: sessionItems,
       spec: specSummary,
     }
@@ -1018,6 +1034,7 @@ function emptyReport(
   return {
     repoRoot,
     since,
+    period: null,
     harnessFilter,
     totalSessions: 0,
     harnessSplit: {
@@ -1031,6 +1048,8 @@ function emptyReport(
     totalToolErrors: 0,
     toolErrorRatePct: 0,
     totalCostUsd: null,
+    totalActiveMs: 0,
+    activeTimeUnknown: 0,
     warnings: [],
     toolBreakdown: [],
     topShellPrograms: [],
@@ -1428,6 +1447,7 @@ export function formatSessionsReport(r: SessionsReport, options?: { verbose?: bo
   const verbose = Boolean(options?.verbose)
   const lines: string[] = []
   const scope = [
+    r.period && r.period !== 'all' ? periodLabel(r.period) : null,
     r.since ? `since ${r.since}` : null,
     r.harnessFilter ? `harness=${r.harnessFilter}` : null,
   ]
@@ -1715,6 +1735,7 @@ export function formatSessionsMarkdown(r: SessionsReport, options?: { verbose?: 
   const verbose = Boolean(options?.verbose)
   const lines: string[] = []
   const scope = [
+    r.period && r.period !== 'all' ? periodLabel(r.period) : null,
     r.since ? `since ${r.since}` : null,
     r.harnessFilter ? `harness=${r.harnessFilter}` : null,
   ]

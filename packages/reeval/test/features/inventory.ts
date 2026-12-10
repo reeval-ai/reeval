@@ -2948,6 +2948,12 @@ export const inventory: InventoryFeature[] = [
     unit: ['reeval/test/sessions-dashboard.test.ts'],
   },
   {
+    id: 'sessions.period',
+    area: 'CLI and runner',
+    name: "`reeval sessions` periods: `--period` and the dashboard's `t`/`T` keys, and `--compare` or `c` to put a period beside the one before it",
+    unit: ['reeval/test/sessions-period.test.ts'],
+  },
+  {
     id: 'sdk.python',
     area: 'CLI and runner',
     name: 'Python eval authoring SDK (conformance goldens and fake run)',
