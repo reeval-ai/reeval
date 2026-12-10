@@ -723,7 +723,15 @@ describe('findSessionThrash', () => {
     ])
     assert.deepEqual(
       hits.filter((h) => h.kind === 'retry_loop'),
-      [{ kind: 'retry_loop', target: 'pnpm test <arg>', repeats: 3, turn: 1 }],
+      [
+        {
+          kind: 'retry_loop',
+          target: 'pnpm test <arg>',
+          repeats: 3,
+          turn: 1,
+          command: 'pnpm test a.ts',
+        },
+      ],
     )
   })
 
@@ -799,7 +807,14 @@ describe('findSessionThrash', () => {
       sub(shell('pnpm lint', { ok: false })),
     ])
     assert.deepEqual(hits, [
-      { kind: 'retry_loop', target: 'pnpm lint', repeats: 3, turn: 1, agentId: 'sub-1' },
+      {
+        kind: 'retry_loop',
+        target: 'pnpm lint',
+        repeats: 3,
+        turn: 1,
+        agentId: 'sub-1',
+        command: 'pnpm lint',
+      },
     ])
   })
 })

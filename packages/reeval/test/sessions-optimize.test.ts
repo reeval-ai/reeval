@@ -17,6 +17,7 @@ import {
   type OptimizeEnvironment,
   OVERSIZED_RULES_TOKENS,
   permissionRuleFor,
+  readBinNames,
   readMcpServers,
   readPackageScripts,
   scriptOf,
@@ -126,6 +127,15 @@ const shell = (
   ...(opts.durationMs !== undefined ? { durationMs: opts.durationMs } : {}),
 })
 
+const edit = (path: string, ts: string, turn = 1): NormalizedEvent => ({
+  type: 'file_edit',
+  tool: 'Edit',
+  ts,
+  turn,
+  path,
+  ok: true,
+})
+
 function run(options: {
   sessions: SessionRecord[]
   events?: Record<string, NormalizedEvent[]>
@@ -218,7 +228,7 @@ describe('context findings', () => {
     assert.ok(!read.findings.some((f) => f.id === 'unread-skills'))
   })
 
-  test('prices re-reads of an unchanged file as the extra input they add', () => {
+  test('prices re-reads of an unchanged file once at the cache-write rate', () => {
     const read = (): NormalizedEvent => ({
       type: 'file_read',
       tool: 'Read',
@@ -269,6 +279,36 @@ describe('context findings', () => {
       'no Cursor sessions ran, so its servers are not judged',
     )
   })
+
+  test('lists docs no session read, once enough sessions ran', () => {
+    const files = [
+      file({ path: 'docs/a.md', kind: 'doc', lazyTokens: 1_500 }),
+      file({ path: 'docs/b.md', kind: 'spec_doc', lazyTokens: 800 }),
+    ]
+    const events = {
+      s0: [
+        {
+          type: 'file_read',
+          tool: 'Read',
+          ts: '2026-12-01T10:00:00Z',
+          turn: 1,
+          path: 'docs/b.md',
+        } satisfies NormalizedEvent,
+      ],
+    }
+    const few = run({ sessions: sessions(UNREAD_MIN_SESSIONS - 1), files, events })
+    assert.ok(!few.findings.some((f) => f.id === 'unread-docs'))
+
+    const r = run({ sessions: sessions(UNREAD_MIN_SESSIONS), files, events })
+    const f = byId(r.findings, 'unread-docs')
+    assert.equal(f.group, 'fyi')
+    assert.deepEqual(
+      f.files.map((x) => x.path),
+      ['docs/a.md'],
+    )
+    assert.equal(f.cost.tokens, 1_500)
+    assert.equal(f.cost.usd, null, 'docs read on demand cost nothing per turn')
+  })
 })
 
 describe('friction findings', () => {
@@ -292,6 +332,66 @@ describe('friction findings', () => {
     assert.equal(f.fixKind, 'mechanical')
     assert.match(f.fix, /`pnpm type-check` \(in packages\/app\)/)
     assert.equal(f.sessionCount, 2)
+  })
+
+  test('a command that ran and failed is not a wrong script', () => {
+    const env = {
+      packageScripts: new Map([
+        ['test', ['packages/reeval']],
+        ['lint', ['.']],
+      ]),
+      packageManager: 'pnpm' as const,
+    }
+    const failing = (sig: string) =>
+      run({
+        sessions: sessions(2),
+        events: {
+          s0: [shell('pnpm --filter reeval vitest run', { ok: false, errorSig: sig })],
+          s1: [shell('pnpm --filter reeval vitest run', { ok: false, errorSig: sig })],
+        },
+        env,
+      })
+    const plain = failing('FAIL <path> > <value>')
+    assert.ok(!plain.findings.some((f) => f.rule === 'wrong-script'))
+    assert.ok(plain.findings.some((f) => f.rule === 'recurring-failure'))
+
+    const installed = run({
+      sessions: sessions(2),
+      events: {
+        s0: [shell('pnpm vitest run', { ok: false, errorSig: 'missing <value>: <str>' })],
+        s1: [shell('pnpm vitest run', { ok: false, errorSig: 'missing <value>: <str>' })],
+      },
+      env: { ...env, binNames: new Set(['vitest']) },
+    })
+    assert.ok(
+      !installed.findings.some((f) => f.rule === 'wrong-script'),
+      'a binary in a package node_modules/.bin is not a wrong script',
+    )
+  })
+
+  test('merges failures that map to the same finding', () => {
+    const sig = 'missing <value>: <str>'
+    const r = run({
+      sessions: sessions(2),
+      events: {
+        s0: [
+          shell('pnpm tset', { ok: false, errorSig: sig, durationMs: 1_000 }),
+          shell('pnpm tset --watch', { ok: false, errorSig: sig, durationMs: 1_000 }),
+        ],
+        s1: [
+          shell('pnpm tset', { ok: false, errorSig: sig, durationMs: 1_000 }),
+          shell('pnpm tset --watch', { ok: false, errorSig: sig, durationMs: 1_000 }),
+        ],
+      },
+      env: { packageScripts: new Map([['test', ['.']]]), packageManager: 'pnpm' },
+    })
+    const found = r.findings.filter((f) => f.id === 'wrong-script:tset')
+    assert.equal(found.length, 1)
+    const f = found[0] as Finding
+    assert.match(f.title, /failed 4 times in 2 sessions/)
+    assert.equal(f.cost.timeMs, 4_000)
+    assert.equal(f.sessionCount, 2)
+    assert.deepEqual(f.commands.toSorted(), ['pnpm tset', 'pnpm tset --watch'])
   })
 
   test('says to run a missing command through the package manager when it is installed', () => {
@@ -359,6 +459,47 @@ describe('thrash and time findings', () => {
     assert.ok(f.agentPrompt)
   })
 
+  test('times a retry loop by its exact command, not others sharing its fingerprint', () => {
+    const foo = () => shell('pnpm test foo.test.ts', { ok: false, durationMs: 10_000 })
+    const bar = () => shell('pnpm test bar.test.ts', { ok: false, durationMs: 600_000 })
+    const r = run({
+      sessions: [session({ sessionId: 'a' })],
+      events: { a: [foo(), bar(), foo(), bar(), foo()] },
+    })
+    const f = byId(r.findings, 'retry-loop:pnpm test <arg>')
+    assert.equal(f.cost.timeMs, 20_000)
+    assert.equal(f.severity, 'low')
+    assert.deepEqual(f.commands, ['pnpm test foo.test.ts'])
+  })
+
+  test('times an edit/fail cycle from the first to the last edit', () => {
+    const r = run({
+      sessions: [session({ sessionId: 'a' })],
+      events: {
+        a: [
+          edit('src/a.ts', '2026-12-01T10:00:00Z', 2),
+          shell('pnpm typecheck', { ok: false, turn: 2, ts: '2026-12-01T10:00:30Z' }),
+          edit('src/a.ts', '2026-12-01T10:01:00Z', 2),
+          shell('pnpm typecheck', { ok: false, turn: 2, ts: '2026-12-01T10:01:30Z' }),
+          edit('src/a.ts', '2026-12-01T10:03:00Z', 2),
+        ],
+      },
+    })
+    const f = byId(r.findings, 'edit-fail-cycle:src/a.ts')
+    assert.equal(f.area, 'thrash')
+    assert.equal(f.cost.timeMs, 180_000)
+    assert.equal(f.cost.basis, 'estimated')
+    assert.deepEqual(
+      f.files.map((x) => x.path),
+      ['src/a.ts'],
+    )
+    assert.deepEqual(
+      f.sessions.map((s) => [s.sessionId, s.turn]),
+      [['a', 2]],
+    )
+    assert.ok(f.agentPrompt)
+  })
+
   test('groups slow runs of a full test suite and recommends targeted runs', () => {
     const r = run({
       sessions: sessions(2),
@@ -401,6 +542,43 @@ describe('thrash and time findings', () => {
   })
 })
 
+describe('token findings', () => {
+  test('counts sessions that compacted', () => {
+    const r = run({
+      sessions: [
+        session({ sessionId: 'a', preCompacts: 2 }),
+        session({ sessionId: 'b', preCompacts: 1 }),
+        session({ sessionId: 'c' }),
+      ],
+    })
+    const f = byId(r.findings, 'compaction')
+    assert.equal(f.title, '2 sessions ran out of context and compacted 3 times')
+    assert.deepEqual(f.sessions.map((s) => s.sessionId).toSorted(), ['a', 'b'])
+  })
+
+  test('prices a low cache hit rate as input billed instead of cache reads', () => {
+    const r = run({
+      sessions: [
+        // 25% hit over 400K input-side tokens.
+        session({ sessionId: 'a', inputTokens: 300_000, cacheReadTokens: 100_000 }),
+        // 95% hit.
+        session({ sessionId: 'b', inputTokens: 20_000, cacheReadTokens: 380_000 }),
+        // Too little input to judge.
+        session({ sessionId: 'c', inputTokens: 100_000 }),
+      ],
+    })
+    const f = byId(r.findings, 'low-cache-hit')
+    assert.deepEqual(
+      f.sessions.map((s) => s.sessionId),
+      ['a'],
+    )
+    // (90% - 25%) of 400K, at claude-opus-5-5's $4 input less its $0.20 cache read.
+    assert.equal(f.cost.tokens, 260_000)
+    assert.equal(f.cost.usd, 0.988)
+    assert.equal(f.cost.basis, 'estimated')
+  })
+})
+
 describe('ranking', () => {
   test('orders by group, then severity, then cost', () => {
     const r = run({
@@ -437,6 +615,8 @@ describe('helpers', () => {
       script: 'schema:check',
     })
     assert.deepEqual(scriptOf('npm test'), { pm: 'npm', script: 'test' })
+    assert.deepEqual(scriptOf('yarn workspace app run build'), { pm: 'yarn', script: 'build' })
+    assert.deepEqual(scriptOf('yarn workspace app build'), { pm: 'yarn', script: 'build' })
     assert.equal(scriptOf('pnpm install'), null)
     assert.equal(scriptOf('npm ci'), null)
     assert.equal(scriptOf('git status'), null)
@@ -476,6 +656,12 @@ describe('helpers', () => {
     const scripts = readPackageScripts(dir)
     assert.deepEqual(scripts.get('lint'), ['.', 'packages/app'])
     assert.deepEqual(scripts.get('type-check'), ['packages/app'])
+
+    mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true })
+    writeFileSync(join(dir, 'node_modules', '.bin', 'tsc'), '')
+    mkdirSync(join(dir, 'packages', 'app', 'node_modules', '.bin'), { recursive: true })
+    writeFileSync(join(dir, 'packages', 'app', 'node_modules', '.bin', 'vitest'), '')
+    assert.deepEqual([...readBinNames(dir)].toSorted(), ['tsc', 'vitest'])
 
     writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { github: {} } }))
     assert.deepEqual(readMcpServers(dir), [

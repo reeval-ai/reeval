@@ -12,10 +12,14 @@ import type { Price } from '../prices.ts'
 import { parseCommandLine } from '../shell-commands.ts'
 import { formatDuration, plural } from '../text.ts'
 import {
+  type FrictionItem,
   findSessionThrash,
   fingerprintCommand,
   isFailed,
+  isToolEvent,
+  normalizeCommand,
   type SessionsInsights,
+  type ThrashHit,
 } from './insights.ts'
 import { pricingModelId, type SessionPricer } from './pricing.ts'
 import type {
@@ -164,7 +168,7 @@ export type OptimizeEnvironment = {
   transcriptPaths: ReadonlyMap<string, string>
   /** Script name to the package directories (repo-relative, `.` for the root) that define it. */
   packageScripts: ReadonlyMap<string, readonly string[]>
-  /** Executables in the root `node_modules/.bin`. */
+  /** Executables in the `node_modules/.bin` of the root and of each workspace package. */
   binNames: ReadonlySet<string>
   packageManager: 'pnpm' | 'npm' | 'yarn' | 'bun' | null
   mcpServers: readonly McpServer[]
@@ -234,19 +238,37 @@ function expandWorkspace(repoRoot: string, pattern: string): string[] {
   }
 }
 
-/** Package scripts of the repo root and its workspace packages. */
-export function readPackageScripts(repoRoot: string): Map<string, string[]> {
-  const out = new Map<string, string[]>()
+/** The repo root (`.`) and its workspace package directories; empty with no root package.json. */
+function packageDirs(repoRoot: string): { root: Record<string, unknown> | null; dirs: string[] } {
   const root = readJson(join(repoRoot, 'package.json'))
-  if (!isRecord(root)) return out
+  if (!isRecord(root)) return { root: null, dirs: [] }
   const dirs = [
     '.',
     ...new Set(workspacePatterns(repoRoot, root).flatMap((p) => expandWorkspace(repoRoot, p))),
   ]
+  return { root, dirs }
+}
+
+/** Package scripts of the repo root and its workspace packages. */
+export function readPackageScripts(repoRoot: string): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  const { root, dirs } = packageDirs(repoRoot)
   for (const dir of dirs) {
     const pkg = dir === '.' ? root : readJson(join(repoRoot, dir, 'package.json'))
     if (!isRecord(pkg) || !isRecord(pkg.scripts)) continue
     for (const name of Object.keys(pkg.scripts)) out.set(name, [...(out.get(name) ?? []), dir])
+  }
+  return out
+}
+
+/** Executables in the `node_modules/.bin` of the repo root and of each workspace package. */
+export function readBinNames(repoRoot: string): Set<string> {
+  const out = new Set<string>()
+  const { dirs } = packageDirs(repoRoot)
+  for (const dir of dirs.length ? dirs : ['.']) {
+    try {
+      for (const name of readdirSync(join(repoRoot, dir, 'node_modules', '.bin'))) out.add(name)
+    } catch {}
   }
   return out
 }
@@ -299,14 +321,10 @@ export function loadOptimizeEnvironment(
   repoRoot: string,
   sessionIds: readonly string[],
 ): OptimizeEnvironment {
-  let binNames = new Set<string>()
-  try {
-    binNames = new Set(readdirSync(join(repoRoot, 'node_modules', '.bin')))
-  } catch {}
   return {
     transcriptPaths: readTranscriptPaths(db, sessionIds),
     packageScripts: readPackageScripts(repoRoot),
-    binNames,
+    binNames: readBinNames(repoRoot),
     packageManager: detectPackageManager(repoRoot),
     mcpServers: readMcpServers(repoRoot),
   }
@@ -416,6 +434,12 @@ function agentPrompt(
   ].join('\n')
 }
 
+/** Per-session data more than one rule needs, computed once. */
+type Shared = {
+  /** Each session's thrash hits. */
+  thrash: ReadonlyMap<string, readonly ThrashHit[]>
+}
+
 type Draft = Omit<Finding, 'severity' | 'sessions' | 'sessionCount'> & {
   refs: Array<{ sessionId: string; turn: number | null }>
   /** Builds the prompt once the capped sessions are known. */
@@ -424,7 +448,7 @@ type Draft = Omit<Finding, 'severity' | 'sessions' | 'sessionCount'> & {
 
 // --- Context rules -----------------------------------------------------------------------------
 
-function contextRules(input: OptimizeInput): Draft[] {
+function contextRules(input: OptimizeInput, shared: Shared): Draft[] {
   const drafts: Draft[] = []
   const { sessions, snapshotFiles, pricer } = input
   if (!sessions.length) return drafts
@@ -598,23 +622,24 @@ function contextRules(input: OptimizeInput): Draft[] {
     })
   }
 
-  // Re-reads of an unchanged file, priced as the extra input they add.
+  // Re-reads of an unchanged file. Each adds the file to the context again, priced once at the
+  // cache-write rate; the copy riding along as cache reads on later calls is left out.
   type Reread = { extra: number; tokens: number; usd: number | null; refs: Map<string, number> }
   const rereads = new Map<string, Reread>()
   for (const s of sessions) {
-    const events = input.eventsBySession.get(s.sessionId) ?? []
-    const hits = findSessionThrash(events).filter((h) => h.kind === 'reread')
+    const hits = (shared.thrash.get(s.sessionId) ?? []).filter((h) => h.kind === 'reread')
     if (!hits.length) continue
+    // The largest tool read of each file, per agent.
+    const largest = new Map<string, number>()
+    for (const e of input.eventsBySession.get(s.sessionId) ?? []) {
+      if (e.type !== 'file_read' || !e.path) continue
+      if (e.loadReason !== undefined && e.loadReason !== 'tool_read') continue
+      const key = `${e.agentId ?? ''}\u0000${e.path}`
+      largest.set(key, Math.max(largest.get(key) ?? 0, e.estTokens ?? 0))
+    }
     const price = priceOf(s.model, pricer)
     for (const hit of hits) {
-      const reads = events.filter(
-        (e) =>
-          e.type === 'file_read' &&
-          e.path === hit.target &&
-          e.agentId === hit.agentId &&
-          (e.loadReason === undefined || e.loadReason === 'tool_read'),
-      )
-      const perRead = Math.max(...reads.map((e) => e.estTokens ?? 0), 0)
+      const perRead = largest.get(`${hit.agentId ?? ''}\u0000${hit.target}`) ?? 0
       const extra = hit.repeats - 1
       const tokens = perRead * extra
       const acc = rereads.get(hit.target) ?? { extra: 0, tokens: 0, usd: null, refs: new Map() }
@@ -636,7 +661,7 @@ function contextRules(input: OptimizeInput): Draft[] {
       area: 'context',
       group: 'habits',
       title: what,
-      detail: `The same part of the file was read again with no edit in between, adding ~${formatNum(r.tokens)} tokens of input.`,
+      detail: `The same part of the file was read again with no edit in between, adding ~${formatNum(r.tokens)} tokens to the context, priced once at the cache-write rate. Later calls also re-send them as cache reads, which this leaves out.`,
       cost: {
         tokens: r.tokens || null,
         usd: roundUsd(r.usd),
@@ -738,7 +763,11 @@ export function scriptOf(command: string): { pm: string; script: string } | null
     const [first, second] = words
     if (!first) continue
     if (first === 'run' || first === 'run-script') return second ? { pm, script: second } : null
-    if (pm === 'yarn' && first === 'workspace') return words[2] ? { pm, script: words[2] } : null
+    if (pm === 'yarn' && first === 'workspace') {
+      // `yarn workspace <pkg> <script>` or `yarn workspace <pkg> run <script>`.
+      const script = words[2] === 'run' ? words[3] : words[2]
+      return script ? { pm, script } : null
+    }
     if (first === 'test' || first === 'start') return { pm, script: first }
     if (pm === 'npm' || PM_BUILTINS.has(first)) continue
     return { pm, script: first }
@@ -779,6 +808,12 @@ export function closestScript(name: string, scripts: Iterable<string>): string |
 }
 
 const NOT_FOUND_RE = /command not found|not recognized|\benoent\b|no such file or directory/i
+/**
+ * An error saying the package manager found no such script or command (pnpm, npm, yarn and bun
+ * wordings, raw or as `scrubErrorSignature` leaves them), not a script that ran and failed.
+ */
+const MISSING_SCRIPT_RE =
+  /ERR_PNPM_NO_SCRIPT|\bmissing (?:script|<value>)(?::|\s*$)|\bcommand (?:<str>|"[^"]*"|'[^']*') not found|couldn'?t find a (?:script|<value>)|(?:\bscript|<value>) not found:? (?:<str>|"|')|command not found|is not recognized as/i
 const HARNESS_DENIED_RE = /permission to use|requires approval|not allowed|was blocked|denied by/i
 
 /** The Claude Code permission rule matching a command fingerprint: `Bash(gh pr view:*)`. */
@@ -792,49 +827,118 @@ export function permissionRuleFor(fingerprint: string): string {
   return `Bash(${words.join(' ') || first}:*)`
 }
 
+type Ref = { sessionId: string; turn: number | null }
+
+/** One friction finding's target, merged over the friction items that map to it. */
+type FrictionGroup = {
+  id: string
+  rule: 'wrong-script' | 'command-not-found' | 'permission-denied' | 'recurring-failure'
+  first: FrictionItem
+  run: { pm: string; script: string } | null
+  failures: number
+  ms: number
+  refs: Ref[]
+  fingerprints: Set<string>
+  sigs: Set<string>
+  commands: Set<string>
+}
+
 function frictionRules(input: OptimizeInput): Draft[] {
-  const drafts: Draft[] = []
   const { env } = input
   const scripts = env.packageScripts
-  // Active time each friction item's failing calls took.
-  const failTime = (fingerprint: string, errorSig: string | null, kind: 'shell' | 'tool') => {
-    let ms = 0
-    const refs: Array<{ sessionId: string; turn: number | null }> = []
-    for (const s of input.sessions) {
-      for (const e of input.eventsBySession.get(s.sessionId) ?? []) {
-        if (!isFailed(e) || (e.errorSig ?? null) !== errorSig) continue
-        const fp =
-          kind === 'shell' && e.type === 'shell_exec' && e.command
-            ? fingerprintCommand(e.command)
-            : kind === 'tool' && e.type !== 'shell_exec'
-              ? (e.tool ?? 'unknown')
-              : null
-        if (fp !== fingerprint) continue
-        ms += e.durationMs ?? 0
-        refs.push({ sessionId: s.sessionId, turn: e.turn ?? null })
-      }
+
+  // Active time and calls of each failing fingerprint and error signature, in one pass. Keys
+  // match `computeFriction`'s grouping.
+  const failed = new Map<string, { ms: number; refs: Ref[] }>()
+  for (const s of input.sessions) {
+    for (const e of input.eventsBySession.get(s.sessionId) ?? []) {
+      if (!isToolEvent(e) || !isFailed(e)) continue
+      const kind = e.type === 'shell_exec' ? 'shell' : 'tool'
+      const fp =
+        kind === 'shell' && e.command ? fingerprintCommand(e.command) : (e.tool ?? 'unknown')
+      const key = `${kind}\u0000${fp}\u0000${e.errorSig ?? ''}`
+      const acc = failed.get(key) ?? { ms: 0, refs: [] }
+      acc.ms += e.durationMs ?? 0
+      acc.refs.push({ sessionId: s.sessionId, turn: e.turn ?? null })
+      failed.set(key, acc)
     }
-    return { ms, refs }
   }
 
+  const groups = new Map<string, FrictionGroup>()
   for (const f of input.insights.friction) {
-    const { ms, refs } = failTime(f.fingerprint, f.errorSig, f.kind)
-    const cost: FindingCost = { tokens: null, usd: null, timeMs: ms || null, basis: 'measured' }
-    const commands = f.sampleCommand ? [f.sampleCommand] : []
-    const times = `failed ${plural(f.failures, 'time')} in ${plural(f.sessions, 'session')}`
-    const sig = f.errorSig ? ` (${f.errorSig})` : ''
-    const base = { area: 'friction' as const, cost, refs, commands, files: [] }
-
     const run = f.kind === 'shell' && f.sampleCommand ? scriptOf(f.sampleCommand) : null
-    if (run && scripts.size && !scripts.has(run.script) && !env.binNames.has(run.script)) {
+    let id: string
+    let rule: FrictionGroup['rule']
+    if (
+      run &&
+      scripts.size &&
+      f.errorSig &&
+      MISSING_SCRIPT_RE.test(f.errorSig) &&
+      !scripts.has(run.script) &&
+      !env.binNames.has(run.script)
+    ) {
+      rule = 'wrong-script'
+      id = `wrong-script:${run.script}`
+    } else if (f.errorSig && NOT_FOUND_RE.test(f.errorSig) && f.kind === 'shell') {
+      rule = 'command-not-found'
+      id = `command-not-found:${f.fingerprint.split(' ')[0] ?? f.fingerprint}`
+    } else if (f.errorSig && HARNESS_DENIED_RE.test(f.errorSig)) {
+      rule = 'permission-denied'
+      id = `permission-denied:${f.fingerprint}`
+    } else {
+      rule = 'recurring-failure'
+      id = `recurring-failure:${f.fingerprint}${f.errorSig ? `#${shortHash(f.errorSig)}` : ''}`
+    }
+    const calls = failed.get(`${f.kind}\u0000${f.fingerprint}\u0000${f.errorSig ?? ''}`)
+    const g = groups.get(id) ?? {
+      id,
+      rule,
+      first: f,
+      run,
+      failures: 0,
+      ms: 0,
+      refs: [],
+      fingerprints: new Set<string>(),
+      sigs: new Set<string>(),
+      commands: new Set<string>(),
+    }
+    g.failures += f.failures
+    g.ms += calls?.ms ?? 0
+    g.refs.push(...(calls?.refs ?? []))
+    g.fingerprints.add(f.fingerprint)
+    if (f.errorSig) g.sigs.add(f.errorSig)
+    if (f.sampleCommand && g.commands.size < 3) g.commands.add(f.sampleCommand)
+    groups.set(id, g)
+  }
+
+  return [...groups.values()].map((g): Draft => {
+    const f = g.first
+    const sessionCount = new Set(g.refs.map((r) => r.sessionId)).size || f.sessions
+    const times = `failed ${plural(g.failures, 'time')} in ${plural(sessionCount, 'session')}`
+    const sig = g.sigs.size === 1 ? ` (${[...g.sigs][0]})` : ''
+    const base = {
+      id: g.id,
+      rule: g.rule,
+      area: 'friction' as const,
+      cost: {
+        tokens: null,
+        usd: null,
+        timeMs: g.ms || null,
+        basis: 'measured' as const,
+      },
+      refs: g.refs,
+      commands: [...g.commands],
+      files: [],
+    }
+
+    if (g.rule === 'wrong-script' && g.run) {
+      const run = g.run
       const closest = closestScript(run.script, scripts.keys())
       const pm = env.packageManager ?? run.pm
       const where = closest ? (scripts.get(closest) ?? []) : []
       const inPkg = where.length && !where.includes('.') ? ` (in ${where.join(', ')})` : ''
-      drafts.push({
+      return {
         ...base,
-        id: `wrong-script:${run.script}`,
-        rule: 'wrong-script',
         group: 'fix-now',
         title: `\`${run.pm} ${run.script}\` is not a script here: ${times}`,
         detail: `No package.json in the repo defines a "${run.script}" script${closest ? `; the closest is "${closest}"${inPkg}` : ''}.`,
@@ -843,52 +947,44 @@ function frictionRules(input: OptimizeInput): Draft[] {
           ? `Add to AGENTS.md: "Use \`${pm} ${closest}\`${inPkg}, not \`${run.pm} ${run.script}\`." Or add a "${run.script}" script that runs it.`
           : `List the scripts agents should run in AGENTS.md (${[...scripts.keys()].slice(0, 6).join(', ')}…), or add a "${run.script}" script.`,
         agentPrompt: null,
-      })
-      continue
+      }
     }
 
-    if (f.errorSig && NOT_FOUND_RE.test(f.errorSig) && f.kind === 'shell') {
+    if (g.rule === 'command-not-found') {
       const program = f.fingerprint.split(' ')[0] ?? f.fingerprint
       const local = env.binNames.has(program)
       const pm = env.packageManager ?? 'npx'
       const exec = pm === 'npm' ? 'npx' : `${pm} exec`
-      drafts.push({
+      const fps = [...g.fingerprints].map((x) => `\`${x}\``).join(', ')
+      return {
         ...base,
-        id: `command-not-found:${program}`,
-        rule: 'command-not-found',
         group: 'fix-now',
         title: `\`${program}\` not found in agent shells: ${times}`,
-        detail: `\`${f.fingerprint}\`${sig}.${local ? ` It is in node_modules/.bin, so it needs \`${exec}\`.` : ''}`,
+        detail: `${fps}${sig}.${local ? ` It is in node_modules/.bin, so it needs \`${exec}\`.` : ''}`,
         fixKind: 'mechanical',
         fix: local
           ? `Add to AGENTS.md: "Run ${program} through \`${exec} ${program}\`", or add a package script for it.`
           : `Install ${program} in the dev setup and document it in AGENTS.md, or tell agents which command to use instead.`,
         agentPrompt: null,
-      })
-      continue
+      }
     }
 
-    if (f.errorSig && HARNESS_DENIED_RE.test(f.errorSig)) {
+    if (g.rule === 'permission-denied') {
       const rule = f.kind === 'shell' ? permissionRuleFor(f.fingerprint) : f.fingerprint
-      drafts.push({
+      return {
         ...base,
-        id: `permission-denied:${f.fingerprint}`,
-        rule: 'permission-denied',
         group: 'fix-now',
         title: `\`${f.fingerprint}\` blocked by permissions: ${times}`,
         detail: `The harness refused the call${sig}, and agents kept trying it.`,
         fixKind: 'mechanical',
         fix: `If it is safe, add "${rule}" to permissions.allow in .claude/settings.json (or Cursor's allowlist). If not, add it to permissions.deny and say in AGENTS.md what to run instead.`,
         agentPrompt: null,
-      })
-      continue
+      }
     }
 
     const what = `\`${f.fingerprint}\` ${times}${sig}`
-    drafts.push({
+    return {
       ...base,
-      id: `recurring-failure:${f.fingerprint}${f.errorSig ? `#${shortHash(f.errorSig)}` : ''}`,
-      rule: 'recurring-failure',
       group: 'habits',
       title: what,
       detail: `Seen on ${plural(f.days, 'day')}, last ${f.lastSeen.slice(0, 16).replace('T', ' ')}.${f.kind === 'tool' ? ' A tool call, not a shell command.' : ''}`,
@@ -902,14 +998,13 @@ function frictionRules(input: OptimizeInput): Draft[] {
           ss,
           'Find what made the call fail each time, and whether a rule, doc or skill sent the agent down this path. Dismiss it if the failures are the task itself (fixing a test it broke).',
         ),
-    })
-  }
-  return drafts
+    }
+  })
 }
 
 // --- Thrash rules ------------------------------------------------------------------------------
 
-function thrashRules(input: OptimizeInput): Draft[] {
+function thrashRules(input: OptimizeInput, shared: Shared): Draft[] {
   type Acc = {
     kind: 'retry_loop' | 'edit_fail_cycle'
     target: string
@@ -921,16 +1016,27 @@ function thrashRules(input: OptimizeInput): Draft[] {
   }
   const groups = new Map<string, Acc>()
   for (const s of input.sessions) {
-    const events = input.eventsBySession.get(s.sessionId) ?? []
-    for (const hit of findSessionThrash(events)) {
+    const hits = (shared.thrash.get(s.sessionId) ?? []).filter((h) => h.kind !== 'reread')
+    if (!hits.length) continue
+    // The session's calls by agent and turn, as `findSessionThrash` groups them.
+    const byTurn = new Map<string, NormalizedEvent[]>()
+    for (const e of input.eventsBySession.get(s.sessionId) ?? []) {
+      if (!isToolEvent(e)) continue
+      const key = `${e.agentId ?? ''}\u0000${e.turn ?? 0}`
+      const list = byTurn.get(key) ?? []
+      list.push(e)
+      byTurn.set(key, list)
+    }
+    for (const hit of hits) {
       if (hit.kind === 'reread') continue
-      const inTurn = events.filter((e) => (e.turn ?? 0) === hit.turn && e.agentId === hit.agentId)
+      const inTurn = byTurn.get(`${hit.agentId ?? ''}\u0000${hit.turn ?? 0}`) ?? []
       let ms = 0
       const commands = new Set<string>()
       if (hit.kind === 'retry_loop') {
+        // Only the exact command the loop reran; other commands can share its fingerprint.
         const runs = inTurn.filter(
           (e) =>
-            e.type === 'shell_exec' && e.command && fingerprintCommand(e.command) === hit.target,
+            e.type === 'shell_exec' && !!e.command && normalizeCommand(e.command) === hit.command,
         )
         // Every run after the first is a retry.
         for (const e of runs.slice(1)) ms += e.durationMs ?? 0
@@ -1182,10 +1288,18 @@ export function compareFindings(a: Finding, b: Finding): number {
 /** Every finding over the sessions, ranked, with a summary. */
 export function computeOptimize(input: OptimizeInput): OptimizeReport {
   const refs = new SessionRefs(input.sessions, input.env.transcriptPaths)
+  const shared: Shared = {
+    thrash: new Map(
+      input.sessions.map((s) => [
+        s.sessionId,
+        findSessionThrash(input.eventsBySession.get(s.sessionId) ?? []),
+      ]),
+    ),
+  }
   const drafts = [
-    ...contextRules(input),
+    ...contextRules(input, shared),
     ...frictionRules(input),
-    ...thrashRules(input),
+    ...thrashRules(input, shared),
     ...timeRules(input),
     ...tokenRules(input),
   ]

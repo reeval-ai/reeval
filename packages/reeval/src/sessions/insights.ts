@@ -271,7 +271,8 @@ const isMainAgent = (e: NormalizedEvent): boolean => e.agentId === undefined
 
 const SYNTHETIC_TOOLS = new Set(['afterFileEdit'])
 
-const isToolEvent = (e: NormalizedEvent): boolean =>
+/** A call the agent made, as friction and thrash count them (no lifecycle or hook-only events). */
+export const isToolEvent = (e: NormalizedEvent): boolean =>
   !!e.tool &&
   !SYNTHETIC_TOOLS.has(e.tool) &&
   e.type !== 'session_start' &&
@@ -411,9 +412,12 @@ export type ThrashHit = {
   turn: number | null
   /** The subagent it ran in; absent for the main agent. */
   agentId?: string
+  /** For a retry loop, the exact command rerun (whitespace-normalized); `target` is its fingerprint. */
+  command?: string
 }
 
-const normalizeCommand = (command: string): string => command.replace(/\s+/g, ' ').trim()
+/** A command line with runs of whitespace collapsed, as retry loops compare commands. */
+export const normalizeCommand = (command: string): string => command.replace(/\s+/g, ' ').trim()
 
 /** Thrash in one agent's events (the main agent or one subagent). */
 function findAgentThrash(events: readonly NormalizedEvent[], hits: ThrashHit[]): void {
@@ -439,9 +443,15 @@ function findAgentThrash(events: readonly NormalizedEvent[], hits: ThrashHit[]):
       r.failed ||= isFailed(e)
       runs.set(key, r)
     }
-    for (const r of runs.values()) {
+    for (const [command, r] of runs) {
       if (r.count >= RETRY_LOOP_MIN_RUNS && r.failed) {
-        hits.push({ kind: 'retry_loop', target: r.fingerprint, repeats: r.count, ...where(turn) })
+        hits.push({
+          kind: 'retry_loop',
+          target: r.fingerprint,
+          repeats: r.count,
+          ...where(turn),
+          command,
+        })
       }
     }
 
