@@ -21,9 +21,9 @@ behind it, and propose the edit.
 npx reeval sessions --json --since 14d > /tmp/sessions.json
 ```
 
-No sessions? Try a longer `--since` (`30d`, `2w`) first. If there are still none, hooks aren't
-installed: `npx reeval sessions init` writes hook config into the repo, so ask the user before
-running it, then come back after some real work.
+No sessions? Try a longer `--since` (`30d`, `2w`) first. reeval reads Claude Code and Cursor
+sessions from the transcripts they keep on disk, so if there are still none, nobody has run an agent
+in this repository yet: come back after some real work.
 
 The JSON is large. Read the parts you need, with `jq`:
 

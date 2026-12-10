@@ -49,6 +49,15 @@ export type ParsedTranscript = {
   spawns: Array<{ toolUseId: string; turn: number }>
   /** Per-turn start, active time and tokens, in turn order. */
   turnStats: SessionTurnRecord[]
+  /** Instruction files Claude Code loaded (its `instructions` attachment rows), in load order. */
+  instructions: Array<{ path: string; type: string | null; ts: string }>
+  /** Times the conversation was compacted (`compact_boundary` rows). */
+  compactions: number
+  /** The latest title the user gave the session (`custom-title` rows). */
+  customTitle: string | null
+  /** The first and last `gitBranch` a row recorded. */
+  firstGitBranch: string | null
+  lastGitBranch: string | null
 }
 
 export type ParseTranscriptOptions = {
@@ -62,6 +71,11 @@ export type ParseTranscriptOptions = {
    * The spawning call counts up to it, so a subagent waiting on the user isn't the parent's work.
    */
   subagentActiveMs?: ReadonlyMap<string, number>
+  /**
+   * Skips rows whose `sessionId` this returns true for. A session forked or resumed into a new
+   * transcript copies the earlier session's rows under that session's id, so they're counted there.
+   */
+  skipRowsOf?: (sessionId: string) => boolean
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -239,6 +253,11 @@ export function parseTranscriptJsonl(
     lastTs: null,
     spawns: [],
     turnStats: [],
+    instructions: [],
+    compactions: 0,
+    customTitle: null,
+    firstGitBranch: null,
+    lastGitBranch: null,
   }
   if (!transcriptPath || !existsSync(transcriptPath)) return empty
 
@@ -276,6 +295,11 @@ export function parseTranscriptJsonl(
   let firstTs: string | null = null
   let lastTs: string | null = null
   const spawns: Array<{ toolUseId: string; turn: number }> = []
+  const instructions: ParsedTranscript['instructions'] = []
+  let compactions = 0
+  let customTitle: string | null = null
+  let firstGitBranch: string | null = null
+  let lastGitBranch: string | null = null
 
   const flushTurnDuration = () => {
     if (currentTurnLastMs !== null) {
@@ -359,12 +383,39 @@ export function parseTranscriptJsonl(
       continue
     }
     if (!isObj(row)) continue
+    const rowSession = asString(row.sessionId)
+    if (rowSession && options.skipRowsOf?.(rowSession)) continue
 
     const rowType = asString(row.type)
     const rawTs = asString(row.timestamp) ?? asString(row.ts)
     const ts = rawTs ?? new Date().toISOString()
     const rowMs = rawTs ? Date.parse(rawTs) : Number.NaN
     if (cwd === null) cwd = asString(row.cwd) ?? null
+    const branch = asString(row.gitBranch)
+    if (branch) {
+      firstGitBranch ??= branch
+      lastGitBranch = branch
+    }
+
+    if (rowType === 'custom-title') {
+      const custom = asString(row.customTitle)
+      if (custom) customTitle = sanitizeSessionTitle(custom)
+      continue
+    }
+    if (rowType === 'system' && row.subtype === 'compact_boundary') {
+      compactions++
+      continue
+    }
+    if (rowType === 'attachment') {
+      const attachment = isObj(row.attachment) ? row.attachment : undefined
+      if (attachment?.type === 'instructions' && Array.isArray(attachment.files)) {
+        for (const file of attachment.files) {
+          const path = isObj(file) ? asString(file.path) : undefined
+          if (path) instructions.push({ path, type: asString(file.type) ?? null, ts })
+        }
+      }
+      continue
+    }
 
     // Claude Code 2.1+ writes cumulative `cost-state` records with `totalCostUSD`.
     if (rowType === 'cost-state') {
@@ -659,6 +710,11 @@ export function parseTranscriptJsonl(
     lastTs,
     spawns,
     turnStats,
+    instructions,
+    compactions,
+    customTitle,
+    firstGitBranch,
+    lastGitBranch,
   }
 }
 

@@ -545,7 +545,7 @@ importers:
     dependencies:
       '@ai-sdk/harness':
         specifier: 1.0.200
-        version: 1.0.200(ws@8.22.1)(zod@4.6.7)
+        version: 1.0.200(ws@8.23.1)(zod@4.6.7)
       '@ai-sdk/harness-claude-code':
         specifier: 1.0.204
         version: 1.0.204(patch_hash=75496d2913cb50cf1392f3c86623a6a087d36f2c0def0c7ed1b56cfe9e1c2eff)(zod@4.6.7)
@@ -640,7 +640,7 @@ importers:
     dependencies:
       '@ai-sdk/harness':
         specifier: 1.0.200
-        version: 1.0.200(ws@8.22.1)(zod@4.6.7)
+        version: 1.0.200(ws@8.23.1)(zod@4.6.7)
       '@ai-sdk/harness-acp':
         specifier: 1.0.140
         version: 1.0.140(zod@4.6.7)
@@ -761,9 +761,6 @@ importers:
       '@bradenmacdonald/s3-lite-client':
         specifier: 1.0.1
         version: 1.0.1
-      '@clack/prompts':
-        specifier: ^1.9.0
-        version: 1.9.0
       '@hono/node-server':
         specifier: 2.1.6
         version: 2.1.6(hono@4.13.23)
@@ -1230,14 +1227,6 @@ packages:
 
   '@bradenmacdonald/s3-lite-client@1.0.1':
     resolution: {integrity: sha512-//ZV9jshtp+ZwcI1G80apQLRsnhQOONaMrjkl7ea8R17CsjoawB2odwVYebEm/SUMmPQ/meYx9Y5nf2jI13j+w==}
-
-  '@clack/core@1.6.0':
-    resolution: {integrity: sha512-4GZynIB2IIe431odxesswvWTCP6orvqd6e2b07b3VFWBQRqUqIHc/EPIZwFoKS692QBp+ooPuXKaJV8g4kXuYA==}
-    engines: {node: '>= 20.12.0'}
-
-  '@clack/prompts@1.9.0':
-    resolution: {integrity: sha512-tEj8X2No2A1c9NDnZECxiiJ8TP3vmFlN9tLlLeSaMqVW4tUmVG2R4qpv/eP4zymWxnymYLkLcIYVV0VcWj3RCQ==}
-    engines: {node: '>= 20.12.0'}
 
   '@daytona/analytics-api-client@0.234.3':
     resolution: {integrity: sha512-gxS9sfhzmZyb9sCystEDfKA0AuzSpbdq1F4IZ9vqQ66pArMbrrK7PGikcAqYvPCVVUeCy3gu9bFwrP+KX7VoOw==}
@@ -2557,15 +2546,6 @@ packages:
   fast-fifo@1.3.2:
     resolution: {integrity: sha512-/d9sfos4yxzpwkDkuN7k2SqFKtYNmCTzgfEpz82x34IM9/zc8KGxQoXg1liNC/izpRM/MBdt44Nmx41ZWqk+FQ==}
 
-  fast-string-truncated-width@3.0.3:
-    resolution: {integrity: sha512-0jjjIEL6+0jag3l2XWWizO64/aZVtpiGE3t0Zgqxv0DPuxiMjvB3M24fCyhZUO4KomJQPj3LTSUnDP3GpdwC0g==}
-
-  fast-string-width@3.0.2:
-    resolution: {integrity: sha512-gX8LrtNEI5hq8DVUfRQMbr5lpaS4nMIWV+7XEbXk2b8kiQIizgnlr12B4dA3ZEx3308ze0O4Q1R+cHts8kyUJg==}
-
-  fast-wrap-ansi@0.2.4:
-    resolution: {integrity: sha512-JOeD2reFcbgF7Qz7OXH6wZ+BQUGGJYvMBjYl6wGJHhAe2sLahOawXXMYdoV37pGZnjp/RY5d5XFijOgO20CWMw==}
-
   fd-package-json@2.0.0:
     resolution: {integrity: sha512-jKmm9YtsNXN789RS/0mSzOC1NUq9mkVd65vbSSVsKdjGvYXBuE4oWe2QOEoFeRmJg+lPuZxpmrfFclNhoRMneQ==}
 
@@ -3097,10 +3077,6 @@ packages:
   signal-exit@4.1.0:
     resolution: {integrity: sha512-bzyZ1e88w9O1iNJbKnOlvYTrWPDl46O1bG0D3XInv+9tkPrxrN8jUUTiFlDkkmKWgn1M6CfIA13SuGqOa9Korw==}
     engines: {node: '>=14'}
-
-  sisteransi@2.0.1:
-    resolution: {integrity: sha512-Xeg0ma58PRiVJnAZKotI4Re8LKcjRIvle3ynYviPguyb7NVYgMqnhCf0zQxxkKj26vxL0ZPsC9cicDyRDeZbwA==}
-    engines: {node: '>=20'}
 
   slice-ansi@10.0.0:
     resolution: {integrity: sha512-2rOYDG420YH3p2PbRAu6LdYnGuMZldshqZS2qqFh/WEzAytVo7b8n1HhubLtRunvqjao74MmGfW4sY4ex0YvpQ==}
@@ -3782,19 +3758,6 @@ snapshots:
   '@boatdev/sdk@1.13.2': {}
 
   '@bradenmacdonald/s3-lite-client@1.0.1': {}
-
-  '@clack/core@1.6.0':
-    dependencies:
-      fast-string-width: 3.0.2
-      fast-wrap-ansi: 0.2.4
-      sisteransi: 2.0.1
-
-  '@clack/prompts@1.9.0':
-    dependencies:
-      '@clack/core': 1.6.0
-      fast-string-width: 3.0.2
-      fast-wrap-ansi: 0.2.4
-      sisteransi: 2.0.1
 
   '@daytona/analytics-api-client@0.234.3':
     dependencies:
@@ -4907,16 +4870,6 @@ snapshots:
 
   fast-fifo@1.3.2: {}
 
-  fast-string-truncated-width@3.0.3: {}
-
-  fast-string-width@3.0.2:
-    dependencies:
-      fast-string-truncated-width: 3.0.3
-
-  fast-wrap-ansi@0.2.4:
-    dependencies:
-      fast-string-width: 3.0.2
-
   fd-package-json@2.0.0:
     dependencies:
       walk-up-path: 4.0.0
@@ -5493,8 +5446,6 @@ snapshots:
   signal-exit@3.0.7: {}
 
   signal-exit@4.1.0: {}
-
-  sisteransi@2.0.1: {}
 
   slice-ansi@10.0.0:
     dependencies:

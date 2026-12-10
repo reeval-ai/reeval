@@ -2,11 +2,12 @@
 // fingerprints, friction, thrash, long turns and token usage.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, test } from 'node:test'
+import { storeCursorUsage } from '../src/sessions/cursor-usage.ts'
 import {
   deleteSessions,
   getSession,
@@ -17,7 +18,6 @@ import {
   SESSION_TIME_RULES,
   upsertSessionWithEvents,
 } from '../src/sessions/db.ts'
-import { ingestHookPayload } from '../src/sessions/hook.ts'
 import {
   computeSessionsInsights,
   FALLBACK_LONG_TURN_MS,
@@ -35,6 +35,13 @@ import {
 import { foldSubagentTokensIntoTurns } from '../src/sessions/subagents.ts'
 import { parseTranscriptJsonl } from '../src/sessions/transcript.ts'
 import type { NormalizedEvent, SessionRecord, SessionTurnRecord } from '../src/sessions/types.ts'
+import {
+  type SessionsHome,
+  scan,
+  sessionsHome,
+  writeClaudeSession,
+  writeCursorStore,
+} from './support/sessions.ts'
 
 const dirs: string[] = []
 // Sessions price from the bundled table only: no fetch, and no models.dev copy from this machine.
@@ -42,12 +49,16 @@ process.env.XDG_CACHE_HOME = mkdtempSync(join(tmpdir(), 'reeval-sessions-cache-'
 process.env.REEVAL_SESSIONS_NO_PRICE_FETCH = '1'
 delete process.env.REEVAL_PRICES
 let savedDbEnv: string | undefined
+let h: SessionsHome
 
 beforeEach(() => {
   savedDbEnv = process.env.REEVAL_SESSIONS_DB
   const dbDir = mkdtempSync(join(tmpdir(), 'reeval-insights-db-'))
   dirs.push(dbDir)
   process.env.REEVAL_SESSIONS_DB = join(dbDir, 'sessions.db')
+  h = sessionsHome()
+  dirs.push(h.home)
+  h.env.REEVAL_SESSIONS_DB = process.env.REEVAL_SESSIONS_DB
 })
 
 afterEach(() => {
@@ -57,7 +68,7 @@ afterEach(() => {
 })
 
 function makeRepo(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'reeval-insights-repo-'))
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'reeval-insights-repo-')))
   dirs.push(dir)
   writeFileSync(join(dir, 'AGENTS.md'), '# Agents\n')
   execFileSync('git', ['init', '-b', 'main'], { cwd: dir, stdio: 'ignore' })
@@ -1080,116 +1091,196 @@ describe('sessions db: turns and error signatures', () => {
 })
 
 describe('Cursor per-turn stats', () => {
-  test('come from the spool’s turn markers and per-stop usage, subagents folded in', () => {
+  const at = (time: string) => `2026-12-01T${time}.000Z`
+  const ms = (time: string) => Date.parse(at(time))
+  const usageRow = (time: string, inputTokens: number, outputTokens: number) => ({
+    ts: at(time),
+    kind: 'Included',
+    model: 'composer-2',
+    maxMode: 'No',
+    inputTokens,
+    cacheWriteTokens: 0,
+    cacheReadTokens: 0,
+    outputTokens,
+    costUsd: null,
+    costLabel: 'Included',
+  })
+
+  test('come from user messages and the usage export, subagent requests folded in', () => {
     const repo = makeRepo()
     const id = 'cursor-turns'
-    const send = (event: string, ts: string, extra: Record<string, unknown> = {}) =>
-      ingestHookPayload('cursor', { session_id: id, cwd: repo, timestamp: ts, ...extra }, event)
-    send('sessionStart', '2026-12-01T10:00:00Z')
-    send('beforeSubmitPrompt', '2026-12-01T10:00:00Z')
-    send('postToolUse', '2026-12-01T10:00:10Z', {
-      tool_name: 'run_terminal_cmd',
-      tool_input: { command: 'pnpm lint' },
-    })
-    send('subagentStart', '2026-12-01T10:00:20Z', {
-      subagent_id: 'task-1',
-      subagent_type: 'explore',
-    })
-    send('subagentStop', '2026-12-01T10:00:40Z', {
-      subagent_id: 'task-1',
-      input_tokens: 7,
-      output_tokens: 3,
-    })
-    send('stop', '2026-12-01T10:01:30Z', { usage: { input_tokens: 100, output_tokens: 20 } })
-    send('beforeSubmitPrompt', '2026-12-01T10:10:00Z')
-    send('stop', '2026-12-01T10:10:30Z', { usage: { input_tokens: 5, output_tokens: 50 } })
-    send('sessionEnd', '2026-12-01T10:11:00Z')
-
+    writeCursorStore(h, [
+      {
+        id,
+        folder: repo,
+        createdAt: ms('10:00:00'),
+        lastUpdatedAt: ms('10:10:30'),
+        subagentIds: ['task-1'],
+        bubbles: [
+          { id: 'b1', type: 1, createdAt: at('10:00:00') },
+          {
+            id: 'b2',
+            type: 2,
+            createdAt: at('10:00:10'),
+            tool: { name: 'run_terminal_command_v2', params: { command: 'pnpm lint' } },
+          },
+          {
+            id: 'b3',
+            type: 2,
+            createdAt: at('10:00:20'),
+            tool: {
+              name: 'task_v2',
+              params: { description: 'Explore', subagentType: 'explore' },
+              additionalData: { subagentComposerId: 'task-1' },
+            },
+          },
+          { id: 'b4', type: 2, createdAt: at('10:01:30') },
+          { id: 'b5', type: 1, createdAt: at('10:10:00') },
+          { id: 'b6', type: 2, createdAt: at('10:10:30') },
+        ],
+      },
+      {
+        id: 'task-1',
+        folder: repo,
+        createdAt: ms('10:00:20'),
+        lastUpdatedAt: ms('10:00:40'),
+        isSubagent: true,
+        subagentType: 'explore',
+        parentId: id,
+        bubbles: [
+          { id: 's1', type: 1, createdAt: at('10:00:20') },
+          { id: 's2', type: 2, createdAt: at('10:00:40') },
+        ],
+      },
+    ])
     const db = openSessionsDb()
     try {
-      const turns = listTurnsForSessions(db, [id]).get(id) ?? []
-      assert.deepEqual(
-        turns.map((t) => [t.turn, t.startedAt, t.activeMs, t.inputTokens, t.outputTokens]),
-        [
-          [1, '2026-12-01T10:00:00Z', 90_000, 107, 23],
-          [2, '2026-12-01T10:10:00Z', 30_000, 5, 50],
-        ],
+      // The subagent's request is matched to its own response, and counted on its parent's turn.
+      storeCursorUsage(
+        db,
+        [usageRow('10:00:10', 100, 20), usageRow('10:00:40', 7, 3), usageRow('10:10:30', 5, 50)],
+        { start: ms('10:00:00'), end: ms('10:11:00') },
       )
     } finally {
       db.close()
     }
+    scan(repo, h)
+
+    const db2 = openSessionsDb()
+    try {
+      const turns = listTurnsForSessions(db2, [id]).get(id) ?? []
+      assert.deepEqual(
+        turns.map((t) => [t.turn, t.startedAt, t.activeMs, t.inputTokens, t.outputTokens]),
+        [
+          [1, at('10:00:00'), 90_000, 107, 23],
+          [2, at('10:10:00'), 30_000, 5, 50],
+        ],
+      )
+    } finally {
+      db2.close()
+    }
   })
 
-  test('leave out question waits and long gaps no call or subagent ran in', () => {
+  test('leave out question waits and long gaps between messages', () => {
     const repo = makeRepo()
     const id = 'cursor-waits'
-    const send = (event: string, ts: string, extra: Record<string, unknown> = {}) =>
-      ingestHookPayload('cursor', { session_id: id, cwd: repo, timestamp: ts, ...extra }, event)
-    const tool = (ts: string, tool_name: string, extra: Record<string, unknown> = {}) =>
-      send('postToolUse', ts, { tool_name, tool_input: {}, ...extra })
-    send('sessionStart', '2026-12-01T10:00:00Z')
-    send('beforeSubmitPrompt', '2026-12-01T10:00:00Z')
-    // 10s of thinking, then 19m 50s waiting on the answer.
-    tool('2026-12-01T10:20:00Z', 'AskQuestion', { duration: 1_190_000 })
-    tool('2026-12-01T10:20:30Z', 'run_terminal_cmd', { tool_input: { command: 'pnpm test' } })
-    // A 15-minute run Cursor timed.
-    tool('2026-12-01T10:35:30Z', 'run_terminal_cmd', {
-      tool_input: { command: 'pnpm e2e' },
-      duration: 900_000,
-    })
-    // 20 minutes with nothing running.
-    tool('2026-12-01T10:55:30Z', 'read_file', { tool_input: { target_file: 'a.ts' } })
-    send('subagentStart', '2026-12-01T10:56:00Z', { subagent_id: 'task-1' })
-    send('subagentStop', '2026-12-01T11:10:00Z', {
-      subagent_id: 'task-1',
-      child_conversation_id: 'child-1',
-    })
-    tool('2026-12-01T11:10:05Z', 'Task')
-    send('stop', '2026-12-01T11:10:15Z')
-    send('sessionEnd', '2026-12-01T11:11:00Z')
+    writeCursorStore(h, [
+      {
+        id,
+        folder: repo,
+        createdAt: ms('10:00:00'),
+        lastUpdatedAt: ms('10:40:10'),
+        bubbles: [
+          { id: 'b1', type: 1, createdAt: at('10:00:00') },
+          // 10s of thinking, then 19m 50s waiting on the answer.
+          { id: 'b2', type: 2, createdAt: at('10:00:10'), tool: { name: 'ask_question' } },
+          {
+            id: 'b3',
+            type: 2,
+            createdAt: at('10:20:00'),
+            tool: { name: 'run_terminal_command_v2', params: { command: 'pnpm test' } },
+          },
+          // 20 minutes with nothing running.
+          {
+            id: 'b4',
+            type: 2,
+            createdAt: at('10:40:00'),
+            tool: { name: 'read_file_v2', params: { targetFile: 'a.ts' } },
+          },
+          { id: 'b5', type: 2, createdAt: at('10:40:10') },
+        ],
+      },
+    ])
+    scan(repo, h)
 
     const db = openSessionsDb()
     try {
       const turns = listTurnsForSessions(db, [id]).get(id) ?? []
-      const expected = 10_000 + 30_000 + 900_000 + 0 + 840_000 + 10_000
       assert.deepEqual(
         turns.map((t) => [t.turn, t.activeMs]),
-        [[1, expected]],
+        [[1, 20_000]],
       )
-      assert.equal(getSession(db, id)?.durationMs, expected)
-      assert.deepEqual(
-        listSessionEvents(db, id)
-          .filter((e) => e.durationMs !== undefined)
-          .map((e) => [e.tool, e.durationMs]),
-        [['run_terminal_cmd', 900_000]],
+      assert.equal(getSession(db, id)?.durationMs, 20_000)
+      assert.ok(
+        listSessionEvents(db, id).every((e) => e.durationMs === undefined),
         'the question’s wait is not a call’s duration',
       )
     } finally {
       db.close()
     }
-    const longTurn = buildSessionsReport({ cwd: repo }).insights.longTurns[0]
+  })
+
+  test('a call Cursor timed counts toward its turn, and is the long turn’s slowest', () => {
+    const repo = makeRepo()
+    const id = 'cursor-timed'
+    writeCursorStore(h, [
+      {
+        id,
+        folder: repo,
+        createdAt: ms('10:00:00'),
+        lastUpdatedAt: ms('10:15:20'),
+        bubbles: [
+          { id: 'b1', type: 1, createdAt: at('10:00:00') },
+          // A 15-minute run Cursor timed.
+          {
+            id: 'b2',
+            type: 2,
+            createdAt: at('10:00:10'),
+            completedAtMs: ms('10:15:10'),
+            tool: {
+              name: 'run_terminal_command_v2',
+              params: { command: 'pnpm e2e' },
+              additionalData: { startedAtMs: ms('10:00:10') },
+            },
+          },
+          { id: 'b3', type: 2, createdAt: at('10:15:20') },
+        ],
+      },
+    ])
+    scan(repo, h)
+
+    const db = openSessionsDb()
+    try {
+      assert.deepEqual(
+        listSessionEvents(db, id)
+          .filter((e) => e.durationMs !== undefined)
+          .map((e) => [e.tool, e.durationMs]),
+        [['Shell', 900_000]],
+      )
+      assert.equal(getSession(db, id)?.durationMs, 920_000)
+    } finally {
+      db.close()
+    }
+    const longTurn = buildSessionsReport({ cwd: repo, env: h.env }).insights.longTurns[0]
     assert.equal(longTurn?.toolMs, 900_000)
     assert.equal(longTurn?.slowest?.durationMs, 900_000)
   })
 })
 
-describe('sessions an older reeval measured', () => {
-  /** Puts back the times an older reeval stored, start to end, and marks them measured by it. */
-  const ageTimes = (id: string, ms: number, turns?: number) => {
-    const db = new DatabaseSync(process.env.REEVAL_SESSIONS_DB as string)
-    db.prepare(
-      'UPDATE sessions SET time_rules = NULL, duration_ms = ?, turns = COALESCE(?, turns) WHERE session_id = ?',
-    ).run(ms, turns ?? null, id)
-    db.close()
-  }
-  const claudeHome = () => {
-    const home = mkdtempSync(join(tmpdir(), 'reeval-claude-home-'))
-    dirs.push(home)
-    mkdirSync(join(home, 'projects', 'repo'), { recursive: true })
-    return home
-  }
-  const recordClaude = (repo: string, transcript: string, id: string) => {
-    writeJsonl(transcript, [
+describe('active time read from a Claude Code transcript', () => {
+  test('leaves out the wait on a question, and a session with no time is unknown', () => {
+    const repo = makeRepo()
+    writeClaudeSession(h, repo, 'kept', [
       { type: 'user', timestamp: '2026-12-01T10:00:00Z', message: { role: 'user', content: 'go' } },
       {
         type: 'assistant',
@@ -1215,32 +1306,26 @@ describe('sessions an older reeval measured', () => {
         message: { role: 'assistant', content: [] },
       },
     ])
-    ingestHookPayload(
-      'claude-code',
-      { session_id: id, cwd: repo, transcript_path: transcript, timestamp: '2026-12-01T10:31:00Z' },
-      'SessionEnd',
-    )
-  }
-
-  test('are measured again from the Claude Code transcript, or cleared without it', () => {
-    const repo = makeRepo()
-    const home = claudeHome()
-    recordClaude(repo, join(home, 'projects', 'repo', 'kept.jsonl'), 'kept')
-    recordClaude(repo, join(repo, 'gone.jsonl'), 'gone')
-    rmSync(join(repo, 'gone.jsonl'))
+    // A session hooks recorded, with no active time and no transcript to measure it from.
     const db0 = openSessionsDb()
-    const fresh = getSession(db0, 'kept')
-    const freshTurns = listTurnsForSessions(db0, ['kept']).get('kept')
-    db0.close()
-    assert.equal(fresh?.durationMs, 15_000, 'the 30-minute answer wait is left out')
-    ageTimes('kept', 1_860_000, 4)
-    ageTimes('gone', 1_860_000, 4)
+    try {
+      upsertSessionWithEvents(
+        db0,
+        session({
+          sessionId: 'gone',
+          repoRoot: repo,
+          worktreePath: repo,
+          startedAt: '2026-12-01T09:00:00Z',
+          endedAt: '2026-12-01T09:31:00Z',
+          turns: 4,
+        }),
+        [],
+      )
+    } finally {
+      db0.close()
+    }
 
-    const report = buildSessionsReport({
-      cwd: repo,
-      verbose: true,
-      env: { ...process.env, CLAUDE_CONFIG_DIR: home },
-    })
+    const report = buildSessionsReport({ cwd: repo, verbose: true, env: h.env })
     for (const text of [
       formatSessionsReport(report, { verbose: true }),
       formatSessionsMarkdown(report, { verbose: true }),
@@ -1251,61 +1336,19 @@ describe('sessions an older reeval measured', () => {
     const db = openSessionsDb()
     try {
       const kept = getSession(db, 'kept')
-      assert.equal(kept?.durationMs, 15_000)
-      assert.equal(kept?.turns, 1, 'the turn count is the transcript’s, not the larger stored one')
-      assert.deepEqual(listTurnsForSessions(db, ['kept']).get('kept'), freshTurns)
-      const gone = getSession(db, 'gone')
-      assert.equal(gone?.durationMs, null, 'no transcript: the time is unknown, not the old one')
-      assert.equal(gone?.turns, 4)
+      assert.equal(kept?.durationMs, 15_000, 'the 30-minute answer wait is left out')
+      assert.equal(kept?.turns, 1)
       assert.deepEqual(
-        listTurnsForSessions(db, ['gone'])
-          .get('gone')
+        listTurnsForSessions(db, ['kept'])
+          .get('kept')
           ?.map((t) => t.activeMs),
-        [null],
+        [15_000],
       )
-      assert.ok(listSessionEvents(db, 'gone').every((e) => e.durationMs === undefined))
-      const rules = db.prepare('SELECT DISTINCT time_rules AS v FROM sessions').all()
-      assert.deepEqual(
-        rules.map((r) => r.v),
-        [SESSION_TIME_RULES],
-      )
-    } finally {
-      db.close()
-    }
-  })
-
-  test('a Cursor session is measured again from the events and turns it stored', () => {
-    const repo = makeRepo()
-    const id = 'cursor-old'
-    const send = (event: string, ts: string, extra: Record<string, unknown> = {}) =>
-      ingestHookPayload('cursor', { session_id: id, cwd: repo, timestamp: ts, ...extra }, event)
-    send('sessionStart', '2026-12-01T10:00:00Z')
-    send('beforeSubmitPrompt', '2026-12-01T10:00:00Z')
-    send('postToolUse', '2026-12-01T10:20:00Z', { tool_name: 'AskQuestion', duration: 1_190_000 })
-    send('stop', '2026-12-01T10:20:10Z')
-    send('sessionEnd', '2026-12-01T10:21:00Z')
-    // An older reeval stored the turn's span, the session's and the question's wait.
-    const old = new DatabaseSync(process.env.REEVAL_SESSIONS_DB as string)
-    old.prepare('UPDATE session_turns SET active_ms = 1210000 WHERE session_id = ?').run(id)
-    old
-      .prepare(
-        "UPDATE events SET duration_ms = 1190000 WHERE session_id = ? AND tool = 'AskQuestion'",
-      )
-      .run(id)
-    old.close()
-    ageTimes(id, 1_260_000)
-
-    buildSessionsReport({ cwd: repo })
-    const db = openSessionsDb()
-    try {
-      assert.equal(getSession(db, id)?.durationMs, 20_000)
-      assert.deepEqual(
-        listTurnsForSessions(db, [id])
-          .get(id)
-          ?.map((t) => t.activeMs),
-        [20_000],
-      )
-      assert.ok(listSessionEvents(db, id).every((e) => e.durationMs === undefined))
+      const rules = db
+        .prepare("SELECT time_rules AS v FROM sessions WHERE session_id = 'kept'")
+        .get() as { v: number }
+      assert.equal(rules.v, SESSION_TIME_RULES)
+      assert.equal(getSession(db, 'gone')?.durationMs, null)
     } finally {
       db.close()
     }
@@ -1316,83 +1359,68 @@ describe('reeval sessions report insights', () => {
   test('a recorded Claude Code session surfaces friction, long turns and tokens in every format', () => {
     const repo = makeRepo()
     mkdirSync(join(repo, 'src'), { recursive: true })
-    const transcript = (id: string, day: string) =>
-      writeJsonl(join(repo, `${id}.jsonl`), [
-        {
-          type: 'user',
-          timestamp: `${day}T10:00:00Z`,
-          message: { role: 'user', content: 'fix it' },
-        },
-        {
-          type: 'assistant',
-          requestId: `${id}-r1`,
-          timestamp: `${day}T10:00:05Z`,
-          message: {
-            role: 'assistant',
-            model: 'claude-opus-5-5',
-            usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 4000 },
-            content: [
-              {
-                type: 'tool_use',
-                id: `${id}-a`,
-                name: 'Bash',
-                input: {
-                  command: `gh pr view ${id.length} --repo acme/private-thing`,
-                  timeout: 300_000,
-                },
+    const transcript = (id: string, day: string) => [
+      {
+        type: 'user',
+        timestamp: `${day}T10:00:00Z`,
+        message: { role: 'user', content: 'fix it' },
+      },
+      {
+        type: 'assistant',
+        requestId: `${id}-r1`,
+        timestamp: `${day}T10:00:05Z`,
+        message: {
+          role: 'assistant',
+          model: 'claude-opus-5-5',
+          usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 4000 },
+          content: [
+            {
+              type: 'tool_use',
+              id: `${id}-a`,
+              name: 'Bash',
+              input: {
+                command: `gh pr view ${id.length} --repo acme/private-thing`,
+                timeout: 300_000,
               },
-            ],
-          },
+            },
+          ],
         },
-        {
-          type: 'user',
-          timestamp: `${day}T10:03:00Z`,
-          message: {
-            role: 'user',
-            content: [
-              {
-                type: 'tool_result',
-                tool_use_id: `${id}-a`,
-                is_error: true,
-                content:
-                  'Exit code 1\nGraphQL: Could not resolve to a PullRequest with the number of 7.',
-              },
-            ],
-          },
+      },
+      {
+        type: 'user',
+        timestamp: `${day}T10:03:00Z`,
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: `${id}-a`,
+              is_error: true,
+              content:
+                'Exit code 1\nGraphQL: Could not resolve to a PullRequest with the number of 7.',
+            },
+          ],
         },
-        {
-          type: 'assistant',
-          requestId: `${id}-r2`,
-          timestamp: `${day}T10:03:10Z`,
-          message: {
-            role: 'assistant',
-            usage: { input_tokens: 10, output_tokens: 20 },
-            content: [],
-          },
+      },
+      {
+        type: 'assistant',
+        requestId: `${id}-r2`,
+        timestamp: `${day}T10:03:10Z`,
+        message: {
+          role: 'assistant',
+          usage: { input_tokens: 10, output_tokens: 20 },
+          content: [],
         },
-      ])
+      },
+    ]
     for (const [id, day] of [
       ['sess-one', '2026-12-01'],
       ['sess-two', '2026-12-02'],
     ] as const) {
-      ingestHookPayload(
-        'claude-code',
-        { session_id: id, cwd: repo, timestamp: `${day}T10:00:00Z` },
-        'SessionStart',
-      )
-      ingestHookPayload(
-        'claude-code',
-        {
-          session_id: id,
-          cwd: repo,
-          transcript_path: transcript(id, day),
-          timestamp: `${day}T10:05:00Z`,
-        },
-        'SessionEnd',
-      )
+      writeClaudeSession(h, repo, id, transcript(id, day))
     }
 
-    const report = buildSessionsReport({ cwd: repo })
+    const report = buildSessionsReport({ cwd: repo, env: h.env })
     const { friction, longTurns, tokens } = report.insights
     assert.equal(friction.length, 1)
     assert.equal(friction[0]?.fingerprint, 'gh pr view <arg> --repo <arg>')

@@ -1,18 +1,18 @@
 // Pricing `reeval sessions` from tokens: the math, the price sources and their order, model-id
-// matching, pricing when sessions are read (never in the hooks), and the `cost_source` migration.
+// matching, pricing when sessions are read (never when scanned), and the `cost_source` migration.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
+import { storeCursorUsage } from '../src/sessions/cursor-usage.ts'
 import {
   getSession,
   listSessions,
   openSessionsDb,
   upsertSessionWithEvents,
 } from '../src/sessions/db.ts'
-import { ingestHookPayload } from '../src/sessions/hook.ts'
 import {
   BUNDLED_PRICES,
   estimateCostUsd,
@@ -25,6 +25,13 @@ import {
 import { buildSessionsReport, formatSessionsReport } from '../src/sessions/report.ts'
 import { buildDashboardBoxes } from '../src/sessions/tui-dashboard.ts'
 import type { ModelUsage, SessionRecord } from '../src/sessions/types.ts'
+import {
+  type SessionsHome,
+  scan,
+  sessionsHome,
+  writeClaudeSession,
+  writeCursorStore,
+} from './support/sessions.ts'
 
 const cacheHome = mkdtempSync(join(tmpdir(), 'reeval-sessions-pricing-cache-'))
 process.env.XDG_CACHE_HOME = cacheHome
@@ -34,12 +41,16 @@ const modelsDevCache = join(cacheHome, 'reeval', 'models-dev-prices.json')
 
 const dirs: string[] = []
 let savedDbEnv: string | undefined
+let h: SessionsHome
 
 beforeEach(() => {
   savedDbEnv = process.env.REEVAL_SESSIONS_DB
   const dir = mkdtempSync(join(tmpdir(), 'reeval-sessions-pricing-'))
   dirs.push(dir)
   process.env.REEVAL_SESSIONS_DB = join(dir, 'sessions.db')
+  h = sessionsHome()
+  dirs.push(h.home)
+  h.env.REEVAL_SESSIONS_DB = process.env.REEVAL_SESSIONS_DB
 })
 
 afterEach(() => {
@@ -175,7 +186,7 @@ describe('sessions price sources and model ids', () => {
       BUNDLED_PRICES['claude-opus-5-5'],
     )
     assert.equal(loadSessionPricer({ REEVAL_PRICES: 'none' })('claude-opus-5-5'), null)
-    // A file a hook can't read is skipped, never thrown.
+    // An unreadable file is skipped, never thrown.
     assert.deepEqual(
       loadSessionPricer({ REEVAL_PRICES: join(dir, 'missing.json') })('composer-2'),
       BUNDLED_PRICES['composer-2'],
@@ -188,12 +199,11 @@ describe('sessions price sources and model ids', () => {
   })
 })
 
-function transcript(rows: object[]): { repo: string; path: string } {
-  const repo = mkdtempSync(join(tmpdir(), 'reeval-sessions-pricing-repo-'))
+function makeRepo(): string {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), 'reeval-sessions-pricing-repo-')))
   dirs.push(repo)
-  const path = join(repo, 'transcript.jsonl')
-  writeFileSync(path, rows.map((r) => JSON.stringify(r)).join('\n'))
-  return { repo, path }
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo })
+  return repo
 }
 
 const userRow = (repo: string) => ({
@@ -210,22 +220,14 @@ const assistantRow = (requestId: string, model: string, u: Record<string, unknow
   message: { role: 'assistant', model, content: [{ type: 'text', text: 'ok' }], usage: u },
 })
 
-function endSession(sessionId: string, repo: string, path: string) {
-  ingestHookPayload('claude-code', { session_id: sessionId, cwd: repo }, 'SessionStart')
-  ingestHookPayload(
-    'claude-code',
-    {
-      session_id: sessionId,
-      cwd: repo,
-      transcript_path: path,
-      timestamp: '2026-12-01T10:01:00.000Z',
-    },
-    'SessionEnd',
-  )
+/** Writes a Claude Code transcript of `rows` and scans it. */
+function endSession(sessionId: string, repo: string, rows: readonly unknown[]) {
+  writeClaudeSession(h, repo, sessionId, rows)
+  scan(repo, h)
   return storedAndRead(sessionId)
 }
 
-/** The session as the hooks stored it (cost and its source, raw) and as `reeval sessions` reads it. */
+/** The session as the scan stored it (cost and its source, raw) and as `reeval sessions` reads it. */
 function storedAndRead(sessionId: string) {
   const db = openSessionsDb()
   try {
@@ -243,11 +245,11 @@ function storedAndRead(sessionId: string) {
   }
 }
 
-describe('sessions priced when read, never by the hooks', () => {
+describe('sessions priced when read, never when scanned', () => {
   test('a Claude Code session with no cost stores its tokens and is priced per model on read', () => {
-    const t = transcript([])
+    const repo = makeRepo()
     const rows = [
-      userRow(t.repo),
+      userRow(repo),
       assistantRow('req_1', 'claude-opus-5-5', {
         input_tokens: 1000,
         output_tokens: 2000,
@@ -257,55 +259,72 @@ describe('sessions priced when read, never by the hooks', () => {
       }),
       assistantRow('req_2', 'claude-haiku-5-5', { input_tokens: 10_000, output_tokens: 1000 }),
     ]
-    writeFileSync(t.path, rows.map((r) => JSON.stringify(r)).join('\n'))
-    const { stored, read } = endSession('cc-priced', t.repo, t.path)
+    const { stored, read } = endSession('cc-priced', repo, rows)
     assert.deepEqual([stored.cost_usd, stored.cost_source], [null, null])
     near(read.costUsd, 0.067 + 0.0015)
     assert.equal(read.costSource, 'estimated')
   })
 
   test('a recorded cost wins over the estimate', () => {
-    const t = transcript([])
+    const repo = makeRepo()
     const rows = [
-      userRow(t.repo),
+      userRow(repo),
       assistantRow('req_1', 'claude-opus-5-5', { input_tokens: 1000, output_tokens: 2000 }),
       { type: 'cost-state', totalCostUSD: 0.5 },
     ]
-    writeFileSync(t.path, rows.map((r) => JSON.stringify(r)).join('\n'))
-    const { stored, read } = endSession('cc-recorded', t.repo, t.path)
+    const { stored, read } = endSession('cc-recorded', repo, rows)
     assert.deepEqual([stored.cost_usd, stored.cost_source], [0.5, 'recorded'])
     assert.deepEqual([read.costUsd, read.costSource], [0.5, 'recorded'])
   })
 
   test('a session on an unpriced model has no cost', () => {
-    const t = transcript([])
+    const repo = makeRepo()
     const rows = [
-      userRow(t.repo),
+      userRow(repo),
       assistantRow('req_1', 'mystery-model-1', { input_tokens: 1000, output_tokens: 2000 }),
     ]
-    writeFileSync(t.path, rows.map((r) => JSON.stringify(r)).join('\n'))
-    const { read } = endSession('cc-unpriced', t.repo, t.path)
+    const { read } = endSession('cc-unpriced', repo, rows)
     assert.deepEqual([read.costUsd, read.costSource], [null, null])
   })
 
-  test('a Cursor session with no reported cost is estimated at its model on read', () => {
-    const repo = mkdtempSync(join(tmpdir(), 'reeval-sessions-pricing-cursor-'))
-    dirs.push(repo)
-    const base = {
-      conversation_id: 'cursor-priced',
-      workspace_roots: [repo],
-      cursor_version: '3.0.0',
-      model: 'composer-2',
-    }
-    ingestHookPayload('cursor', { ...base, hook_event_name: 'sessionStart' })
-    ingestHookPayload('cursor', {
-      ...base,
-      hook_event_name: 'stop',
-      status: 'completed',
-      input_tokens: 1_000_000,
-      output_tokens: 1_000_000,
-    })
-    ingestHookPayload('cursor', { ...base, hook_event_name: 'sessionEnd' })
+  test('a Cursor session whose usage export has no cost is estimated at its model on read', () => {
+    const repo = makeRepo()
+    const ms = Date.parse('2026-12-01T10:00:00.000Z')
+    writeCursorStore(h, [
+      {
+        id: 'cursor-priced',
+        folder: repo,
+        createdAt: ms,
+        lastUpdatedAt: ms + 5000,
+        model: 'composer-2',
+        bubbles: [
+          { id: 'b1', type: 1, createdAt: new Date(ms).toISOString() },
+          { id: 'b2', type: 2, createdAt: new Date(ms + 1000).toISOString() },
+        ],
+      },
+    ])
+    // Cursor keeps no tokens on disk: they come from its usage export.
+    const db = openSessionsDb()
+    storeCursorUsage(
+      db,
+      [
+        {
+          ts: new Date(ms + 1000).toISOString(),
+          kind: 'Included',
+          model: 'composer-2',
+          maxMode: 'No',
+          inputTokens: 1_000_000,
+          cacheWriteTokens: 0,
+          cacheReadTokens: 0,
+          outputTokens: 1_000_000,
+          costUsd: null,
+          costLabel: 'Included',
+        },
+      ],
+      { start: ms, end: ms + 10_000 },
+    )
+    db.close()
+    scan(repo, h)
     const { stored, read } = storedAndRead('cursor-priced')
     assert.deepEqual([stored.cost_usd, stored.cost_source], [null, null])
     near(read.costUsd, 0.5 + 2.5)
@@ -313,15 +332,14 @@ describe('sessions priced when read, never by the hooks', () => {
   })
 
   test('a price change re-prices a session recorded before it', () => {
-    const t = transcript([])
+    const repo = makeRepo()
     const rows = [
-      userRow(t.repo),
+      userRow(repo),
       assistantRow('req_1', 'claude-opus-5-5', { input_tokens: 1_000_000 }),
     ]
-    writeFileSync(t.path, rows.map((r) => JSON.stringify(r)).join('\n'))
-    near(endSession('cc-repriced', t.repo, t.path).read.costUsd, 4)
+    near(endSession('cc-repriced', repo, rows).read.costUsd, 4)
 
-    const file = join(t.repo, 'prices.json')
+    const file = join(repo, 'prices.json')
     writeFileSync(file, JSON.stringify({ 'claude-opus-5-5': { input: 1, output: 5 } }))
     process.env.REEVAL_PRICES = file
     const { read } = storedAndRead('cc-repriced')
@@ -498,7 +516,7 @@ describe('sessions cost source in the report and dashboard', () => {
       db.close()
     }
 
-    const report = buildSessionsReport({ cwd: repo })
+    const report = buildSessionsReport({ cwd: repo, env: h.env })
     const json = JSON.parse(JSON.stringify(report))
     assert.equal(json.totalCostUsd, 0.203)
     assert.equal(json.totalCostSource, 'mixed')
@@ -511,9 +529,12 @@ describe('sessions cost source in the report and dashboard', () => {
 
     const text = formatSessionsReport(report)
     assert.ok(text.includes('Cost: $0.203 (part estimated from tokens)'), text)
-    const verbose = formatSessionsReport(buildSessionsReport({ cwd: repo, verbose: true }), {
-      verbose: true,
-    })
+    const verbose = formatSessionsReport(
+      buildSessionsReport({ cwd: repo, env: h.env, verbose: true }),
+      {
+        verbose: true,
+      },
+    )
     assert.ok(verbose.includes('~$0.003'), verbose)
 
     const sessionsBox = buildDashboardBoxes(report).find((b) => b.id === 'sessions')

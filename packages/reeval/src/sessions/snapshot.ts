@@ -1,7 +1,8 @@
 // Context snapshotter: scans repo rules, skills, MCP configs, and spec-declared lazy doc bundles.
 // Stores hashes, byte/line counts, and eager/lazy token estimates only — never file contents.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, posix } from 'node:path'
 import picomatch from 'picomatch'
 import { parse as parseYaml } from 'yaml'
 import { sha256 } from '../ids.ts'
@@ -36,14 +37,6 @@ const MAX_LINK_DEPTH = 2
 const CLAUDE_MD_FILES = new Set(['CLAUDE.md', '.claude/CLAUDE.md', 'CLAUDE.local.md'])
 const CLAUDE_AGENTS_FILES = new Set(['AGENTS.md', '.claude/AGENTS.md'])
 
-function isRegularFile(fullPath: string): boolean {
-  try {
-    return statSync(fullPath).isFile()
-  } catch {
-    return false
-  }
-}
-
 export function estimateTokens(chars: number): number {
   if (chars <= 0) return 0
   return Math.ceil(chars / CHARS_PER_TOKEN)
@@ -76,10 +69,6 @@ export function snapshotLazyTokensForHarness(
   let total = 0
   for (const file of files) total += harnessLazyTokens(file, harness)
   return total
-}
-
-function toPosix(p: string): string {
-  return p.split(sep).join('/')
 }
 
 /** Extracts leading YAML frontmatter (`--- ... ---`) and body without retaining content. */
@@ -117,52 +106,145 @@ function parseGlobs(value: unknown): string[] | undefined {
   return undefined
 }
 
-function walkDir(dir: string, out: string[], limit = MAX_SCAN_FILES): void {
-  if (!existsSync(dir) || out.length >= limit) return
-  let entries: import('node:fs').Dirent[]
-  try {
-    entries = readdirSync(dir, { withFileTypes: true })
-  } catch {
-    return
-  }
-  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-  for (const entry of entries) {
-    if (out.length >= limit) return
-    if (entry.isDirectory()) {
-      if (IGNORED_DIRS.has(entry.name)) continue
-      walkDir(join(dir, entry.name), out, limit)
-    } else if (entry.isFile()) {
-      out.push(join(dir, entry.name))
-    }
-  }
+/**
+ * The files a snapshot reads: a checkout's working tree, or one commit's tree. Paths are
+ * POSIX and relative to the checkout root.
+ */
+export type ContextTree = {
+  isFile(rel: string): boolean
+  read(rel: string): Buffer | null
+  /**
+   * Visits the files under `dirRel` (`''` for the root) in path order, skipping ignored
+   * directories, until `visit` returns false.
+   */
+  walk(dirRel: string, visit: (rel: string) => boolean): void
 }
 
-function walkMatchingGlobs(repoRoot: string, globs: readonly string[]): string[] {
-  if (!globs.length) return []
-  const matchers = globs.map((pattern) => picomatch(pattern, { dot: true }))
-  const matched: string[] = []
-  const stack = [repoRoot]
-  while (stack.length > 0 && matched.length < MAX_SCAN_FILES) {
-    const dir = stack.pop() as string
+const isIgnoredPath = (rel: string) => rel.split('/').some((seg) => IGNORED_DIRS.has(seg))
+
+/** The working tree under `root`, read from disk. */
+export function workingTree(root: string): ContextTree {
+  const walk = (dirRel: string, visit: (rel: string) => boolean): boolean => {
     let entries: import('node:fs').Dirent[]
     try {
-      entries = readdirSync(dir, { withFileTypes: true })
+      entries = readdirSync(join(root, dirRel), { withFileTypes: true })
     } catch {
-      continue
+      return true
     }
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     for (const entry of entries) {
-      if (matched.length >= MAX_SCAN_FILES) break
-      const full = join(dir, entry.name)
-      const rel = toPosix(relative(repoRoot, full))
+      const rel = dirRel ? `${dirRel}/${entry.name}` : entry.name
       if (entry.isDirectory()) {
         if (IGNORED_DIRS.has(entry.name)) continue
-        stack.push(full)
-      } else if (entry.isFile()) {
-        if (matchers.some((m) => m(rel))) matched.push(rel)
+        if (!walk(rel, visit)) return false
+      } else if (entry.isFile() && !visit(rel)) {
+        return false
       }
     }
+    return true
   }
+  return {
+    isFile: (rel) => {
+      try {
+        return statSync(join(root, rel)).isFile()
+      } catch {
+        return false
+      }
+    },
+    read: (rel) => {
+      try {
+        return readFileSync(join(root, rel))
+      } catch {
+        return null
+      }
+    },
+    walk: (dirRel, visit) => {
+      walk(dirRel, visit)
+    },
+  }
+}
+
+const GIT_MAX_BUFFER = 64 * 1024 * 1024
+
+/**
+ * The tree of commit `sha` in the repository at `cwd`, or null when git can't list it (an unknown
+ * or pruned commit). Files are read with `git cat-file` when the snapshot asks for them.
+ */
+export function commitTree(cwd: string, sha: string): ContextTree | null {
+  let listing: string
+  try {
+    listing = execFileSync('git', ['ls-tree', '-r', '-z', '--full-tree', sha], {
+      cwd,
+      encoding: 'utf8',
+      maxBuffer: GIT_MAX_BUFFER,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+  } catch {
+    return null
+  }
+  // `<mode> blob <object>\t<path>` per file.
+  const blobs = new Map<string, string>()
+  for (const entry of listing.split('\0')) {
+    const tab = entry.indexOf('\t')
+    if (tab < 0) continue
+    const [, type, object] = entry.slice(0, tab).split(' ')
+    const rel = entry.slice(tab + 1)
+    if (type === 'blob' && object && !isIgnoredPath(rel)) blobs.set(rel, object)
+  }
+  const paths = [...blobs.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  return {
+    isFile: (rel) => blobs.has(rel),
+    read: (rel) => {
+      const object = blobs.get(rel)
+      return object ? readBlob(cwd, object) : null
+    },
+    walk: (dirRel, visit) => {
+      const prefix = dirRel ? `${dirRel}/` : ''
+      for (const rel of paths) {
+        if (rel.startsWith(prefix) && !visit(rel)) return
+      }
+    },
+  }
+}
+
+/** Blob contents by object id: context files rarely change between the commits sessions start on. */
+const blobCache = new Map<string, Buffer | null>()
+const BLOB_CACHE_MAX = 2000
+
+function readBlob(cwd: string, object: string): Buffer | null {
+  if (blobCache.has(object)) return blobCache.get(object) ?? null
+  let buf: Buffer | null
+  try {
+    buf = execFileSync('git', ['cat-file', 'blob', object], {
+      cwd,
+      maxBuffer: GIT_MAX_BUFFER,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+  } catch {
+    buf = null
+  }
+  if (blobCache.size >= BLOB_CACHE_MAX) blobCache.clear()
+  blobCache.set(object, buf)
+  return buf
+}
+
+function listFiles(tree: ContextTree, dirRel: string): string[] {
+  const out: string[] = []
+  tree.walk(dirRel, (rel) => {
+    out.push(rel)
+    return out.length < MAX_SCAN_FILES
+  })
+  return out
+}
+
+function walkMatchingGlobs(tree: ContextTree, globs: readonly string[]): string[] {
+  if (!globs.length) return []
+  const matchers = globs.map((pattern) => picomatch(pattern, { dot: true }))
+  const matched: string[] = []
+  tree.walk('', (rel) => {
+    if (matchers.some((m) => m(rel))) matched.push(rel)
+    return matched.length < MAX_SCAN_FILES
+  })
   return matched
 }
 
@@ -180,7 +262,7 @@ function stripFencedCode(text: string): string {
 }
 
 function resolveLocalMarkdownTarget(
-  repoRoot: string,
+  tree: ContextTree,
   sourceRel: string,
   rawTarget: string,
 ): string | null {
@@ -192,32 +274,30 @@ function resolveLocalMarkdownTarget(
   if (!target || !/\.mdx?$/i.test(target)) return null
 
   const clean = target.startsWith('/') ? target.slice(1) : target
-  const sourceDir = dirname(join(repoRoot, sourceRel))
+  const sourceDir = posix.dirname(sourceRel)
   const topDir = sourceRel.includes('/') ? sourceRel.split('/')[0] : undefined
   const candidates = target.startsWith('/')
     ? [
         // Try repo root first, then the source file's directory and top-level doc bundle directory
         // (e.g. `okf-bundle/index.md` linking to `/ios-spm-native-imports.md`).
-        resolve(repoRoot, clean),
-        resolve(sourceDir, clean),
-        ...(topDir ? [resolve(repoRoot, topDir, clean)] : []),
+        posix.join('.', clean),
+        posix.join(sourceDir, clean),
+        ...(topDir ? [posix.join(topDir, clean)] : []),
       ]
-    : [resolve(sourceDir, target), resolve(repoRoot, target)]
+    : [posix.join(sourceDir, target), posix.join('.', target)]
 
-  for (const abs of candidates) {
-    const rel = toPosix(relative(repoRoot, abs))
-    if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue
-    if (rel.split('/').some((seg) => IGNORED_DIRS.has(seg))) continue
-    try {
-      if (existsSync(abs) && statSync(abs).isFile()) return rel
-    } catch {}
+  for (const rel of candidates) {
+    if (!rel || rel === '.' || rel.startsWith('../') || rel === '..' || rel.startsWith('/'))
+      continue
+    if (isIgnoredPath(rel)) continue
+    if (tree.isFile(rel)) return rel
   }
   return null
 }
 
 /** Extracts local repo `.md`/`.mdx` markdown links and `@path/to/file.md` imports from a doc. */
 function extractLocalMarkdownRefs(
-  repoRoot: string,
+  tree: ContextTree,
   sourceRel: string,
   text: string,
 ): { links: string[]; atImports: string[] } {
@@ -228,21 +308,21 @@ function extractLocalMarkdownRefs(
   // Standard markdown links `[label](relative/path.md)` (skipping image embeds `![...]`).
   const linkRe = /(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+[^)]*)?\)/g
   for (const match of cleaned.matchAll(linkRe)) {
-    const resolved = match[1] ? resolveLocalMarkdownTarget(repoRoot, sourceRel, match[1]) : null
+    const resolved = match[1] ? resolveLocalMarkdownTarget(tree, sourceRel, match[1]) : null
     if (resolved && resolved !== sourceRel) links.add(resolved)
   }
 
   // Inline backtick-quoted local markdown paths (e.g. `` `okf-bundle/index.md` ``).
   const codeRefRe = /`([A-Za-z0-9_./-]+\.mdx?(?:#[A-Za-z0-9_./-]+)?)`/g
   for (const match of cleaned.matchAll(codeRefRe)) {
-    const resolved = match[1] ? resolveLocalMarkdownTarget(repoRoot, sourceRel, match[1]) : null
+    const resolved = match[1] ? resolveLocalMarkdownTarget(tree, sourceRel, match[1]) : null
     if (resolved && resolved !== sourceRel) links.add(resolved)
   }
 
   // Native Claude Code `@path/to/file.md` imports (skipping email addresses like `a@b.md`).
   const importRe = /(?:^|[\s(>])@([A-Za-z0-9_./-]+\.mdx?)(?=[\s),.;:]|$)/gm
   for (const match of cleaned.matchAll(importRe)) {
-    const resolved = match[1] ? resolveLocalMarkdownTarget(repoRoot, sourceRel, match[1]) : null
+    const resolved = match[1] ? resolveLocalMarkdownTarget(tree, sourceRel, match[1]) : null
     if (resolved && resolved !== sourceRel) atImports.add(resolved)
   }
 
@@ -250,21 +330,14 @@ function extractLocalMarkdownRefs(
 }
 
 function inspectFile(
-  repoRoot: string,
+  tree: ContextTree,
   relPath: string,
   kind: ContextFileKind,
   claudeEagerImports: ReadonlySet<string>,
   hasClaudeMd: boolean,
 ): ContextFileSnapshot | null {
-  const full = join(repoRoot, relPath)
-  let buf: Buffer
-  try {
-    const st = statSync(full)
-    if (!st.isFile()) return null
-    buf = readFileSync(full)
-  } catch {
-    return null
-  }
+  const buf = tree.read(relPath)
+  if (!buf) return null
   const text = buf.toString('utf8')
   const fileHash = sha256(buf)
   const bytes = buf.byteLength
@@ -439,22 +512,53 @@ function inspectFile(
 }
 
 /**
- * Scans `repoRoot` for rules, skills, MCP configs, and any spec-declared lazy doc bundles.
- * Returns a deterministic content-addressed snapshot containing metadata only (never file contents).
- * `target` is a directory, or a checkout the caller already resolved.
+ * Scans a checkout's working tree for rules, skills, MCP configs, and any spec-declared lazy doc
+ * bundles. Returns a deterministic content-addressed snapshot containing metadata only (never file
+ * contents). `target` is a directory, or a checkout the caller already resolved.
  */
 export function snapshotContext(
   target: string | GitCheckout,
   specs: readonly SessionSpec[] = [],
 ): ContextSnapshot {
   const checkout = typeof target === 'string' ? resolveCheckout(target) : target
-  const { worktreeRoot, repoRoot } = checkout
-  const { sha: gitSha, branch: gitBranch } = readCheckoutHead(checkout)
+  const { sha, branch } = readCheckoutHead(checkout)
+  return snapshotTree(workingTree(checkout.worktreeRoot), {
+    repoRoot: checkout.repoRoot,
+    gitSha: sha,
+    gitBranch: branch,
+    specs,
+  })
+}
 
+/**
+ * {@link snapshotContext} for the tree of commit `sha`, as a session that started there saw it
+ * (uncommitted files left out). Null when git can't read the commit.
+ */
+export function snapshotCommit(
+  checkout: GitCheckout,
+  sha: string,
+  branch: string | null,
+  specs: readonly SessionSpec[] = [],
+): ContextSnapshot | null {
+  const cwd = checkout.commonDir ?? checkout.repoRoot
+  const tree = commitTree(cwd, sha)
+  if (!tree) return null
+  return snapshotTree(tree, { repoRoot: checkout.repoRoot, gitSha: sha, gitBranch: branch, specs })
+}
+
+function snapshotTree(
+  tree: ContextTree,
+  meta: {
+    repoRoot: string
+    gitSha: string | null
+    gitBranch: string | null
+    specs: readonly SessionSpec[]
+  },
+): ContextSnapshot {
+  const { repoRoot, gitSha, gitBranch, specs } = meta
   const found = new Map<string, ContextFileKind>()
   const add = (rel: string, kind: ContextFileKind) => {
-    const normalized = toPosix(rel)
-    if (!found.has(normalized)) found.set(normalized, kind)
+    if (!found.has(rel)) found.set(rel, kind)
   }
 
   // Standard single-file rules and MCP configs.
@@ -466,35 +570,27 @@ export function snapshotContext(
     'CLAUDE.local.md',
     '.cursorrules',
   ]) {
-    if (isRegularFile(join(worktreeRoot, file))) add(file, 'rules')
+    if (tree.isFile(file)) add(file, 'rules')
   }
   for (const file of ['.mcp.json', '.cursor/mcp.json']) {
-    if (isRegularFile(join(worktreeRoot, file))) add(file, 'mcp')
+    if (tree.isFile(file)) add(file, 'mcp')
   }
 
   // Standard rules directories.
   for (const dir of ['.cursor/rules', '.claude/rules']) {
-    const files: string[] = []
-    walkDir(join(worktreeRoot, dir), files)
-    for (const full of files) {
-      add(relative(worktreeRoot, full), 'rules')
-    }
+    for (const rel of listFiles(tree, dir)) add(rel, 'rules')
   }
 
   // Standard skill directories.
   for (const dir of ['.agents/skills', '.claude/skills', '.cursor/skills']) {
-    const files: string[] = []
-    walkDir(join(worktreeRoot, dir), files)
-    for (const full of files) {
-      if (basename(full).toLowerCase() === 'skill.md') {
-        add(relative(worktreeRoot, full), 'skill')
-      }
+    for (const rel of listFiles(tree, dir)) {
+      if (posix.basename(rel).toLowerCase() === 'skill.md') add(rel, 'skill')
     }
   }
 
   // Spec-declared lazy doc bundles.
   const bundleGlobs = specs.flatMap((s) => s.bundleGlobs ?? [])
-  for (const rel of walkMatchingGlobs(worktreeRoot, bundleGlobs)) {
+  for (const rel of walkMatchingGlobs(tree, bundleGlobs)) {
     add(rel, 'spec_doc')
   }
 
@@ -523,9 +619,8 @@ export function snapshotContext(
       (!hasClaudeMd && CLAUDE_AGENTS_FILES.has(rel)) ||
       rel.startsWith('.claude/rules/')
     ) {
-      try {
-        eagerRoot = isClaudeEagerRoot(rel, readFileSync(join(worktreeRoot, rel), 'utf8'))
-      } catch {}
+      const buf = tree.read(rel)
+      if (buf) eagerRoot = isClaudeEagerRoot(rel, buf.toString('utf8'))
     }
     queue.push({ rel, depth: 0, claudeEagerContext: eagerRoot })
   }
@@ -539,13 +634,9 @@ export function snapshotContext(
     visitedLinks.add(item.rel)
     if (item.claudeEagerContext) visitedClaudeEager.add(item.rel)
 
-    let text: string
-    try {
-      text = readFileSync(join(worktreeRoot, item.rel), 'utf8')
-    } catch {
-      continue
-    }
-    const { links, atImports } = extractLocalMarkdownRefs(worktreeRoot, item.rel, text)
+    const buf = tree.read(item.rel)
+    if (!buf) continue
+    const { links, atImports } = extractLocalMarkdownRefs(tree, item.rel, buf.toString('utf8'))
 
     for (const target of atImports) {
       if (item.claudeEagerContext) claudeEagerImports.add(target)
@@ -575,7 +666,7 @@ export function snapshotContext(
 
   for (const rel of sortedPaths) {
     const kind = found.get(rel) as ContextFileKind
-    const snap = inspectFile(worktreeRoot, rel, kind, claudeEagerImports, hasClaudeMd)
+    const snap = inspectFile(tree, rel, kind, claudeEagerImports, hasClaudeMd)
     if (!snap) continue
     files.push(snap)
     eagerTokensClaude += snap.eagerTokensClaude

@@ -12,7 +12,6 @@ import {
   readLatestSnapshotHash,
   readSnapshotFiles,
 } from './db.ts'
-import { dedupeCursorEvents, type LiveSpoolFile, listLiveSpools, type SpoolEntry } from './hook.ts'
 import {
   normalizeToolDisplayName,
   resolveRepoRoot,
@@ -605,61 +604,10 @@ function buildThreadFromRecord(
   events: readonly NormalizedEvent[],
   snapshotByPath: ReadonlyMap<string, ContextFileSnapshot>,
   isLive: boolean,
-  spoolOverlay?: LiveSpoolFile,
 ): TuiThread {
-  let mergedEvents = [...events]
-  let title = session.title ?? null
-  let turns = session.turns
-  let model = session.model
-  let toolCalls = session.toolCalls
-  let toolErrors = session.toolErrors
-  let updatedAt = session.updatedAt
-
-  if (spoolOverlay) {
-    const spoolEvents: NormalizedEvent[] = []
-    let spoolTurns = 0
-    let overlayTurn = mergedEvents.reduce((m, e) => Math.max(m, e.turn ?? 0), 0)
-    for (const entry of spoolOverlay.entries) {
-      if (entry.kind === 'title' && !title) title = entry.title
-      else if (entry.kind === 'turn') {
-        spoolTurns++
-        overlayTurn++
-        if (entry.ts) {
-          spoolEvents.push({ type: 'turn_start', ts: entry.ts, turn: overlayTurn })
-        }
-      } else if (entry.kind === 'usage' && entry.model && !model) model = entry.model
-      else if (entry.kind === 'event') {
-        spoolEvents.push({
-          ...entry.event,
-          turn: entry.event.turn ?? Math.max(overlayTurn, 1),
-        })
-      }
-    }
-    if (spoolEvents.length > 0) {
-      const seen = new Set(
-        mergedEvents.map(
-          (e) =>
-            `${e.type}|${e.ts}|${e.tool ?? ''}|${e.path ?? ''}|${e.command ?? ''}|${e.detail ?? ''}`,
-        ),
-      )
-      for (const e of spoolEvents) {
-        const key = `${e.type}|${e.ts}|${e.tool ?? ''}|${e.path ?? ''}|${e.command ?? ''}|${e.detail ?? ''}`
-        if (!seen.has(key)) {
-          seen.add(key)
-          mergedEvents.push(e)
-        }
-      }
-      if (session.harness === 'cursor') {
-        mergedEvents = dedupeCursorEvents(mergedEvents)
-      }
-    }
-    turns = Math.max(turns, spoolTurns)
-    const realTools = mergedEvents.filter(isRealToolEvent)
-    toolCalls = Math.max(toolCalls, realTools.length)
-    toolErrors = Math.max(toolErrors, realTools.filter(isEventFailed).length)
-    const spoolIso = new Date(spoolOverlay.mtimeMs).toISOString()
-    if (spoolIso > updatedAt) updatedAt = spoolIso
-  }
+  const mergedEvents = [...events]
+  const title = session.title ?? null
+  const { turns, model, toolCalls, toolErrors, updatedAt } = session
 
   const details = summarizeThreadDetails(mergedEvents, snapshotByPath)
   const { contextItems, skillItems } = buildThreadContextAndSkills(
@@ -724,84 +672,9 @@ function buildThreadFromRecord(
   }
 }
 
-function buildThreadFromSpoolOnly(
-  repoRoot: string,
-  spool: LiveSpoolFile,
-  snapshotByPath: ReadonlyMap<string, ContextFileSnapshot>,
-  gitBranch: string | null,
-): TuiThread {
-  const events: NormalizedEvent[] = []
-  let title: string | null = null
-  let worktreePath: string | null = null
-  let model: string | null = null
-  let turns = 0
-  let toolCalls = 0
-  let toolErrors = 0
-  let firstTs: string | null = null
-
-  for (const entry of spool.entries as readonly SpoolEntry[]) {
-    if (entry.kind === 'title' && !title) {
-      title = entry.title
-      if (!firstTs && entry.ts) firstTs = entry.ts
-    } else if (entry.kind === 'worktree' && !worktreePath) {
-      worktreePath = entry.path
-    } else if (entry.kind === 'turn') {
-      turns++
-      if (!firstTs && entry.ts) firstTs = entry.ts
-      if (entry.ts) events.push({ type: 'turn_start', ts: entry.ts, turn: turns })
-    } else if (entry.kind === 'usage' && entry.model) {
-      model = entry.model
-    } else if (entry.kind === 'tool_call') {
-      toolCalls++
-      if (!entry.ok) toolErrors++
-    } else if (entry.kind === 'event') {
-      events.push({ ...entry.event, turn: entry.event.turn ?? Math.max(turns, 1) })
-      if (!firstTs) firstTs = entry.event.ts
-    }
-  }
-
-  const deduped = spool.harness === 'cursor' ? dedupeCursorEvents(events) : events
-  const mtimeIso = new Date(spool.mtimeMs).toISOString()
-  const startedAt = firstTs ?? mtimeIso
-  const syntheticRecord: SessionRecord = {
-    sessionId: spool.sessionId,
-    repoRoot,
-    worktreePath,
-    harness: spool.harness,
-    model,
-    title,
-    startedAt,
-    endedAt: null,
-    durationMs: Math.max(0, spool.mtimeMs - Date.parse(startedAt)),
-    gitSha: null,
-    gitBranch,
-    turns: Math.max(turns, deduped.length > 0 ? 1 : 0),
-    inputTokens: 0,
-    outputTokens: 0,
-    cacheReadTokens: 0,
-    cacheWriteTokens: 0,
-    turn1InputTokens: null,
-    costUsd: null,
-    bundleHashStart: null,
-    bundleHashEnd: null,
-    bundleModified: false,
-    eagerTokens: 0,
-    lazyTokensAvailable: 0,
-    lazyTokensRead: 0,
-    toolCalls,
-    toolErrors,
-    preCompacts: 0,
-    updatedAt: mtimeIso,
-  }
-  return {
-    ...buildThreadFromRecord(syntheticRecord, deduped, snapshotByPath, true),
-    durationKind: 'elapsed',
-  }
-}
-
 /**
- * Loads the live TUI snapshot by merging active `.reeval/sessions-spool/` files with historic
- * global `sessions.db` rows for this canonical repository and the aggregate `SessionsReport`.
+ * Loads the TUI snapshot from the global `sessions.db` rows for this canonical repository and the
+ * aggregate `SessionsReport`. A session whose transcript changed within the active window is live.
  */
 export function loadTuiSnapshot(options: {
   cwd: string
@@ -822,7 +695,7 @@ export function loadTuiSnapshot(options: {
   const window = scopeWindow(scope, new Date(nowMs))
   const sinceIso = window.from ?? undefined
 
-  // `buildSessionsReport` also drains pending Cursor spools into SQLite without deleting them.
+  // `buildSessionsReport` also reads sessions new or changed on disk into SQLite first.
   const reportFor = (w: PeriodWindow) =>
     buildSessionsReport({
       cwd: repoRoot,
@@ -838,16 +711,10 @@ export function loadTuiSnapshot(options: {
     ? comparePeriods({ window: previous, report: reportFor(previous) }, { window, report })
     : null
 
-  const liveSpools = listLiveSpools(repoRoot).filter(
-    (s) => !options.harness || s.harness === options.harness,
-  )
-  const spoolById = new Map(liveSpools.map((s) => [s.sessionId, s]))
-
   const spec = resolveSpec(repoRoot, options.specRef)
   let sessions: SessionRecord[] = []
   let eventsBySession = new Map<string, NormalizedEvent[]>()
   let snapshotFiles: ContextFileSnapshot[] = []
-  let fallbackBranch: string | null = null
   let projects: TuiProject[] = []
 
   if (existsSync(dbPath)) {
@@ -871,39 +738,27 @@ export function loadTuiSnapshot(options: {
   if (!snapshotFiles.length) {
     const snap = snapshotContext(repoRoot, spec ? [spec] : loadRepoSpecs(repoRoot))
     snapshotFiles = snap.files
-    fallbackBranch = snap.gitBranch
   }
   const snapshotByPath = new Map(snapshotFiles.map((f) => [f.path, f]))
 
   const active: TuiThread[] = []
   const historic: TuiThread[] = []
-  const seenIds = new Set<string>()
-
   for (const s of sessions) {
-    seenIds.add(s.sessionId)
-    const spool = spoolById.get(s.sessionId)
+    // A session read from disk is updated at its last recorded activity; one hooks recorded is
+    // open until its end was recorded.
     const updatedMs = Date.parse(s.updatedAt)
-    const isOpenRecent =
-      s.endedAt === null &&
+    const isLive =
+      (s.source === 'transcript' || s.endedAt === null) &&
       Number.isFinite(updatedMs) &&
       nowMs - updatedMs <= ACTIVE_SESSION_WINDOW_MS
-    const isLive = !!spool || isOpenRecent
     const thread = buildThreadFromRecord(
       s,
       eventsBySession.get(s.sessionId) ?? [],
       snapshotByPath,
       isLive,
-      spool,
     )
     if (isLive) active.push(thread)
     else historic.push(thread)
-  }
-
-  // Include active spool-only threads (e.g. a brand-new Claude Code session mid-turn before Stop).
-  for (const spool of liveSpools) {
-    if (seenIds.has(spool.sessionId)) continue
-    if (sinceIso && spool.mtimeMs < Date.parse(sinceIso)) continue
-    active.push(buildThreadFromSpoolOnly(repoRoot, spool, snapshotByPath, fallbackBranch))
   }
 
   active.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -2570,7 +2425,9 @@ function renderOverviewLines(state: TuiState, width: number, c: Colors): Rendere
   const push = (text: string, itemId?: string) => lines.push(itemId ? { text, itemId } : { text })
 
   if (r.totalSessions === 0 && state.snapshot.active.length === 0) {
-    push(`  ${c.muted('No sessions recorded yet. Run `reeval sessions init` to install hooks.')}`)
+    push(
+      `  ${c.muted('No sessions recorded yet. Start a Claude Code or Cursor session in this repository.')}`,
+    )
     for (const line of cursorUsageOverviewLines(r, c)) push(line)
     return lines
   }

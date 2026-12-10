@@ -7,7 +7,7 @@ import { Box, render, Text, useApp, useInput, useStdout } from 'ink'
 import { createElement as h, useCallback, useEffect, useState } from 'react'
 import { redactSecrets } from '../redact.ts'
 import { colors, depthOf } from '../ui/colors.ts'
-import { resolveRepoRoot, sessionsDbPath, sessionsSpoolDir } from './paths.ts'
+import { resolveRepoRoot, sessionsDbPath } from './paths.ts'
 import { type SessionsScope, sameScope } from './period.ts'
 import { buildDashboardBoxes, dashboardFocusId } from './tui-dashboard.ts'
 import {
@@ -111,7 +111,7 @@ function SessionsTuiApp({ initial, load, dbPath }: AppProps) {
     }
   }, [state.requestedRepoRoot, state.scope, state.compare, load])
 
-  // Watch the repo's spool dir and the global sessions DB dir for live updates + poll fallback.
+  // Watch the global sessions DB dir for updates; the poll also reads new transcript activity.
   useEffect(() => {
     const watchers: FSWatcher[] = []
     let debounceTimer: NodeJS.Timeout | undefined
@@ -124,7 +124,7 @@ function SessionsTuiApp({ initial, load, dbPath }: AppProps) {
       }, WATCH_DEBOUNCE_MS)
     }
 
-    const dirs = [sessionsSpoolDir(repoRoot), dirname(dbPath)]
+    const dirs = [dirname(dbPath)]
     for (const dir of dirs) {
       if (!existsSync(dir)) continue
       try {

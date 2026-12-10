@@ -2,13 +2,12 @@
 // uses, the compare math, `--period` and `--compare`, and the dashboard's `t` and `c` keys.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { sessionsCommand } from '../src/sessions/command.ts'
-import { ingestHookPayload } from '../src/sessions/hook.ts'
+import { openSessionsDb, upsertSessionWithEvents } from '../src/sessions/db.ts'
 import {
   comparePeriods,
   costEstimateNote,
@@ -34,16 +33,22 @@ import {
   renderTuiFrame,
   type TuiState,
 } from '../src/sessions/tui-model.ts'
+import type { SessionRecord } from '../src/sessions/types.ts'
 import { colors, stripAnsi } from '../src/ui/colors.ts'
+import { type SessionsHome, scan, sessionsHome, writeClaudeSession } from './support/sessions.ts'
 
 const dirs: string[] = []
 let savedDbEnv: string | undefined
+let h: SessionsHome
 
 beforeEach(() => {
   savedDbEnv = process.env.REEVAL_SESSIONS_DB
   const dbDir = mkdtempSync(join(tmpdir(), 'reeval-period-db-'))
   dirs.push(dbDir)
   process.env.REEVAL_SESSIONS_DB = join(dbDir, 'sessions.db')
+  h = sessionsHome()
+  dirs.push(h.home)
+  h.env.REEVAL_SESSIONS_DB = process.env.REEVAL_SESSIONS_DB
 })
 
 afterEach(() => {
@@ -298,9 +303,8 @@ function makeRepo(): string {
   return dir
 }
 
-/** Records a short Claude Code session with one failing command at `day` 10:00 UTC. */
+/** Writes and scans a short Claude Code session with one failing command at `day` 10:00 UTC. */
 function recordSession(repo: string, id: string, day: string): void {
-  const transcript = join(repo, `${id}.jsonl`)
   const rows = [
     { type: 'user', timestamp: `${day}T10:00:00Z`, message: { role: 'user', content: id } },
     {
@@ -323,17 +327,13 @@ function recordSession(repo: string, id: string, day: string): void {
       },
     },
   ]
-  writeFileSync(transcript, `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`)
-  ingestHookPayload(
-    'claude-code',
-    { session_id: id, cwd: repo, timestamp: `${day}T10:00:00Z` },
-    'SessionStart',
+  writeClaudeSession(
+    h,
+    repo,
+    id,
+    rows.map((r) => ({ ...r, sessionId: id, cwd: repo })),
   )
-  ingestHookPayload(
-    'claude-code',
-    { session_id: id, cwd: repo, transcript_path: transcript, timestamp: `${day}T10:02:00Z` },
-    'SessionEnd',
-  )
+  scan(repo, h)
 }
 
 /** Two sessions in the last 7 days of `NOW` and one in the 7 days before. */
@@ -374,7 +374,7 @@ describe('estimated costs in a comparison', () => {
 
 describe('active time in a comparison', () => {
   /** A Claude Code session at `day` 10:00 UTC: 5s of work, a 30-minute question, 10s more. */
-  const recordWaiting = (repo: string, transcript: string, id: string, day: string) => {
+  const recordWaiting = (repo: string, id: string, day: string) => {
     const rows = [
       { type: 'user', timestamp: `${day}T10:00:00Z`, message: { role: 'user', content: 'go' } },
       {
@@ -401,33 +401,55 @@ describe('active time in a comparison', () => {
         message: { role: 'assistant', content: [] },
       },
     ]
-    writeFileSync(transcript, `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`)
-    ingestHookPayload(
-      'claude-code',
-      { session_id: id, cwd: repo, transcript_path: transcript, timestamp: `${day}T10:31:00Z` },
-      'SessionEnd',
+    writeClaudeSession(
+      h,
+      repo,
+      id,
+      rows.map((r) => ({ ...r, sessionId: id, cwd: repo })),
     )
   }
 
-  test('uses the times measured again, and names the sessions it leaves out', () => {
+  /** A session hooks recorded with no active time, and no transcript to measure it from. */
+  const recordUnknown = (repo: string, id: string, day: string): SessionRecord => ({
+    sessionId: id,
+    repoRoot: repo,
+    harness: 'claude-code',
+    model: null,
+    startedAt: `${day}T10:00:00.000Z`,
+    endedAt: `${day}T10:31:00.000Z`,
+    durationMs: null,
+    gitSha: null,
+    gitBranch: null,
+    turns: 2,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    turn1InputTokens: null,
+    costUsd: null,
+    bundleHashStart: null,
+    bundleHashEnd: null,
+    bundleModified: false,
+    eagerTokens: 0,
+    lazyTokensAvailable: 0,
+    lazyTokensRead: 0,
+    toolCalls: 0,
+    toolErrors: 0,
+    preCompacts: 0,
+    updatedAt: `${day}T10:31:00.000Z`,
+  })
+
+  test('uses the times measured from transcripts, and names the sessions it leaves out', () => {
     const repo = makeRepo()
-    const home = mkdtempSync(join(tmpdir(), 'reeval-period-claude-'))
-    dirs.push(home)
-    mkdirSync(join(home, 'projects', 'repo'), { recursive: true })
-    recordWaiting(repo, join(home, 'projects', 'repo', 'kept.jsonl'), 'kept', '2026-12-03')
-    recordWaiting(repo, join(repo, 'gone.jsonl'), 'gone', '2026-12-02')
-    recordWaiting(repo, join(repo, 'old.jsonl'), 'old', '2026-11-26')
-    rmSync(join(repo, 'gone.jsonl'))
-    rmSync(join(repo, 'old.jsonl'))
-    // The start-to-end times an older reeval stored, waits on the user included.
-    const db = new DatabaseSync(process.env.REEVAL_SESSIONS_DB as string)
-    db.exec('UPDATE sessions SET time_rules = NULL, duration_ms = 1860000')
-    db.exec('UPDATE session_turns SET active_ms = 1860000')
+    recordWaiting(repo, 'kept', '2026-12-03')
+    const db = openSessionsDb(process.env.REEVAL_SESSIONS_DB as string)
+    upsertSessionWithEvents(db, recordUnknown(repo, 'gone', '2026-12-02'), [])
+    upsertSessionWithEvents(db, recordUnknown(repo, 'old', '2026-11-26'), [])
     db.close()
 
     const snap = loadTuiSnapshot({
       cwd: repo,
-      env: { ...process.env, CLAUDE_CONFIG_DIR: home },
+      env: h.env,
       nowMs: NOW,
       scope: { period: '7d' },
       compare: true,
@@ -450,8 +472,8 @@ const press = (st: TuiState, ...inputs: Array<Parameters<typeof reduceTuiKey>[1]
 describe('periods in the TUI', () => {
   test('every box recomputes for the chosen period', () => {
     const repo = recordedRepo()
-    const all = loadTuiSnapshot({ cwd: repo, nowMs: NOW })
-    const week = loadTuiSnapshot({ cwd: repo, nowMs: NOW, scope: { period: '7d' } })
+    const all = loadTuiSnapshot({ env: h.env, cwd: repo, nowMs: NOW })
+    const week = loadTuiSnapshot({ env: h.env, cwd: repo, nowMs: NOW, scope: { period: '7d' } })
     assert.equal(all.report.totalSessions, 3)
     assert.equal(week.report.totalSessions, 2)
     assert.equal(week.report.period, '7d')
@@ -462,6 +484,7 @@ describe('periods in the TUI', () => {
 
   test('compare loads the previous period beside the chosen one', () => {
     const snap = loadTuiSnapshot({
+      env: h.env,
       cwd: recordedRepo(),
       nowMs: NOW,
       scope: { period: '7d' },
@@ -480,7 +503,7 @@ describe('periods in the TUI', () => {
   })
 
   test('t and T change the period, and c opens and closes the compare view', () => {
-    const snap = loadTuiSnapshot({ cwd: recordedRepo(), nowMs: NOW })
+    const snap = loadTuiSnapshot({ env: h.env, cwd: recordedRepo(), nowMs: NOW })
     let st = createInitialTuiState(snap)
     assert.deepEqual(st.scope, { period: 'all' })
     st = press(st, { input: 't' })
@@ -503,6 +526,7 @@ describe('periods in the TUI', () => {
   for (const width of [60, 100, 120, 140]) {
     test(`the header and compare view show the period at ${width} columns`, () => {
       const snap = loadTuiSnapshot({
+        env: h.env,
         cwd: recordedRepo(),
         nowMs: NOW,
         scope: { period: '7d' },
@@ -530,13 +554,13 @@ describe('periods in the TUI', () => {
   }
 
   test('All has nothing to compare with', () => {
-    const snap = loadTuiSnapshot({ cwd: recordedRepo(), nowMs: NOW, compare: true })
+    const snap = loadTuiSnapshot({ env: h.env, cwd: recordedRepo(), nowMs: NOW, compare: true })
     const frame = renderTuiFrame(createInitialTuiState(snap), 140, colors(false))
     assert.ok(frame.body.some((l) => l.text.includes('All time has no period before it')))
   })
 
   test('the dashboard footer lists the period and compare keys', () => {
-    const snap = loadTuiSnapshot({ cwd: recordedRepo(), nowMs: NOW })
+    const snap = loadTuiSnapshot({ env: h.env, cwd: recordedRepo(), nowMs: NOW })
     const frame = renderTuiFrame(createInitialTuiState(snap), 200, colors(false))
     assert.match(
       frame.footer[1] ?? '',
@@ -545,7 +569,7 @@ describe('periods in the TUI', () => {
   })
 
   test('a narrow dashboard footer drops the minor keys before q quit is cut', () => {
-    const snap = loadTuiSnapshot({ cwd: recordedRepo(), nowMs: NOW })
+    const snap = loadTuiSnapshot({ env: h.env, cwd: recordedRepo(), nowMs: NOW })
     const footer = (width: number) =>
       stripAnsi(renderTuiFrame(createInitialTuiState(snap), width, colors(false)).footer[1] ?? '')
     assert.equal(

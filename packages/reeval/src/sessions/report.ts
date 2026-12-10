@@ -19,7 +19,6 @@ import {
   readLatestSnapshotHash,
   readSnapshotFiles,
 } from './db.ts'
-import { drainPendingSpools, recomputeStaleSessionTimes } from './hook.ts'
 import {
   computeSessionsInsights,
   MIN_TURNS_FOR_RELATIVE,
@@ -39,6 +38,7 @@ import {
   totalCostSource as costSourceOf,
   formatCostUsd,
 } from './pricing.ts'
+import { scanSessions } from './scan.ts'
 import { snapshotContext } from './snapshot.ts'
 import { evaluateSpec, loadRepoSpecs, resolveSpec, type SpecEvaluationSummary } from './spec.ts'
 import type {
@@ -49,6 +49,7 @@ import type {
   SessionHarness,
   SessionRecord,
   SessionSubagentUsage,
+  SessionUsageSource,
 } from './types.ts'
 
 const SLOW_TOOL_CALL_MS = 10_000
@@ -184,6 +185,11 @@ export type SessionReportItem = {
    * it spawned none.
    */
   subagentUsage?: SessionSubagentUsage
+  /**
+   * Where the tokens come from, when not the harness: `usage_export`, Cursor's usage export;
+   * `none`, nowhere (Cursor keeps no token counts on disk), so tokens and cost are unknown.
+   */
+  usageSource?: Exclude<SessionUsageSource, 'harness'>
   /** Populated when `verbose: true` (`--verbose` / `-v`): each subagent, in start order. */
   agents?: Array<Omit<SessionAgentRecord, 'sessionId'>>
   /** Populated when `verbose: true` (`--verbose` / `-v`). */
@@ -265,8 +271,8 @@ function pct(part: number, total: number): number {
 }
 
 /**
- * An active time as shown: `12m 4s active`. Unknown when it wasn't measured, or when a session
- * an older reeval recorded has no transcript left to measure it from.
+ * An active time as shown: `12m 4s active`. Unknown when it wasn't measured (a Cursor CLI
+ * transcript, whose rows carry no times).
  */
 const activeTime = (ms: number | null) =>
   ms !== null ? `${formatDuration(ms)} active` : 'active time unknown'
@@ -311,6 +317,30 @@ function subagentUsageWarnings(sessions: readonly SessionRecord[]): string[] {
     const name = HARNESS_NAMES[harness]
     return `Tokens and cost leave out ${plural(n.subagents, `${name} subagent`)} in ${plural(n.sessions, 'session')}: ${name} doesn't report subagent usage, so those sessions used more than recorded. Don't compare their tokens or cost with other harnesses.`
   })
+}
+
+/**
+ * Warnings for sessions read from disk without some of what hooks used to record: Cursor tokens
+ * (none on disk without the usage export), and the context snapshot (no commit found for the
+ * session's start).
+ */
+function unknownDataWarnings(sessions: readonly SessionRecord[]): string[] {
+  const noUsage = sessions.filter((s) => s.usageSource === 'none').length
+  const noSnapshot = sessions.filter(
+    (s) => s.source === 'transcript' && s.bundleHashStart === null,
+  ).length
+  const warnings: string[] = []
+  if (noUsage) {
+    warnings.push(
+      `Tokens and cost are unknown for ${plural(noUsage, 'Cursor session')}: Cursor keeps no token counts on disk. Run reeval sessions cursor-usage --download, or import its usage CSV, to fill them in.`,
+    )
+  }
+  if (noSnapshot) {
+    warnings.push(
+      `Context tokens are unknown for ${plural(noSnapshot, 'session')}: no git commit was found for when ${noSnapshot === 1 ? 'it' : 'they'} started.`,
+    )
+  }
+  return warnings
 }
 
 function formatNum(n: number): string {
@@ -556,9 +586,8 @@ export function buildSessionsReport(options: {
   const dbPath = options.dbPath ?? sessionsDbPath(options.env)
   const spec = resolveSpec(repoRoot, options.specRef)
 
-  // Flush any pending/active Cursor spools before querying SQLite.
-  drainPendingSpools(repoRoot, dbPath)
-  recomputeStaleSessionTimes(repoRoot, dbPath, options.env)
+  // Read sessions new or changed on disk since the last scan.
+  scanSessions(repoRoot, { dbPath, ...(options.env ? { env: options.env } : {}) })
 
   if (!existsSync(dbPath)) {
     return {
@@ -845,6 +874,7 @@ export function buildSessionsReport(options: {
         bundleModified: s.bundleModified,
         subagents: s.subagentCount ?? 0,
         ...(s.subagentUsage ? { subagentUsage: s.subagentUsage } : {}),
+        ...(s.usageSource && s.usageSource !== 'harness' ? { usageSource: s.usageSource } : {}),
       }
       if (options.verbose) {
         item.agents = (agentsBySession.get(s.sessionId) ?? []).map(
@@ -978,7 +1008,7 @@ export function buildSessionsReport(options: {
       toolErrorRatePct: pct(totalToolErrors, totalToolCalls),
       totalCostUsd,
       totalCostSource,
-      warnings: subagentUsageWarnings(sessions),
+      warnings: [...subagentUsageWarnings(sessions), ...unknownDataWarnings(sessions)],
       cursorUsage:
         options.harness === 'claude-code'
           ? null
@@ -1595,7 +1625,7 @@ export function formatSessionsReport(r: SessionsReport, options?: { verbose?: bo
     lines.push(
       '',
       'No sessions recorded yet.',
-      'Run `reeval sessions init` to install fail-open Claude Code and Cursor hooks.',
+      'reeval reads Claude Code and Cursor sessions from their transcripts on disk, so start one in this repository.',
       ...cursorUsagePlainLines(r),
     )
     return lines.join('\n')
@@ -1884,7 +1914,7 @@ export function formatSessionsMarkdown(r: SessionsReport, options?: { verbose?: 
   if (r.totalSessions === 0) {
     lines.push(
       '',
-      'No sessions recorded yet. Run `reeval sessions init` to install fail-open Claude Code and Cursor hooks.',
+      'No sessions recorded yet. reeval reads Claude Code and Cursor sessions from their transcripts on disk, so start one in this repository.',
       ...cursorUsageMarkdownLines(r),
     )
     return lines.join('\n')
