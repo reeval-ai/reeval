@@ -5,7 +5,9 @@ import stringWidth from 'string-width'
 import { formatDuration, plural } from '../text.ts'
 import { type Colors, stripAnsi } from '../ui/colors.ts'
 import type { OneShotRate } from './one-shot.ts'
+import { type CostTotalSource, costSourceNote, totalCostSource } from './pricing.ts'
 import type { SessionsReport } from './report.ts'
+import type { SessionCostSource } from './types.ts'
 
 export type DashboardBoxId =
   | 'sessions'
@@ -97,7 +99,13 @@ const compactNum = (n: number): string =>
         ? `${(n / 1e3).toFixed(1)}K`
         : formatNum(n)
 
-const money = (n: number | null): string => (n === null ? '—' : `$${n.toFixed(n >= 10 ? 2 : 3)}`)
+/** `$1.234`, with a `~` in front of an estimate; `—` with no cost. */
+const money = (n: number | null, source?: CostTotalSource | null): string =>
+  n === null ? '—' : `${source === 'estimated' ? '~' : ''}$${n.toFixed(n >= 10 ? 2 : 3)}`
+
+/** A box summary's total, saying when part of it is estimated. */
+const moneyTotal = (n: number, source: CostTotalSource | null): string =>
+  source === 'mixed' ? `${money(n)} (${costSourceNote(source)})` : money(n, source)
 
 const shortDuration = (ms: number): string =>
   ms >= 60_000 ? formatDuration(ms) : `${(ms / 1000).toFixed(1)}s`
@@ -113,16 +121,23 @@ const THRASH_LABELS = {
 function sessionsBox(r: SessionsReport): DashboardBox {
   const byDay = new Map<
     string,
-    { sessions: number; turns: number; cost: number; priced: boolean }
+    {
+      sessions: number
+      turns: number
+      cost: number
+      priced: boolean
+      sources: Array<SessionCostSource | null>
+    }
   >()
   for (const s of r.sessions) {
     const day = s.startedAt.slice(0, 10)
-    const d = byDay.get(day) ?? { sessions: 0, turns: 0, cost: 0, priced: false }
+    const d = byDay.get(day) ?? { sessions: 0, turns: 0, cost: 0, priced: false, sources: [] }
     d.sessions++
     d.turns += s.turns
     if (s.costUsd !== null) {
       d.cost += s.costUsd
       d.priced = true
+      d.sources.push(s.costSource)
     }
     byDay.set(day, d)
   }
@@ -130,7 +145,12 @@ function sessionsBox(r: SessionsReport): DashboardBox {
   const most = Math.max(1, ...days.map(([, d]) => d.sessions))
   const dayRows: DashboardRow[] = days.map(([day, d]) => ({
     key: `day:${day}`,
-    cells: [day, formatNum(d.sessions), formatNum(d.turns), d.priced ? money(d.cost) : '—'],
+    cells: [
+      day,
+      formatNum(d.sessions),
+      formatNum(d.turns),
+      d.priced ? money(d.cost, totalCostSource(d.sources)) : '—',
+    ],
     detail: r.sessions
       .filter((s) => s.startedAt.startsWith(day))
       .map((s) => `${shortId(s.sessionId)}  ${s.title}`),
@@ -143,7 +163,7 @@ function sessionsBox(r: SessionsReport): DashboardBox {
     summary: [
       plural(r.totalSessions, 'session'),
       r.medianDurationMs !== null ? `median ${formatDuration(r.medianDurationMs)} active` : null,
-      r.totalCostUsd !== null ? money(r.totalCostUsd) : null,
+      r.totalCostUsd !== null ? moneyTotal(r.totalCostUsd, r.totalCostSource) : null,
     ]
       .filter(Boolean)
       .join('  ·  '),
@@ -158,7 +178,7 @@ function sessionsBox(r: SessionsReport): DashboardBox {
         cells: [
           s.startedAt.slice(0, 16).replace('T', ' '),
           formatNum(s.turns),
-          money(s.costUsd),
+          money(s.costUsd, s.costSource),
           s.title,
         ],
         detail: [
@@ -338,7 +358,7 @@ function tokensBox(r: SessionsReport): DashboardBox {
     summary: [
       `${compactNum(t.totalTokens)} tok`,
       `cache hit ${t.cacheHitPct}%`,
-      t.costUsd !== null ? money(t.costUsd) : null,
+      t.costUsd !== null ? moneyTotal(t.costUsd, t.costSource) : null,
       t.medianTurn1InputTokens !== null
         ? `first call ~${compactNum(t.medianTurn1InputTokens)}`
         : null,
@@ -351,7 +371,7 @@ function tokensBox(r: SessionsReport): DashboardBox {
     rows: t.topSessions.map((s) => ({
       key: s.sessionId,
       cells: [
-        money(s.costUsd),
+        money(s.costUsd, s.costSource),
         compactNum(s.tokens),
         formatNum(s.turns),
         s.title ?? shortId(s.sessionId),

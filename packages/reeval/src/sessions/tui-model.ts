@@ -25,6 +25,7 @@ import {
   COMPARE_CHANGE_NOTE,
   COMPARE_SPAN_NOTE,
   comparePeriods,
+  costEstimateNote,
   cyclePeriod,
   formatMetricDelta,
   formatMetricValue,
@@ -41,6 +42,7 @@ import {
   thinSample,
   windowReportOptions,
 } from './period.ts'
+import { type CostTotalSource, costSourceNote, formatCostUsd } from './pricing.ts'
 import { buildSessionsReport, type SessionsReport } from './report.ts'
 import { snapshotContext } from './snapshot.ts'
 import { loadRepoSpecs, resolveSpec } from './spec.ts'
@@ -54,6 +56,7 @@ import {
 import type {
   ContextFileSnapshot,
   NormalizedEvent,
+  SessionCostSource,
   SessionHarness,
   SessionRecord,
   SessionSubagentUsage,
@@ -142,6 +145,8 @@ export type TuiThread = {
   lazyTokensAvailable: number
   lazyTokensRead: number
   costUsd: number | null
+  /** Where `costUsd` comes from; null with no cost. */
+  costSource: SessionCostSource | null
   bundleHashStart: string | null
   bundleHashEnd: string | null
   bundleModified: boolean
@@ -704,6 +709,7 @@ function buildThreadFromRecord(
     lazyTokensAvailable: session.lazyTokensAvailable,
     lazyTokensRead: session.lazyTokensRead,
     costUsd: session.costUsd,
+    costSource: session.costUsd === null ? null : (session.costSource ?? 'recorded'),
     bundleHashStart: session.bundleHashStart,
     bundleHashEnd: session.bundleHashEnd,
     bundleModified: session.bundleModified,
@@ -1974,7 +1980,7 @@ function renderCompareLines(state: TuiState, width: number, c: Colors): Rendered
     return lines.map((text) => ({ text }))
   }
   const rows = cmp.metrics.map((m) => ({
-    cells: [m.label, formatMetricValue(m, m.a), formatMetricValue(m, m.b), formatMetricDelta(m)],
+    cells: [m.label, formatMetricValue(m, 'a'), formatMetricValue(m, 'b'), formatMetricDelta(m)],
     trend: metricTrend(m),
   }))
   const widthsFor = (head: string[]) =>
@@ -2008,6 +2014,8 @@ function renderCompareLines(state: TuiState, width: number, c: Colors): Rendered
   }
   const unknown = activeTimeUnknownNote(cmp)
   if (unknown) note(unknown, c.yellow)
+  const estimated = costEstimateNote(cmp)
+  if (estimated) note(estimated, c.dim)
   note(COMPARE_SPAN_NOTE, c.dim)
   note(COMPARE_CHANGE_NOTE, c.dim)
   return lines
@@ -2092,7 +2100,7 @@ function renderThreadMetaLines(
     `${c.dim('Model')} ${t.model ?? c.dim('(unknown)')}`,
     `${c.dim('Branch')} ${c.muted(branchInfo)}`,
     t.subagentCount > 0 ? `${c.dim('Subagents')} ${c.muted(String(t.subagentCount))}` : null,
-    t.costUsd !== null ? `${c.dim('Cost')} ${c.green(`$${t.costUsd.toFixed(4)}`)}` : null,
+    t.costUsd !== null ? `${c.dim('Cost')} ${costLabel(c, t.costUsd, t.costSource, 4)}` : null,
   ].filter(Boolean)
   out.push({ text: `${pad}${metaParts.join(c.dim('  ·  '))}`, itemId: t.sessionId })
   if (t.subagentUsage === 'missing') {
@@ -2587,7 +2595,7 @@ function renderOverviewLines(state: TuiState, width: number, c: Colors): Rendere
   const errPctColor = r.totalToolErrors > 0 ? c.red : c.green
   const costPart =
     r.totalCostUsd !== null
-      ? `  ${c.dim('·')}  ${c.dim('Cost')} ${c.green(`$${r.totalCostUsd.toFixed(3)}`)}`
+      ? `  ${c.dim('·')}  ${c.dim('Cost')} ${costLabel(c, r.totalCostUsd, r.totalCostSource)}`
       : ''
   push(
     `  ${c.bold(c.brand('Summary'))}   ${c.dim('Sessions')} ${c.bold(String(r.totalSessions))}${harnessLine ? `  ${c.dim('[')}${harnessLine}${c.dim(']')}` : ''}  ${c.dim('·')}  ${c.dim('Median')} ${c.bold(plural(r.medianTurns, 'turn'))}${r.medianDurationMs !== null ? `, ${c.bold(formatDuration(r.medianDurationMs))} active` : ''}`,
@@ -2824,4 +2832,10 @@ export function sliceViewport(
     }
   }
   return lines.slice(start, start + cap)
+}
+
+/** A cost in green, `~` in front of an estimate, with a dim note when any of it is estimated. */
+function costLabel(c: Colors, usd: number, source: CostTotalSource | null, digits = 3): string {
+  const note = costSourceNote(source)
+  return `${c.green(formatCostUsd(usd, source, digits))}${note ? ` ${c.dim(`(${note})`)}` : ''}`
 }

@@ -46,6 +46,7 @@ import {
   scopeWindow,
   windowReportOptions,
 } from './period.ts'
+import { refreshSessionPrices } from './pricing.ts'
 import { buildSessionsReport, formatSessionsMarkdown, formatSessionsReport } from './report.ts'
 import { generateSessionEval } from './to-eval.ts'
 import { isSessionHarness, SESSION_HARNESSES, type SessionHarness } from './types.ts'
@@ -190,6 +191,8 @@ async function runSessionsView(flags: Flags, io: SessionsIo): Promise<number> {
   }
 
   const isTTY = Boolean(io.stdout?.isTTY && io.stdin?.isTTY)
+  // The TUI opens on the prices already on disk; a printed report waits up to 2s for fresh ones.
+  const pricesRefreshed = refreshSessionPrices()
   if (shouldUseSessionsTui(flags, isTTY)) {
     const launch = io.launchTui ?? (await import('./tui.ts')).runSessionsTui
     return launch({
@@ -204,6 +207,7 @@ async function runSessionsView(flags: Flags, io: SessionsIo): Promise<number> {
   }
 
   const verbose = Boolean(flags.verbose?.length)
+  await pricesRefreshed
   const current = scopeWindow(scope, now)
   const reportFor = (window: typeof current) =>
     buildSessionsReport({

@@ -6,10 +6,12 @@ import type { DatabaseSync } from 'node:sqlite'
 import { UsageError } from '../errors.ts'
 import { ownRequire } from '../root.ts'
 import { sessionsDbPath } from './paths.ts'
+import { estimateSessionCostUsd, loadSessionPricer, type SessionPricer } from './pricing.ts'
 import type {
   ContextFileKind,
   ContextFileSnapshot,
   ContextSnapshot,
+  ModelUsage,
   NormalizedEvent,
   SessionAgentRecord,
   SessionEventType,
@@ -110,6 +112,11 @@ CREATE TABLE IF NOT EXISTS sessions (
   cache_write_tokens INTEGER NOT NULL DEFAULT 0,
   turn1_input_tokens INTEGER,
   cost_usd REAL,
+  -- 'recorded' (the harness reported it); NULL with no cost. Estimates are priced when sessions
+  -- are read and never stored, so a row with 'estimated' is read as having no cost.
+  cost_source TEXT,
+  -- JSON array of the session's tokens by model and speed, to price it when it's read.
+  model_usage TEXT,
   bundle_hash_start TEXT,
   bundle_hash_end TEXT,
   bundle_modified INTEGER NOT NULL DEFAULT 0,
@@ -217,6 +224,8 @@ function isSessionsSchemaCurrent(db: DatabaseSync): boolean {
       'subagent_count',
       'subagent_usage',
       'time_rules',
+      'cost_source',
+      'model_usage',
     ]) &&
     hasAll('session_agents', ['tokens_reported']) &&
     hasAll('events', ['detail', 'agent_id', 'error_sig']) &&
@@ -252,6 +261,14 @@ export function openSessionsDb(dbPath = sessionsDbPath()): DatabaseSync {
     }
     if (!cols.some((c) => c.name === 'time_rules')) {
       db.exec('ALTER TABLE sessions ADD COLUMN time_rules INTEGER')
+    }
+    if (!cols.some((c) => c.name === 'cost_source')) {
+      db.exec('ALTER TABLE sessions ADD COLUMN cost_source TEXT')
+      // Every cost stored before this column came from the harness.
+      db.exec("UPDATE sessions SET cost_source = 'recorded' WHERE cost_usd IS NOT NULL")
+    }
+    if (!cols.some((c) => c.name === 'model_usage')) {
+      db.exec('ALTER TABLE sessions ADD COLUMN model_usage TEXT')
     }
     const agentCols = db.prepare('PRAGMA table_info(session_agents)').all() as Array<{
       name?: string
@@ -391,7 +408,44 @@ export function readLatestSnapshotHash(db: DatabaseSync, repoRoot: string): stri
   return row?.hash ?? null
 }
 
-function rowToSession(r: Record<string, unknown>): SessionRecord {
+/**
+ * A stored row as a session. With `pricer`, a session with no recorded cost gets one estimated
+ * from its tokens at today's prices, so a price change reaches every session.
+ */
+function rowToSession(r: Record<string, unknown>, pricer?: () => SessionPricer): SessionRecord {
+  const session = storedSession(r)
+  if (session.costUsd !== null || !pricer) return session
+  const costUsd = estimateSessionCostUsd(session, pricer())
+  return costUsd === null ? session : { ...session, costUsd, costSource: 'estimated' }
+}
+
+const isModelUsage = (u: unknown): u is ModelUsage => {
+  if (!u || typeof u !== 'object') return false
+  const usage = u as Record<string, unknown>
+  return (
+    (usage.model === null || typeof usage.model === 'string') &&
+    typeof usage.fast === 'boolean' &&
+    ['input', 'output', 'cacheRead', 'cacheWrite', 'cacheWrite1h'].every(
+      (k) => typeof usage[k] === 'number',
+    )
+  )
+}
+
+/** The stored `model_usage`; null when there's none or it isn't a list of usages. */
+function storedModelUsage(value: unknown): ModelUsage[] | null {
+  if (typeof value !== 'string') return null
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return Array.isArray(parsed) && parsed.every(isModelUsage) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+/** A row as stored. A cost an earlier reeval stored as `estimated` is read as no cost. */
+function storedSession(r: Record<string, unknown>): SessionRecord {
+  const costUsd =
+    typeof r.cost_usd === 'number' && r.cost_source !== 'estimated' ? r.cost_usd : null
   return {
     sessionId: String(r.session_id),
     repoRoot: String(r.repo_root),
@@ -410,7 +464,9 @@ function rowToSession(r: Record<string, unknown>): SessionRecord {
     cacheReadTokens: Number(r.cache_read_tokens ?? 0),
     cacheWriteTokens: Number(r.cache_write_tokens ?? 0),
     turn1InputTokens: typeof r.turn1_input_tokens === 'number' ? r.turn1_input_tokens : null,
-    costUsd: typeof r.cost_usd === 'number' ? r.cost_usd : null,
+    costUsd,
+    costSource: costUsd === null ? null : 'recorded',
+    modelUsage: storedModelUsage(r.model_usage),
     bundleHashStart: typeof r.bundle_hash_start === 'string' ? r.bundle_hash_start : null,
     bundleHashEnd: typeof r.bundle_hash_end === 'string' ? r.bundle_hash_end : null,
     bundleModified: Number(r.bundle_modified ?? 0) === 1,
@@ -530,6 +586,7 @@ function deleteSessionsInTx(db: DatabaseSync, sessionIds: readonly string[]): vo
  * same transaction. With a non-empty `turns`, the session's per-turn rows are replaced; otherwise
  * they're left as they are. A caller passes `turns` (even empty) when it measured the session's
  * times, which marks them measured by the current `SESSION_TIME_RULES`; a new row is marked too.
+ * An estimated cost is never stored: sessions are priced when read.
  */
 export function upsertSessionWithEvents(
   db: DatabaseSync,
@@ -539,6 +596,7 @@ export function upsertSessionWithEvents(
   deleteOrphanIds?: readonly string[],
   turns?: readonly SessionTurnRecord[],
 ): void {
+  const recordedCostUsd = session.costSource === 'estimated' ? null : session.costUsd
   db.exec('BEGIN IMMEDIATE')
   try {
     db.prepare(
@@ -546,7 +604,7 @@ export function upsertSessionWithEvents(
         session_id, repo_root, worktree_path, harness, model, title, started_at, ended_at, duration_ms,
         git_sha, git_branch, turns,
         input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, turn1_input_tokens,
-        cost_usd, bundle_hash_start, bundle_hash_end, bundle_modified,
+        cost_usd, cost_source, model_usage, bundle_hash_start, bundle_hash_end, bundle_modified,
         eager_tokens, lazy_tokens_available, lazy_tokens_read,
         tool_calls, tool_errors, pre_compacts, subagent_count, subagent_usage, updated_at,
         time_rules
@@ -554,7 +612,7 @@ export function upsertSessionWithEvents(
         ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?,
         ?, ?, ?, ?, ?,
-        ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?,
         ?, ?, ?,
         ?, ?, ?, ?, ?, ?,
         ?
@@ -576,7 +634,18 @@ export function upsertSessionWithEvents(
         cache_read_tokens = excluded.cache_read_tokens,
         cache_write_tokens = excluded.cache_write_tokens,
         turn1_input_tokens = COALESCE(excluded.turn1_input_tokens, sessions.turn1_input_tokens),
-        cost_usd = COALESCE(excluded.cost_usd, sessions.cost_usd),
+        -- Only a cost the harness recorded is stored, and a newer one replaces it. A stored
+        -- estimate is dropped; a cost stored with no source (by a reeval without the column) was
+        -- recorded.
+        cost_usd = CASE
+          WHEN excluded.cost_usd IS NOT NULL THEN excluded.cost_usd
+          WHEN sessions.cost_source IS 'estimated' THEN NULL
+          ELSE sessions.cost_usd END,
+        cost_source = CASE
+          WHEN excluded.cost_usd IS NOT NULL THEN 'recorded'
+          WHEN sessions.cost_usd IS NULL OR sessions.cost_source IS 'estimated' THEN NULL
+          ELSE 'recorded' END,
+        model_usage = COALESCE(excluded.model_usage, sessions.model_usage),
         bundle_hash_start = COALESCE(sessions.bundle_hash_start, excluded.bundle_hash_start),
         bundle_hash_end = COALESCE(excluded.bundle_hash_end, sessions.bundle_hash_end),
         bundle_modified = MAX(sessions.bundle_modified, excluded.bundle_modified),
@@ -608,7 +677,9 @@ export function upsertSessionWithEvents(
       session.cacheReadTokens,
       session.cacheWriteTokens,
       session.turn1InputTokens,
-      session.costUsd,
+      recordedCostUsd,
+      recordedCostUsd === null ? null : 'recorded',
+      session.modelUsage?.length ? JSON.stringify(session.modelUsage) : null,
       session.bundleHashStart,
       session.bundleHashEnd,
       session.bundleModified ? 1 : 0,
@@ -739,7 +810,7 @@ export function listSessionsWithStaleTimes(db: DatabaseSync): SessionRecord[] {
       'SELECT * FROM sessions WHERE time_rules IS NULL OR time_rules < ? ORDER BY started_at',
     )
     .all(SESSION_TIME_RULES) as Array<Record<string, unknown>>
-  return rows.map(rowToSession)
+  return rows.map((row) => rowToSession(row))
 }
 
 /** Whether a recorded session's times were measured by an older `SESSION_TIME_RULES`. */
@@ -847,7 +918,12 @@ export function listSessions(
   const rows = db
     .prepare(`SELECT * FROM sessions WHERE ${clauses.join(' AND ')} ORDER BY started_at DESC`)
     .all(...params) as Array<Record<string, unknown>>
-  return rows.map(rowToSession)
+  let pricer: SessionPricer | undefined
+  const lazyPricer = () => {
+    pricer ??= loadSessionPricer()
+    return pricer
+  }
+  return rows.map((row) => rowToSession(row, lazyPricer))
 }
 
 export function listSessionEvents(db: DatabaseSync, sessionId: string): NormalizedEvent[] {

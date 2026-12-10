@@ -33,12 +33,19 @@ import {
   synthesizeFallbackTitle,
 } from './paths.ts'
 import { periodLabel, type SessionPeriod } from './period.ts'
+import {
+  type CostTotalSource,
+  costSourceNote,
+  totalCostSource as costSourceOf,
+  formatCostUsd,
+} from './pricing.ts'
 import { snapshotContext } from './snapshot.ts'
 import { evaluateSpec, loadRepoSpecs, resolveSpec, type SpecEvaluationSummary } from './spec.ts'
 import type {
   ContextFileSnapshot,
   NormalizedEvent,
   SessionAgentRecord,
+  SessionCostSource,
   SessionHarness,
   SessionRecord,
   SessionSubagentUsage,
@@ -162,6 +169,11 @@ export type SessionReportItem = {
   lazyTokensAvailable: number
   lazyTokensRead: number
   costUsd: number | null
+  /**
+   * `recorded` when the harness reported `costUsd`, `estimated` when reeval priced the session's
+   * tokens at list prices; null with no cost.
+   */
+  costSource: SessionCostSource | null
   bundleHashStart: string | null
   bundleModified: boolean
   /** Subagents the session spawned; their tool calls are in the session's totals. */
@@ -198,6 +210,8 @@ export type SessionsReport = {
   totalToolErrors: number
   toolErrorRatePct: number
   totalCostUsd: number | null
+  /** Where `totalCostUsd` comes from; `mixed` when it adds recorded costs to estimated ones. */
+  totalCostSource: CostTotalSource | null
   /** Sum of the sessions' active times, over those whose time is known. */
   totalActiveMs: number
   /** Sessions whose active time is unknown, which `totalActiveMs` leaves out. */
@@ -609,6 +623,7 @@ export function buildSessionsReport(options: {
     const totalCostUsd = priced.length
       ? Math.round(priced.reduce((acc, s) => acc + (s.costUsd ?? 0), 0) * 1e4) / 1e4
       : null
+    const totalCostSource = costSourceOf(priced.map((s) => s.costSource))
 
     // Context tokens summary: compute `latestLazyAvailable` directly from `snapshotFiles`
     // using the exact same `effectiveLazyTokens` definition as `deadAssets` so the two
@@ -825,6 +840,7 @@ export function buildSessionsReport(options: {
         lazyTokensAvailable: s.lazyTokensAvailable,
         lazyTokensRead: s.lazyTokensRead,
         costUsd: s.costUsd,
+        costSource: s.costUsd === null ? null : (s.costSource ?? 'recorded'),
         bundleHashStart: s.bundleHashStart,
         bundleModified: s.bundleModified,
         subagents: s.subagentCount ?? 0,
@@ -961,6 +977,7 @@ export function buildSessionsReport(options: {
       totalToolErrors,
       toolErrorRatePct: pct(totalToolErrors, totalToolCalls),
       totalCostUsd,
+      totalCostSource,
       warnings: subagentUsageWarnings(sessions),
       cursorUsage:
         options.harness === 'claude-code'
@@ -1068,6 +1085,7 @@ function emptyReport(
     totalToolErrors: 0,
     toolErrorRatePct: 0,
     totalCostUsd: null,
+    totalCostSource: null,
     totalActiveMs: 0,
     activeTimeUnknown: 0,
     warnings: [],
@@ -1157,12 +1175,18 @@ function longTurnHeading(i: SessionsInsights): string {
     : `Long turns (>= ${formatSlowDuration(t.longTurnMs)}; fewer than ${MIN_TURNS_FOR_RELATIVE} turns recorded, so a fixed threshold)`
 }
 
+/** `$1.234`, `~$1.234 (estimated from tokens)` or `$1.234 (part estimated from tokens)`. */
+function costWithNote(usd: number, source: CostTotalSource | null): string {
+  const note = costSourceNote(source)
+  return `${formatCostUsd(usd, source)}${note ? ` (${note})` : ''}`
+}
+
 function tokenSummaryLine(i: SessionsInsights): string {
   const t = i.tokens
   const parts = [
     `${formatNum(t.totalTokens)} tokens`,
     `cache hit ${t.cacheHitPct}%`,
-    ...(t.costUsd !== null ? [`$${t.costUsd.toFixed(3)}`] : []),
+    ...(t.costUsd !== null ? [costWithNote(t.costUsd, t.costSource)] : []),
     ...(t.medianTurn1InputTokens !== null
       ? [`median first-call context ${formatNum(t.medianTurn1InputTokens)}`]
       : []),
@@ -1585,7 +1609,7 @@ export function formatSessionsReport(r: SessionsReport, options?: { verbose?: bo
     'Overview',
     `  Sessions:       ${r.totalSessions}  (claude-code: ${cc.count} [${cc.pct}%], cursor: ${cur.count} [${cur.pct}%])`,
     `  Median turns:   ${r.medianTurns}${r.medianDurationMs !== null ? `  |  Median active duration: ${formatDuration(r.medianDurationMs)}` : ''}`,
-    `  Tool calls:     ${formatNum(r.totalToolCalls)}  (${plural(r.totalToolErrors, 'error')}, ${r.toolErrorRatePct}%)${r.totalCostUsd !== null ? `  |  Cost: $${r.totalCostUsd.toFixed(3)}` : ''}`,
+    `  Tool calls:     ${formatNum(r.totalToolCalls)}  (${plural(r.totalToolErrors, 'error')}, ${r.toolErrorRatePct}%)${r.totalCostUsd !== null ? `  |  Cost: ${costWithNote(r.totalCostUsd, r.totalCostSource)}` : ''}`,
     ...r.warnings.map((w) => `  Warning:        ${w}`),
   )
   if (r.models.length > 0) {
@@ -1772,7 +1796,7 @@ export function formatSessionsReport(r: SessionsReport, options?: { verbose?: bo
           `${plural(s.subagents, 'subagent')}${s.subagentUsage === 'missing' ? ' (usage not reported)' : ''}`,
         )
       }
-      if (s.costUsd !== null) meta.push(`$${s.costUsd.toFixed(3)}`)
+      if (s.costUsd !== null) meta.push(formatCostUsd(s.costUsd, s.costSource))
 
       lines.push('', `  ${s.title}  [${s.sessionId.slice(0, 12)}]`)
       lines.push(`  ${meta.join(' · ')}`)
@@ -1874,7 +1898,7 @@ export function formatSessionsMarkdown(r: SessionsReport, options?: { verbose?: 
     '',
     `- **Sessions:** ${r.totalSessions} (claude-code: ${cc.count} [${cc.pct}%], cursor: ${cur.count} [${cur.pct}%])`,
     `- **Median turns:** ${r.medianTurns}${r.medianDurationMs !== null ? ` · **Median active duration:** ${formatDuration(r.medianDurationMs)}` : ''}`,
-    `- **Tool calls:** ${formatNum(r.totalToolCalls)} (${plural(r.totalToolErrors, 'error')}, ${r.toolErrorRatePct}%)${r.totalCostUsd !== null ? ` · **Cost:** $${r.totalCostUsd.toFixed(3)}` : ''}`,
+    `- **Tool calls:** ${formatNum(r.totalToolCalls)} (${plural(r.totalToolErrors, 'error')}, ${r.toolErrorRatePct}%)${r.totalCostUsd !== null ? ` · **Cost:** ${costWithNote(r.totalCostUsd, r.totalCostSource)}` : ''}`,
     ...r.warnings.map((w) => `- **Warning:** ${w}`),
   )
   if (r.models.length > 0) {
@@ -2053,7 +2077,7 @@ export function formatSessionsMarkdown(r: SessionsReport, options?: { verbose?: 
           `${plural(s.subagents, 'subagent')}${s.subagentUsage === 'missing' ? ' (usage not reported)' : ''}`,
         )
       }
-      if (s.costUsd !== null) meta.push(`$${s.costUsd.toFixed(3)}`)
+      if (s.costUsd !== null) meta.push(formatCostUsd(s.costUsd, s.costSource))
 
       lines.push('', `### ${s.title} (\`${s.sessionId.slice(0, 12)}\`)`, '', meta.join(' · '))
       if (s.worktreePath) {

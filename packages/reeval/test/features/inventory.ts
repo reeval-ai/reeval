@@ -2966,6 +2966,12 @@ export const inventory: InventoryFeature[] = [
     unit: ['reeval/test/sessions-cursor-usage.test.ts'],
   },
   {
+    id: 'sessions.pricing',
+    area: 'CLI and runner',
+    name: '`reeval sessions` costs priced from tokens when the harness recorded none, each marked recorded or estimated',
+    unit: ['reeval/test/sessions-pricing.test.ts'],
+  },
+  {
     id: 'sdk.python',
     area: 'CLI and runner',
     name: 'Python eval authoring SDK (conformance goldens and fake run)',

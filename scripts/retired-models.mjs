@@ -30,8 +30,15 @@ const SKIPPED = [
  * `effort` on these (its `supportsEffort`) and resolves its `sonnet` alias on Vertex AI to
  * Sonnet 4.5, which still matters where a partner platform such as Vertex AI keeps serving them
  * after the Claude API retired them; and OpenCode's Anthropic provider sends Sonnet 4.5 no effort.
+ * `reeval sessions` prices sessions recorded on them, and on a partner platform, from its table.
  */
 const ALLOWED = {
+  'packages/reeval/src/sessions/pricing.ts': [
+    'claude-opus-4-1',
+    'claude-opus-4',
+    'claude-sonnet-4-5',
+    'claude-sonnet-4',
+  ],
   'packages/reeval/src/contract/harness.ts': [
     'claude-opus-4-0',
     'claude-opus-4-1',

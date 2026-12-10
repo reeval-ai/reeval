@@ -72,6 +72,10 @@ import { colors } from '../src/ui/colors.ts'
 import { runCli } from './helpers.ts'
 
 const dirs: string[] = []
+// Sessions price from the bundled table only: no fetch, and no models.dev copy from this machine.
+process.env.XDG_CACHE_HOME = mkdtempSync(join(tmpdir(), 'reeval-sessions-cache-'))
+process.env.REEVAL_SESSIONS_NO_PRICE_FETCH = '1'
+delete process.env.REEVAL_PRICES
 let savedSessionsDbEnv: string | undefined
 
 beforeEach(() => {

@@ -472,6 +472,16 @@ Options:
 
 ## `reeval sessions`
 
+A session's cost is the one its harness recorded, or else an estimate from its tokens at list prices, shown as `~$` (`costSource` in `--json`). Totals that add both say "part estimated from tokens". The hooks store only tokens and recorded costs, and `reeval sessions` estimates the rest each time it reads them, so a price change reaches every session.
+
+| Price source, in order | What it is |
+|---|---|
+| [`REEVAL_PRICES`](/reference/environment-variables#reevalprices) | A file of your own prices, or `none` for no estimates |
+| models.dev | Its public price list, which `reeval sessions` downloads at most once a day. The request sends nothing about you or your sessions, and [`REEVAL_SESSIONS_NO_PRICE_FETCH=1`](/reference/environment-variables#reevalsessionsnopricefetch) turns it off |
+| A bundled table | Claude, GPT-5 and Cursor Composer prices |
+
+Cursor records its default Fast variant of Composer 2.5 as plain `composer-2.5`, which is priced at the standard rate, so estimates for those sessions come out low.
+
 [//]: # (generated:cli-help:sessions)
 
 ```text
@@ -525,6 +535,8 @@ A session an older reeval recorded is measured again the next time you read it. 
 Sessions are bucketed by their start time: a session counts in the window it started in, even when it runs on past that window's end. `--json` prints each side's `from` and `to` as ISO times.
 
 The compare's `Active time` adds up each session's active time by the rules above, so it leaves out waiting on you. It leaves out sessions whose active time is unknown and says how many (`activeTimeUnknown` on each side in JSON); with every session on a side unknown, it shows `—`. A side's `timed turns` are the turns with a measured active time.
+
+The compare's `Cost` is priced like the report's: a side estimated from tokens shows `~$`, and a note says which side is all or part estimated (`source` on the `costUsd` metric in JSON).
 
 ## `reeval sessions init`
 

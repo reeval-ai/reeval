@@ -902,6 +902,7 @@ function ingestClaudeCode(
         cacheWriteTokens: existing?.cacheWriteTokens ?? 0,
         turn1InputTokens: existing?.turn1InputTokens ?? null,
         costUsd: existing?.costUsd ?? null,
+        costSource: existing?.costSource ?? null,
         bundleHashStart: existing?.bundleHashStart ?? snap.hash,
         bundleHashEnd: existing?.bundleHashEnd ?? null,
         bundleModified: existing?.bundleModified ?? false,
@@ -1006,6 +1007,9 @@ function ingestClaudeCode(
       const startedAt = existing?.startedAt ?? ts
       const endedAt = lower === 'sessionend' ? ts : (existing?.endedAt ?? null)
 
+      // The transcript's recorded cost counts its subagents. Without one, the session is priced
+      // from each one's tokens when it's read.
+      const costUsd = parsed.costUsd ?? existing?.costUsd ?? null
       const session: SessionRecord = {
         sessionId,
         repoRoot: sessionRepoRoot,
@@ -1026,7 +1030,9 @@ function ingestClaudeCode(
         cacheReadTokens: parsed.cacheReadTokens + sumAgents((a) => a.cacheReadTokens),
         cacheWriteTokens: parsed.cacheWriteTokens + sumAgents((a) => a.cacheWriteTokens),
         turn1InputTokens: parsed.turn1InputTokens ?? existing?.turn1InputTokens ?? null,
-        costUsd: parsed.costUsd ?? existing?.costUsd ?? null,
+        costUsd,
+        costSource: costUsd === null ? null : 'recorded',
+        modelUsage: [...parsed.usage, ...subagents.flatMap((sub) => sub.usage)],
         bundleHashStart: startHash,
         bundleHashEnd: endHash,
         bundleModified,
@@ -1281,6 +1287,7 @@ function ingestCursor(
         cacheWriteTokens: existing?.cacheWriteTokens ?? 0,
         turn1InputTokens: existing?.turn1InputTokens ?? null,
         costUsd: existing?.costUsd ?? null,
+        costSource: existing?.costSource ?? null,
         bundleHashStart: existing?.bundleHashStart ?? snap.hash,
         bundleHashEnd: existing?.bundleHashEnd ?? null,
         bundleModified: existing?.bundleModified ?? false,
@@ -1941,6 +1948,12 @@ function materializeCursorSession(
       : Math.max(baseMainCacheWrite, parsed?.cacheWriteTokens ?? 0)) +
     sumAgents((a) => a.cacheWriteTokens)
   const endedTurnCount = events.filter((e) => e.type === 'session_end').length
+  // Cursor reports one model per session, so a session with no cost is priced from its totals at
+  // that model when it's read.
+  const costUsd =
+    baseCostUsd !== null || hasCost
+      ? Math.round(((baseCostUsd ?? 0) + costSum) * 1e6) / 1e6
+      : (parsed?.costUsd ?? existing?.costUsd ?? null)
 
   const session: SessionRecord = {
     sessionId,
@@ -1966,10 +1979,8 @@ function materializeCursorSession(
     cacheReadTokens: finalCacheRead,
     cacheWriteTokens: finalCacheWrite,
     turn1InputTokens: turn1InputTokens ?? parsed?.turn1InputTokens ?? null,
-    costUsd:
-      baseCostUsd !== null || hasCost
-        ? Math.round(((baseCostUsd ?? 0) + costSum) * 1e6) / 1e6
-        : (parsed?.costUsd ?? existing?.costUsd ?? null),
+    costUsd,
+    costSource: costUsd === null ? null : 'recorded',
     bundleHashStart: startHash,
     bundleHashEnd: endHash,
     bundleModified,

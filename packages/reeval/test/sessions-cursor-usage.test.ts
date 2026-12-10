@@ -295,6 +295,10 @@ describe('billed against recorded', () => {
       assert.equal(since?.comparison?.billed.requests, 2)
       assert.equal(since?.comparison?.recorded.sessions, 1)
       assert.equal(since?.comparison?.ranges[0]?.start, '2026-11-04T00:00:00.000Z')
+
+      // A cost an earlier reeval stored as an estimate wasn't recorded by Cursor.
+      db.exec("UPDATE sessions SET cost_source = 'estimated' WHERE session_id = 'c2'")
+      assert.equal(summarizeCursorUsage(db)?.comparison?.recorded.costUsd, null)
     } finally {
       db.close()
     }

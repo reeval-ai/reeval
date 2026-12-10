@@ -3,9 +3,11 @@
 // usage. Pure functions over stored metadata, so heuristics can change without re-recording.
 import { parseCommandLine } from '../shell-commands.ts'
 import { computeOneShot, type OneShotInsights } from './one-shot.ts'
+import { type CostTotalSource, totalCostSource } from './pricing.ts'
 import type {
   NormalizedEvent,
   SessionAgentRecord,
+  SessionCostSource,
   SessionRecord,
   SessionTurnRecord,
 } from './types.ts'
@@ -88,6 +90,8 @@ export type TokenSessionItem = {
   title: string | null
   model: string | null
   costUsd: number | null
+  /** Where `costUsd` comes from; null with no cost. */
+  costSource: SessionCostSource | null
   tokens: number
   turns: number
   subagentCount: number
@@ -109,13 +113,21 @@ export type TokenInsights = {
   cacheWriteTokens: number
   totalTokens: number
   costUsd: number | null
+  /** Where `costUsd` comes from; `mixed` when it adds recorded costs to estimated ones. */
+  costSource: CostTotalSource | null
   /** Share of input-side tokens served from the prompt cache. */
   cacheHitPct: number
   /** Median tokens of the first model call: the fixed context every session starts with. */
   medianTurn1InputTokens: number | null
   /** Sessions that hit at least one context compaction. */
   sessionsWithCompaction: number
-  byModel: Array<{ model: string; sessions: number; tokens: number; costUsd: number | null }>
+  byModel: Array<{
+    model: string
+    sessions: number
+    tokens: number
+    costUsd: number | null
+    costSource: CostTotalSource | null
+  }>
   topSessions: TokenSessionItem[]
   topTurns: TokenTurnItem[]
 }
@@ -618,6 +630,10 @@ function computeLongTurns(input: InsightsInput): {
   }
 }
 
+/** Where a session's cost comes from; a cost stored with no source was recorded. */
+const costSourceOf = (s: SessionRecord): SessionCostSource | null =>
+  s.costUsd === null ? null : (s.costSource ?? 'recorded')
+
 function computeTokens(input: InsightsInput): TokenInsights {
   let inputTokens = 0
   let outputTokens = 0
@@ -625,9 +641,16 @@ function computeTokens(input: InsightsInput): TokenInsights {
   let cacheWriteTokens = 0
   let cost = 0
   let priced = false
+  const sources: Array<SessionCostSource | null> = []
   const byModel = new Map<
     string,
-    { sessions: number; tokens: number; cost: number; priced: boolean }
+    {
+      sessions: number
+      tokens: number
+      cost: number
+      priced: boolean
+      sources: Array<SessionCostSource | null>
+    }
   >()
   for (const s of input.sessions) {
     inputTokens += s.inputTokens
@@ -637,18 +660,21 @@ function computeTokens(input: InsightsInput): TokenInsights {
     if (s.costUsd !== null) {
       cost += s.costUsd
       priced = true
+      sources.push(costSourceOf(s))
     }
     const m = byModel.get(s.model ?? '(unknown)') ?? {
       sessions: 0,
       tokens: 0,
       cost: 0,
       priced: false,
+      sources: [],
     }
     m.sessions++
     m.tokens += sessionTokens(s)
     if (s.costUsd !== null) {
       m.cost += s.costUsd
       m.priced = true
+      m.sources.push(costSourceOf(s))
     }
     byModel.set(s.model ?? '(unknown)', m)
   }
@@ -661,6 +687,7 @@ function computeTokens(input: InsightsInput): TokenInsights {
       title: s.title ?? null,
       model: s.model,
       costUsd: s.costUsd,
+      costSource: costSourceOf(s),
       tokens: sessionTokens(s),
       turns: s.turns,
       subagentCount: s.subagentCount ?? 0,
@@ -695,6 +722,7 @@ function computeTokens(input: InsightsInput): TokenInsights {
     cacheWriteTokens,
     totalTokens: inputSide + outputTokens,
     costUsd: priced ? round(cost) : null,
+    costSource: totalCostSource(sources),
     cacheHitPct: inputSide > 0 ? Math.round((cacheReadTokens / inputSide) * 1000) / 10 : 0,
     medianTurn1InputTokens: median(
       input.sessions.map((s) => s.turn1InputTokens).filter((n): n is number => n !== null),
@@ -706,6 +734,7 @@ function computeTokens(input: InsightsInput): TokenInsights {
         sessions: m.sessions,
         tokens: m.tokens,
         costUsd: m.priced ? round(m.cost) : null,
+        costSource: totalCostSource(m.sources),
       }))
       .sort((a, b) => (b.costUsd ?? -1) - (a.costUsd ?? -1) || b.tokens - a.tokens),
     topSessions,

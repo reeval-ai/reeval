@@ -11,9 +11,12 @@ import { sessionsCommand } from '../src/sessions/command.ts'
 import { ingestHookPayload } from '../src/sessions/hook.ts'
 import {
   comparePeriods,
+  costEstimateNote,
   cyclePeriod,
   formatComparison,
+  formatComparisonMarkdown,
   formatMetricDelta,
+  formatMetricValue,
   metricTrend,
   type PeriodComparison,
   type PeriodMetric,
@@ -22,6 +25,7 @@ import {
   previousWindow,
   scopeWindow,
 } from '../src/sessions/period.ts'
+import type { CostTotalSource } from '../src/sessions/pricing.ts'
 import type { SessionsReport } from '../src/sessions/report.ts'
 import {
   createInitialTuiState,
@@ -143,6 +147,7 @@ function report(over: {
   thrash?: number
   tokens?: number
   cost?: number | null
+  costSource?: CostTotalSource | null
   cacheHit?: number
   turns?: number
 }): SessionsReport {
@@ -154,6 +159,7 @@ function report(over: {
     totalToolCalls: over.toolCalls ?? 0,
     toolErrorRatePct: over.errorRate ?? 0,
     totalCostUsd: over.cost ?? null,
+    totalCostSource: over.costSource ?? null,
     insights: {
       thresholds: { longTurnMs: 0, longTurnBasis: 'fixed', turnsSampled: over.turns ?? 0 },
       friction: Array.from({ length: over.friction ?? 0 }),
@@ -341,6 +347,31 @@ function recordedRepo(): string {
 
 const NOW = Date.parse('2026-12-05T12:00:00Z')
 
+describe('estimated costs in a comparison', () => {
+  test('an estimated cost shows ~, and a note names each side that has estimates', () => {
+    const cmp = comparePeriods(
+      { window: win('A'), report: report({ sessions: 5, cost: 1, costSource: 'mixed' }) },
+      { window: win('B'), report: report({ sessions: 5, cost: 2, costSource: 'estimated' }) },
+    )
+    const cost = byKey(cmp).costUsd
+    assert.equal(formatMetricValue(cost, 'a'), '$1.00')
+    assert.equal(formatMetricValue(cost, 'b'), '~$2.00')
+    const note = 'Cost is part estimated from tokens in A and estimated from tokens in B.'
+    assert.equal(costEstimateNote(cmp), note)
+    assert.ok(formatComparison(cmp).includes(note))
+    assert.ok(formatComparisonMarkdown(cmp).includes('| Cost | $1.00 | ~$2.00 | +$1.00 (+100%) |'))
+  })
+
+  test('recorded costs on both sides need no note', () => {
+    const cmp = comparePeriods(
+      { window: win('A'), report: report({ sessions: 5, cost: 1, costSource: 'recorded' }) },
+      { window: win('B'), report: report({ sessions: 5, cost: 2, costSource: 'recorded' }) },
+    )
+    assert.equal(formatMetricValue(byKey(cmp).costUsd, 'b'), '$2.00')
+    assert.equal(costEstimateNote(cmp), null)
+  })
+})
+
 describe('active time in a comparison', () => {
   /** A Claude Code session at `day` 10:00 UTC: 5s of work, a 30-minute question, 10s more. */
   const recordWaiting = (repo: string, transcript: string, id: string, day: string) => {
@@ -439,6 +470,13 @@ describe('periods in the TUI', () => {
     const sessions = snap.comparison?.metrics.find((m) => m.key === 'sessions')
     assert.deepEqual([sessions?.a, sessions?.b], [1, 2])
     assert.equal(snap.comparison?.a.label, 'Previous 7 days to the same time')
+    // The sessions recorded tokens and no cost, so both sides are priced when read.
+    const cost = snap.comparison?.metrics.find((m) => m.key === 'costUsd') as PeriodMetric
+    assert.deepEqual(cost.source, { a: 'estimated', b: 'estimated' })
+    assert.match(formatMetricValue(cost, 'b'), /^~\$/)
+    const frame = renderTuiFrame(createInitialTuiState(snap), 140, colors(false))
+    const note = 'Cost is estimated from tokens in A and B.'
+    assert.ok(frame.body.some((l) => stripAnsi(l.text).includes(note)))
   })
 
   test('t and T change the period, and c opens and closes the compare view', () => {

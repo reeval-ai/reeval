@@ -21,7 +21,7 @@ For more information about config keys, see [Options](/reference/options). For m
 
 ## `REEVAL_PRICES`
 
-`REEVAL_PRICES` names a JSON file of custom model prices for the `reeval run --dry-run` cost estimate and a recorded run's estimated costs. Its prices take precedence over models.dev's. `none` shows tokens only, with no cost. A file reeval can't read or parse stops a dry run, and a recorded run warns and records no estimates.
+`REEVAL_PRICES` names a JSON file of custom model prices for the `reeval run --dry-run` cost estimate, a recorded run's estimated costs and `reeval sessions`' estimates for sessions whose harness reported no cost. Its prices take precedence over models.dev's, and over the table of Claude, GPT-5 and Cursor composer prices bundled for `reeval sessions` when models.dev can't be reached or doesn't list a model. `none` shows tokens only, with no cost. A file reeval can't read or parse stops a dry run, a recorded run warns and records no estimates, and `reeval sessions` ignores it.
 
 ## `REEVAL_CAPTURE_BROWSER`
 
@@ -98,6 +98,10 @@ A non-empty `REEVAL_NO_REPORT_HINT` hides the `reeval report` hint after a crash
 ## `REEVAL_SESSIONS_DB`
 
 `REEVAL_SESSIONS_DB` overrides the path of the global SQLite database used by `reeval sessions`. Unset, it defaults to `sessions.db` in reeval's config directory (`$XDG_CONFIG_HOME/reeval`, `%APPDATA%\reeval` on Windows, or `~/.config/reeval`).
+
+## `REEVAL_SESSIONS_NO_PRICE_FETCH`
+
+`REEVAL_SESSIONS_NO_PRICE_FETCH` of `1` stops `reeval sessions` from downloading models.dev's public price list, which it otherwise does at most once a day, sending nothing about you or your sessions. It then estimates costs from the copy already cached on this machine and the bundled table. Its hooks never fetch.
 
 ## `OTEL_EXPORTER_OTLP_ENDPOINT`
 
