@@ -2876,7 +2876,7 @@ describe('Cursor subagents', () => {
     assert.ok(text.includes('tokens n/a (not reported)'))
 
     // The TUI says so in its header, on the Overview tab and in the session's details.
-    let st = createInitialTuiState(loadTuiSnapshot({ cwd: repo }))
+    let st = createInitialTuiState(loadTuiSnapshot({ cwd: repo }), 'threads')
     assert.equal(st.selectedId, P)
     let frame = renderTuiFrame(st, 120, colors(false))
     assert.ok(frame.header.some((l) => l.includes('⚠ Token totals incomplete (see Overview)')))
@@ -3259,7 +3259,7 @@ describe('Cursor subagents', () => {
     assert.equal(thread.subagentUsage, 'missing')
     assert.equal(Object.hasOwn(thread, 'subagents'), false, 'no duplicate subagents property')
 
-    let st = createInitialTuiState(snapshot)
+    let st = createInitialTuiState(snapshot, 'threads')
     st = reduceTuiKey(st, { input: '', return: true })
     const body = renderTuiFrame(st, 120, colors(false))
       .body.map((l) => l.text)
@@ -3656,7 +3656,7 @@ describe('sessions title, live TUI model, and agent selection', () => {
     assert.equal(filterTuiThreads([...snap.active, ...snap.historic], 'nonexistent-xyz').length, 0)
 
     // Reducer: expand/collapse via Enter & Space, navigate, search mode, Tab overview, q quit.
-    let st = createInitialTuiState(snap)
+    let st = createInitialTuiState(snap, 'threads')
     assert.equal(st.selectedId, 'live-cur-1')
     st = reduceTuiKey(st, { input: '', return: true })
     assert.equal(st.expandedIds.has('live-cur-1'), true)
@@ -4006,7 +4006,7 @@ describe('sessions title, live TUI model, and agent selection', () => {
     assert.ok(curEvents.some((e) => e.tool === 'Shell' && e.turn === 2))
 
     const snap = loadTuiSnapshot({ cwd: repo, nowMs: Date.parse('2026-12-03T20:05:00Z') })
-    let st = createInitialTuiState(snap)
+    let st = createInitialTuiState(snap, 'threads')
     // Cursor session is newer, so select Claude session via ↓.
     assert.equal(st.selectedId, 'multi-cur-1')
 
@@ -4306,7 +4306,7 @@ describe('sessions title, live TUI model, and agent selection', () => {
     )
 
     const snap = loadTuiSnapshot({ cwd: repo, nowMs: Date.parse('2026-12-03T18:01:00Z') })
-    let st = createInitialTuiState(snap)
+    let st = createInitialTuiState(snap, 'threads')
 
     // Overview table uses consistent lowercase tool names (no uppercase Grep/Read/Shell).
     const tables = buildOverviewTables(snap, st.overviewSort)
@@ -5023,7 +5023,7 @@ describe('global sessions.db and linked git worktree support', () => {
     const tuiSnap = loadTuiSnapshot({ cwd: mainRepo, nowMs: Date.parse('2026-12-04T10:30:00Z') })
     const tuiWt = tuiSnap.historic.find((t) => t.sessionId === 'sess-wt-01')
     assert.equal(tuiWt?.worktreePath, realWtDir)
-    let state = createInitialTuiState(tuiSnap)
+    let state = createInitialTuiState(tuiSnap, 'threads')
     state = { ...state, selectedId: 'sess-wt-01', expandedIds: new Set(['sess-wt-01']) }
     const frame = renderTuiFrame(state, 120, colors(false, 0), 0, 30)
     const bodyText = frame.body.map((l) => l.text).join('\n')
