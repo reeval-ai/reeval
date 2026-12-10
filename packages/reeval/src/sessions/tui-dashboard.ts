@@ -1,5 +1,6 @@
 // Dashboard tab of the `reeval sessions` TUI: a grid of summary boxes (session log, friction,
-// thrash, one-shot rate, long turns, token usage, context), each opening into a full list. Pure:
+// thrash, one-shot rate, long turns, token usage, context, optimize findings), each opening into
+// a full list. Pure:
 // builds rows from a snapshot and renders lines, with no React or Ink imports.
 import stringWidth from 'string-width'
 import { formatDuration, plural } from '../text.ts'
@@ -13,6 +14,7 @@ import {
   YIELD_CATEGORIES,
 } from './branches.ts'
 import type { OneShotRate } from './one-shot.ts'
+import { type Finding, type FindingCost, formatFindingCost, GROUP_TITLES } from './optimize.ts'
 import { type CostTotalSource, costSourceNote, totalCostSource } from './pricing.ts'
 import type { SessionsReport } from './report.ts'
 import type { SessionCostSource } from './types.ts'
@@ -27,6 +29,7 @@ export type DashboardBoxId =
   | 'context'
   | 'branches'
   | 'yield'
+  | 'optimize'
 
 export const DASHBOARD_BOXES: readonly DashboardBoxId[] = [
   'sessions',
@@ -38,6 +41,7 @@ export const DASHBOARD_BOXES: readonly DashboardBoxId[] = [
   'context',
   'branches',
   'yield',
+  'optimize',
 ]
 
 /** Terminal width from which the grid shows two boxes per row. */
@@ -405,36 +409,102 @@ function tokensBox(r: SessionsReport): DashboardBox {
   }
 }
 
+/** A finding's headline cost: USD where priced, else time, else tokens. */
+function primaryCost(cost: FindingCost): string {
+  const est = cost.basis === 'estimated' ? '~' : ''
+  if (cost.usd !== null) return `${est}$${cost.usd.toFixed(cost.usd >= 10 ? 2 : 3)}`
+  if (cost.timeMs !== null) return `${est}${shortDuration(cost.timeMs)}`
+  if (cost.tokens !== null) return `${est}${compactNum(cost.tokens)} tok`
+  return '—'
+}
+
+/** Lines an opened finding shows: what happened, its files, sessions, fix and agent prompt. */
+function findingDetail(f: Finding): string[] {
+  const cost = formatFindingCost(f.cost)
+  const lines = [
+    `${f.severity} · ${cost ? `${cost} (${f.cost.basis})` : f.cost.basis} · ${f.id}`,
+    f.detail,
+  ]
+  for (const file of f.files) {
+    const fc = formatFindingCost({
+      tokens: file.tokens,
+      usd: file.usd,
+      timeMs: null,
+      basis: f.cost.basis,
+    })
+    lines.push(`  ${file.path}${fc ? `  ${fc}` : ''}${file.note ? `  (${file.note})` : ''}`)
+  }
+  for (const c of f.commands) lines.push(`  $ ${c}`)
+  for (const x of f.sessions) {
+    const turn = x.turn !== null ? ` turn ${x.turn}` : ''
+    lines.push(`  ${shortId(x.sessionId)}${turn}  ${x.transcriptPath ?? ''}`)
+  }
+  if (f.sessionCount > f.sessions.length) {
+    lines.push(`  +${plural(f.sessionCount - f.sessions.length, 'more session')}`)
+  }
+  lines.push(`Fix: ${f.fix}`)
+  if (f.agentPrompt) lines.push('Agent prompt:', ...f.agentPrompt.split('\n').map((l) => `  ${l}`))
+  return lines
+}
+
 function contextBox(r: SessionsReport): DashboardBox {
   const ct = r.contextTokens
   const eager = [ct.medianEagerClaude, ct.medianEagerCursor].filter((n): n is number => n !== null)
+  const items = r.optimize.findings.filter((f) => f.area === 'context')
   return {
     id: 'context',
     title: 'Context',
     summary: [
-      eager.length ? `eager ~${compactNum(Math.max(...eager))}` : null,
+      eager.length ? `eager ~${compactNum(Math.max(...eager))}/turn` : null,
       `lazy read ~${compactNum(ct.medianLazyRead)} / ${compactNum(ct.latestLazyAvailable)}`,
-      `${formatNum(r.deadAssets.length)} unread`,
+      plural(items.length, 'finding'),
     ]
       .filter(Boolean)
       .join('  ·  '),
-    headers: ['Reads', 'Sess', 'Tokens', 'Path'],
-    numeric: [true, true, true, false],
-    rows: [
-      ...r.topReadDocs.map((d) => ({
-        key: `read:${d.path}`,
-        cells: [formatNum(d.reads), `${d.sessionPct}%`, `~${compactNum(d.estTokensTotal)}`, d.path],
-        detail: [`${d.kind}, read in ${plural(d.sessions, 'session')}`],
-        sessionId: null,
-      })),
-      ...r.deadAssets.map((d) => ({
-        key: `unread:${d.path}`,
-        cells: ['0', '0%', `~${compactNum(d.lazyTokens)}`, d.path],
-        detail: [`${d.kind}, not read by any session in this window`],
-        sessionId: null,
-      })),
-    ],
-    empty: 'No context files found.',
+    headers: ['USD', 'Tokens', 'Finding'],
+    numeric: [true, true, false],
+    rows: items.map((f) => ({
+      key: f.id,
+      cells: [
+        f.cost.usd === null ? '—' : primaryCost({ ...f.cost, timeMs: null }),
+        f.cost.tokens === null ? '—' : `~${compactNum(f.cost.tokens)}`,
+        f.title,
+      ],
+      detail: findingDetail(f),
+      sessionId: null,
+    })),
+    empty: 'No context findings.',
+  }
+}
+
+const GROUP_SHORT = { 'fix-now': 'fix now', habits: 'habit', fyi: 'fyi' } as const
+
+function optimizeBox(r: SessionsReport): DashboardBox {
+  const s = r.optimize.summary
+  return {
+    id: 'optimize',
+    title: 'Optimize',
+    summary: r.optimize.findings.length
+      ? [
+          `grade ${s.grade}`,
+          ...(['fix-now', 'habits', 'fyi'] as const)
+            .filter((g) => s.byGroup[g] > 0)
+            .map((g) => `${s.byGroup[g]} ${GROUP_TITLES[g].toLowerCase()}`),
+          s.usd !== null ? `~$${s.usd.toFixed(2)}` : null,
+          s.timeMs ? shortDuration(s.timeMs) : null,
+        ]
+          .filter(Boolean)
+          .join('  ·  ')
+      : 'ranked findings with a fix for each',
+    headers: ['Group', 'Cost', 'Finding'],
+    numeric: [false, true, false],
+    rows: r.optimize.findings.map((f) => ({
+      key: f.id,
+      cells: [GROUP_SHORT[f.group], primaryCost(f.cost), f.title],
+      detail: findingDetail(f),
+      sessionId: null,
+    })),
+    empty: 'No findings.',
   }
 }
 
@@ -536,6 +606,7 @@ export function buildDashboardBoxes(r: SessionsReport): DashboardBox[] {
     contextBox(r),
     branchesBox(r),
     yieldBox(r),
+    optimizeBox(r),
   ]
 }
 

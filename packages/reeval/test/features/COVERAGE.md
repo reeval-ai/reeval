@@ -352,6 +352,7 @@
 | `reeval sessions` TUI dashboard: summary boxes that open into full lists, and a per-project switcher | ✓ 1 | — | — | — | — | — |
 | `reeval sessions` periods: `--period` and the dashboard's `t`/`T` keys, and `--compare` or `c` to put a period beside the one before it | ✓ 1 | — | — | — | — | — |
 | `reeval sessions cursor-usage`: Cursor's billed usage export, downloaded or imported, beside recorded Cursor usage | ✓ 1 | — | — | — | — | — |
+| `reeval sessions optimize` and the dashboard's Context and Optimize boxes: ranked findings with cost, evidence and a fix or agent prompt | ✓ 1 | — | — | — | — | — |
 | `reeval sessions` costs priced from tokens when the harness recorded none, each marked recorded or estimated | ✓ 1 | — | — | — | — | — |
 | `reeval sessions` by branch and yield: spend, friction and thrash per start branch, and which sessions' own commits shipped to the default branch, squash merges and deleted branches included | ✓ 1 | — | — | — | — | — |
 | Python eval authoring SDK (conformance goldens and fake run) | ✓ 1 | ✓ 3 | ◐ 3 (3 without a canary) | ◐ 1 (1 without a canary) | — | ◐ 1 (1 without a canary) |

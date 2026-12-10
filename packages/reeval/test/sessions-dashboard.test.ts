@@ -144,6 +144,7 @@ describe('dashboard boxes', () => {
         'context',
         'branches',
         'yield',
+        'optimize',
       ],
     )
     const byId = Object.fromEntries(boxes.map((b) => [b.id, b]))
@@ -192,7 +193,7 @@ describe('dashboard rendering', () => {
         assert.ok(stripAnsi(l.text).length <= width, `too wide: ${l.text}`)
       }
       const perBox = DASHBOARD_BOX_ROWS + 4
-      const rowsOfBoxes = width >= 110 ? 5 : 9
+      const rowsOfBoxes = width >= 110 ? 5 : 10
       assert.equal(lines.length, perBox * rowsOfBoxes)
       assert.ok(lines[0]?.text.includes('1 Session log'))
       // Colors on: same visible layout.

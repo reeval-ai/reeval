@@ -1,5 +1,5 @@
-// CLI command handler for `reeval sessions` and its subcommands (`uninstall`, `cursor-usage`,
-// `to-eval`).
+// CLI command handler for `reeval sessions` and its subcommands (`optimize`, `uninstall`,
+// `cursor-usage`, `to-eval`).
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import type { Flags } from '../cli-spec.ts'
@@ -26,12 +26,14 @@ import {
   writeCursorUsageSyncState,
 } from './cursor-usage.ts'
 import { openSessionsDb } from './db.ts'
+import { formatOptimizeReport } from './optimize.ts'
 import { sessionsDbPath } from './paths.ts'
 import {
   comparePeriods,
   formatComparison,
   formatComparisonMarkdown,
   parseSessionPeriod,
+  periodLabel,
   previousWindow,
   type SessionsScope,
   scopeWindow,
@@ -69,6 +71,8 @@ export type SessionsIo = {
     versions?: boolean
     harness?: SessionHarness
     specRef?: string
+    /** Open on the dashboard's Optimize list. */
+    optimize?: boolean
     stdout?: NodeJS.WriteStream
     stdin?: NodeJS.ReadStream
   }) => Promise<number>
@@ -93,13 +97,14 @@ export async function sessionsCommand(
 ): Promise<number> {
   const [sub, ...rest] = args
   if (!sub) return runSessionsView(flags, io)
+  if (sub === 'optimize') return runSessionsView(flags, io, { optimize: true })
   if (sub === 'uninstall') return runUninstall(flags, io)
   if (sub === 'cursor-usage') return runCursorUsage(flags, rest, io)
   if (sub === 'to-eval') return runToEval(flags, rest, io)
   // Hooks an older reeval installed still call this; sessions are read from disk instead.
   if (sub === '_hook') return 0
   throw new UsageError(
-    `Unknown command "sessions ${sub}". Use reeval sessions, or reeval sessions uninstall, cursor-usage or to-eval.`,
+    `Unknown command "sessions ${sub}". Use reeval sessions, or reeval sessions optimize, uninstall, cursor-usage or to-eval.`,
   )
 }
 
@@ -109,7 +114,11 @@ async function runUninstall(flags: Flags, io: SessionsIo): Promise<number> {
   return 0
 }
 
-async function runSessionsView(flags: Flags, io: SessionsIo): Promise<number> {
+async function runSessionsView(
+  flags: Flags,
+  io: SessionsIo,
+  { optimize = false }: { optimize?: boolean } = {},
+): Promise<number> {
   let harness: SessionHarness | undefined
   if (flags.harness !== undefined) {
     if (!isSessionHarness(flags.harness)) {
@@ -126,6 +135,8 @@ async function runSessionsView(flags: Flags, io: SessionsIo): Promise<number> {
   const compare = !!flags.compare
   const versions = !!flags.versions
   if (compare && versions) throw new UsageError('--compare and --versions are two views; use one')
+  if (optimize && compare) throw new UsageError('reeval sessions optimize takes no --compare')
+  if (optimize && versions) throw new UsageError('reeval sessions optimize takes no --versions')
   const scope: SessionsScope =
     flags.since !== undefined
       ? { sinceMs: sinceMs(flags.since), sinceLabel: flags.since }
@@ -153,6 +164,7 @@ async function runSessionsView(flags: Flags, io: SessionsIo): Promise<number> {
       ...(versions ? { versions } : {}),
       ...(harness ? { harness } : {}),
       ...(flags.spec ? { specRef: flags.spec } : {}),
+      ...(optimize ? { optimize } : {}),
       ...(io.stdout ? { stdout: io.stdout } : {}),
       ...(io.stdin ? { stdin: io.stdin } : {}),
     })
@@ -199,6 +211,30 @@ async function runSessionsView(flags: Flags, io: SessionsIo): Promise<number> {
   }
 
   const report = reportFor(current)
+  if (optimize) {
+    const window = 'sinceLabel' in scope ? `Last ${scope.sinceLabel}` : periodLabel(scope.period)
+    io.out(
+      flags.json
+        ? JSON.stringify(
+            {
+              repoRoot: report.repoRoot,
+              period: report.period,
+              since: report.since,
+              harnessFilter: report.harnessFilter,
+              totalSessions: report.totalSessions,
+              ...report.optimize,
+            },
+            null,
+            2,
+          )
+        : formatOptimizeReport(report.optimize, {
+            repoRoot: report.repoRoot,
+            window,
+            sessions: report.totalSessions,
+          }),
+    )
+    return 0
+  }
   if (flags.json) {
     io.out(JSON.stringify(report, null, 2))
   } else if (flags.markdown) {

@@ -1148,7 +1148,11 @@ function findThreadById(snapshot: TuiSnapshot, sessionId: string | null): TuiThr
   )
 }
 
-export function createInitialTuiState(snapshot: TuiSnapshot, tab: TuiTab = 'dashboard'): TuiState {
+export function createInitialTuiState(
+  snapshot: TuiSnapshot,
+  tab: TuiTab = 'dashboard',
+  dashboard: DashboardState = initialDashboardState(),
+): TuiState {
   const first = snapshot.active[0] ?? snapshot.historic[0] ?? null
   const tables = buildOverviewTables(snapshot, DEFAULT_OVERVIEW_SORT)
   const firstOverview = overviewRowOrder(tables)[0]?.key ?? null
@@ -1167,7 +1171,7 @@ export function createInitialTuiState(snapshot: TuiSnapshot, tab: TuiTab = 'dash
     overviewExpandedKeys: new Set<string>(),
     overviewSort: { ...DEFAULT_OVERVIEW_SORT },
     overviewScroll: 0,
-    dashboard: initialDashboardState(),
+    dashboard,
     scope: snapshot.scope,
     compare: snapshot.compare,
     versions: snapshot.versions !== null,
