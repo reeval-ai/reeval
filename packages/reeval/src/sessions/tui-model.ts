@@ -60,6 +60,7 @@ import type {
   SessionRecord,
   SessionSubagentUsage,
 } from './types.ts'
+import { buildVersionsReport, renderVersionsView, type VersionsReport } from './versions.ts'
 
 export { normalizeToolDisplayName } from './paths.ts'
 
@@ -179,6 +180,8 @@ export type TuiSnapshot = {
   compare: boolean
   /** The window against the one before it; null unless `compare` and the scope has one. */
   comparison: PeriodComparison | null
+  /** The context bundle versions in the window; null unless the versions view asked for them. */
+  versions: VersionsReport | null
   harnessFilter: SessionHarness | null
   active: TuiThread[]
   historic: TuiThread[]
@@ -223,6 +226,10 @@ export type TuiState = {
   scope: SessionsScope
   /** Whether the dashboard shows the compare view (`c`) in place of its boxes. */
   compare: boolean
+  /** Whether the dashboard shows the context versions view (`v`) in place of its boxes. */
+  versions: boolean
+  /** The versions view's selected comparison; null for the newest. */
+  versionCursor: number | null
   /** The repo under the cursor in the open project switcher, or null when it is closed. */
   projectPicker: string | null
   /** A project chosen in the switcher, for the app to load; null once loaded. */
@@ -684,6 +691,8 @@ export function loadTuiSnapshot(options: {
   scope?: SessionsScope
   /** Also load the previous period for the compare view. */
   compare?: boolean
+  /** Also load the context bundle versions for the versions view. */
+  versions?: boolean
   harness?: SessionHarness
   specRef?: string
   nowMs?: number
@@ -709,6 +718,17 @@ export function loadTuiSnapshot(options: {
   const previous = options.compare ? previousWindow(scope, new Date(nowMs)) : null
   const comparison = previous
     ? comparePeriods({ window: previous, report: reportFor(previous) }, { window, report })
+    : null
+  // The report above just read new sessions from disk.
+  const versions = options.versions
+    ? buildVersionsReport({
+        cwd: repoRoot,
+        dbPath,
+        ...(options.env ? { env: options.env } : {}),
+        ...windowReportOptions(scope, window),
+        ...(options.harness ? { harness: options.harness } : {}),
+        scan: false,
+      })
     : null
 
   const spec = resolveSpec(repoRoot, options.specRef)
@@ -776,6 +796,7 @@ export function loadTuiSnapshot(options: {
     window,
     compare: !!options.compare,
     comparison,
+    versions,
     harnessFilter: options.harness ?? null,
     active,
     historic,
@@ -1121,6 +1142,8 @@ export function createInitialTuiState(snapshot: TuiSnapshot, tab: TuiTab = 'dash
     dashboard: initialDashboardState(),
     scope: snapshot.scope,
     compare: snapshot.compare,
+    versions: snapshot.versions !== null,
+    versionCursor: null,
     projectPicker: null,
     requestedRepoRoot: null,
     returnToDashboard: false,
@@ -1230,7 +1253,12 @@ export function reduceTuiKey(state: TuiState, key: TuiKeyEvent): TuiState {
   if (!state.searchActive && key.input === 'c') {
     return state.compare && state.tab === 'dashboard'
       ? { ...state, compare: false }
-      : { ...state, compare: true, tab: 'dashboard', detailSessionId: null }
+      : { ...state, compare: true, versions: false, tab: 'dashboard', detailSessionId: null }
+  }
+  if (!state.searchActive && key.input === 'v') {
+    return state.versions && state.tab === 'dashboard'
+      ? { ...state, versions: false }
+      : { ...state, versions: true, compare: false, tab: 'dashboard', detailSessionId: null }
   }
   const next = reduceTuiKeyInner(state, key)
   // A thread opened from the dashboard goes back there once its detail view closes.
@@ -1300,6 +1328,14 @@ function reduceTuiKeyInner(state: TuiState, key: TuiKeyEvent): TuiState {
 
   if (state.tab === 'dashboard' && state.compare) {
     return key.escape ? { ...state, compare: false } : state
+  }
+  if (state.tab === 'dashboard' && state.versions) {
+    if (key.escape) return { ...state, versions: false }
+    const count = state.snapshot.versions?.comparisons.length ?? 0
+    const step = key.upArrow || key.input === 'k' ? -1 : key.downArrow || key.input === 'j' ? 1 : 0
+    if (!step || count === 0) return state
+    const at = state.versionCursor ?? count - 1
+    return { ...state, versionCursor: Math.max(0, Math.min(count - 1, at + step)) }
   }
   if (state.tab === 'dashboard') {
     const action = reduceDashboardKey(
@@ -1722,11 +1758,17 @@ export function renderTuiFrame(
     body = renderCompareLines(state, width, c)
     footerHint =
       't/T period  ·  c/Esc close compare  ·  p project  ·  Tab threads  ·  r refresh  ·  q quit'
+  } else if (state.tab === 'dashboard' && state.versions) {
+    body = state.snapshot.versions
+      ? renderVersionsView(state.snapshot.versions, state.versionCursor, width, c)
+      : [{ text: '' }, { text: `  ${c.dim('Loading the context versions…')}` }]
+    footerHint =
+      '↑↓ version  ·  t/T period  ·  v/Esc close versions  ·  p project  ·  Tab threads  ·  r refresh  ·  q quit'
   } else if (state.tab === 'dashboard') {
     body = renderDashboardLines(state.dashboard, buildDashboardBoxes(r), width, c)
     footerHint =
       state.dashboard.open === null
-        ? '↑↓←→ move  ·  Enter open  ·  1-7 box  ·  t/T period  ·  c compare  ·  p project  ·  Tab threads  ·  r refresh  ·  q quit'
+        ? '↑↓←→ move  ·  Enter open  ·  1-7 box  ·  t/T period  ·  c compare  ·  v versions  ·  p project  ·  Tab threads  ·  r refresh  ·  q quit'
         : '↑↓ move  ·  → details  ·  Enter open session  ·  ← back  ·  t/T period  ·  p project  ·  q quit'
   } else if (state.tab === 'overview') {
     body = renderOverviewLines(state, width, c)

@@ -514,6 +514,7 @@ Options:
   --since <duration>        Only sessions in the last duration, e.g. 7d
   --period <name>           Only sessions started in today, 7d, 30d, month (local days) or all (default)
   --compare                 Compare the period (default 7d) or --since window with the one before, cut to the same elapsed time
+  --versions                Compare sessions across the context bundle (rules, skills, docs) versions they started on
   --harness <name>          Only claude-code or cursor
   --spec <name|path>        Evaluate sessions against a telemetry spec
   --plain                   Print the static text report instead of the live TUI
@@ -609,6 +610,7 @@ Usage: reeval sessions to-eval <session-id> [options]
 Scaffold a deterministic eval skeleton from a session
 
 Options:
+  --against <bundle-hash>   Compare the session's context bundle with another version in a baseline/variant eval
   --out <file>              Output eval path (default: evals/session-<id>.eval.ts)
   --force                   Overwrite an existing eval file
   --dry-run                 Print the generated eval without writing a file

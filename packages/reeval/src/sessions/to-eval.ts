@@ -25,7 +25,7 @@ export type ToEvalResult = {
   source: string
 }
 
-function safeSlug(id: string): string {
+export function safeSlug(id: string): string {
   const clean = id
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -33,12 +33,12 @@ function safeSlug(id: string): string {
   return (clean || 'session').slice(0, 32)
 }
 
-function escapeSingle(value: string): string {
+export function escapeSingle(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")
 }
 
 /** Picks deduplicated validation commands from observed `shell_exec` events. */
-function selectValidationCommands(
+export function selectValidationCommands(
   events: readonly NormalizedEvent[],
 ): Array<{ label: string; command: string }> {
   const seen = new Set<string>()
