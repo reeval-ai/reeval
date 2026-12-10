@@ -11,13 +11,26 @@ import { claudeProjectSlug } from '../../src/sessions/scan-claude.ts'
 
 export type SessionsHome = {
   home: string
-  /** `process.env` with `HOME` and `CLAUDE_CONFIG_DIR` under the temporary home. */
+  /**
+   * `process.env` with every folder the scanners read under the temporary home: `HOME`, Claude
+   * Code's config, and the config folder Cursor's store is under (`XDG_CONFIG_HOME`, `APPDATA`).
+   */
   env: NodeJS.ProcessEnv
 }
 
 export function sessionsHome(): SessionsHome {
   const home = mkdtempSync(join(tmpdir(), 'reeval-sessions-home-'))
-  return { home, env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude') } }
+  return {
+    home,
+    env: {
+      ...process.env,
+      HOME: home,
+      CLAUDE_CONFIG_DIR: join(home, '.claude'),
+      CLAUDE_CONFIG_DIRS: undefined,
+      XDG_CONFIG_HOME: join(home, '.config'),
+      APPDATA: join(home, 'AppData', 'Roaming'),
+    },
+  }
 }
 
 const jsonl = (rows: readonly unknown[]) => `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`
