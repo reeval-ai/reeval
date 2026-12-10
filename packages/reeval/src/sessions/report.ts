@@ -1,8 +1,15 @@
 // `reeval sessions`: zero-config insights from local metadata-only sessions,
 // plus optional spec evaluation when `.reeval/specs.json` or `--spec` is configured.
+
 import { existsSync } from 'node:fs'
 import { redactSecrets } from '../redact.ts'
 import { formatDuration, plural } from '../text.ts'
+import { colors } from '../ui/colors.ts'
+import {
+  type CursorUsageSummary,
+  formatCursorUsageLines,
+  summarizeCursorUsage,
+} from './cursor-usage.ts'
 import {
   listAgentsForSessions,
   listEventsForSessions,
@@ -221,6 +228,12 @@ export type SessionsReport = {
    * leave out their subagents' usage. Empty when there's nothing to say.
    */
   warnings: string[]
+  /**
+   * Cursor's billed usage from its usage export (`reeval sessions cursor-usage`) beside recorded
+   * Cursor sessions in every project. Null when no export was stored or downloaded, or under
+   * `--harness claude-code`.
+   */
+  cursorUsage: CursorUsageSummary | null
 }
 
 function median(values: readonly number[]): number {
@@ -949,6 +962,10 @@ export function buildSessionsReport(options: {
       toolErrorRatePct: pct(totalToolErrors, totalToolCalls),
       totalCostUsd,
       warnings: subagentUsageWarnings(sessions),
+      cursorUsage:
+        options.harness === 'claude-code'
+          ? null
+          : summarizeCursorUsage(db, options.sinceIso ? { sinceIso: options.sinceIso } : {}),
       toolBreakdown,
       topShellPrograms,
       slowToolCalls,
@@ -1054,6 +1071,7 @@ function emptyReport(
     totalActiveMs: 0,
     activeTimeUnknown: 0,
     warnings: [],
+    cursorUsage: null,
     toolBreakdown: [],
     topShellPrograms: [],
     slowToolCalls: [],
@@ -1513,6 +1531,29 @@ function buildVerboseTimelineItems(events: readonly NormalizedEvent[]): Timeline
   return items
 }
 
+const PLAIN = colors(false)
+
+/** The Cursor billed-vs-recorded section of the text report; empty without a stored export. */
+function cursorUsagePlainLines(r: SessionsReport): string[] {
+  if (!r.cursorUsage) return []
+  return [
+    '',
+    'Cursor billed vs recorded',
+    ...formatCursorUsageLines(r.cursorUsage, PLAIN).map((l) => `  ${l}`),
+  ]
+}
+
+/** The same section in Markdown. */
+function cursorUsageMarkdownLines(r: SessionsReport): string[] {
+  if (!r.cursorUsage) return []
+  return [
+    '',
+    '## Cursor billed vs recorded',
+    '',
+    ...formatCursorUsageLines(r.cursorUsage, PLAIN).map((l) => `- ${l}`),
+  ]
+}
+
 export function formatSessionsReport(r: SessionsReport, options?: { verbose?: boolean }): string {
   const verbose = Boolean(options?.verbose)
   const lines: string[] = []
@@ -1531,6 +1572,7 @@ export function formatSessionsReport(r: SessionsReport, options?: { verbose?: bo
       '',
       'No sessions recorded yet.',
       'Run `reeval sessions init` to install fail-open Claude Code and Cursor hooks.',
+      ...cursorUsagePlainLines(r),
     )
     return lines.join('\n')
   }
@@ -1550,6 +1592,7 @@ export function formatSessionsReport(r: SessionsReport, options?: { verbose?: bo
     const modelLine = r.models.map((m) => `${m.model} (${m.sessions})`).join(', ')
     lines.push(`  Models:         ${modelLine}`)
   }
+  lines.push(...cursorUsagePlainLines(r))
 
   // Tool breakdown table
   if (r.toolBreakdown.length > 0) {
@@ -1818,6 +1861,7 @@ export function formatSessionsMarkdown(r: SessionsReport, options?: { verbose?: 
     lines.push(
       '',
       'No sessions recorded yet. Run `reeval sessions init` to install fail-open Claude Code and Cursor hooks.',
+      ...cursorUsageMarkdownLines(r),
     )
     return lines.join('\n')
   }
@@ -1836,6 +1880,7 @@ export function formatSessionsMarkdown(r: SessionsReport, options?: { verbose?: 
   if (r.models.length > 0) {
     lines.push(`- **Models:** ${r.models.map((m) => `\`${m.model}\` (${m.sessions})`).join(', ')}`)
   }
+  lines.push(...cursorUsageMarkdownLines(r))
 
   if (r.toolBreakdown.length > 0) {
     lines.push('', '## Tool breakdown', '')
