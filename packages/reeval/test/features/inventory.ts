@@ -2912,8 +2912,14 @@ export const inventory: InventoryFeature[] = [
   {
     id: 'sessions',
     area: 'CLI and runner',
-    name: 'Passive telemetry for interactive Claude Code and Cursor sessions (`reeval sessions init`, `report`, `to-eval`, and fail-open `_hook`)',
+    name: 'Passive telemetry for interactive Claude Code and Cursor sessions (`reeval sessions`, `to-eval`, and `uninstall` of older hooks)',
     unit: ['reeval/test/sessions.test.ts'],
+  },
+  {
+    id: 'sessions.scan',
+    area: 'CLI and runner',
+    name: "`reeval sessions` reads Claude Code transcripts and Cursor's store from disk: a repo's checkout, linked worktrees and subagents, unchanged files skipped, forked rows and hook-recorded sessions not counted twice, context snapshots rebuilt from git, and Cursor tokens from its usage export",
+    unit: ['reeval/test/sessions-scan.test.ts'],
   },
   {
     id: 'sessions.insights',

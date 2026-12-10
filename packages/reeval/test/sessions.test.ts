@@ -1,18 +1,16 @@
-// Unit and CLI integration tests for `reeval sessions` (Claude Code & Cursor MVP).
+// Unit and CLI integration tests for `reeval sessions` (Claude Code & Cursor), with sessions read
+// from the transcripts and the Cursor store written under a temporary home.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   statSync,
   symlinkSync,
-  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -29,15 +27,6 @@ import {
   openSessionsDb,
   upsertSessionWithEvents,
 } from '../src/sessions/db.ts'
-import { drainPendingSpools, ingestHookPayload, isCursorInvocation } from '../src/sessions/hook.ts'
-import {
-  buildHookCommand,
-  CLAUDE_CODE_EVENTS,
-  CURSOR_EVENTS,
-  initSessionHooks,
-  parseAgentSelection,
-  uninstallSessionHooks,
-} from '../src/sessions/init.ts'
 import {
   normalizeSessionPath,
   readCheckoutFromGit,
@@ -47,12 +36,12 @@ import {
   resolveWorktreeRoot,
   sanitizeSessionTitle,
   sessionsDbPath,
-  sessionsSpoolDir,
   summarizeShellProgram,
   summarizeToolDetail,
   synthesizeFallbackTitle,
 } from '../src/sessions/paths.ts'
 import { buildSessionsReport, formatSessionsReport } from '../src/sessions/report.ts'
+import { scanSessions } from '../src/sessions/scan.ts'
 import { harnessLazyTokens, snapshotContext } from '../src/sessions/snapshot.ts'
 import { classifySessionSlice, evaluateSpec } from '../src/sessions/spec.ts'
 import { generateSessionEval } from '../src/sessions/to-eval.ts'
@@ -68,25 +57,66 @@ import {
   renderTuiFrame,
 } from '../src/sessions/tui-model.ts'
 import type { SessionRecord, SessionSpec } from '../src/sessions/types.ts'
+import { uninstallSessionHooks } from '../src/sessions/uninstall.ts'
 import { colors } from '../src/ui/colors.ts'
 import { runCli } from './helpers.ts'
+import {
+  type CursorBubble,
+  type CursorComposer,
+  type SessionsHome,
+  sessionsHome,
+  touch,
+  writeClaudeSession,
+  writeCursorStore,
+} from './support/sessions.ts'
 
 const dirs: string[] = []
 // Sessions price from the bundled table only: no fetch, and no models.dev copy from this machine.
 process.env.XDG_CACHE_HOME = mkdtempSync(join(tmpdir(), 'reeval-sessions-cache-'))
 process.env.REEVAL_SESSIONS_NO_PRICE_FETCH = '1'
 delete process.env.REEVAL_PRICES
-let savedSessionsDbEnv: string | undefined
+const savedEnv: Record<string, string | undefined> = {}
+/** The temporary home every test's sessions are written under and read from. */
+let h: SessionsHome
+const HOME_ENV = ['HOME', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIRS', 'XDG_CONFIG_HOME', 'APPDATA']
 
 beforeEach(() => {
-  savedSessionsDbEnv = process.env.REEVAL_SESSIONS_DB
+  for (const key of ['REEVAL_SESSIONS_DB', ...HOME_ENV]) savedEnv[key] = process.env[key]
   const dbDir = mkdtempSync(join(tmpdir(), 'reeval-sessions-db-'))
   dirs.push(dbDir)
   process.env.REEVAL_SESSIONS_DB = join(dbDir, 'sessions.db')
+  h = sessionsHome()
+  dirs.push(h.home)
+  // Code under test that reads `process.env` finds this home, never the machine's own sessions.
+  for (const key of HOME_ENV) {
+    const value = h.env[key]
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
 })
 
+afterEach(() => {
+  for (const [key, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+  while (dirs.length > 0) {
+    const d = dirs.pop() as string
+    rmSync(d, { recursive: true, force: true })
+  }
+})
+
+const gitEnv = (date?: string): NodeJS.ProcessEnv => ({
+  ...process.env,
+  ...(date ? { GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date } : {}),
+})
+
+/**
+ * A temporary repository with `files` committed before any session in these tests, so a session
+ * reads its context from that commit. Returns its real path, as the harnesses record it.
+ */
 function makeTempRepo(files: Record<string, string> = {}, initGit = true): string {
-  const dir = mkdtempSync(join(tmpdir(), 'reeval-sessions-test-'))
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'reeval-sessions-test-')))
   dirs.push(dir)
   for (const [rel, content] of Object.entries(files)) {
     const full = join(dir, rel)
@@ -99,54 +129,180 @@ function makeTempRepo(files: Record<string, string> = {}, initGit = true): strin
     execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir, stdio: 'ignore' })
     execFileSync('git', ['add', '-A'], { cwd: dir, stdio: 'ignore' })
     if (Object.keys(files).length > 0) {
-      execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'ignore' })
+      execFileSync('git', ['commit', '-m', 'init'], {
+        cwd: dir,
+        stdio: 'ignore',
+        env: gitEnv('2026-11-30T00:00:00Z'),
+      })
     }
   }
   return dir
 }
 
-function runSessionsCli(cwd: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}) {
+/** Commits `files` in `repo` at `date`. */
+function commitAt(repo: string, date: string, files: Record<string, string>) {
+  for (const [rel, content] of Object.entries(files))
+    writeFileSync(join(repo, rel), content, 'utf8')
+  execFileSync('git', ['commit', '-qam', 'edit'], { cwd: repo, stdio: 'ignore', env: gitEnv(date) })
+}
+
+function runSessionsCli(cwd: string, args: string[]) {
   return runCli(cwd, args, {
     env: {
-      ...(process.env.REEVAL_SESSIONS_DB
-        ? { REEVAL_SESSIONS_DB: process.env.REEVAL_SESSIONS_DB }
-        : {}),
-      ...extraEnv,
+      REEVAL_SESSIONS_DB: process.env.REEVAL_SESSIONS_DB,
+      ...Object.fromEntries(HOME_ENV.map((key) => [key, h.env[key]])),
     },
   })
 }
 
-function runHookCli(cwd: string, harness: string, event: string | undefined, stdin: string) {
-  const cli = join(import.meta.dirname, '..', 'dist', 'cli.js')
-  const args = [cli, 'sessions', '_hook', harness, ...(event ? [event] : [])]
-  return spawnSync(process.execPath, args, {
-    cwd,
-    input: stdin,
-    encoding: 'utf8',
-  })
+/** Reads the test home's sessions for `repo` into the sessions database. */
+const scan = (repo: string) => scanSessions(repo, { env: h.env, home: h.home })
+
+const iso = (ms: number) => new Date(ms).toISOString()
+
+type ClaudeTool = { id: string; name: string; input: Record<string, unknown> }
+
+/** Claude Code transcript rows, timed from `start` (ms) in seconds. */
+function claudeRows(start: number, cwd: string) {
+  const at = (s: number) => iso(start + s * 1000)
+  return {
+    at,
+    prompt: (s: number, content: string) => ({
+      type: 'user',
+      timestamp: at(s),
+      cwd,
+      message: { role: 'user', content },
+    }),
+    assistant: (
+      s: number,
+      id: string,
+      tools: ClaudeTool[],
+      extra: { model?: string; usage?: Record<string, number>; requestId?: string } = {},
+    ) => ({
+      type: 'assistant',
+      timestamp: at(s),
+      cwd,
+      ...(extra.requestId ? { requestId: extra.requestId } : {}),
+      message: {
+        id,
+        role: 'assistant',
+        model: extra.model ?? 'claude-sonnet-5',
+        ...(extra.usage ? { usage: extra.usage } : {}),
+        content: tools.map((t) => ({ type: 'tool_use', ...t })),
+      },
+    }),
+    results: (s: number, ids: string[], errors: string[] = []) => ({
+      type: 'user',
+      timestamp: at(s),
+      cwd,
+      message: {
+        role: 'user',
+        content: ids.map((id) => ({
+          type: 'tool_result',
+          tool_use_id: id,
+          ...(errors.includes(id) ? { is_error: true, content: 'exit code 1' } : { content: 'ok' }),
+        })),
+      },
+    }),
+  }
 }
 
-afterEach(() => {
-  if (savedSessionsDbEnv === undefined) {
-    delete process.env.REEVAL_SESSIONS_DB
-  } else {
-    process.env.REEVAL_SESSIONS_DB = savedSessionsDbEnv
+/** Cursor bubbles timed from `start` (ms) in seconds. */
+function cursorBubbles(start: number) {
+  let n = 0
+  const at = (s: number) => iso(start + s * 1000)
+  return {
+    ms: (s: number) => start + s * 1000,
+    user: (s: number): CursorBubble => ({
+      id: `b${String(++n).padStart(3, '0')}`,
+      type: 1,
+      createdAt: at(s),
+    }),
+    agent: (s: number): CursorBubble => ({
+      id: `b${String(++n).padStart(3, '0')}`,
+      type: 2,
+      createdAt: at(s),
+    }),
+    /** A tool call that started at `s` and took `durationMs`. */
+    tool: (
+      s: number,
+      name: string,
+      params: Record<string, unknown>,
+      opts: { durationMs?: number; exitCode?: number; callId?: string; subagent?: string } = {},
+    ): CursorBubble => ({
+      id: `b${String(++n).padStart(3, '0')}`,
+      type: 2,
+      createdAt: at(s),
+      completedAtMs: start + s * 1000 + (opts.durationMs ?? 0),
+      tool: {
+        name,
+        params,
+        ...(opts.callId ? { callId: opts.callId } : {}),
+        status: opts.exitCode ? 'error' : 'completed',
+        ...(opts.exitCode !== undefined ? { result: { exitCode: opts.exitCode } } : {}),
+        ...(opts.subagent ? { additionalData: { subagentComposerId: opts.subagent } } : {}),
+      },
+    }),
   }
-  while (dirs.length > 0) {
-    const d = dirs.pop() as string
-    rmSync(d, { recursive: true, force: true })
-  }
-})
+}
 
-describe('reeval sessions init', () => {
-  test('installs idempotent fail-open hooks for Claude Code and Cursor while preserving user entries', () => {
-    const repo = makeTempRepo({
+/** A Cursor conversation in `folder` from its bubbles. */
+function composer(
+  id: string,
+  folder: string,
+  bubbles: CursorBubble[],
+  extra: Partial<CursorComposer> = {},
+): CursorComposer {
+  const times = bubbles.map((b) => Math.max(Date.parse(b.createdAt), b.completedAtMs ?? 0))
+  return {
+    id,
+    folder,
+    createdAt: Math.min(...times),
+    lastUpdatedAt: Math.max(...times),
+    branch: 'main',
+    bubbles,
+    ...extra,
+  }
+}
+
+function storedSession(id: string): SessionRecord {
+  const db = openSessionsDb()
+  try {
+    const s = getSession(db, id)
+    assert.ok(s, `session ${id} stored`)
+    return s
+  } finally {
+    db.close()
+  }
+}
+
+function storedEvents(id: string) {
+  const db = openSessionsDb()
+  try {
+    return listSessionEvents(db, id)
+  } finally {
+    db.close()
+  }
+}
+
+describe('reeval sessions uninstall and _hook', () => {
+  const oldClaudeHook = (event: string) =>
+    `[ -x ./node_modules/.bin/reeval ] && ./node_modules/.bin/reeval sessions _hook claude-code ${event} || true`
+  const oldCursorHook = (event: string) =>
+    `[ -x ./node_modules/.bin/reeval ] && ./node_modules/.bin/reeval sessions _hook cursor ${event} || true`
+
+  function repoWithOldHooks(): string {
+    return makeTempRepo({
       'package.json': '{"name":"demo"}\n',
       '.claude/settings.local.json': JSON.stringify(
         {
           permissions: { allow: ['Bash(pnpm test)'] },
           hooks: {
-            SessionStart: [{ hooks: [{ type: 'command', command: 'echo user-hook' }] }],
+            SessionStart: [
+              { hooks: [{ type: 'command', command: 'echo user-hook' }] },
+              { hooks: [{ type: 'command', command: oldClaudeHook('SessionStart') }] },
+            ],
+            Stop: [{ hooks: [{ type: 'command', command: oldClaudeHook('Stop') }] }],
           },
         },
         null,
@@ -156,103 +312,88 @@ describe('reeval sessions init', () => {
         {
           version: 1,
           hooks: {
-            stop: [{ command: 'echo cursor-user-hook' }],
+            stop: [{ command: 'echo cursor-user-hook' }, { command: oldCursorHook('stop') }],
+            sessionStart: [{ command: oldCursorHook('sessionStart') }],
           },
         },
         null,
         2,
       ),
     })
+  }
 
-    const first = initSessionHooks({ cwd: repo })
-    assert.equal(first.files.length, 2)
-    assert.equal(first.files[0]?.status, 'updated')
-    assert.equal(first.files[0]?.eventsAdded, CLAUDE_CODE_EVENTS.length)
-    assert.equal(first.files[1]?.status, 'updated')
-    assert.equal(first.files[1]?.eventsAdded, CURSOR_EVENTS.length)
+  test('removes only the hooks an older reeval installed, keeping the user hooks, and is idempotent', async () => {
+    const repo = repoWithOldHooks()
+    const claudePath = join(repo, '.claude/settings.local.json')
+    const cursorPath = join(repo, '.cursor/hooks.json')
+    const before = [readFileSync(claudePath, 'utf8'), readFileSync(cursorPath, 'utf8')]
 
-    const claude = JSON.parse(readFileSync(join(repo, '.claude/settings.local.json'), 'utf8'))
-    assert.deepEqual(claude.permissions, { allow: ['Bash(pnpm test)'] })
-    assert.equal(claude.hooks.SessionStart.length, 2)
-    assert.equal(claude.hooks.SessionStart[0].hooks[0].command, 'echo user-hook')
-    assert.match(
-      claude.hooks.SessionStart[1].hooks[0].command,
-      /sessions _hook claude-code SessionStart/,
+    const dry = uninstallSessionHooks({ cwd: repo, dryRun: true })
+    assert.equal(dry.dryRun, true)
+    assert.deepEqual(
+      dry.files.map((f) => [f.harness, f.status, f.eventsRemoved]),
+      [
+        ['claude-code', 'removed', 2],
+        ['cursor', 'removed', 2],
+      ],
     )
+    assert.deepEqual([readFileSync(claudePath, 'utf8'), readFileSync(cursorPath, 'utf8')], before)
 
-    const cursor = JSON.parse(readFileSync(join(repo, '.cursor/hooks.json'), 'utf8'))
-    assert.equal(cursor.version, 1)
-    assert.equal(cursor.hooks.stop.length, 2)
-    assert.equal(cursor.hooks.stop[0].command, 'echo cursor-user-hook')
-    assert.match(cursor.hooks.stop[1].command, /sessions _hook cursor stop/)
-
-    // Second run is strictly idempotent.
-    const second = initSessionHooks({ cwd: repo })
-    assert.equal(second.files[0]?.status, 'unchanged')
-    assert.equal(second.files[0]?.eventsAdded, 0)
-    assert.equal(second.files[0]?.eventsUnchanged, CLAUDE_CODE_EVENTS.length)
-    assert.equal(second.files[1]?.status, 'unchanged')
-    assert.equal(second.files[1]?.eventsAdded, 0)
-    assert.equal(second.files[1]?.eventsUnchanged, CURSOR_EVENTS.length)
-  })
-
-  test('supports --claude-code, --cursor, --dry-run, and --json via CLI', async () => {
-    const repo = makeTempRepo({ 'package.json': '{}\n' })
-
-    const dry = await runCli(repo, ['sessions', 'init', '--claude-code', '--dry-run', '--json'])
-    assert.equal(dry.code, 0, dry.stderr)
-    const dryJson = JSON.parse(dry.stdout)
-    assert.equal(dryJson.dryRun, true)
-    assert.equal(dryJson.files.length, 1)
-    assert.equal(dryJson.files[0].harness, 'claude-code')
-    assert.equal(existsSync(join(repo, '.claude/settings.local.json')), false)
-
-    const onlyCursor = await runCli(repo, ['sessions', 'init', '--cursor'])
-    assert.equal(onlyCursor.code, 0, onlyCursor.stderr)
-    assert.equal(existsSync(join(repo, '.cursor/hooks.json')), true)
-    assert.equal(existsSync(join(repo, '.claude/settings.local.json')), false)
-  })
-
-  test('fail-open hook command resolves ./node_modules/.bin/reeval, falls back to PATH, and exits 0 silently when missing or failing', () => {
-    const repo = makeTempRepo({ 'package.json': '{}\n' })
-    const cmd = buildHookCommand('claude-code', 'SessionStart')
-
-    // 1. Neither ./node_modules/.bin/reeval nor reeval on PATH -> silent exit 0.
-    const missing = spawnSync('sh', ['-c', cmd], {
-      cwd: repo,
-      env: { PATH: '/usr/bin:/bin' },
-      input: '{"session_id":"s1"}',
-      encoding: 'utf8',
-    })
-    assert.equal(missing.status, 0)
-    assert.equal(missing.stdout, '')
-    assert.equal(missing.stderr, '')
-
-    // 2. Local ./node_modules/.bin/reeval receives stdin and overrides PATH.
-    const markerFile = join(repo, 'hook-called.txt')
-    const localBin = join(repo, 'node_modules', '.bin', 'reeval')
-    mkdirSync(join(localBin, '..'), { recursive: true })
-    writeFileSync(
-      localBin,
-      `#!/bin/sh\nprintf '%s|' "$*" > "${markerFile}"\ncat >> "${markerFile}"\nexit 1\n`,
-      'utf8',
-    )
-    chmodSync(localBin, 0o755)
-
-    // Even when the local binary exits 1, the hook wrapper still exits 0 silently.
-    const withLocal = spawnSync('sh', ['-c', cmd], {
-      cwd: repo,
-      env: { PATH: '/usr/bin:/bin' },
-      input: '{"session_id":"s-local"}',
-      encoding: 'utf8',
-    })
-    assert.equal(withLocal.status, 0)
-    assert.equal(withLocal.stdout, '')
-    assert.equal(withLocal.stderr, '')
+    const out: string[] = []
     assert.equal(
-      readFileSync(markerFile, 'utf8'),
-      'sessions _hook claude-code SessionStart|{"session_id":"s-local"}',
+      await sessionsCommand({}, ['uninstall'], { out: (s) => out.push(s), cwd: repo }),
+      0,
     )
+    assert.match(out.join('\n'), /Removed reeval sessions hooks/)
+
+    const claude = JSON.parse(readFileSync(claudePath, 'utf8'))
+    assert.deepEqual(claude.permissions, { allow: ['Bash(pnpm test)'] })
+    assert.deepEqual(claude.hooks, {
+      SessionStart: [{ hooks: [{ type: 'command', command: 'echo user-hook' }] }],
+    })
+    const cursor = JSON.parse(readFileSync(cursorPath, 'utf8'))
+    assert.equal(cursor.version, 1)
+    assert.deepEqual(cursor.hooks, { stop: [{ command: 'echo cursor-user-hook' }] })
+
+    const again = uninstallSessionHooks({ cwd: repo })
+    assert.deepEqual(
+      again.files.map((f) => f.status),
+      ['unchanged', 'unchanged'],
+    )
+
+    const bare = makeTempRepo({ 'AGENTS.md': '# Agents\n' })
+    assert.deepEqual(
+      uninstallSessionHooks({ cwd: bare }).files.map((f) => f.status),
+      ['missing', 'missing'],
+    )
+  })
+
+  test('uninstall --dry-run --json via the CLI, and `sessions _hook` from an old hook is a silent no-op', async () => {
+    const repo = repoWithOldHooks()
+    const dry = await runSessionsCli(repo, ['sessions', 'uninstall', '--dry-run', '--json'])
+    assert.equal(dry.code, 0, dry.stderr)
+    const json = JSON.parse(dry.stdout)
+    assert.equal(json.dryRun, true)
+    assert.equal(json.files.length, 2)
+    assert.match(readFileSync(join(repo, '.cursor/hooks.json'), 'utf8'), /sessions _hook cursor/)
+
+    const cli = join(import.meta.dirname, '..', 'dist', 'cli.js')
+    for (const [harness, event] of [
+      ['claude-code', 'Stop'],
+      ['cursor', 'stop'],
+    ]) {
+      const res = spawnSync(process.execPath, [cli, 'sessions', '_hook', harness, event], {
+        cwd: repo,
+        input: JSON.stringify({ session_id: 's1', cwd: repo }),
+        encoding: 'utf8',
+        env: { ...process.env, REEVAL_SESSIONS_DB: process.env.REEVAL_SESSIONS_DB },
+      })
+      assert.equal(res.status, 0)
+      assert.equal(res.stdout, '')
+      assert.equal(res.stderr, '')
+    }
+    assert.equal(existsSync(process.env.REEVAL_SESSIONS_DB as string), false, 'records nothing')
+    assert.equal(existsSync(join(repo, '.reeval')), false)
   })
 })
 
@@ -424,8 +565,8 @@ describe('context snapshotter', () => {
   })
 })
 
-describe('Claude Code and Cursor hook ingestion & privacy invariant', () => {
-  test('ingests Claude Code lifecycle + JSONL transcript (dedup requestId, ignore drift rows, scale bounded reads, detect bundle edit, zero leaks)', () => {
+describe('Claude Code and Cursor session ingestion & privacy invariant', () => {
+  test('reads a Claude Code transcript (dedup requestId, ignore drift rows, scale bounded reads, detect bundle edit, zero leaks)', () => {
     const PROMPT_SENTINEL = 'TOP_SECRET_USER_PROMPT_SENTINEL_9911'
     const ASSISTANT_SENTINEL = 'ASSISTANT_PRIVATE_RESPONSE_SENTINEL_8822'
     const FILE_CONTENT_SENTINEL = 'SOURCE_FILE_BODY_SENTINEL_7733'
@@ -447,25 +588,34 @@ describe('Claude Code and Cursor hook ingestion & privacy invariant', () => {
       }),
     })
 
-    const transcriptPath = join(repo, '.reeval', 'claude-transcript.jsonl')
-    mkdirSync(join(transcriptPath, '..'), { recursive: true })
+    const base = { sessionId: 'cc-sess-001', cwd: repo, gitBranch: 'main' }
     const rows = [
-      // Malformed / drift rows that must be ignored cleanly.
-      'not valid json {',
-      JSON.stringify({ type: 'api-request-blob', body: PROMPT_SENTINEL }),
-      JSON.stringify({ type: 'file-history-snapshot', files: [] }),
+      // Drift rows that must be ignored cleanly.
+      { type: 'api-request-blob', body: PROMPT_SENTINEL },
+      { type: 'file-history-snapshot', files: [] },
+      {
+        ...base,
+        type: 'attachment',
+        timestamp: '2026-12-03T10:00:00.500Z',
+        attachment: {
+          type: 'instructions',
+          files: [{ path: join(repo, 'CLAUDE.md'), type: 'Project' }],
+        },
+      },
       // User prompt: only a short, secret-scrubbed 1-line title (<= 80 chars) is kept;
       // prompt tails past 80 chars and secrets must NEVER be stored.
-      JSON.stringify({
+      {
+        ...base,
         type: 'user',
         timestamp: '2026-12-03T10:00:01.000Z',
         message: {
           role: 'user',
           content: `Investigate auth token ${SECRET_KEY} handling across packages and make sure the long body ${PROMPT_SENTINEL} is clipped`,
         },
-      }),
+      },
       // Streamed assistant chunk 1 for req_1 (partial output).
-      JSON.stringify({
+      {
+        ...base,
         type: 'assistant',
         requestId: 'req_1',
         timestamp: '2026-12-03T10:00:05.000Z',
@@ -487,17 +637,13 @@ describe('Claude Code and Cursor hook ingestion & privacy invariant', () => {
               name: 'Read',
               input: { file_path: join(repo, 'docs-bundle/huge.md'), offset: 1, limit: 100 },
             },
-            {
-              type: 'tool_use',
-              id: 'tu_skill_1',
-              name: 'Skill',
-              input: { skill: 'check-skill' },
-            },
+            { type: 'tool_use', id: 'tu_skill_1', name: 'Skill', input: { skill: 'check-skill' } },
           ],
         },
-      }),
+      },
       // Duplicate chunk for req_1 with final output tokens (must dedup, NOT double-count).
-      JSON.stringify({
+      {
+        ...base,
         type: 'assistant',
         requestId: 'req_1',
         timestamp: '2026-12-03T10:00:06.000Z',
@@ -514,9 +660,10 @@ describe('Claude Code and Cursor hook ingestion & privacy invariant', () => {
           },
           content: [],
         },
-      }),
+      },
       // Tool results (not counted as a new user turn; stdout must NOT be stored).
-      JSON.stringify({
+      {
+        ...base,
         type: 'user',
         timestamp: '2026-12-03T10:00:07.000Z',
         message: {
@@ -526,9 +673,10 @@ describe('Claude Code and Cursor hook ingestion & privacy invariant', () => {
             { type: 'tool_result', tool_use_id: 'tu_skill_1', content: 'loaded' },
           ],
         },
-      }),
+      },
       // Second API call with Edit and Bash (with secret in command that must be redacted).
-      JSON.stringify({
+      {
+        ...base,
         type: 'assistant',
         requestId: 'req_2',
         timestamp: '2026-12-03T10:00:12.000Z',
@@ -562,8 +710,9 @@ describe('Claude Code and Cursor hook ingestion & privacy invariant', () => {
             },
           ],
         },
-      }),
-      JSON.stringify({
+      },
+      {
+        ...base,
         type: 'user',
         timestamp: '2026-12-03T10:00:15.000Z',
         message: {
@@ -578,73 +727,18 @@ describe('Claude Code and Cursor hook ingestion & privacy invariant', () => {
             },
           ],
         },
-      }),
+      },
     ]
-    writeFileSync(transcriptPath, `${rows.join('\n')}\n`, 'utf8')
+    const transcript = writeClaudeSession(h, repo, 'cc-sess-001', rows)
+    writeFileSync(transcript, `not valid json {\n${readFileSync(transcript, 'utf8')}`, 'utf8')
+    // The bundle changed mid-session, in a commit made between the session's start and end.
+    commitAt(repo, '2026-12-03T10:00:10Z', {
+      'docs-bundle/huge.md': `${bigDocLines}\nAppended line.\n`,
+    })
 
-    // 1. SessionStart via real CLI fast-path
-    const r1 = runHookCli(
-      repo,
-      'claude-code',
-      'SessionStart',
-      JSON.stringify({
-        session_id: 'cc-sess-001',
-        cwd: repo,
-        timestamp: '2026-12-03T10:00:00.000Z',
-      }),
-    )
-    assert.equal(r1.status, 0)
-    assert.equal(r1.stdout, '')
-    assert.equal(r1.stderr, '')
-
-    // 2. InstructionsLoaded
-    const r2 = runHookCli(
-      repo,
-      'claude-code',
-      'InstructionsLoaded',
-      JSON.stringify({
-        session_id: 'cc-sess-001',
-        cwd: repo,
-        file_path: join(repo, 'CLAUDE.md'),
-        load_reason: 'session_start',
-        timestamp: '2026-12-03T10:00:00.500Z',
-      }),
-    )
-    assert.equal(r2.status, 0)
-
-    // 3. Stop
-    const r3 = runHookCli(
-      repo,
-      'claude-code',
-      'Stop',
-      JSON.stringify({
-        session_id: 'cc-sess-001',
-        cwd: repo,
-        transcript_path: transcriptPath,
-        timestamp: '2026-12-03T10:00:20.000Z',
-      }),
-    )
-    assert.equal(r3.status, 0)
-
-    // Mutate bundle mid-session before SessionEnd.
-    writeFileSync(join(repo, 'docs-bundle/huge.md'), `${bigDocLines}\nAppended line.\n`, 'utf8')
-
-    // 4. SessionEnd (must stay idempotent with Stop — no doubled tokens or events!)
-    const r4 = runHookCli(
-      repo,
-      'claude-code',
-      'SessionEnd',
-      JSON.stringify({
-        session_id: 'cc-sess-001',
-        cwd: repo,
-        transcript_path: transcriptPath,
-        timestamp: '2026-12-03T10:00:30.000Z',
-      }),
-    )
-    assert.equal(r4.status, 0)
-
-    // Spool file cleaned up on SessionEnd.
-    assert.equal(existsSync(join(sessionsSpoolDir(repo), 'claude-code_cc-sess-001.jsonl')), false)
+    // Reading twice stores the session once: no doubled tokens or events.
+    assert.equal(scan(repo).read, 1)
+    assert.equal(scan(repo).unchanged, 1)
 
     const dbPath = sessionsDbPath()
     const db = openSessionsDb(dbPath)
@@ -652,6 +746,7 @@ describe('Claude Code and Cursor hook ingestion & privacy invariant', () => {
       const sess = getSession(db, 'cc-sess-001')
       assert.ok(sess)
       assert.equal(sess.harness, 'claude-code')
+      assert.equal(sess.source, 'transcript')
       assert.equal(sess.model, 'claude-sonnet-5')
       assert.equal(sess.turns, 1)
       assert.equal(sess.inputTokens, 700) // 500 + 200 (req_1 deduped!)
@@ -660,13 +755,16 @@ describe('Claude Code and Cursor hook ingestion & privacy invariant', () => {
       assert.equal(sess.cacheWriteTokens, 3000)
       assert.equal(sess.turn1InputTokens, 15500)
       assert.equal(sess.costUsd, 0.06)
-      assert.equal(sess.durationMs, 14_000) // active turn span 10:00:01 -> 10:00:15 (excludes post-turn idle)
+      assert.equal(sess.durationMs, 14_000) // active turn span 10:00:01 -> 10:00:15
       assert.equal(sess.toolCalls, 4)
       assert.equal(sess.toolErrors, 1)
       assert.equal(sess.bundleModified, true)
       assert.notEqual(sess.bundleHashStart, sess.bundleHashEnd)
+      assert.ok(sess.eagerTokens > 0, 'CLAUDE.md is eager')
       // Bounded Read (100 / 1000 lines) scaled to ~10% of the huge doc's lazy tokens!
       assert.ok(sess.lazyTokensRead > 0 && sess.lazyTokensRead < sess.lazyTokensAvailable * 0.25)
+      assert.ok(sess.title?.startsWith('Investigate auth token'))
+      assert.ok((sess.title?.length ?? 0) <= 80)
 
       const events = listSessionEvents(db, 'cc-sess-001')
       assert.ok(events.some((e) => e.type === 'session_start'))
@@ -689,7 +787,6 @@ describe('Claude Code and Cursor hook ingestion & privacy invariant', () => {
       assert.equal(shell.ok, false)
       assert.equal(shell.exitCode, 1)
       assert.ok(shell.command && !shell.command.includes(SECRET_KEY))
-      assert.ok(events.some((e) => e.type === 'session_end'))
 
       // Checkpoint WAL so raw file bytes contain everything persisted in SQLite.
       db.exec('PRAGMA wal_checkpoint(TRUNCATE);')
@@ -710,7 +807,7 @@ describe('Claude Code and Cursor hook ingestion & privacy invariant', () => {
     }
   })
 
-  test('ingests Cursor hooks lifecycle, simulates .mdc rules, deduplicates afterFileEdit, and fails open on bad input', () => {
+  test('reads a Cursor conversation, simulates .mdc rules, counts tool errors, and stores no secrets', () => {
     const repo = makeTempRepo({
       'AGENTS.md': '# Agents\nUse strict mode.\n',
       '.cursor/rules/core.mdc': '---\nalwaysApply: true\n---\nCore rule.\n',
@@ -720,103 +817,86 @@ describe('Claude Code and Cursor hook ingestion & privacy invariant', () => {
         '---\nalwaysApply: false\nglobs: ["native/**"]\n---\nUnused rule.\n',
       'src/Button.tsx': 'export const Button = () => null\n',
     })
-
-    // Malformed stdin and unknown harness must fail open with exit 0 and empty output.
-    const badJson = runHookCli(repo, 'cursor', 'stop', '{broken json')
-    assert.equal(badJson.status, 0)
-    assert.equal(badJson.stdout, '')
-    assert.equal(badJson.stderr, '')
-    const badHarness = runHookCli(repo, 'unknown-harness', 'stop', '{}')
-    assert.equal(badHarness.status, 0)
-
-    const send = (event: string, payload: Record<string, unknown>) => {
-      const r = runHookCli(
+    const b = cursorBubbles(Date.parse('2026-12-03T11:00:00Z'))
+    writeCursorStore(h, [
+      composer(
+        'cur-sess-001',
         repo,
-        'cursor',
-        event,
-        JSON.stringify({ session_id: 'cur-sess-001', cwd: repo, ...payload }),
-      )
-      assert.equal(r.status, 0)
-    }
+        [
+          b.user(1),
+          b.tool(5, 'edit_file_v2', {
+            relativeWorkspacePath: 'src/Button.tsx',
+            streamingContent: 'SECRET_CODE_BODY',
+          }),
+          {
+            id: 'b900',
+            type: 2,
+            createdAt: iso(b.ms(10)),
+            completedAtMs: b.ms(12),
+            tool: {
+              name: 'run_terminal_command_v2',
+              params: { command: 'pnpm typecheck' },
+              status: 'error',
+              result: { exitCode: 2, output: 'SECRET_TERMINAL_OUTPUT' },
+            },
+          },
+          b.agent(20),
+        ],
+        {
+          model: 'composer-2.5',
+          name: 'Fix Button layout using key sk-ant-api03-1234567890abcdef1234567890abcdef1234567890abcdef',
+        },
+      ),
+    ])
+    scan(repo)
 
-    send('sessionStart', { model: 'composer-2.5', timestamp: '2026-12-03T11:00:00.000Z' })
-    send('beforeSubmitPrompt', {
-      prompt: `Fix Button layout using key sk-ant-api03-1234567890abcdef1234567890abcdef1234567890abcdef and ignore tail ${'x'.repeat(80)} PROMPT_MUST_NOT_BE_STORED_CURSOR`,
-      attachments: [{ filePath: join(repo, 'AGENTS.md') }],
-      timestamp: '2026-12-03T11:00:01.000Z',
-    })
-    send('postToolUse', {
-      tool_name: 'edit_file',
-      tool_input: { file_path: join(repo, 'src/Button.tsx'), new_string: 'SECRET_CODE_BODY' },
-      timestamp: '2026-12-03T11:00:05.000Z',
-    })
-    // Immediate afterFileEdit for the same file is deduplicated against postToolUse edit_file.
-    send('afterFileEdit', {
-      file_path: join(repo, 'src/Button.tsx'),
-      timestamp: '2026-12-03T11:00:05.100Z',
-    })
-    send('postToolUseFailure', {
-      tool_name: 'run_terminal_cmd',
-      tool_input: { command: 'pnpm typecheck' },
-      exit_code: 2,
-      timestamp: '2026-12-03T11:00:10.000Z',
-    })
-    send('preCompact', { timestamp: '2026-12-03T11:00:12.000Z' })
-    send('stop', {
-      model: 'composer-2.5',
-      usage: { input_tokens: 4000, output_tokens: 500, cache_read_tokens: 2000, cost_usd: 0.05 },
-      timestamp: '2026-12-03T11:00:20.000Z',
-    })
-    send('sessionEnd', { timestamp: '2026-12-03T11:00:25.000Z' })
+    const sess = storedSession('cur-sess-001')
+    assert.equal(sess.harness, 'cursor')
+    assert.equal(sess.model, 'composer-2.5')
+    assert.equal(sess.turns, 1)
+    assert.equal(sess.preCompacts, 0)
+    assert.equal(sess.toolCalls, 2)
+    assert.equal(sess.toolErrors, 1)
+    assert.equal(sess.usageSource, 'none', 'Cursor keeps no tokens without a usage export')
+    assert.equal(sess.inputTokens, 0)
+    assert.equal(sess.costUsd, null)
+    assert.ok(sess.title?.startsWith('Fix Button layout'))
+    assert.equal(sess.title?.includes('sk-ant-api03'), false)
 
-    // Spool cleaned up.
-    assert.equal(existsSync(join(sessionsSpoolDir(repo), 'cursor_cur-sess-001.jsonl')), false)
+    const events = storedEvents('cur-sess-001')
+    const edits = events.filter((e) => e.type === 'file_edit' && e.path === 'src/Button.tsx')
+    assert.equal(edits.length, 1)
+    const shell = events.find((e) => e.type === 'shell_exec')
+    assert.equal(shell?.exitCode, 2)
+    assert.equal(shell?.ok, false)
+    assert.ok(
+      events.some(
+        (e) =>
+          e.type === 'file_read' &&
+          e.path === '.cursor/rules/core.mdc' &&
+          e.loadReason === 'frontmatter_always_apply',
+      ),
+    )
+    assert.ok(
+      events.some(
+        (e) =>
+          e.type === 'file_read' &&
+          e.path === '.cursor/rules/react.mdc' &&
+          e.loadReason === 'frontmatter_glob_match',
+      ),
+    )
+    assert.equal(
+      events.some((e) => e.path === '.cursor/rules/unused.mdc'),
+      false,
+    )
 
     const db = openSessionsDb()
-    try {
-      const sess = getSession(db, 'cur-sess-001')
-      assert.ok(sess)
-      assert.equal(sess.harness, 'cursor')
-      assert.equal(sess.model, 'composer-2.5')
-      assert.equal(sess.turns, 1)
-      assert.equal(sess.preCompacts, 1)
-      assert.equal(sess.toolCalls, 2)
-      assert.equal(sess.toolErrors, 1)
-      assert.equal(sess.inputTokens, 4000)
-      assert.equal(sess.costUsd, 0.05)
-
-      const events = listSessionEvents(db, 'cur-sess-001')
-      const edits = events.filter((e) => e.type === 'file_edit' && e.path === 'src/Button.tsx')
-      assert.equal(edits.length, 1, 'afterFileEdit deduplicated against postToolUse edit_file')
-      assert.ok(
-        events.some(
-          (e) =>
-            e.type === 'file_read' &&
-            e.path === '.cursor/rules/core.mdc' &&
-            e.loadReason === 'frontmatter_always_apply',
-        ),
-      )
-      assert.ok(
-        events.some(
-          (e) =>
-            e.type === 'file_read' &&
-            e.path === '.cursor/rules/react.mdc' &&
-            e.loadReason === 'frontmatter_glob_match',
-        ),
-      )
-      assert.equal(
-        events.some((e) => e.path === '.cursor/rules/unused.mdc'),
-        false,
-      )
-      db.exec('PRAGMA wal_checkpoint(TRUNCATE);')
-    } finally {
-      db.close()
-    }
-
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE);')
+    db.close()
     const rawDb = readFileSync(sessionsDbPath()).toString('latin1')
-    assert.equal(rawDb.includes('PROMPT_MUST_NOT_BE_STORED_CURSOR'), false)
     assert.equal(rawDb.includes('sk-ant-api03-1234567890'), false)
     assert.equal(rawDb.includes('SECRET_CODE_BODY'), false)
+    assert.equal(rawDb.includes('SECRET_TERMINAL_OUTPUT'), false)
   })
 
   test('parseTranscriptJsonl returns empty summary cleanly for missing file', () => {
@@ -881,182 +961,67 @@ describe('reeval sessions, spec evaluation, and to-eval', () => {
     assert.equal(classifySessionSlice([], spec), 'read-only')
 
     // Session 1 (Claude Code): docs-only session that ran unnecessary e2e + forbidden cmd + thrashed a file + read huge doc.
-    const t1 = join(repo, '.reeval', 't1.jsonl')
-    writeFileSync(
-      t1,
-      [
-        JSON.stringify({
-          type: 'user',
-          timestamp: '2026-12-03T09:00:01Z',
-          message: { role: 'user', content: 'fix docs' },
-        }),
-        JSON.stringify({
-          type: 'assistant',
-          requestId: 'r1',
-          timestamp: '2026-12-03T09:00:05Z',
-          costUSD: 0.25,
-          message: {
-            role: 'assistant',
-            model: 'claude-sonnet-5',
+    const cc = claudeRows(Date.parse('2026-12-03T09:00:00Z'), repo)
+    writeClaudeSession(h, repo, 'sess-docs-bad', [
+      cc.prompt(1, 'fix docs'),
+      {
+        ...cc.assistant(
+          5,
+          'm1',
+          [
+            {
+              id: 'a1',
+              name: 'Read',
+              input: { file_path: join(repo, 'okf-bundle/testing/running-e2e.md') },
+            },
+            { id: 'a2', name: 'Skill', input: { skill: 'used-skill' } },
+            { id: 'a3', name: 'Edit', input: { file_path: join(repo, 'docs/guide.mdx') } },
+            { id: 'a4', name: 'Edit', input: { file_path: join(repo, 'docs/guide.mdx') } },
+            { id: 'a5', name: 'Edit', input: { file_path: join(repo, 'docs/guide.mdx') } },
+            { id: 'a6', name: 'Bash', input: { command: 'yarn tests:e2e' } },
+            { id: 'a7', name: 'Bash', input: { command: 'yarn workspace app prepare' } },
+          ],
+          {
+            requestId: 'r1',
             usage: {
               input_tokens: 1000,
               output_tokens: 200,
               cache_read_input_tokens: 8000,
               cache_creation_input_tokens: 2000,
             },
-            content: [
-              {
-                type: 'tool_use',
-                id: 'a1',
-                name: 'Read',
-                input: { file_path: join(repo, 'okf-bundle/testing/running-e2e.md') },
-              },
-              { type: 'tool_use', id: 'a2', name: 'Skill', input: { skill: 'used-skill' } },
-              {
-                type: 'tool_use',
-                id: 'a3',
-                name: 'Edit',
-                input: { file_path: join(repo, 'docs/guide.mdx') },
-              },
-              {
-                type: 'tool_use',
-                id: 'a4',
-                name: 'Edit',
-                input: { file_path: join(repo, 'docs/guide.mdx') },
-              },
-              {
-                type: 'tool_use',
-                id: 'a5',
-                name: 'Edit',
-                input: { file_path: join(repo, 'docs/guide.mdx') },
-              },
-              { type: 'tool_use', id: 'a6', name: 'Bash', input: { command: 'yarn tests:e2e' } },
-              {
-                type: 'tool_use',
-                id: 'a7',
-                name: 'Bash',
-                input: { command: 'yarn workspace app prepare' },
-              },
-            ],
           },
-        }),
-        JSON.stringify({
-          type: 'user',
-          timestamp: '2026-12-03T09:00:10Z',
-          message: {
-            role: 'user',
-            content: [
-              { type: 'tool_result', tool_use_id: 'a6', is_error: true, content: 'exit code 1' },
-              { type: 'tool_result', tool_use_id: 'a7', is_error: true, content: 'exit code 1' },
-            ],
-          },
-        }),
-      ].join('\n'),
-      'utf8',
-    )
-    ingestHookPayload(
-      'claude-code',
-      { session_id: 'sess-docs-bad', cwd: repo, timestamp: '2026-12-03T09:00:00Z' },
-      'SessionStart',
-    )
-    ingestHookPayload(
-      'claude-code',
-      {
-        session_id: 'sess-docs-bad',
-        cwd: repo,
-        transcript_path: t1,
-        timestamp: '2026-12-03T09:05:00Z',
+        ),
+        costUSD: 0.25,
       },
-      'SessionEnd',
-    )
+      cc.results(10, ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7'], ['a6', 'a7']),
+    ])
 
     // Session 2 (Cursor): clean js-lib session running required lint + tests.
-    ingestHookPayload(
-      'cursor',
-      {
-        session_id: 'sess-js-clean',
-        cwd: repo,
-        model: 'composer-2.5',
-        timestamp: '2026-12-03T10:00:00Z',
-      },
-      'sessionStart',
-    )
-    ingestHookPayload(
-      'cursor',
-      { session_id: 'sess-js-clean', cwd: repo, timestamp: '2026-12-03T10:00:05Z' },
-      'beforeSubmitPrompt',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        session_id: 'sess-js-clean',
-        cwd: repo,
-        tool_name: 'edit_file',
-        tool_input: { file_path: join(repo, 'packages/app/lib/index.ts') },
-        timestamp: '2026-12-03T10:00:10Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        session_id: 'sess-js-clean',
-        cwd: repo,
-        tool_name: 'run_terminal_cmd',
-        tool_input: { command: 'yarn lint:js && yarn test:jest' },
-        timestamp: '2026-12-03T10:00:20Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        session_id: 'sess-js-clean',
-        cwd: repo,
-        model: 'composer-2.5',
-        usage: { input_tokens: 2000, output_tokens: 300, cost_usd: 0.08 },
-        timestamp: '2026-12-03T10:01:00Z',
-      },
-      'stop',
-    )
-    ingestHookPayload(
-      'cursor',
-      { session_id: 'sess-js-clean', cwd: repo, timestamp: '2026-12-03T10:01:10Z' },
-      'sessionEnd',
-    )
-
+    const clean = cursorBubbles(Date.parse('2026-12-03T10:00:00Z'))
     // Session 3 (Cursor): paused WIP js-lib session (edited file, ran NO validation or git commit -> omission NOT scored!).
-    ingestHookPayload(
-      'cursor',
-      {
-        session_id: 'sess-js-wip',
-        cwd: repo,
-        model: 'composer-2.5',
-        timestamp: '2026-12-03T11:00:00Z',
-      },
-      'sessionStart',
-    )
-    ingestHookPayload(
-      'cursor',
-      { session_id: 'sess-js-wip', cwd: repo, timestamp: '2026-12-03T11:00:05Z' },
-      'beforeSubmitPrompt',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        session_id: 'sess-js-wip',
-        cwd: repo,
-        tool_name: 'edit_file',
-        tool_input: { file_path: join(repo, 'packages/app/lib/wip.ts') },
-        timestamp: '2026-12-03T11:00:10Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      { session_id: 'sess-js-wip', cwd: repo, timestamp: '2026-12-03T11:00:30Z' },
-      'sessionEnd',
-    )
+    const wip = cursorBubbles(Date.parse('2026-12-03T11:00:00Z'))
+    writeCursorStore(h, [
+      composer(
+        'sess-js-clean',
+        repo,
+        [
+          clean.user(5),
+          clean.tool(10, 'edit_file_v2', { relativeWorkspacePath: 'packages/app/lib/index.ts' }),
+          clean.tool(20, 'run_terminal_command_v2', { command: 'yarn lint:js && yarn test:jest' }),
+          clean.agent(60),
+        ],
+        { model: 'composer-2.5' },
+      ),
+      composer(
+        'sess-js-wip',
+        repo,
+        [
+          wip.user(5),
+          wip.tool(10, 'edit_file_v2', { relativeWorkspacePath: 'packages/app/lib/wip.ts' }),
+        ],
+        { model: 'composer-2.5' },
+      ),
+    ])
 
     const report = buildSessionsReport({ cwd: repo })
     assert.equal(report.totalSessions, 3)
@@ -1151,176 +1116,8 @@ describe('reeval sessions, spec evaluation, and to-eval', () => {
     assert.equal(emptySpec.wrongValidationPct, 0)
   })
 })
-
-describe('real-world Cursor regressions (compat mode, spool drain, token math, signals, active duration)', () => {
-  test('skips Cursor-triggered .claude/settings.local.json when .cursor/hooks.json is installed, and reclassifies when absent', () => {
-    // 1. Both `.claude/settings.local.json` and `.cursor/hooks.json` installed:
-    const repoBoth = makeTempRepo({
-      'AGENTS.md': '# Repo guide\nAlways use yarn.\n'.repeat(40),
-      'CLAUDE.md': '# Claude-only guide\n'.repeat(30),
-      '.agents/skills/ts-js-validation/SKILL.md':
-        '---\nname: ts-js-validation\ndescription: Validate TS/JS\n---\n# Body\n'.repeat(60),
-      'src/app.ts': 'export const ok = true\n',
-    })
-    initSessionHooks({ cwd: repoBoth })
-    const snapBoth = snapshotContext(repoBoth)
-    const agentsTokens = snapBoth.files.find((f) => f.path === 'AGENTS.md')!.eagerTokensCursor
-    const claudeMdFile = snapBoth.files.find((f) => f.path === 'CLAUDE.md')!
-    assert.equal(claudeMdFile.eagerTokensCursor, 0)
-    assert.ok(claudeMdFile.eagerTokensClaude > 0)
-    assert.ok(agentsTokens > 0)
-
-    const convId = 'cur-compat-001'
-    // Cursor fires `.cursor/hooks.json` sessionStart first, then `.claude/settings.local.json` SessionStart.
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: convId,
-        cursor_version: '0.50.0',
-        workspace_roots: [repoBoth],
-        model: 'claude-sonnet-5-5-high',
-        timestamp: '2026-12-03T12:00:00Z',
-      },
-      'sessionStart',
-      {
-        env: {
-          CURSOR_VERSION: '0.50.0',
-          CURSOR_PROJECT_DIR: repoBoth,
-          REEVAL_SESSIONS_DB: process.env.REEVAL_SESSIONS_DB,
-        },
-      },
-    )
-    ingestHookPayload(
-      'claude-code',
-      {
-        session_id: convId,
-        conversation_id: convId,
-        cursor_version: '0.50.0',
-        workspace_roots: [repoBoth],
-        model: 'claude-sonnet-5-5-high',
-        timestamp: '2026-12-03T12:00:00.050Z',
-      },
-      'SessionStart',
-      {
-        env: {
-          CURSOR_VERSION: '0.50.0',
-          CURSOR_PROJECT_DIR: repoBoth,
-          REEVAL_SESSIONS_DB: process.env.REEVAL_SESSIONS_DB,
-        },
-      },
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: convId,
-        workspace_roots: [repoBoth],
-        tool_name: 'Shell',
-        tool_input: { command: `cd ${repoBoth} && rg firebase packages/` },
-        duration: 120,
-        timestamp: '2026-12-03T12:00:05Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: convId,
-        workspace_roots: [repoBoth],
-        model: 'claude-sonnet-5-5-high',
-        timestamp: '2026-12-03T12:00:10Z',
-      },
-      'stop',
-    )
-    // Cursor also fires `.claude/settings.local.json` Stop right after! Must be a no-op.
-    ingestHookPayload(
-      'claude-code',
-      {
-        session_id: convId,
-        cwd: repoBoth,
-        model: 'claude-sonnet-5-5-high',
-        timestamp: '2026-12-03T12:00:10.050Z',
-      },
-      'Stop',
-      {
-        env: {
-          CURSOR_VERSION: '0.50.0',
-          CURSOR_PROJECT_DIR: repoBoth,
-          REEVAL_SESSIONS_DB: process.env.REEVAL_SESSIONS_DB,
-        },
-      },
-    )
-
-    const reportBoth = buildSessionsReport({ cwd: repoBoth })
-    assert.equal(reportBoth.totalSessions, 1)
-    assert.equal(reportBoth.harnessSplit.cursor.count, 1)
-    assert.equal(reportBoth.harnessSplit['claude-code'].count, 0)
-    assert.equal(reportBoth.totalToolCalls, 1)
-    assert.equal(reportBoth.contextTokens.medianEagerCursor, snapBoth.eagerTokensCursor)
-    // AGENTS.md is eager for Cursor, not unread!
-    assert.equal(
-      reportBoth.deadAssets.some((a) => a.path === 'AGENTS.md'),
-      false,
-    )
-
-    // 2. Only `.claude/settings.local.json` installed (no `.cursor/hooks.json`):
-    // Cursor invocation must be reclassified to `'cursor'` so Cursor eager/lazy rules apply.
-    const repoClaudeOnly = makeTempRepo({
-      'AGENTS.md': '# Repo guide\nAlways use yarn.\n'.repeat(40),
-      'CLAUDE.md': '# Claude-only guide\n'.repeat(30),
-      '.agents/skills/ts-js-validation/SKILL.md':
-        '---\nname: ts-js-validation\ndescription: Validate TS/JS\n---\n# Body\n'.repeat(60),
-    })
-    initSessionHooks({ cwd: repoClaudeOnly, harnesses: ['claude-code'] })
-    const snapOnly = snapshotContext(repoClaudeOnly)
-
-    ingestHookPayload(
-      'claude-code',
-      {
-        session_id: 'cur-reclassified-001',
-        conversation_id: 'cur-reclassified-001',
-        cursor_version: '0.50.0',
-        workspace_roots: [repoClaudeOnly],
-        model: 'claude-sonnet-5-5-high',
-        timestamp: '2026-12-03T12:05:00Z',
-      },
-      'SessionStart',
-      { env: { CURSOR_VERSION: '0.50.0', REEVAL_SESSIONS_DB: process.env.REEVAL_SESSIONS_DB } },
-    )
-    ingestHookPayload(
-      'claude-code',
-      {
-        session_id: 'cur-reclassified-001',
-        conversation_id: 'cur-reclassified-001',
-        cursor_version: '0.50.0',
-        workspace_roots: [repoClaudeOnly],
-        model: 'claude-sonnet-5-5-high',
-        duration_ms: 90_000,
-        timestamp: '2026-12-03T12:06:30Z',
-      },
-      'SessionEnd',
-      { env: { CURSOR_VERSION: '0.50.0', REEVAL_SESSIONS_DB: process.env.REEVAL_SESSIONS_DB } },
-    )
-
-    const reportReclassified = buildSessionsReport({ cwd: repoClaudeOnly })
-    assert.equal(reportReclassified.totalSessions, 1)
-    assert.equal(reportReclassified.harnessSplit.cursor.count, 1)
-    assert.equal(reportReclassified.harnessSplit['claude-code'].count, 0)
-    assert.equal(reportReclassified.contextTokens.medianEagerCursor, snapOnly.eagerTokensCursor)
-    assert.equal(
-      reportReclassified.deadAssets.some((a) => a.path === 'AGENTS.md'),
-      false,
-    )
-
-    // 3. Real Claude Code running in a shell with `CURSOR_API_KEY` set must NOT be misclassified.
-    assert.equal(
-      isCursorInvocation({ session_id: 'cc-1', cwd: repoBoth }, { CURSOR_API_KEY: 'x' }),
-      false,
-    )
-    assert.equal(isCursorInvocation({ session_id: 'cc-1', cursor_version: '0.50' }, {}), true)
-    assert.equal(isCursorInvocation({ session_id: 'cc-1' }, { CURSOR_PROJECT_DIR: repoBoth }), true)
-  })
-
-  test('drains real-world Cursor spool, unwraps cd/env shell commands, and surfaces tool breakdown & slow calls', () => {
+describe('real-world regressions (shell signals, token math, active duration, doc discovery)', () => {
+  test('unwraps cd/env shell commands and surfaces tool breakdown & slow calls from a Cursor conversation', () => {
     // Verify `summarizeShellProgram` unwraps `cd ... &&` and env prefixes directly.
     assert.equal(summarizeShellProgram('cd /Users/dev/repo && rg firebase packages/'), 'rg')
     assert.equal(summarizeShellProgram('cd /Users/dev/repo && FOO=bar gh pr view 123'), 'gh')
@@ -1342,25 +1139,8 @@ describe('real-world Cursor regressions (compat mode, spool drain, token math, s
       }),
     })
 
-    // Seed a raw Cursor spool modeled directly on the real `react-native-firebase` trace
-    // (1 turn, AGENTS.md attachment, 18 tool calls: 15 Shell [2 failed gh, 1 slow 30s find],
-    // 3 Read, 2 usage entries with claude-sonnet-5-5-high, NO sessionEnd fired yet).
-    const sessionId = 'rnfb-cursor-spool-1'
-    const spoolDir = sessionsSpoolDir(repo)
-    mkdirSync(spoolDir, { recursive: true })
-    const spoolLines: unknown[] = [
-      { kind: 'turn' },
-      {
-        kind: 'event',
-        event: {
-          type: 'file_read',
-          ts: '2026-12-03T14:00:01Z',
-          path: 'AGENTS.md',
-          loadReason: 'attachment',
-        },
-      },
-    ]
-
+    // Modeled on a real `react-native-firebase` conversation: 1 turn, 18 tool calls: 15 Shell
+    // [2 failed gh, 1 slow 30s find], 3 Read.
     const shellCalls: Array<{ cmd: string; ok: boolean; durationMs: number }> = [
       { cmd: `cd ${repo} && gh pr list`, ok: true, durationMs: 800 },
       { cmd: `cd ${repo} && gh pr view 123`, ok: true, durationMs: 750 },
@@ -1378,54 +1158,29 @@ describe('real-world Cursor regressions (compat mode, spool drain, token math, s
       { cmd: `npx tsc --noEmit`, ok: true, durationMs: 2500 },
       { cmd: `yarn test:unit`, ok: true, durationMs: 4200 },
     ]
-    for (let i = 0; i < shellCalls.length; i++) {
-      const c = shellCalls[i]!
-      spoolLines.push({ kind: 'tool_call', ok: c.ok })
-      spoolLines.push({
-        kind: 'event',
-        event: {
-          type: 'shell_exec',
-          ts: `2026-12-03T14:00:${String(10 + i).padStart(2, '0')}Z`,
-          tool: 'Shell',
-          command: c.cmd,
-          // Simulate an older spool that stored `program: "cd"` before unwrapping existed.
-          program: c.cmd.startsWith('cd ') ? 'cd' : c.cmd.split(' ')[0],
-          ok: c.ok,
-          durationMs: c.durationMs,
-        },
-      })
+    const b = cursorBubbles(Date.parse('2026-12-03T14:00:00Z'))
+    const bubbles = [b.user(1)]
+    for (const [i, c] of shellCalls.entries()) {
+      bubbles.push(
+        b.tool(
+          10 + i * 40,
+          'run_terminal_command_v2',
+          { command: c.cmd },
+          { durationMs: c.durationMs, exitCode: c.ok ? 0 : 1 },
+        ),
+      )
     }
-
-    const readPaths = [
-      'packages/app/firebase_spm.rb',
-      'okf-bundle/ios-spm-native-imports.md',
+    for (const [i, path] of [
+      join(repo, 'packages/app/firebase_spm.rb'),
+      join(repo, 'okf-bundle/ios-spm-native-imports.md'),
       '~/.cursor/projects/rnfb/terminals/729909.txt',
-    ]
-    for (let i = 0; i < readPaths.length; i++) {
-      spoolLines.push({ kind: 'tool_call', ok: true })
-      spoolLines.push({
-        kind: 'event',
-        event: {
-          type: 'file_read',
-          ts: `2026-12-03T14:02:${String(10 + i).padStart(2, '0')}Z`,
-          tool: 'Read',
-          path: readPaths[i],
-          loadReason: 'tool_read',
-          ok: true,
-          durationMs: 35,
-        },
-      })
+    ].entries()) {
+      bubbles.push(b.tool(700 + i * 5, 'read_file_v2', { targetFile: path }, { durationMs: 35 }))
     }
+    writeCursorStore(h, [
+      composer('rnfb-cursor-1', repo, bubbles, { model: 'claude-sonnet-5-5-high' }),
+    ])
 
-    spoolLines.push({ kind: 'usage', model: 'claude-sonnet-5-5-high' })
-    spoolLines.push({ kind: 'usage', model: 'claude-sonnet-5-5-high' })
-    writeFileSync(
-      join(spoolDir, `cursor_${sessionId}.jsonl`),
-      `${spoolLines.map((l) => JSON.stringify(l)).join('\n')}\n`,
-      'utf8',
-    )
-
-    // `buildSessionsReport` must drain the spool automatically even without `sessionEnd` or prior DB!
     const report = buildSessionsReport({ cwd: repo })
     assert.equal(report.totalSessions, 1)
     assert.equal(report.harnessSplit.cursor.count, 1)
@@ -1434,8 +1189,7 @@ describe('real-world Cursor regressions (compat mode, spool drain, token math, s
     assert.equal(report.totalToolErrors, 2)
     assert.equal(report.models[0]?.model, 'claude-sonnet-5-5-high')
 
-    // AGENTS.md was attached and is eager for Cursor -> never listed as unread/dead,
-    // and attachment does NOT inflate Top-read docs or Lazy read tokens!
+    // AGENTS.md is eager for Cursor -> never listed as unread/dead, nor as a top-read doc.
     assert.equal(
       report.deadAssets.some((a) => a.path === 'AGENTS.md'),
       false,
@@ -1480,47 +1234,9 @@ describe('real-world Cursor regressions (compat mode, spool drain, token math, s
     assert.match(formatted, /Slow tool calls \(>= 10s\)/)
     assert.match(formatted, /30\.0s\s+shell\s+find/)
     assert.equal(formatted.includes('SUPER_SECRET_123'), false)
-
-    // Verify Cursor `postToolUse` JSON-stringified `tool_output` extracts exitCode without leaking stdout.
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'cur-exit-meta',
-        workspace_roots: [repo],
-        tool_name: 'Shell',
-        tool_input: { command: 'yarn lint' },
-        tool_output: JSON.stringify({ exitCode: 2, stdout: 'SENSITIVE_OUTPUT_DO_NOT_STORE' }),
-        duration: 1200,
-        timestamp: '2026-12-03T15:00:00Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'cur-exit-meta',
-        workspace_roots: [repo],
-        timestamp: '2026-12-03T15:00:05Z',
-      },
-      'sessionEnd',
-    )
-    const db = openSessionsDb()
-    try {
-      const sess = getSession(db, 'cur-exit-meta')
-      assert.equal(sess?.toolCalls, 1)
-      assert.equal(sess?.toolErrors, 1)
-      const evs = listSessionEvents(db, 'cur-exit-meta')
-      const sh = evs.find((e) => e.type === 'shell_exec')
-      assert.equal(sh?.ok, false)
-      assert.equal(sh?.exitCode, 2)
-    } finally {
-      db.close()
-    }
-    const rawDb = readFileSync(sessionsDbPath()).toString('latin1')
-    assert.equal(rawDb.includes('SENSITIVE_OUTPUT_DO_NOT_STORE'), false)
   })
 
-  test('excludes per-turn attachments from lazy reads and excludes human idle gaps from active duration', () => {
+  test('excludes human idle gaps from active duration', () => {
     const repo = makeTempRepo({
       'AGENTS.md': '# Guide\n'.repeat(150),
       'CLAUDE.md': '# Claude only\n'.repeat(40),
@@ -1533,97 +1249,31 @@ describe('real-world Cursor regressions (compat mode, spool drain, token math, s
       }),
     })
     const snap = snapshotContext(repo)
-    const convId = 'cur-idle-gap-1'
 
-    // Turn 1: 15:39:34 -> 15:41:37 (123s = 2m 03s), attaches AGENTS.md + okf-bundle/ios.md
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: convId,
-        workspace_roots: [repo],
-        model: 'claude-sonnet-5-5-high',
-        timestamp: '2026-12-03T15:39:30Z',
-      },
-      'sessionStart',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: convId,
-        workspace_roots: [repo],
-        attachments: [
-          { type: 'rule', file_path: join(repo, 'AGENTS.md') },
-          { type: 'file', file_path: join(repo, 'okf-bundle/ios.md') },
+    // Turn 1: 15:39:34 -> 15:41:37 (123s = 2m 03s); an 8-minute human idle gap; Turn 2:
+    // 15:49:24 -> 15:49:56 (32s).
+    const b = cursorBubbles(Date.parse('2026-12-03T15:39:30Z'))
+    writeCursorStore(h, [
+      composer(
+        'cur-idle-gap-1',
+        repo,
+        [
+          b.user(4),
+          b.tool(50, 'run_terminal_command_v2', { command: 'gh pr view 1' }, { durationMs: 500 }),
+          b.agent(127),
+          b.user(594),
+          b.tool(610, 'run_terminal_command_v2', { command: 'rg foo' }, { durationMs: 200 }),
+          b.agent(626),
         ],
-        timestamp: '2026-12-03T15:39:34Z',
-      },
-      'beforeSubmitPrompt',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: convId,
-        workspace_roots: [repo],
-        tool_name: 'Shell',
-        tool_input: { command: 'gh pr view 1' },
-        duration: 500,
-        timestamp: '2026-12-03T15:40:20Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: convId,
-        workspace_roots: [repo],
-        model: 'claude-sonnet-5-5-high',
-        timestamp: '2026-12-03T15:41:37Z',
-      },
-      'stop',
-    )
-
-    // 8-minute human idle gap (15:41:37 -> 15:49:24)
-    // Turn 2: 15:49:24 -> 15:49:56 (32s), Cursor attaches AGENTS.md AGAIN on turn 2!
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: convId,
-        workspace_roots: [repo],
-        attachments: [{ type: 'rule', file_path: join(repo, 'AGENTS.md') }],
-        timestamp: '2026-12-03T15:49:24Z',
-      },
-      'beforeSubmitPrompt',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: convId,
-        workspace_roots: [repo],
-        tool_name: 'Shell',
-        tool_input: { command: 'rg foo' },
-        duration: 200,
-        timestamp: '2026-12-03T15:49:40Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: convId,
-        workspace_roots: [repo],
-        model: 'claude-sonnet-5-5-high',
-        timestamp: '2026-12-03T15:49:56Z',
-      },
-      'stop',
-    )
+        { model: 'claude-sonnet-5-5-high' },
+      ),
+    ])
 
     const report = buildSessionsReport({ cwd: repo })
     assert.equal(report.totalSessions, 1)
     // Cursor eager tokens include AGENTS.md + skill frontmatter, NOT CLAUDE.md.
     assert.equal(report.contextTokens.medianEagerCursor, snap.eagerTokensCursor)
-    // Per-turn `loadReason: "attachment"` must NOT inflate Lazy read tokens or Top-read docs!
     assert.equal(report.contextTokens.medianLazyRead, 0)
-    assert.equal(report.contextTokens.maxLazyRead, 0)
     assert.equal(report.topReadDocs.length, 0)
     // Active duration is 123s + 32s = 155s (2m 35s), NOT the 10m 22s wall-clock span!
     assert.equal(report.medianDurationMs, 155_000)
@@ -1683,27 +1333,13 @@ describe('real-world Cursor regressions (compat mode, spool drain, token math, s
 
     // 1. Single Claude Code session (0 reads): sum(deadAssets.lazyTokens) === latestLazyAvailable,
     //    AGENTS.md is NOT double-counted, and wording uses singular + small-sample label.
-    ingestHookPayload(
-      'claude-code',
-      {
-        session_id: 'math-cc-1',
-        cwd: repo,
-        model: 'claude-sonnet-5',
-        timestamp: '2026-12-03T10:00:00Z',
-      },
-      'SessionStart',
-    )
-    ingestHookPayload(
-      'claude-code',
-      {
-        session_id: 'math-cc-1',
-        cwd: repo,
-        model: 'claude-sonnet-5',
-        timestamp: '2026-12-03T10:01:00Z',
-      },
-      'SessionEnd',
-    )
+    const cc = claudeRows(Date.parse('2026-12-03T10:00:00Z'), repo)
+    writeClaudeSession(h, repo, 'math-cc-1', [
+      cc.prompt(0, 'Look around'),
+      cc.assistant(60, 'm1', [], { model: 'claude-sonnet-5' }),
+    ])
     const ccReport = buildSessionsReport({ cwd: repo, harness: 'claude-code' })
+    assert.equal(ccReport.totalSessions, 1)
     const ccDeadSum = ccReport.deadAssets.reduce((acc, a) => acc + a.lazyTokens, 0)
     assert.equal(ccDeadSum, ccReport.contextTokens.latestLazyAvailable)
     const ccAgents = ccReport.deadAssets.find((a) => a.path === 'AGENTS.md')
@@ -1718,29 +1354,15 @@ describe('real-world Cursor regressions (compat mode, spool drain, token math, s
     assert.equal(ccFormatted.includes('1 sessions'), false)
     assert.equal(ccFormatted.includes('Dead rules & skills'), false)
 
-    // 2. Cursor-only session (0 reads): AGENTS.md is eager for Cursor, NOT in deadAssets,
+    // 2. Cursor-only sessions (0 reads): AGENTS.md is eager for Cursor, NOT in deadAssets,
     //    and sum(deadAssets.lazyTokens) === latestLazyAvailable.
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'math-cur-1',
-        workspace_roots: [repo],
-        model: 'composer-2.5',
-        timestamp: '2026-12-03T11:00:00Z',
-      },
-      'sessionStart',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'math-cur-1',
-        workspace_roots: [repo],
-        model: 'composer-2.5',
-        timestamp: '2026-12-03T11:01:00Z',
-      },
-      'sessionEnd',
-    )
+    const cursorSession = (i: number) => {
+      const b = cursorBubbles(Date.parse(`2026-12-03T1${i}:00:00Z`))
+      return composer(`math-cur-${i}`, repo, [b.user(0), b.agent(60)], { model: 'composer-2.5' })
+    }
+    writeCursorStore(h, [cursorSession(1)])
     const curReport = buildSessionsReport({ cwd: repo, harness: 'cursor' })
+    assert.equal(curReport.totalSessions, 1)
     assert.equal(
       curReport.deadAssets.some((a) => a.path === 'AGENTS.md'),
       false,
@@ -1749,28 +1371,7 @@ describe('real-world Cursor regressions (compat mode, spool drain, token math, s
     assert.equal(curDeadSum, curReport.contextTokens.latestLazyAvailable)
 
     // 3. At >= 5 sessions, heading stays neutral (`Unread context files (0 reads across 5 sessions)`).
-    for (let i = 2; i <= 5; i++) {
-      ingestHookPayload(
-        'cursor',
-        {
-          conversation_id: `math-cur-${i}`,
-          workspace_roots: [repo],
-          model: 'composer-2.5',
-          timestamp: `2026-12-03T1${i}:00:00Z`,
-        },
-        'sessionStart',
-      )
-      ingestHookPayload(
-        'cursor',
-        {
-          conversation_id: `math-cur-${i}`,
-          workspace_roots: [repo],
-          model: 'composer-2.5',
-          timestamp: `2026-12-03T1${i}:01:00Z`,
-        },
-        'sessionEnd',
-      )
-    }
+    writeCursorStore(h, [2, 3, 4, 5].map(cursorSession))
     const bigReport = buildSessionsReport({ cwd: repo, harness: 'cursor' })
     assert.equal(bigReport.totalSessions, 5)
     const bigFormatted = formatSessionsReport(bigReport)
@@ -1834,45 +1435,24 @@ describe('real-world Cursor regressions (compat mode, spool drain, token math, s
     //  - linked `okf-bundle/ios-spm-native-imports.md` (zero-config lazy doc -> counts in Lazy read & Top-read!)
     //  - unlinked repo `docs/unlinked-notes.md` (surfaces in Top-read docs & skills!)
     //  - `node_modules/pkg/README.md` & external `~/.cursor/notes.md` (must NOT appear in Top-read!)
-    const convId = 'cur-zero-config-docs'
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: convId,
-        workspace_roots: [repo],
-        model: 'composer-2.5',
-        timestamp: '2026-12-03T16:00:00Z',
-      },
-      'sessionStart',
-    )
-    for (const [idx, target] of [
-      join(repo, 'okf-bundle/ios-spm-native-imports.md'),
-      join(repo, 'docs/unlinked-notes.md'),
-      join(repo, 'node_modules/pkg/README.md'),
-      '~/.cursor/notes.md',
-    ].entries()) {
-      ingestHookPayload(
-        'cursor',
-        {
-          conversation_id: convId,
-          workspace_roots: [repo],
-          tool_name: 'Read',
-          tool_input: { path: target },
-          timestamp: `2026-12-03T16:00:${String(10 + idx * 5).padStart(2, '0')}Z`,
-        },
-        'postToolUse',
-      )
-    }
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: convId,
-        workspace_roots: [repo],
-        model: 'composer-2.5',
-        timestamp: '2026-12-03T16:00:40Z',
-      },
-      'sessionEnd',
-    )
+    const b = cursorBubbles(Date.parse('2026-12-03T16:00:00Z'))
+    writeCursorStore(h, [
+      composer(
+        'cur-zero-config-docs',
+        repo,
+        [
+          b.user(1),
+          ...[
+            join(repo, 'okf-bundle/ios-spm-native-imports.md'),
+            join(repo, 'docs/unlinked-notes.md'),
+            join(repo, 'node_modules/pkg/README.md'),
+            '~/.cursor/notes.md',
+          ].map((target, idx) => b.tool(10 + idx * 5, 'read_file_v2', { targetFile: target })),
+          b.agent(40),
+        ],
+        { model: 'composer-2.5' },
+      ),
+    ])
 
     const report = buildSessionsReport({ cwd: repo })
     assert.ok(report.contextTokens.latestLazyAvailable > 0)
@@ -1908,7 +1488,7 @@ describe('real-world Cursor regressions (compat mode, spool drain, token math, s
 })
 
 describe('RNFB real-agent dogfood regressions', () => {
-  test('ignores Claude Code api-request-blob rows, reads cost-state, computes Bash tool durationMs, and captures UserPromptSubmit title', () => {
+  test('ignores Claude Code api-request-blob rows, reads cost-state, computes Bash tool durationMs, and titles the session from its first prompt', () => {
     const repo = makeTempRepo({
       'AGENTS.md': '# Guide\nStart with `okf-bundle/index.md`.\n',
       'okf-bundle/index.md': '# Index\n- [SPM](/ios-spm-native-imports.md)\n',
@@ -1922,8 +1502,7 @@ describe('RNFB real-agent dogfood regressions', () => {
       snap.files.some((f) => f.path === 'okf-bundle/ios-spm-native-imports.md' && f.kind === 'doc'),
     )
 
-    const transcriptPath = join(repo, '.reeval', 'cc-real-shape.jsonl')
-    mkdirSync(join(transcriptPath, '..'), { recursive: true })
+    const transcriptPath = writeClaudeSession(h, repo, 'cc-dogfood-1', [])
     // Captured real Claude Code 2.1.335 transcript structure:
     // - `api-request-blob` carries `message.role === 'user'` with NO timestamp and replays prior tool_results
     // - `cost-state` carries `totalCostUSD`
@@ -1934,7 +1513,11 @@ describe('RNFB real-agent dogfood regressions', () => {
         JSON.stringify({
           type: 'user',
           timestamp: '2026-12-03T16:05:27.738Z',
-          message: { role: 'user', content: 'Run checks and sleep 11' },
+          message: {
+            role: 'user',
+            content:
+              'Run checks and sleep 11 with sk-ant-api03-1234567890abcdef1234567890abcdef1234567890abcdef',
+          },
         }),
         JSON.stringify({
           type: 'api-request-blob',
@@ -2034,33 +1617,7 @@ describe('RNFB real-agent dogfood regressions', () => {
       ].join('\n'),
       'utf8',
     )
-
-    ingestHookPayload(
-      'claude-code',
-      { session_id: 'cc-dogfood-1', cwd: repo, timestamp: '2026-12-03T16:05:27.000Z' },
-      'SessionStart',
-    )
-    ingestHookPayload(
-      'claude-code',
-      {
-        session_id: 'cc-dogfood-1',
-        cwd: repo,
-        prompt:
-          'Run checks and sleep 11 with sk-ant-api03-1234567890abcdef1234567890abcdef1234567890abcdef',
-        timestamp: '2026-12-03T16:05:27.500Z',
-      },
-      'UserPromptSubmit',
-    )
-    ingestHookPayload(
-      'claude-code',
-      {
-        session_id: 'cc-dogfood-1',
-        cwd: repo,
-        transcript_path: transcriptPath,
-        timestamp: '2026-12-03T16:05:42.500Z',
-      },
-      'SessionEnd',
-    )
+    scan(repo)
 
     const db = openSessionsDb()
     try {
@@ -2087,179 +1644,61 @@ describe('RNFB real-agent dogfood regressions', () => {
     assert.ok((report.slowToolCalls[0]?.durationMs ?? 0) >= 11_000)
   })
 
-  test('preserves Turn 1 events across Cursor --resume, dedupes interleaved afterFileEdit before postToolUse, and parses Cursor transcript title + content_length', () => {
+  test('reads a Cursor CLI agent transcript: title from the <user_query> envelope, each prompt a turn, and its tool calls', () => {
     const repo = makeTempRepo({
       'AGENTS.md': '# Guide\n- [SPM](okf-bundle/ios-spm-native-imports.md)\n',
       'okf-bundle/ios-spm-native-imports.md': '# SPM\n'.repeat(400),
       'CODE_OF_CONDUCT.md': '# Code of Conduct\n',
     })
-
-    const cursorTranscript = join(repo, '.reeval', 'cursor-real-transcript.jsonl')
-    mkdirSync(join(cursorTranscript, '..'), { recursive: true })
-    writeFileSync(
-      cursorTranscript,
-      [
-        JSON.stringify({
-          role: 'user',
-          message: {
-            content: [
-              {
-                type: 'text',
-                text: '<timestamp>Thursday, Dec 3, 2026, 4:06 PM (UTC)</timestamp>\n<user_query>\nInspect iOS SPM doc and update AGENTS.md\n</user_query>',
-              },
-            ],
-          },
-        }),
-        JSON.stringify({
-          role: 'user',
-          message: {
-            content: [{ type: 'text', text: '<user_query>\nRun shell checks\n</user_query>' }],
-          },
-        }),
-      ].join('\n'),
-      'utf8',
+    const sid = 'cur-cli-001'
+    const dir = join(
+      h.home,
+      '.cursor',
+      'projects',
+      repo.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, ''),
+      'agent-transcripts',
+      sid,
     )
-
-    const sid = 'cur-resume-001'
-    // Turn 1: sessionStart -> partial Read (content_length) -> interleaved afterFileEdit BEFORE postToolUse(Write) -> sessionEnd.
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: sid,
-        workspace_roots: [repo],
-        model: 'composer-2.5',
-        timestamp: '2026-12-03T16:00:00.000Z',
+    mkdirSync(dir, { recursive: true })
+    const tool = (name: string, input: Record<string, unknown>) => ({
+      role: 'assistant',
+      message: {
+        content: [{ type: 'tool_use', name, id: `${name}-${JSON.stringify(input).length}`, input }],
       },
-      'sessionStart',
-    )
-    ingestHookPayload(
-      'cursor',
+    })
+    const rows = [
       {
-        conversation_id: sid,
-        workspace_roots: [repo],
-        tool_name: 'Read',
-        tool_input: { file_path: join(repo, 'okf-bundle/ios-spm-native-imports.md') },
-        tool_output: JSON.stringify({
-          file_path: join(repo, 'okf-bundle/ios-spm-native-imports.md'),
-          content_length: 1456,
-        }),
-        duration: 12,
-        timestamp: '2026-12-03T16:00:01.000Z',
+        role: 'user',
+        message: {
+          content: [
+            {
+              type: 'text',
+              text: '<timestamp>Thursday, Dec 3, 2026, 4:06 PM (UTC)</timestamp>\n<user_query>\nInspect iOS SPM doc and update AGENTS.md\n</user_query>',
+            },
+          ],
+        },
       },
-      'postToolUse',
-    )
-    // Cursor fires afterFileEdit BEFORE postToolUse(Write) for two files in parallel.
-    ingestHookPayload(
-      'cursor',
+      tool('Read', { path: join(repo, 'okf-bundle/ios-spm-native-imports.md') }),
+      tool('Write', { path: join(repo, 'AGENTS.md') }),
+      tool('Write', { path: join(repo, 'CODE_OF_CONDUCT.md') }),
       {
-        conversation_id: sid,
-        workspace_roots: [repo],
-        file_path: join(repo, 'CODE_OF_CONDUCT.md'),
-        timestamp: '2026-12-03T16:00:02.000Z',
+        role: 'user',
+        message: {
+          content: [{ type: 'text', text: '<user_query>\nRun shell checks\n</user_query>' }],
+        },
       },
-      'afterFileEdit',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: sid,
-        workspace_roots: [repo],
-        file_path: join(repo, 'AGENTS.md'),
-        timestamp: '2026-12-03T16:00:02.010Z',
-      },
-      'afterFileEdit',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: sid,
-        workspace_roots: [repo],
-        tool_name: 'Write',
-        tool_input: { file_path: join(repo, 'AGENTS.md') },
-        duration: 30,
-        timestamp: '2026-12-03T16:00:02.100Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: sid,
-        workspace_roots: [repo],
-        tool_name: 'Write',
-        tool_input: { file_path: join(repo, 'CODE_OF_CONDUCT.md') },
-        duration: 35,
-        timestamp: '2026-12-03T16:00:02.120Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: sid,
-        workspace_roots: [repo],
-        model: 'composer-2.5',
-        duration_ms: 8500,
-        transcript_path: cursorTranscript,
-        timestamp: '2026-12-03T16:00:03.000Z',
-      },
-      'sessionEnd',
-    )
-
-    // 10-second human pause between Turn 1 and Turn 2 (--resume).
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: sid,
-        workspace_roots: [repo],
-        tool_name: 'Shell',
-        tool_input: { command: 'cd packages/app && rg --files' },
-        tool_output: JSON.stringify({ exitCode: 0 }),
-        duration: 250,
-        timestamp: '2026-12-03T16:00:13.000Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: sid,
-        workspace_roots: [repo],
-        model: 'composer-2.5',
-        transcript_path: cursorTranscript,
-        timestamp: '2026-12-03T16:00:15.000Z',
-      },
-      'sessionEnd',
-    )
-
-    const db = openSessionsDb()
-    try {
-      const sess = getSession(db, sid)
-      assert.ok(sess)
-      assert.equal(sess.title, 'Inspect iOS SPM doc and update AGENTS.md')
-      assert.equal(sess.turns, 2)
-      assert.equal(
-        sess.toolCalls,
-        4,
-        'Turn 1 (Read + 2 Writes) preserved + Turn 2 (Shell), afterFileEdit deduped',
-      )
-      assert.equal(
-        sess.lazyTokensRead,
-        Math.ceil(1456 / 4),
-        'partial content_length estimate preserved',
-      )
-      // Active duration = Turn 1 (3s) + Turn 2 (2s) = 5s (excluding the 10s human pause).
-      assert.equal(sess.durationMs, 5000)
-    } finally {
-      db.close()
-    }
+      tool('Shell', { command: 'cd packages/app && rg --files' }),
+    ]
+    writeFileSync(join(dir, `${sid}.jsonl`), `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`)
 
     const report = buildSessionsReport({ cwd: repo })
-    assert.equal(
-      report.thrashFiles.length,
-      0,
-      'deduped afterFileEdit must not trigger false thrash',
-    )
+    const sess = storedSession(sid)
+    assert.equal(sess.harness, 'cursor')
+    assert.equal(sess.title, 'Inspect iOS SPM doc and update AGENTS.md')
+    assert.equal(sess.turns, 2)
+    assert.equal(sess.toolCalls, 4)
+    assert.equal(sess.usageSource, 'none')
+    assert.equal(report.thrashFiles.length, 0)
     assert.ok(report.topReadDocs.some((d) => d.path === 'okf-bundle/ios-spm-native-imports.md'))
     assert.ok(report.topShellPrograms.some((p) => p.program === 'rg' && p.calls === 1))
   })
@@ -2267,49 +1706,54 @@ describe('RNFB real-agent dogfood regressions', () => {
 
 describe('Claude Code subagents', () => {
   const at = (s: number) => new Date(Date.UTC(2026, 11, 4, 10, 0, s)).toISOString()
-  const line = (row: Record<string, unknown>) => JSON.stringify(row)
-  const userPrompt = (s: number, text: string, cwd: string) =>
-    line({ type: 'user', timestamp: at(s), cwd, message: { role: 'user', content: text } })
+  const userPrompt = (s: number, text: string, cwd: string) => ({
+    type: 'user',
+    timestamp: at(s),
+    cwd,
+    message: { role: 'user', content: text },
+  })
   const assistantTools = (
     s: number,
     id: string,
     cwd: string,
     tools: Array<{ id: string; name: string; input: Record<string, unknown> }>,
     usage = { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 100 },
-  ) =>
-    line({
-      type: 'assistant',
-      timestamp: at(s),
-      cwd,
-      message: {
-        id,
-        role: 'assistant',
-        model: 'claude-sonnet-5-5',
-        usage,
-        content: tools.map((t) => ({ type: 'tool_use', ...t })),
-      },
-    })
-  const toolResults = (s: number, cwd: string, ids: string[]) =>
-    line({
-      type: 'user',
-      timestamp: at(s),
-      cwd,
-      message: {
-        role: 'user',
-        content: ids.map((id) => ({ type: 'tool_result', tool_use_id: id, content: 'ok' })),
-      },
-    })
+  ) => ({
+    type: 'assistant',
+    timestamp: at(s),
+    cwd,
+    message: {
+      id,
+      role: 'assistant',
+      model: 'claude-sonnet-5-5',
+      usage,
+      content: tools.map((t) => ({ type: 'tool_use', ...t })),
+    },
+  })
+  const toolResults = (s: number, cwd: string, ids: string[]) => ({
+    type: 'user',
+    timestamp: at(s),
+    cwd,
+    message: {
+      role: 'user',
+      content: ids.map((id) => ({ type: 'tool_result', tool_use_id: id, content: 'ok' })),
+    },
+  })
 
   /**
-   * A session whose main agent spawns `aaa` (foreground, working in a nested git repo inside the
-   * checkout) and a workflow agent `ccc` (background, unfinished); `aaa` spawns `bbb`, which runs
-   * in a linked worktree of the repo.
+   * Session `sessionId`, whose main agent spawns `aaa` (foreground, working in a nested git repo
+   * inside the checkout) and a workflow agent `ccc` (background, unfinished); `aaa` spawns `bbb`,
+   * which runs in a linked worktree of the repo. `followUp` adds a second human turn after them.
    */
-  function writeSessionWithSubagents(repo: string): { transcript: string; worktree: string } {
+  function writeSessionWithSubagents(
+    repo: string,
+    sessionId: string,
+    followUp = false,
+  ): { transcript: string; worktree: string } {
     const nested = join(repo, '.agents')
     mkdirSync(nested, { recursive: true })
     execFileSync('git', ['init', '-q', nested], { stdio: 'ignore' })
-    const worktreeParent = mkdtempSync(join(tmpdir(), 'reeval-subagent-wt-'))
+    const worktreeParent = realpathSync(mkdtempSync(join(tmpdir(), 'reeval-subagent-wt-')))
     dirs.push(worktreeParent)
     const worktree = join(worktreeParent, 'wt')
     execFileSync('git', ['worktree', 'add', '-q', '-b', 'feat/sub', worktree], {
@@ -2317,12 +1761,10 @@ describe('Claude Code subagents', () => {
       stdio: 'ignore',
     })
 
-    const transcript = join(repo, '.reeval', 'cc-subagents.jsonl')
-    const subDir = join(repo, '.reeval', 'cc-subagents', 'subagents')
-    const workflowDir = join(subDir, 'workflows', 'run-1')
-    mkdirSync(workflowDir, { recursive: true })
-    writeFileSync(
-      transcript,
+    const transcript = writeClaudeSession(
+      h,
+      repo,
+      sessionId,
       [
         userPrompt(0, 'Fix the bug and validate it', repo),
         assistantTools(1, 'msg_main_1', repo, [
@@ -2333,74 +1775,80 @@ describe('Claude Code subagents', () => {
           { id: 'tu_workflow', name: 'Workflow', input: { name: 'review' } },
         ]),
         toolResults(32, repo, ['tu_workflow']),
-      ].join('\n'),
-      'utf8',
-    )
-
-    writeFileSync(
-      join(subDir, 'agent-aaa.meta.json'),
-      JSON.stringify({
-        agentType: 'general-purpose',
-        description:
-          'Implement fix with sk-ant-api03-1234567890abcdef1234567890abcdef1234567890abcdef',
-        toolUseId: 'tu_agent_aaa',
-        spawnDepth: 1,
-        requestShape: 'foreground',
-        model: 'sonnet',
-        finished: true,
-      }),
-      'utf8',
-    )
-    writeFileSync(
-      join(subDir, 'agent-aaa.jsonl'),
-      [
-        userPrompt(2, 'Implement the fix', nested),
-        assistantTools(3, 'msg_aaa_1', nested, [
-          {
-            id: 'tu_aaa_read',
-            name: 'Read',
-            input: { file_path: join(repo, 'okf-bundle/guide.md') },
+        ...(followUp
+          ? [
+              userPrompt(60, 'Follow-up check', repo),
+              assistantTools(61, 'msg_main_3', repo, [
+                { id: 'tu_main_t2', name: 'Read', input: { file_path: join(repo, 'src/app.ts') } },
+              ]),
+              toolResults(62, repo, ['tu_main_t2']),
+            ]
+          : []),
+      ],
+      {
+        subagents: {
+          aaa: {
+            meta: {
+              agentType: 'general-purpose',
+              description:
+                'Implement fix with sk-ant-api03-1234567890abcdef1234567890abcdef1234567890abcdef',
+              toolUseId: 'tu_agent_aaa',
+              spawnDepth: 1,
+              requestShape: 'foreground',
+              model: 'sonnet',
+              finished: true,
+            },
+            rows: [
+              userPrompt(2, 'Implement the fix', nested),
+              assistantTools(3, 'msg_aaa_1', nested, [
+                {
+                  id: 'tu_aaa_read',
+                  name: 'Read',
+                  input: { file_path: join(repo, 'okf-bundle/guide.md') },
+                },
+                { id: 'tu_aaa_edit', name: 'Edit', input: { file_path: join(repo, 'src/app.ts') } },
+              ]),
+              toolResults(4, nested, ['tu_aaa_read', 'tu_aaa_edit']),
+              assistantTools(5, 'msg_aaa_2', nested, [
+                { id: 'tu_nested', name: 'Agent', input: { description: 'Run the tests' } },
+              ]),
+              toolResults(20, nested, ['tu_nested']),
+            ],
           },
-          { id: 'tu_aaa_edit', name: 'Edit', input: { file_path: join(repo, 'src/app.ts') } },
-        ]),
-        toolResults(4, nested, ['tu_aaa_read', 'tu_aaa_edit']),
-        assistantTools(5, 'msg_aaa_2', nested, [
-          { id: 'tu_nested', name: 'Agent', input: { description: 'Run the tests' } },
-        ]),
-        toolResults(20, nested, ['tu_nested']),
-      ].join('\n'),
-      'utf8',
-    )
-
-    writeFileSync(
-      join(subDir, 'agent-bbb.meta.json'),
-      JSON.stringify({
-        agentType: 'Explore',
-        description: 'Run the tests',
-        toolUseId: 'tu_nested',
-        spawnDepth: 2,
-        requestShape: 'foreground',
-        finished: true,
-      }),
-      'utf8',
-    )
-    writeFileSync(
-      join(subDir, 'agent-bbb.jsonl'),
-      [
-        userPrompt(6, 'Run the tests', worktree),
-        assistantTools(7, 'msg_bbb_1', worktree, [
-          {
-            id: 'tu_bbb_read',
-            name: 'Read',
-            input: { file_path: join(worktree, 'okf-bundle/guide.md') },
+          bbb: {
+            meta: {
+              agentType: 'Explore',
+              description: 'Run the tests',
+              toolUseId: 'tu_nested',
+              spawnDepth: 2,
+              requestShape: 'foreground',
+              finished: true,
+            },
+            rows: [
+              userPrompt(6, 'Run the tests', worktree),
+              assistantTools(7, 'msg_bbb_1', worktree, [
+                {
+                  id: 'tu_bbb_read',
+                  name: 'Read',
+                  input: { file_path: join(worktree, 'okf-bundle/guide.md') },
+                },
+                { id: 'tu_bbb_test', name: 'Bash', input: { command: 'pnpm test' } },
+              ]),
+              toolResults(10, worktree, ['tu_bbb_read', 'tu_bbb_test']),
+            ],
           },
-          { id: 'tu_bbb_test', name: 'Bash', input: { command: 'pnpm test' } },
-        ]),
-        toolResults(10, worktree, ['tu_bbb_read', 'tu_bbb_test']),
-      ].join('\n'),
-      'utf8',
+        },
+      },
     )
 
+    // Workflow agents live one level down, in `subagents/workflows/<runId>/`.
+    const workflowDir = join(
+      transcript.slice(0, -'.jsonl'.length),
+      'subagents',
+      'workflows',
+      'run-1',
+    )
+    mkdirSync(workflowDir, { recursive: true })
     writeFileSync(
       join(workflowDir, 'agent-ccc.meta.json'),
       JSON.stringify({
@@ -2419,7 +1867,9 @@ describe('Claude Code subagents', () => {
           output_tokens: 7,
           cache_read_input_tokens: 0,
         }),
-      ].join('\n'),
+      ]
+        .map((r) => JSON.stringify(r))
+        .join('\n'),
       'utf8',
     )
     return { transcript, worktree }
@@ -2436,17 +1886,8 @@ describe('Claude Code subagents', () => {
 
   test('groups subagent transcripts under the parent session, with one row per subagent', () => {
     const repo = makeSubagentRepo()
-    const { transcript } = writeSessionWithSubagents(repo)
-    ingestHookPayload(
-      'claude-code',
-      { session_id: 'cc-sub-1', cwd: repo, timestamp: at(0) },
-      'SessionStart',
-    )
-    ingestHookPayload(
-      'claude-code',
-      { session_id: 'cc-sub-1', cwd: repo, transcript_path: transcript, timestamp: at(40) },
-      'Stop',
-    )
+    writeSessionWithSubagents(repo, 'cc-sub-1')
+    scan(repo)
 
     const db = openSessionsDb()
     try {
@@ -2524,17 +1965,12 @@ describe('Claude Code subagents', () => {
     }
   })
 
-  test('spec verdicts count commands subagents ran, and SubagentStop records them idempotently', () => {
+  test('spec verdicts count commands subagents ran, and a rescan stores them once', () => {
     const repo = makeSubagentRepo()
-    const { transcript } = writeSessionWithSubagents(repo)
-    for (const event of ['SubagentStop', 'Stop', 'Stop']) {
-      ingestHookPayload(
-        'claude-code',
-        { session_id: 'cc-sub-2', cwd: repo, transcript_path: transcript, timestamp: at(40) },
-        event,
-      )
-    }
-
+    const { transcript } = writeSessionWithSubagents(repo, 'cc-sub-2')
+    scan(repo)
+    touch(transcript)
+    assert.equal(scan(repo).read, 1, 'a changed transcript is read again')
     const db = openSessionsDb()
     try {
       const sess = getSession(db, 'cc-sub-2')
@@ -2568,41 +2004,10 @@ describe('Claude Code subagents', () => {
     assert.ok(text.includes('background · unfinished'))
   })
 
-  test('SubagentStop from a nested repo keeps parent repoRoot and multi-turn timelines stay chronological in TUI', () => {
+  test('a subagent in a nested repo keeps the parent repoRoot, and multi-turn timelines stay chronological in TUI', () => {
     const repo = makeSubagentRepo()
-    const { transcript } = writeSessionWithSubagents(repo)
-    // Append a second human turn to the main transcript after Turn 1's subagents ran.
-    const existingMain = readFileSync(transcript, 'utf8')
-    writeFileSync(
-      transcript,
-      [
-        existingMain,
-        userPrompt(60, 'Follow-up check', repo),
-        assistantTools(61, 'msg_main_3', repo, [
-          { id: 'tu_main_t2', name: 'Read', input: { file_path: join(repo, 'src/app.ts') } },
-        ]),
-        toolResults(62, repo, ['tu_main_t2']),
-      ].join('\n'),
-      'utf8',
-    )
-
-    // Parent session starts in `repo`.
-    ingestHookPayload(
-      'claude-code',
-      { session_id: 'cc-sub-3', cwd: repo, timestamp: at(0) },
-      'SessionStart',
-    )
-    // SubagentStop fires with `cwd` inside the nested `.agents` git repository.
-    ingestHookPayload(
-      'claude-code',
-      {
-        session_id: 'cc-sub-3',
-        cwd: join(repo, '.agents'),
-        transcript_path: transcript,
-        timestamp: at(65),
-      },
-      'SubagentStop',
-    )
+    writeSessionWithSubagents(repo, 'cc-sub-3', true)
+    scan(repo)
 
     const db = openSessionsDb()
     try {
@@ -2657,617 +2062,96 @@ describe('Cursor subagents', () => {
     })
   }
 
-  /** Sends one hook as Cursor does: `conversation_id` and `session_id` are the firing agent's. */
-  function hook(
-    repo: string,
-    event: string,
-    conversation: string,
-    s: number,
-    fields: Record<string, unknown> = {},
-  ) {
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: conversation,
-        session_id: conversation,
-        hook_event_name: event,
-        workspace_roots: [repo],
-        cursor_version: '3.32.25',
-        transcript_path: null,
-        timestamp: at(s),
-        ...fields,
-      },
-      event,
-    )
-  }
-
-  /** A hook fired inside subagent `child`, which `parent`'s Task call `toolCallId` spawned. */
-  function childHook(
-    repo: string,
-    event: string,
-    child: string,
-    parent: string,
-    toolCallId: string,
-    s: number,
-    fields: Record<string, unknown> = {},
-  ) {
-    hook(repo, event, child, s, {
-      parent_agent_id: parent,
-      parent_tool_call_id: toolCallId,
-      ...fields,
-    })
-  }
-
-  const subagentStart = (repo: string, spawner: string, id: string, s: number, type: string) =>
-    hook(repo, 'subagentStart', spawner, s, {
-      subagent_id: id,
-      tool_call_id: id,
-      subagent_type: type,
-      task: `Working directory: ${repo}. Do the task.`,
-      parent_conversation_id: spawner,
-      parent_agent_id: spawner,
-      subagent_model: 'claude-sonnet-5-5-high',
-      is_parallel_worker: false,
-    })
-
-  const subagentStop = (
-    repo: string,
-    spawner: string,
-    id: string,
-    child: string,
-    s: number,
-    fields: Record<string, unknown> = {},
-  ) =>
-    hook(repo, 'subagentStop', spawner, s, {
-      subagent_id: id,
-      subagent_type: 'general-purpose',
-      status: 'completed',
-      parent_conversation_id: spawner,
-      child_conversation_id: child,
-      parent_agent_id: spawner,
-      message_count: 0,
-      tool_call_count: 0,
-      loop_count: 0,
-      agent_transcript_path: null,
-      ...fields,
-    })
-
-  const shell = (repo: string, command: string) => ({
-    tool_name: 'Shell',
-    tool_input: { command },
-    cwd: repo,
-  })
-
-  test('files subagent hooks under the parent session, with one row per subagent', () => {
+  test('files subagent conversations under the parent session, with one row per subagent', () => {
     const repo = makeCursorRepo()
-    hook(repo, 'sessionStart', P, 0)
-    hook(repo, 'beforeSubmitPrompt', P, 1, { prompt: 'Fix a.ts and validate it' })
-    subagentStart(repo, P, 'toolu_A', 2, 'general-purpose')
-    subagentStart(repo, P, 'toolu_B', 2, 'general-purpose')
-    childHook(repo, 'postToolUse', A, P, 'toolu_A', 3, {
-      tool_name: 'Read',
-      tool_input: { file_path: join(repo, 'okf-bundle/guide.md') },
-    })
-    // B's first hook is the subagent it spawns, so C works before B is linked to P.
-    subagentStart(repo, B, 'toolu_C', 4, 'explore')
-    childHook(repo, 'afterShellExecution', C, B, 'toolu_C', 5, { command: 'pnpm test' })
-    childHook(repo, 'postToolUse', C, B, 'toolu_C', 5, shell(repo, 'pnpm test'))
-    subagentStop(repo, B, 'toolu_C', C, 6, { description: 'Run the tests' })
+    const b = cursorBubbles(Date.parse(at(0)))
+    const task = (s: number, callId: string, child: string, type: string, description: string) =>
+      b.tool(
+        s,
+        'task_v2',
+        { description, subagentType: type, prompt: 'SECRET_TASK_PROMPT' },
+        { callId, subagent: child, durationMs: 1000 },
+      )
+    writeCursorStore(h, [
+      composer(
+        P,
+        repo,
+        [
+          b.user(1),
+          task(2, 'toolu_A', A, 'general-purpose', 'Implement the fix'),
+          task(2.5, 'toolu_B', B, 'general-purpose', 'Validate it'),
+          b.agent(20),
+        ],
+        { name: 'Fix a.ts and validate it', model: 'claude-sonnet-5-5-high', subagentIds: [A, B] },
+      ),
+      composer(
+        A,
+        repo,
+        [
+          b.user(3),
+          b.tool(3.5, 'read_file_v2', { targetFile: join(repo, 'okf-bundle/guide.md') }),
+          b.tool(4, 'edit_file_v2', { relativeWorkspacePath: 'src/a.ts' }),
+        ],
+        { isSubagent: true, subagentType: 'general-purpose', parentId: P },
+      ),
+      composer(B, repo, [b.user(4), task(4.5, 'toolu_C', C, 'explore', 'Run the tests')], {
+        isSubagent: true,
+        subagentType: 'general-purpose',
+        parentId: P,
+        subagentIds: [C],
+      }),
+      composer(
+        C,
+        repo,
+        [
+          b.user(5),
+          b.tool(5.5, 'run_terminal_command_v2', { command: 'pnpm test' }, { exitCode: 0 }),
+        ],
+        { isSubagent: true, subagentType: 'explore', parentId: B },
+      ),
+    ])
+    scan(repo)
 
-    // A report drains the live spools mid-session; B shows up as a session of its own until linked.
-    buildSessionsReport({ cwd: repo })
-    const midDb = openSessionsDb()
-    try {
-      assert.ok(getSession(midDb, B), 'B is recorded alone before its link arrives')
-      assert.equal(getSession(midDb, C), null, 'C is linked to B, so it is part of B')
-    } finally {
-      midDb.close()
-    }
-
-    childHook(repo, 'postToolUse', B, P, 'toolu_B', 6, {
-      tool_name: 'Task',
-      tool_input: { description: 'Run the tests', subagent_type: 'explore' },
-      tool_output: JSON.stringify({ status: 'success', agentId: C, isBackground: false }),
-    })
-    childHook(repo, 'afterFileEdit', B, P, 'toolu_B', 7, { file_path: join(repo, 'src/a.ts') })
-    childHook(repo, 'postToolUse', B, P, 'toolu_B', 7, {
-      tool_name: 'Write',
-      tool_input: { file_path: join(repo, 'src/a.ts') },
-    })
-    childHook(repo, 'postToolUse', A, P, 'toolu_A', 8, shell(repo, 'ls src'))
-    hook(repo, 'postToolUse', P, 9, { tool_name: 'Task', tool_input: { description: 'Read' } })
-    subagentStop(repo, P, 'toolu_A', A, 9, {
-      description: 'Read guide with sk-ant-api03-1234567890abcdef1234567890abcdef1234567890abcdef',
-      duration_ms: 6000,
-      input_tokens: 100,
-      output_tokens: 20,
-      cache_read_tokens: 50,
-      cache_write_tokens: 5,
-      estimated_cost: 0.01,
-    })
-    hook(repo, 'postToolUse', P, 10, { tool_name: 'Task', tool_input: { description: 'Edit' } })
-    subagentStop(repo, P, 'toolu_B', B, 10, { description: 'Comment a.ts' })
-    hook(repo, 'postToolUse', P, 11, shell(repo, 'echo done'))
-    hook(repo, 'stop', P, 12, {
-      model: 'claude-sonnet-5-5-high',
-      usage: { input_tokens: 1000, output_tokens: 200, cost_usd: 0.1 },
-    })
-    hook(repo, 'sessionEnd', P, 13)
-
+    const sess = storedSession(P)
+    assert.equal(sess.subagentCount, 3)
+    assert.equal(sess.subagentUsage, 'unknown', 'no usage export: nothing counts the subagents')
+    assert.equal(sess.turns, 1, 'subagent prompts are not human turns')
+    // P: 2 Task calls; A: Read, Edit; B: Task; C: Shell
+    assert.equal(sess.toolCalls, 6)
     const db = openSessionsDb()
     try {
-      for (const child of [A, B, C]) {
-        assert.equal(getSession(db, child), null, `no orphan session for ${child}`)
-      }
-      const sess = getSession(db, P)
-      assert.ok(sess)
-      assert.equal(sess.subagentCount, 3)
-      assert.equal(sess.turns, 1, 'subagents add no turns')
-      // P: Task, Task, echo; A: Read, ls; B: Task, Write; C: pnpm test
-      assert.equal(sess.toolCalls, 8)
-      // A's 100 input tokens include its 55 cache tokens, as Cursor counts them.
-      assert.equal(sess.inputTokens, 1045)
-      assert.equal(sess.outputTokens, 220)
-      assert.equal(sess.costUsd, 0.11)
-
+      for (const id of [A, B, C]) assert.equal(getSession(db, id), null, `${id} is filed under P`)
       const agents = listAgentsForSessions(db, [P]).get(P) ?? []
       const byId = new Map(agents.map((a) => [a.agentId, a]))
       assert.deepEqual([...byId.keys()].sort(), [A, B, C].sort())
-
-      const a = byId.get(A)
-      assert.ok(a)
-      assert.equal(a.parentAgentId, null)
-      assert.equal(a.spawnToolUseId, 'toolu_A')
-      assert.equal(a.agentType, 'general-purpose')
-      assert.equal(a.model, 'claude-sonnet-5-5-high')
-      assert.equal(a.depth, 1)
-      assert.equal(a.finished, true)
-      assert.equal(a.toolCalls, 2)
-      assert.equal(a.durationMs, 6000)
-      assert.equal(a.inputTokens, 45)
-      assert.equal(a.cacheReadTokens, 50)
-      assert.equal(a.cacheWriteTokens, 5)
-      assert.ok(a.lazyTokensRead > 0)
-      assert.ok(a.description?.startsWith('Read guide'))
-      assert.equal(a.description?.includes('sk-ant-api03'), false, 'descriptions are scrubbed')
-
-      const b = byId.get(B)
-      assert.ok(b)
-      assert.equal(b.parentAgentId, null)
-      assert.equal(b.depth, 1)
-      assert.equal(b.toolCalls, 2)
-      assert.equal(b.inputTokens, null, 'unreported tokens are null, not 0')
-      assert.equal(b.outputTokens, null)
-
-      const c = byId.get(C)
-      assert.ok(c)
-      assert.equal(c.parentAgentId, B)
-      assert.equal(c.depth, 2)
-      assert.equal(c.spawnToolUseId, 'toolu_C')
-      assert.equal(c.agentType, 'explore')
-      assert.equal(c.description, 'Run the tests')
-      assert.equal(c.finished, true)
-      assert.equal(c.toolCalls, 1)
-      assert.equal(c.inputTokens, null)
-      assert.equal(sess.subagentUsage, 'missing', 'B and C sent no usage')
-
-      assert.equal(sess.lazyTokensRead, a.lazyTokensRead, 'only A read the bundle')
+      assert.equal(byId.get(A)?.parentAgentId, null)
+      assert.equal(byId.get(A)?.depth, 1)
+      assert.equal(byId.get(A)?.spawnToolUseId, 'toolu_A')
+      assert.equal(byId.get(A)?.description, 'Implement the fix')
+      assert.ok((byId.get(A)?.lazyTokensRead ?? 0) > 0)
+      assert.equal(byId.get(C)?.parentAgentId, B)
+      assert.equal(byId.get(C)?.depth, 2)
+      assert.equal(byId.get(C)?.agentType, 'explore')
+      assert.equal(byId.get(C)?.spawnToolUseId, 'toolu_C')
+      assert.equal(byId.get(C)?.inputTokens, null)
 
       const events = listSessionEvents(db, P)
-      const tests = events.filter((e) => e.command === 'pnpm test')
-      assert.equal(tests.length, 1, "C's afterShellExecution dedupes against its postToolUse")
-      assert.equal(tests[0]?.agentId, C)
-      assert.equal(tests[0]?.turn, 1)
-      assert.equal(
-        events.find((e) => e.type === 'file_edit')?.agentId,
-        B,
-        'paths and edits carry the subagent',
+      const shell = events.find((e) => e.agentId === C && e.type === 'shell_exec')
+      assert.equal(shell?.command, 'pnpm test')
+      assert.equal(shell?.turn, 1, 'a nested subagent inherits the turn that spawned its parent')
+      assert.ok(
+        events.some((e) => e.agentId === A && e.type === 'file_edit' && e.path === 'src/a.ts'),
       )
-      assert.ok(events.some((e) => !e.agentId && e.command === 'echo done'))
-
-      const spec: SessionSpec = {
-        name: 'okf',
-        slices: [{ name: 'src', globs: ['src/**'], requiredCommands: ['pnpm test'] }],
-      }
-      const summary = evaluateSpec([sess], new Map([[P, events]]), spec)
-      assert.equal(summary.verdicts[0]?.slice, 'src')
-      assert.deepEqual(summary.verdicts[0]?.omissionErrors, [], 'a command only C ran counts')
     } finally {
       db.close()
     }
 
-    const report = buildSessionsReport({ cwd: repo, verbose: true })
-    const item = report.sessions.find((s) => s.sessionId === P)
-    assert.equal(item?.subagentUsage, 'missing')
-    assert.equal(report.warnings.length, 1)
-    assert.match(report.warnings[0] ?? '', /leave out 3 Cursor subagents in 1 session/)
-    const text = formatSessionsReport(report, { verbose: true })
-    assert.ok(text.includes('Warning:        Tokens and cost leave out 3 Cursor subagents'))
-    assert.ok(text.includes('3 subagents (usage not reported)'))
-    assert.ok(text.includes('tokens n/a (not reported)'))
-
-    // The TUI says so in its header, on the Overview tab and in the session's details.
-    let st = createInitialTuiState(loadTuiSnapshot({ cwd: repo }), 'threads')
-    assert.equal(st.selectedId, P)
-    let frame = renderTuiFrame(st, 120, colors(false))
-    assert.ok(frame.header.some((l) => l.includes('⚠ Token totals incomplete (see Overview)')))
-    st = reduceTuiKey(st, { input: '', return: true })
-    frame = renderTuiFrame(st, 120, colors(false))
-    assert.ok(
-      frame.body.some((l) => l.text.includes('⚠ Tokens and cost leave out 3 subagents')),
-      'the expanded session warns',
-    )
-    st = reduceTuiKey(st, { input: '', tab: true })
-    frame = renderTuiFrame(st, 120, colors(false))
-    assert.ok(frame.body.some((l) => l.text.includes('⚠ Warning Tokens and cost leave out 3')))
-
-    const left = readdirSync(sessionsSpoolDir(repo), { recursive: true }).map(String)
-    assert.deepEqual(
-      left.filter((f) => f.endsWith('.jsonl') || f.endsWith('.json')),
-      [],
-      'sessionEnd removes the subagent spools and links',
-    )
-  })
-
-  test('builds subagent rows when subagentStop comes after stop, or never comes', () => {
-    const repo = makeCursorRepo()
-    hook(repo, 'sessionStart', P, 0)
-    hook(repo, 'beforeSubmitPrompt', P, 1, { prompt: 'Start two background tasks' })
-    subagentStart(repo, P, 'toolu_A', 2, 'general-purpose')
-    subagentStart(repo, P, 'toolu_B', 2, 'explore')
-    childHook(repo, 'postToolUse', A, P, 'toolu_A', 3, shell(repo, 'pnpm lint'))
-    childHook(repo, 'postToolUseFailure', B, P, 'toolu_B', 4, shell(repo, 'pnpm test'))
-    // A link that would make P a child of its own subagent is refused.
-    hook(repo, 'postToolUse', P, 5, { ...shell(repo, 'git status'), parent_agent_id: A })
-    // Token fields as Cursor 3.32 sends them on stop: top level, input counting the cache.
-    hook(repo, 'stop', P, 6, {
-      model: 'claude-sonnet-5-5-high',
-      status: 'completed',
-      input_tokens: 70533,
-      output_tokens: 461,
-      cache_read_tokens: 44229,
-      cache_write_tokens: 26298,
-    })
-
-    const rows = () => {
-      const db = openSessionsDb()
-      try {
-        return {
-          sess: getSession(db, P),
-          agents: new Map((listAgentsForSessions(db, [P]).get(P) ?? []).map((a) => [a.agentId, a])),
-          orphans: [A, B].filter((id) => getSession(db, id) !== null),
-        }
-      } finally {
-        db.close()
-      }
-    }
-
-    let state = rows()
-    assert.equal(state.sess?.inputTokens, 6)
-    assert.equal(state.sess?.outputTokens, 461)
-    assert.equal(state.sess?.cacheReadTokens, 44229)
-    assert.equal(state.sess?.cacheWriteTokens, 26298)
-    assert.equal(state.sess?.turn1InputTokens, 70533)
-    assert.equal(state.sess?.subagentCount, 2)
-    assert.deepEqual(state.orphans, [])
-    assert.equal(state.agents.get(A)?.finished, false, 'still running at stop')
-    assert.equal(state.agents.get(A)?.spawnToolUseId, 'toolu_A', 'joined through the link')
-    assert.equal(state.agents.get(B)?.agentType, 'explore')
-    assert.equal(state.agents.get(B)?.toolErrors, 1)
-    assert.equal(state.agents.get(A)?.inputTokens, null)
-    assert.equal(state.sess?.subagentUsage, 'missing')
-
-    subagentStop(repo, P, 'toolu_A', A, 20, { input_tokens: 40, output_tokens: 4 })
-    state = rows()
-    assert.equal(state.agents.get(A)?.finished, true)
-    assert.equal(state.agents.get(A)?.inputTokens, 40)
-    assert.equal(state.sess?.inputTokens, 46)
-    assert.equal(state.agents.get(B)?.finished, false, 'B never stops')
-    assert.equal(state.agents.get(B)?.inputTokens, null)
-    assert.equal(state.sess?.subagentUsage, 'missing', 'B still sent no usage')
-
-    hook(repo, 'sessionEnd', P, 21)
-    state = rows()
-    assert.equal(state.sess?.subagentCount, 2)
-    assert.equal(state.sess?.toolCalls, 3)
-    assert.deepEqual(state.orphans, [])
-  })
-
-  test('preserves Turn 1 subagent metadata, tokens, and cost across Cursor --resume idempotently', () => {
-    const repo = makeCursorRepo()
-    const D = '99999999-8888-4777-8666-555555555555'
-    // Turn 1: parent spawns A (with tool + tokens), nested C under A (with tool), and B (0 tools, tokens).
-    hook(repo, 'sessionStart', P, 0)
-    hook(repo, 'beforeSubmitPrompt', P, 1, { prompt: 'First turn' })
-    subagentStart(repo, P, 'toolu_A', 2, 'general-purpose')
-    subagentStart(repo, P, 'toolu_B', 2, 'explore')
-    childHook(repo, 'postToolUse', A, P, 'toolu_A', 3, {
-      tool_name: 'Read',
-      tool_input: { file_path: join(repo, 'okf-bundle/guide.md') },
-    })
-    subagentStart(repo, A, 'toolu_C', 4, 'explore')
-    childHook(repo, 'postToolUse', C, A, 'toolu_C', 5, shell(repo, 'pnpm test'))
-    subagentStop(repo, A, 'toolu_C', C, 6, {
-      description: 'Nested test runner',
-      duration_ms: 1500,
-      input_tokens: 30,
-      output_tokens: 10,
-      estimated_cost: 0.01,
-    })
-    subagentStop(repo, P, 'toolu_A', A, 7, {
-      description: 'Investigate guide',
-      duration_ms: 4200,
-      input_tokens: 120,
-      output_tokens: 40,
-      cache_read_tokens: 20,
-      cache_write_tokens: 0,
-      estimated_cost: 0.02,
-    })
-    // B makes zero tool calls and finishes with reported tokens.
-    subagentStop(repo, P, 'toolu_B', B, 8, {
-      description: 'Quick answer',
-      duration_ms: 900,
-      input_tokens: 50,
-      output_tokens: 15,
-      estimated_cost: 0.005,
-    })
-    hook(repo, 'stop', P, 9, {
-      model: 'claude-sonnet-5-5-high',
-      input_tokens: 550,
-      output_tokens: 100,
-      cache_read_tokens: 50,
-      cache_write_tokens: 0,
-      estimated_cost: 0.1,
-    })
-    hook(repo, 'sessionEnd', P, 10)
-
-    // Turn 2 (--resume): parent spawns D and finishes with stop + sessionEnd.
-    hook(repo, 'beforeSubmitPrompt', P, 20, { prompt: 'Second turn' })
-    subagentStart(repo, P, 'toolu_D', 21, 'general-purpose')
-    childHook(repo, 'postToolUse', D, P, 'toolu_D', 22, shell(repo, 'pnpm lint'))
-    subagentStop(repo, P, 'toolu_D', D, 23, {
-      description: 'Run linter',
-      duration_ms: 2100,
-      input_tokens: 60,
-      output_tokens: 12,
-      estimated_cost: 0.015,
-    })
-    hook(repo, 'stop', P, 24, {
-      model: 'claude-sonnet-5-5-high',
-      input_tokens: 330,
-      output_tokens: 80,
-      cache_read_tokens: 30,
-      cache_write_tokens: 0,
-      estimated_cost: 0.05,
-    })
-
-    const checkTotals = (label: string) => {
-      const db = openSessionsDb()
-      try {
-        const sess = getSession(db, P)
-        assert.ok(sess, label)
-        assert.equal(sess.subagentCount, 4, label)
-        assert.equal(sess.subagentUsage, 'counted', label)
-        // Main Turn 1 (500) + Main Turn 2 (300) + A (100) + B (50) + C (30) + D (60) = 1040
-        assert.equal(sess.inputTokens, 1040, label)
-        // Main Turn 1 (100) + Main Turn 2 (80) + A (40) + B (15) + C (10) + D (12) = 257
-        assert.equal(sess.outputTokens, 257, label)
-        // Main Turn 1 (50) + Main Turn 2 (30) + A (20) = 100
-        assert.equal(sess.cacheReadTokens, 100, label)
-        // 0.10 + 0.02 + 0.01 + 0.005 + 0.05 + 0.015 = 0.20
-        assert.equal(sess.costUsd, 0.2, label)
-
-        const agents = new Map(
-          (listAgentsForSessions(db, [P]).get(P) ?? []).map((a) => [a.agentId, a]),
-        )
-        assert.deepEqual([...agents.keys()].sort(), [A, B, C, D].sort(), label)
-
-        const a = agents.get(A)
-        assert.equal(a?.agentType, 'general-purpose', label)
-        assert.equal(a?.description, 'Investigate guide', label)
-        assert.equal(a?.model, 'claude-sonnet-5-5-high', label)
-        assert.equal(a?.durationMs, 4200, label)
-        assert.equal(a?.finished, true, label)
-        assert.equal(a?.inputTokens, 100, label)
-        assert.equal(a?.outputTokens, 40, label)
-        assert.equal(a?.cacheReadTokens, 20, label)
-
-        const b = agents.get(B)
-        assert.equal(b?.agentType, 'explore', label)
-        assert.equal(b?.description, 'Quick answer', label)
-        assert.equal(b?.toolCalls, 0, label)
-        assert.equal(b?.finished, true, label)
-        assert.equal(b?.inputTokens, 50, label)
-        assert.equal(b?.outputTokens, 15, label)
-
-        const c = agents.get(C)
-        assert.equal(c?.parentAgentId, A, label)
-        assert.equal(c?.depth, 2, label)
-        assert.equal(c?.description, 'Nested test runner', label)
-        assert.equal(c?.inputTokens, 30, label)
-
-        const d = agents.get(D)
-        assert.equal(d?.description, 'Run linter', label)
-        assert.equal(d?.inputTokens, 60, label)
-      } finally {
-        db.close()
-      }
-    }
-
-    checkTotals('after Turn 2 stop')
-    hook(repo, 'sessionEnd', P, 25)
-    checkTotals('after Turn 2 sessionEnd (idempotent)')
-
-    const left = readdirSync(sessionsSpoolDir(repo), { recursive: true }).map(String)
-    assert.deepEqual(
-      left.filter((f) => f.endsWith('.jsonl') || f.endsWith('.json')),
-      [],
-      'Turn 2 sessionEnd removes spools and links',
-    )
-  })
-
-  test('late subagentStop after sessionEnd preserves parent tokens/cost, merges late subagents, and cleans spools', () => {
-    const repo = makeCursorRepo()
-    hook(repo, 'sessionStart', P, 0)
-    hook(repo, 'beforeSubmitPrompt', P, 1, { prompt: 'Run background workers' })
-    subagentStart(repo, P, 'toolu_A', 2, 'general-purpose')
-    childHook(repo, 'postToolUse', A, P, 'toolu_A', 3, shell(repo, 'echo a'))
-    subagentStop(repo, P, 'toolu_A', A, 4, {
-      description: 'First worker',
-      input_tokens: 100,
-      output_tokens: 20,
-      estimated_cost: 0.02,
-    })
-    hook(repo, 'stop', P, 5, {
-      model: 'claude-sonnet-5-5-high',
-      input_tokens: 450,
-      output_tokens: 90,
-      cache_read_tokens: 50,
-      estimated_cost: 0.1,
-    })
-    hook(repo, 'sessionEnd', P, 6)
-
-    // Late subagent B emits a tool event and then stops after sessionEnd.
-    childHook(repo, 'postToolUse', B, P, 'toolu_B', 15, shell(repo, 'pnpm test'))
-    subagentStop(repo, P, 'toolu_B', B, 16, {
-      description: 'Late worker B',
-      input_tokens: 80,
-      output_tokens: 15,
-      estimated_cost: 0.03,
-    })
-    // A second late subagent C stops without any tool calls.
-    subagentStop(repo, P, 'toolu_C', C, 18, {
-      description: 'Late worker C',
-      input_tokens: 40,
-      output_tokens: 5,
-      estimated_cost: 0.01,
-    })
-
-    const db = openSessionsDb()
-    try {
-      const sess = getSession(db, P)
-      assert.ok(sess)
-      assert.equal(sess.endedAt, at(6), 'original sessionEnd timestamp preserved')
-      assert.equal(sess.subagentCount, 3)
-      assert.equal(sess.subagentUsage, 'counted')
-      // Main (400) + A (100) + B (80) + C (40) = 620
-      assert.equal(sess.inputTokens, 620)
-      // Main (90) + A (20) + B (15) + C (5) = 130
-      assert.equal(sess.outputTokens, 130)
-      assert.equal(sess.cacheReadTokens, 50)
-      // 0.10 + 0.02 + 0.03 + 0.01 = 0.16
-      assert.equal(sess.costUsd, 0.16)
-
-      const agents = new Map(
-        (listAgentsForSessions(db, [P]).get(P) ?? []).map((a) => [a.agentId, a]),
-      )
-      assert.equal(agents.get(A)?.description, 'First worker')
-      assert.equal(agents.get(A)?.inputTokens, 100)
-      assert.equal(agents.get(B)?.description, 'Late worker B')
-      assert.equal(agents.get(B)?.inputTokens, 80)
-      assert.equal(agents.get(B)?.toolCalls, 1)
-      assert.equal(agents.get(C)?.description, 'Late worker C')
-      assert.equal(agents.get(C)?.inputTokens, 40)
-    } finally {
-      db.close()
-    }
-
-    const left = readdirSync(sessionsSpoolDir(repo), { recursive: true }).map(String)
-    assert.deepEqual(
-      left.filter((f) => f.endsWith('.jsonl') || f.endsWith('.json')),
-      [],
-      'late subagentStop cleans up temporary spools and links',
-    )
-  })
-
-  test('subagent hooks and subagentStop from a nested git repo keep parent repoRoot and unified spool', () => {
-    const repo = makeCursorRepo()
-    const nested = join(repo, '.agents')
-    mkdirSync(nested, { recursive: true })
-    writeFileSync(join(nested, 'notes.md'), '# Nested repo\n', 'utf8')
-    execFileSync('git', ['init', '-b', 'main'], { cwd: nested, stdio: 'ignore' })
-    execFileSync('git', ['config', 'user.email', 'test@example.com'], {
-      cwd: nested,
-      stdio: 'ignore',
-    })
-    execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: nested, stdio: 'ignore' })
-    execFileSync('git', ['add', '-A'], { cwd: nested, stdio: 'ignore' })
-    execFileSync('git', ['commit', '-m', 'nested init'], { cwd: nested, stdio: 'ignore' })
-
-    hook(repo, 'sessionStart', P, 0)
-    hook(repo, 'beforeSubmitPrompt', P, 1, { prompt: 'Inspect nested repo' })
-    subagentStart(repo, P, 'toolu_A', 2, 'explore')
-    // Subagent runs inside `.agents` with `workspace_roots: [repo]`.
-    childHook(repo, 'postToolUse', A, P, 'toolu_A', 3, {
-      cwd: nested,
-      tool_name: 'Read',
-      tool_input: { file_path: join(repo, 'okf-bundle/guide.md') },
-    })
-    // `subagentStop` fires from `.agents` even when `workspace_roots` is absent.
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: P,
-        session_id: P,
-        hook_event_name: 'subagentStop',
-        cwd: nested,
-        subagent_id: 'toolu_A',
-        child_conversation_id: A,
-        status: 'completed',
-        description: 'Checked nested repo',
-        input_tokens: 75,
-        output_tokens: 15,
-        timestamp: at(4),
-      },
-      'subagentStop',
-    )
-    hook(repo, 'stop', P, 5, {
-      model: 'claude-sonnet-5-5-high',
-      input_tokens: 200,
-      output_tokens: 40,
-    })
-    hook(repo, 'sessionEnd', P, 6)
-
-    const db = openSessionsDb()
-    try {
-      const sess = getSession(db, P)
-      assert.ok(sess)
-      assert.equal(sess.repoRoot, realpathSync(repo), 'parent repoRoot is not overwritten')
-      assert.equal(sess.subagentCount, 1)
-      assert.equal(sess.inputTokens, 275)
-      assert.ok(sess.lazyTokensRead > 0, 'lazy read attributed against parent snapshot')
-      assert.equal(getSession(db, A), null, 'no orphan created in nested repo')
-      const agents = listAgentsForSessions(db, [P]).get(P) ?? []
-      assert.equal(agents.length, 1)
-      assert.equal(agents[0]?.agentId, A)
-      assert.equal(agents[0]?.description, 'Checked nested repo')
-      assert.equal(agents[0]?.inputTokens, 75)
-    } finally {
-      db.close()
-    }
-
-    assert.equal(existsSync(sessionsSpoolDir(nested)), false, 'no spool created under nested repo')
-  })
-
-  test('TuiThread exposes unified subagentCount (not subagents) and renders subagent metadata', () => {
-    const repo = makeCursorRepo()
-    hook(repo, 'sessionStart', P, 0)
-    hook(repo, 'beforeSubmitPrompt', P, 1, { prompt: 'Check TUI thread fields' })
-    subagentStart(repo, P, 'toolu_A', 2, 'explore')
-    childHook(repo, 'postToolUse', A, P, 'toolu_A', 3, shell(repo, 'pnpm lint'))
-    subagentStop(repo, P, 'toolu_A', A, 4, { description: 'Lint only' })
-    hook(repo, 'stop', P, 5, {
-      model: 'claude-sonnet-5-5-high',
-      input_tokens: 100,
-      output_tokens: 20,
-    })
-    hook(repo, 'sessionEnd', P, 6)
-
-    const snapshot = loadTuiSnapshot({ cwd: repo })
+    // The TUI thread carries one subagentCount; the report says the session's tokens are unknown.
+    const snapshot = loadTuiSnapshot({ cwd: repo, nowMs: Date.parse(at(0)) + 86_400_000 })
     const thread = [...snapshot.active, ...snapshot.historic].find((t) => t.sessionId === P)
     assert.ok(thread)
-    assert.equal(thread.subagentCount, 1)
-    assert.equal(thread.subagentUsage, 'missing')
+    assert.equal(thread.subagentCount, 3)
+    assert.equal(thread.subagentUsage, 'unknown')
     assert.equal(Object.hasOwn(thread, 'subagents'), false, 'no duplicate subagents property')
 
     let st = createInitialTuiState(snapshot, 'threads')
@@ -3276,10 +2160,17 @@ describe('Cursor subagents', () => {
       .body.map((l) => l.text)
       .join('\n')
     assert.ok(body.includes('Subagents'), 'expanded thread meta displays Subagents line')
+    const report = buildSessionsReport({ cwd: repo })
+    assert.equal(report.totalSessions, 1)
     assert.ok(
-      body.includes('Tokens and cost leave out 1 subagent'),
-      'expanded thread meta renders missing usage warning',
+      report.warnings.some((w) => w.includes('Tokens and cost are unknown for 1 Cursor session')),
     )
+
+    const checkpoint = openSessionsDb()
+    checkpoint.exec('PRAGMA wal_checkpoint(TRUNCATE);')
+    checkpoint.close()
+    const raw = readFileSync(sessionsDbPath()).toString('latin1')
+    assert.equal(raw.includes('SECRET_TASK_PROMPT'), false)
   })
 
   test('upsertSessionWithEvents removes orphan sessions atomically and deleteSessions is transactional', () => {
@@ -3446,102 +2337,9 @@ describe('Cursor subagents', () => {
       db2.close()
     }
   })
-
-  test('drainPendingSpools re-materializes when child link/spool updates arrive with unchanged root mtime', () => {
-    const repo = makeCursorRepo()
-    hook(repo, 'sessionStart', P, 0)
-    hook(repo, 'beforeSubmitPrompt', P, 1, { prompt: 'Parent task' })
-    hook(repo, 'postToolUse', P, 2, shell(repo, 'echo parent'))
-    // Child B starts before its link to P exists, so draining creates an orphan row for B.
-    subagentStart(repo, B, 'toolu_C', 3, 'explore')
-    childHook(repo, 'afterFileEdit', C, B, 'toolu_C', 4, { file_path: join(repo, 'src/a.ts') })
-    drainPendingSpools(repo)
-
-    const midDb = openSessionsDb()
-    try {
-      assert.ok(getSession(midDb, P), 'P materialized')
-      assert.ok(getSession(midDb, B), 'B materialized as temporary orphan')
-    } finally {
-      midDb.close()
-    }
-
-    // Backdate P's root spool so its mtime is strictly older than existing.updatedAt, then link B -> P
-    // via an `afterFileEdit` (no `tool_call` spool entry).
-    const rootSpool = join(sessionsSpoolDir(repo), `cursor_${P}.jsonl`)
-    const oldDate = new Date(Date.now() - 60_000)
-    utimesSync(rootSpool, oldDate, oldDate)
-    childHook(repo, 'afterFileEdit', B, P, 'toolu_B', 10, { file_path: join(repo, 'src/a.ts') })
-    utimesSync(rootSpool, oldDate, oldDate)
-
-    drainPendingSpools(repo)
-
-    const afterDb = openSessionsDb()
-    try {
-      const sess = getSession(afterDb, P)
-      assert.ok(sess)
-      assert.equal(sess.subagentCount, 2, 'B and C merged into P on drain')
-      assert.equal(getSession(afterDb, B), null, 'orphan B removed on drain')
-    } finally {
-      afterDb.close()
-    }
-  })
-
-  test('cursor link files are written atomically, ignore stray .tmp files, keep first parent, and backfill toolCallId', () => {
-    const repo = makeCursorRepo()
-    hook(repo, 'sessionStart', P, 0)
-    hook(repo, 'beforeSubmitPrompt', P, 1, { prompt: 'Link atomicity test' })
-    subagentStart(repo, P, 'toolu_A', 2, 'explore')
-
-    // First child hook omits parent_tool_call_id; second supplies it; third tries a different parent.
-    hook(repo, 'postToolUse', A, 3, {
-      ...shell(repo, 'echo step1'),
-      parent_agent_id: P,
-    })
-    childHook(repo, 'postToolUse', A, P, 'toolu_A', 4, shell(repo, 'echo step2'))
-    hook(repo, 'postToolUse', A, 5, {
-      ...shell(repo, 'echo step3'),
-      parent_agent_id: B,
-      parent_tool_call_id: 'toolu_wrong',
-    })
-
-    const linkDir = join(sessionsSpoolDir(repo), 'cursor-links')
-    const files = readdirSync(linkDir)
-    assert.equal(
-      files.some((f) => f.includes('.tmp')),
-      false,
-      'no leftover .tmp files in cursor-links',
-    )
-
-    // Drop a stray corrupt .tmp file to verify readCursorLinks ignores non-.json entries.
-    writeFileSync(join(linkDir, `${A}.json.12345.tmp`), '{corrupt', 'utf8')
-
-    hook(repo, 'stop', P, 6, {
-      model: 'claude-sonnet-5-5-high',
-      input_tokens: 100,
-      output_tokens: 10,
-    })
-    hook(repo, 'sessionEnd', P, 7)
-
-    const db = openSessionsDb()
-    try {
-      const agents = listAgentsForSessions(db, [P]).get(P) ?? []
-      assert.equal(agents.length, 1)
-      assert.equal(agents[0]?.agentId, A)
-      assert.equal(agents[0]?.parentAgentId, null, 'first parent P preserved')
-      assert.equal(agents[0]?.spawnToolUseId, 'toolu_A', 'toolCallId backfilled for same parent')
-      assert.equal(
-        agents[0]?.agentType,
-        'explore',
-        'joined with subagentStart via backfilled toolCallId',
-      )
-      assert.equal(agents[0]?.toolCalls, 3)
-    } finally {
-      db.close()
-    }
-  })
 })
 
-describe('sessions title, live TUI model, and agent selection', () => {
+describe('sessions title and live TUI model', () => {
   test('sanitizes titles (1-line, <=80 chars, strips XML envelopes & secrets) and synthesizes fallback labels', () => {
     const cleaned = sanitizeSessionTitle(
       '<timestamp>2026-12-03</timestamp>\n<user_query>\nFix   login\nwith key sk-ant-api03-1234567890abcdef1234567890abcdef1234567890abcdef\n</user_query>',
@@ -3562,107 +2360,44 @@ describe('sessions title, live TUI model, and agent selection', () => {
     assert.equal(fallback, 'feat/auth · packages/auth, packages/app')
   })
 
-  test('labels a live session not yet recorded with its elapsed time, not active time', () => {
-    const repo = makeTempRepo({ 'AGENTS.md': '# Agents\n' })
-    ingestHookPayload(
-      'claude-code',
-      { session_id: 'live-cc', cwd: repo, prompt: 'Fix it', timestamp: '2026-12-03T10:00:00Z' },
-      'UserPromptSubmit',
-    )
-    const snap = loadTuiSnapshot({ cwd: repo, nowMs: Date.parse('2026-12-03T10:05:00Z') })
-    assert.equal(snap.active[0]?.durationKind, 'elapsed')
-    const frame = renderTuiFrame(createInitialTuiState(snap, 'threads'), 100, colors(false))
-    const row = frame.body.find((l) => l.text.includes('Fix it'))?.text ?? ''
-    assert.match(row, /elapsed/)
-    assert.doesNotMatch(row, /active/)
-  })
-
-  test('merges live spools + historic SQLite into TUI snapshot, supports expand/collapse, search filter, and overview toggle', () => {
+  test('splits live and historic sessions in the TUI snapshot, supports expand/collapse, search filter, and overview toggle', () => {
     const repo = makeTempRepo({
       'AGENTS.md': '# Agents\n',
       'docs/auth-guide.md': '# Auth\n',
     })
 
-    // Historic Claude Code session.
-    const tPath = join(repo, '.reeval', 'hist.jsonl')
-    mkdirSync(join(tPath, '..'), { recursive: true })
-    writeFileSync(
-      tPath,
-      [
-        JSON.stringify({
-          type: 'user',
-          timestamp: '2026-12-03T10:00:00Z',
-          message: { role: 'user', content: 'Audit authentication middleware' },
-        }),
-        JSON.stringify({
-          type: 'assistant',
-          timestamp: '2026-12-03T10:00:02Z',
-          message: {
-            id: 'm1',
-            role: 'assistant',
-            model: 'claude-sonnet-5',
-            content: [
-              {
-                type: 'tool_use',
-                id: 'tu1',
-                name: 'Read',
-                input: { file_path: join(repo, 'docs/auth-guide.md') },
-              },
-            ],
-          },
-        }),
-        JSON.stringify({
-          type: 'user',
-          timestamp: '2026-12-03T10:00:03Z',
-          message: {
-            role: 'user',
-            content: [{ type: 'tool_result', tool_use_id: 'tu1', is_error: false, content: '' }],
-          },
-        }),
-      ].join('\n'),
-      'utf8',
-    )
-    ingestHookPayload(
-      'claude-code',
-      { session_id: 'hist-cc-1', cwd: repo, timestamp: '2026-12-03T10:00:00Z' },
-      'SessionStart',
-    )
-    ingestHookPayload(
-      'claude-code',
-      {
-        session_id: 'hist-cc-1',
-        cwd: repo,
-        transcript_path: tPath,
-        timestamp: '2026-12-03T10:00:05Z',
-      },
-      'SessionEnd',
-    )
+    // Historic Claude Code session: its last activity is past the active window.
+    const cc = claudeRows(Date.parse('2026-12-03T09:00:00Z'), repo)
+    writeClaudeSession(h, repo, 'hist-cc-1', [
+      cc.prompt(0, 'Audit authentication middleware'),
+      cc.assistant(2, 'm1', [
+        { id: 'tu1', name: 'Read', input: { file_path: join(repo, 'docs/auth-guide.md') } },
+      ]),
+      cc.results(3, ['tu1']),
+    ])
 
-    // Active (in-progress) Cursor spool session without sessionEnd.
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'live-cur-1',
-        workspace_roots: [repo],
-        model: 'composer-2.5',
-        prompt: 'Fix iOS build failure',
-        timestamp: '2026-12-03T10:05:00Z',
-      },
-      'beforeSubmitPrompt',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'live-cur-1',
-        workspace_roots: [repo],
-        tool_name: 'Shell',
-        tool_input: { command: 'xcodebuild test' },
-        exit_code: 65,
-        duration: 12_500,
-        timestamp: '2026-12-03T10:05:13Z',
-      },
-      'postToolUseFailure',
-    )
+    // A Cursor conversation still going on: its last activity is inside the active window.
+    const b = cursorBubbles(Date.parse('2026-12-03T10:05:00Z'))
+    writeCursorStore(h, [
+      composer(
+        'live-cur-1',
+        repo,
+        [
+          b.user(0),
+          b.tool(
+            0.5,
+            'run_terminal_command_v2',
+            { command: 'xcodebuild test' },
+            {
+              exitCode: 65,
+              durationMs: 12_500,
+            },
+          ),
+          b.agent(13),
+        ],
+        { model: 'composer-2.5', name: 'Fix iOS build failure' },
+      ),
+    ])
 
     const snap = loadTuiSnapshot({ cwd: repo, nowMs: Date.parse('2026-12-03T10:05:20Z') })
     assert.equal(snap.active.length, 1)
@@ -3794,8 +2529,6 @@ describe('sessions title, live TUI model, and agent selection', () => {
       '.claude/skills/release/SKILL.md': '---\nname: release\n---\n# Release\n',
       'src/app.ts': 'export const app = 1\n',
     })
-    const homeDir = makeTempRepo({}, false)
-    process.env.REEVAL_SESSIONS_HOME = homeDir
 
     const lines: string[] = [
       // Turn 1: 19:53:00 -> 19:53:56
@@ -3943,81 +2676,33 @@ describe('sessions title, live TUI model, and agent selection', () => {
       )
     }
 
-    const tPath = join(homeDir, 'multi-turn.jsonl')
+    const tPath = writeClaudeSession(h, repo, 'multi-cc-1', [])
     writeFileSync(tPath, lines.join('\n'), 'utf8')
-    ingestHookPayload(
-      'claude-code',
-      { session_id: 'multi-cc-1', cwd: repo, timestamp: '2026-12-03T19:53:00Z' },
-      'SessionStart',
-    )
-    ingestHookPayload(
-      'claude-code',
-      {
-        session_id: 'multi-cc-1',
-        cwd: repo,
-        transcript_path: tPath,
-        timestamp: '2026-12-03T19:58:45Z',
-      },
-      'SessionEnd',
-    )
 
-    // Also ingest a multi-turn Cursor session via hooks to verify turn_start + turn stamps persist.
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'multi-cur-1',
-        workspace_roots: [repo],
-        model: 'composer-2.5',
-        prompt: 'Turn one prompt',
-        timestamp: '2026-12-03T20:00:00Z',
-      },
-      'beforeSubmitPrompt',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'multi-cur-1',
-        workspace_roots: [repo],
-        tool_name: 'Grep',
-        tool_input: { pattern: 'export const', path: join(repo, 'src') },
-        duration: 142,
-        timestamp: '2026-12-03T20:00:02Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'multi-cur-1',
-        workspace_roots: [repo],
-        model: 'composer-2.5',
-        prompt: 'Turn two prompt after idle',
-        timestamp: '2026-12-03T20:03:02Z',
-      },
-      'beforeSubmitPrompt',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'multi-cur-1',
-        workspace_roots: [repo],
-        tool_name: 'Shell',
-        tool_input: { command: 'pnpm lint' },
-        duration: 850,
-        timestamp: '2026-12-03T20:03:04Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'multi-cur-1',
-        workspace_roots: [repo],
-        status: 'completed',
-        timestamp: '2026-12-03T20:03:05Z',
-      },
-      'stop',
-    )
+    // Also a multi-turn Cursor session, to verify turn_start + turn stamps persist.
+    const cur = cursorBubbles(Date.parse('2026-12-03T20:00:00Z'))
+    writeCursorStore(h, [
+      composer(
+        'multi-cur-1',
+        repo,
+        [
+          cur.user(0),
+          cur.tool(
+            2,
+            'ripgrep_raw_search',
+            { pattern: 'export const', path: join(repo, 'src') },
+            {
+              durationMs: 142,
+            },
+          ),
+          cur.user(182),
+          cur.tool(184, 'run_terminal_command_v2', { command: 'pnpm lint' }, { durationMs: 850 }),
+          cur.agent(185),
+        ],
+        { model: 'composer-2.5', name: 'Turn one prompt' },
+      ),
+    ])
+    scan(repo)
 
     const db = openSessionsDb()
     const ccEvents = listSessionEvents(db, 'multi-cc-1')
@@ -4045,7 +2730,11 @@ describe('sessions title, live TUI model, and agent selection', () => {
     assert.ok(coloredFrame.header[1]?.includes('Overview'))
     assert.ok(coloredFrame.header[2]?.includes('Unread'))
     // Unread segment must not use yellow (\u001b[33m).
-    const unreadPart = coloredFrame.header[2]?.slice(coloredFrame.header[2].indexOf('Unread')) ?? ''
+    // The segment after it (a token-totals warning, as the Cursor session has no usage export) is
+    // its own.
+    const unreadSegment =
+      coloredFrame.header[2]?.slice(coloredFrame.header[2].indexOf('Unread')) ?? ''
+    const unreadPart = unreadSegment.split('·')[0] ?? ''
     assert.ok(
       !unreadPart.includes('\u001b[33m'),
       `expected neutral styling for Unread, got ${JSON.stringify(unreadPart)}`,
@@ -4099,7 +2788,8 @@ describe('sessions title, live TUI model, and agent selection', () => {
     // Second → enters full scrollable timeline view.
     st = reduceTuiKey(st, { input: '', rightArrow: true })
     assert.equal(st.detailSessionId, 'multi-cc-1')
-    const ccThread = snap.historic.find((t) => t.sessionId === 'multi-cc-1')!
+    const ccThread = [...snap.active, ...snap.historic].find((t) => t.sessionId === 'multi-cc-1')
+    assert.ok(ccThread)
     const timelineEntries = buildTimelineEntries(ccThread)
     const turn2Divider = timelineEntries.find((e) => e.kind === 'turn_divider' && e.turn === 2)
     const turn3Divider = timelineEntries.find((e) => e.kind === 'turn_divider' && e.turn === 3)
@@ -4184,7 +2874,7 @@ describe('sessions title, live TUI model, and agent selection', () => {
     assert.equal(st.overviewSort.docs, 'tokens')
   })
 
-  test('TUI follow-up: Cursor/Claude Grep variants & JSON tool_input, expandable timeline rows, and lowercase tool names', () => {
+  test('TUI follow-up: Cursor/Claude Grep variants, expandable timeline rows, and lowercase tool names', () => {
     // 1. Consistent lowercase tool name normalization.
     assert.equal(normalizeToolDisplayName('Read'), 'read')
     assert.equal(normalizeToolDisplayName(undefined, 'file_read'), 'read')
@@ -4240,89 +2930,53 @@ describe('sessions title, live TUI model, and agent selection', () => {
       'AGENTS.md': '# Repo\n',
       'src/index.ts': `${Array.from({ length: 220 }, (_, i) => `export const line${i} = ${i}`).join('\n')}\n`,
     })
-    const homeDir = makeTempRepo({}, false)
-    process.env.REEVAL_SESSIONS_HOME = homeDir
 
     const longCmd =
       'pnpm --filter @react-native-firebase/auth test -- --runInBand --testPathPattern=oauth-pkce-refresh-token-flow-integration-spec'
 
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'cur-detail-1',
-        workspace_roots: [repo],
-        model: 'composer-2.5',
-        prompt: 'Inspect grep and expand timeline rows',
-        timestamp: '2026-12-03T18:00:00Z',
-      },
-      'beforeSubmitPrompt',
-    )
-    // Cursor Grep with JSON-string tool_input.
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'cur-detail-1',
-        workspace_roots: [repo],
-        tool_name: 'Grep',
-        tool_input: JSON.stringify({ pattern: 'line42', path: join(repo, 'src'), glob: '*.ts' }),
-        duration: 85,
-        timestamp: '2026-12-03T18:00:01Z',
-      },
-      'postToolUse',
-    )
-    // Cursor codebase_search with camelCase toolInput and target_directories array.
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'cur-detail-1',
-        workspace_roots: [repo],
-        toolName: 'codebase_search',
-        toolInput: JSON.stringify(
-          JSON.stringify({ query: 'oauth token refresh', target_directories: [join(repo, 'src')] }),
-        ),
-        duration: 210,
-        timestamp: '2026-12-03T18:00:02Z',
-      },
-      'postToolUse',
-    )
-    // Ranged Read (lines 1-200) with content_length for token estimate.
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'cur-detail-1',
-        workspace_roots: [repo],
-        tool_name: 'Read',
-        tool_input: { file_path: join(repo, 'src/index.ts'), offset: 1, limit: 200 },
-        tool_output: JSON.stringify({ content_length: 4800 }),
-        duration: 45,
-        timestamp: '2026-12-03T18:00:03Z',
-      },
-      'postToolUse',
-    )
-    // Failed Shell with long untruncated command and exit code 1.
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'cur-detail-1',
-        workspace_roots: [repo],
-        tool_name: 'Shell',
-        tool_input: { command: longCmd },
-        exit_code: 1,
-        duration: 11_400,
-        timestamp: '2026-12-03T18:00:15Z',
-      },
-      'postToolUseFailure',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'cur-detail-1',
-        workspace_roots: [repo],
-        status: 'completed',
-        timestamp: '2026-12-03T18:00:16Z',
-      },
-      'stop',
-    )
+    const b = cursorBubbles(Date.parse('2026-12-03T18:00:00Z'))
+    writeCursorStore(h, [
+      composer(
+        'cur-detail-1',
+        repo,
+        [
+          b.user(0),
+          b.tool(
+            1,
+            'ripgrep_raw_search',
+            { pattern: 'line42', path: join(repo, 'src'), glob: '*.ts' },
+            {
+              durationMs: 85,
+            },
+          ),
+          b.tool(
+            2,
+            'codebase_search',
+            { query: 'oauth token refresh', target_directories: [join(repo, 'src')] },
+            { durationMs: 210 },
+          ),
+          // Ranged Read (lines 1-200).
+          b.tool(
+            3,
+            'read_file_v2',
+            { targetFile: join(repo, 'src/index.ts'), offset: 1, limit: 200 },
+            {
+              durationMs: 45,
+            },
+          ),
+          // Failed Shell with long untruncated command and exit code 1.
+          b.tool(
+            15,
+            'run_terminal_command_v2',
+            { command: longCmd },
+            { exitCode: 1, durationMs: 11_400 },
+          ),
+          b.agent(27),
+        ],
+        { model: 'composer-2.5', name: 'Inspect grep and expand timeline rows' },
+      ),
+    ])
+    scan(repo)
 
     const db = openSessionsDb()
     const events = listSessionEvents(db, 'cur-detail-1')
@@ -4413,7 +3067,7 @@ describe('sessions title, live TUI model, and agent selection', () => {
     assert.equal(st.expandedIds.has('cur-detail-1'), true)
   })
 
-  test('routes sessions to TUI only on TTY without --plain/--no-interactive/--markdown/--json, and supports -a/--agent, TTY picker, and uninstall on init', async () => {
+  test('routes sessions to TUI only on TTY without --plain/--no-interactive/--markdown/--json', async () => {
     // shouldUseSessionsTui matrix.
     assert.equal(
       shouldUseSessionsTui(
@@ -4458,57 +3112,10 @@ describe('sessions title, live TUI model, and agent selection', () => {
       false,
     )
 
-    // parseAgentSelection: repeatable, comma-separated, --all, and validation error.
-    assert.deepEqual(parseAgentSelection({ agents: ['cursor'] }), ['cursor'])
-    assert.deepEqual(parseAgentSelection({ agents: ['claude-code', 'cursor'] }), [
-      'claude-code',
-      'cursor',
-    ])
-    assert.deepEqual(parseAgentSelection({ agents: ['cursor,claude-code'] }), [
-      'claude-code',
-      'cursor',
-    ])
-    assert.deepEqual(parseAgentSelection({ all: true }), ['claude-code', 'cursor'])
-    assert.equal(parseAgentSelection({}), null)
-    assert.throws(
-      () => parseAgentSelection({ agents: ['unknown-agent'] }),
-      /Unknown agent "unknown-agent"/,
-    )
-
     const repo = makeTempRepo({ 'AGENTS.md': '# Agents\n' })
     const out: string[] = []
-
-    // Non-TTY default installs all supported agents.
-    await sessionsCommand({}, ['init'], { out: (s) => out.push(s), cwd: repo })
-    assert.equal(existsSync(join(repo, '.claude/settings.local.json')), true)
-    assert.equal(existsSync(join(repo, '.cursor/hooks.json')), true)
-
-    // Uninstall -a cursor removes only Cursor hooks while keeping Claude Code hooks.
-    const uninstalled = uninstallSessionHooks({ cwd: repo, harnesses: ['cursor'] })
-    assert.equal(uninstalled.files.length, 1)
-    assert.equal(uninstalled.files[0]?.status, 'removed')
-    const cursorAfter = JSON.parse(readFileSync(join(repo, '.cursor/hooks.json'), 'utf8'))
-    assert.deepEqual(cursorAfter.hooks, {})
-    const claudeAfter = JSON.parse(readFileSync(join(repo, '.claude/settings.local.json'), 'utf8'))
-    assert.ok(Array.isArray(claudeAfter.hooks.UserPromptSubmit))
-
-    // Interactive TTY without -a invokes promptAgents picker.
-    let prompted = false
     const fakeTtyIn = { isTTY: true } as unknown as NodeJS.ReadStream
     const fakeTtyOut = { isTTY: true } as unknown as NodeJS.WriteStream
-    await sessionsCommand({}, ['init'], {
-      out: (s) => out.push(s),
-      cwd: repo,
-      stdin: fakeTtyIn,
-      stdout: fakeTtyOut,
-      promptAgents: async () => {
-        prompted = true
-        return ['cursor']
-      },
-    })
-    assert.equal(prompted, true)
-    const cursorReinstalled = JSON.parse(readFileSync(join(repo, '.cursor/hooks.json'), 'utf8'))
-    assert.ok(Array.isArray(cursorReinstalled.hooks.sessionStart))
 
     // `reeval sessions` on TTY launches TUI; --plain, --no-interactive, --markdown, --json bypass TUI cleanly.
     let tuiLaunched = false
@@ -4554,6 +3161,12 @@ describe('sessions title, live TUI model, and agent selection', () => {
         assert.ok(captured.startsWith('# reeval sessions'))
       }
     }
+
+    // `sessions init` is gone: sessions are read from disk with nothing to install.
+    await assert.rejects(
+      sessionsCommand({}, ['init'], { out: (s) => out.push(s), cwd: repo }),
+      /Unknown command "sessions init"/,
+    )
   })
 
   test('supports --plain, --plain --verbose (-v), --markdown, --json, and --json --verbose with aligned tables and lowercase tool names', async () => {
@@ -4568,108 +3181,50 @@ describe('sessions title, live TUI model, and agent selection', () => {
 
     const fakeGhToken = 'ghp_1234567890abcdefghijklmnopqrstuvwxyz1234'
 
-    // Turn 1: prompt, grep (with secret redacted), read doc & skill, edit file, shell command.
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-verbose-01',
-        workspace_roots: [repo],
-        model: 'composer-2.5',
-        timestamp: '2026-12-03T14:00:00Z',
-      },
-      'sessionStart',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-verbose-01',
-        workspace_roots: [repo],
-        prompt: 'Check docs and fix src/app.ts',
-        timestamp: '2026-12-03T14:00:01Z',
-      },
-      'beforeSubmitPrompt',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-verbose-01',
-        workspace_roots: [repo],
-        tool_name: 'Grep',
-        tool_input: { pattern: `API_KEY=${fakeGhToken}`, path: 'src' },
-        duration: 420,
-        timestamp: '2026-12-03T14:00:02Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-verbose-01',
-        workspace_roots: [repo],
-        tool_name: 'Read',
-        tool_input: { path: join(repo, 'docs/guide.md') },
-        duration: 180,
-        timestamp: '2026-12-03T14:00:03Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-verbose-01',
-        workspace_roots: [repo],
-        tool_name: 'Read',
-        tool_input: { path: join(repo, '.agents/skills/build-check/SKILL.md') },
-        duration: 150,
-        timestamp: '2026-12-03T14:00:04Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-verbose-01',
-        workspace_roots: [repo],
-        prompt: 'Run tests now',
-        timestamp: '2026-12-03T14:00:10Z',
-      },
-      'beforeSubmitPrompt',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-verbose-01',
-        workspace_roots: [repo],
-        tool_name: 'Edit',
-        tool_input: { path: join(repo, 'src/app.ts') },
-        duration: 210,
-        timestamp: '2026-12-03T14:00:11Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-verbose-01',
-        workspace_roots: [repo],
-        tool_name: 'Shell',
-        tool_input: { command: `pnpm test --token=${fakeGhToken}` },
-        tool_output: JSON.stringify({ exitCode: 0 }),
-        duration: 2_300,
-        timestamp: '2026-12-03T14:00:13Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-verbose-01',
-        workspace_roots: [repo],
-        model: 'composer-2.5',
-        timestamp: '2026-12-03T14:00:20Z',
-      },
-      'sessionEnd',
-    )
+    // Turn 1: grep (with a secret to redact), read doc & skill; turn 2: edit file, shell command.
+    const b = cursorBubbles(Date.parse('2026-12-03T14:00:00Z'))
+    writeCursorStore(h, [
+      composer(
+        'sess-verbose-01',
+        repo,
+        [
+          b.user(1),
+          b.tool(
+            2,
+            'ripgrep_raw_search',
+            { pattern: `API_KEY=${fakeGhToken}`, path: 'src' },
+            {
+              durationMs: 420,
+            },
+          ),
+          b.tool(
+            3,
+            'read_file_v2',
+            { targetFile: join(repo, 'docs/guide.md') },
+            { durationMs: 180 },
+          ),
+          b.tool(
+            4,
+            'read_file_v2',
+            { targetFile: join(repo, '.agents/skills/build-check/SKILL.md') },
+            { durationMs: 150 },
+          ),
+          b.user(10),
+          b.tool(11, 'edit_file_v2', { relativeWorkspacePath: 'src/app.ts' }, { durationMs: 210 }),
+          b.tool(
+            13,
+            'run_terminal_command_v2',
+            { command: `pnpm test --token=${fakeGhToken}` },
+            {
+              exitCode: 0,
+              durationMs: 2_300,
+            },
+          ),
+          b.agent(20),
+        ],
+        { model: 'composer-2.5', name: 'Check docs and fix src/app.ts' },
+      ),
+    ])
 
     // 1. `--plain` (compact): header is `reeval sessions`, aligned tables, lowercase tools, no per-session timeline.
     const plainRes = await runSessionsCli(repo, ['sessions', '--plain'])
@@ -4787,88 +3342,35 @@ describe('global sessions.db and linked git worktree support', () => {
       assert.equal(mode, 0o700)
     }
 
-    // `reeval sessions init` does not touch `.gitignore`, and recording never writes `<repo>/.reeval/sessions.db`.
+    // Reading sessions never writes `<repo>/.reeval/sessions.db` or touches `.gitignore`.
     const repo = makeTempRepo({ 'AGENTS.md': '# Repo\n' })
-    initSessionHooks({ cwd: repo, harnesses: ['cursor'] })
-    assert.equal(existsSync(join(repo, '.gitignore')), false)
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'global-path-check',
-        workspace_roots: [repo],
-        model: 'composer-2.5',
-        timestamp: '2026-12-04T09:00:00Z',
-      },
-      'sessionStart',
-      { dbPath: customDb },
-    )
+    const b = cursorBubbles(Date.parse('2026-12-04T09:00:00Z'))
+    writeCursorStore(h, [composer('global-path-check', repo, [b.user(0), b.agent(5)])])
+    assert.equal(scanSessions(repo, { env: h.env, home: h.home, dbPath: customDb }).read, 1)
     assert.equal(existsSync(join(repo, '.reeval', 'sessions.db')), false)
-    assert.equal(existsSync(customDb), true)
+    assert.equal(existsSync(join(repo, '.gitignore')), false)
+    const check = openSessionsDb(customDb)
+    try {
+      assert.ok(getSession(check, 'global-path-check'))
+    } finally {
+      check.close()
+    }
   })
 
   test('isolates sessions across distinct repos sharing the same global DB', async () => {
     const repoA = makeTempRepo({ 'AGENTS.md': '# Repo A\n', 'src/a.ts': 'export const a = 1\n' })
     const repoB = makeTempRepo({ 'AGENTS.md': '# Repo B\n', 'src/b.ts': 'export const b = 2\n' })
-
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-repo-a',
-        workspace_roots: [repoA],
-        model: 'composer-2.5',
-        timestamp: '2026-12-04T09:10:00Z',
-      },
-      'sessionStart',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-repo-a',
-        workspace_roots: [repoA],
-        prompt: 'Work on repo A',
-        timestamp: '2026-12-04T09:10:01Z',
-      },
-      'beforeSubmitPrompt',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-repo-a',
-        workspace_roots: [repoA],
-        timestamp: '2026-12-04T09:10:10Z',
-      },
-      'sessionEnd',
-    )
-
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-repo-b',
-        workspace_roots: [repoB],
-        model: 'composer-2.5',
-        timestamp: '2026-12-04T09:11:00Z',
-      },
-      'sessionStart',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-repo-b',
-        workspace_roots: [repoB],
-        prompt: 'Work on repo B',
-        timestamp: '2026-12-04T09:11:01Z',
-      },
-      'beforeSubmitPrompt',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-repo-b',
-        workspace_roots: [repoB],
-        timestamp: '2026-12-04T09:11:10Z',
-      },
-      'sessionEnd',
-    )
+    const a = cursorBubbles(Date.parse('2026-12-04T09:10:00Z'))
+    const b = cursorBubbles(Date.parse('2026-12-04T09:11:00Z'))
+    writeCursorStore(h, [
+      composer('sess-repo-a', repoA, [a.user(1), a.agent(10)], { name: 'Work on repo A' }),
+      composer('sess-repo-b', repoB, [b.user(1), b.agent(10)], { name: 'Work on repo B' }),
+    ])
+    const cc = claudeRows(Date.parse('2026-12-04T09:12:00Z'), repoB)
+    writeClaudeSession(h, repoB, 'cc-repo-b', [
+      cc.prompt(0, 'Claude in repo B'),
+      cc.assistant(5, 'm1', []),
+    ])
 
     const cliA = await runSessionsCli(repoA, ['sessions', '--json'])
     assert.equal(cliA.code, 0, cliA.stderr)
@@ -4880,9 +3382,11 @@ describe('global sessions.db and linked git worktree support', () => {
     const cliB = await runSessionsCli(repoB, ['sessions', '--json'])
     assert.equal(cliB.code, 0, cliB.stderr)
     const reportB = JSON.parse(cliB.stdout)
-    assert.equal(reportB.totalSessions, 1)
-    assert.equal(reportB.sessions.length, 1)
-    assert.equal(reportB.sessions[0].sessionId, 'sess-repo-b')
+    assert.equal(reportB.totalSessions, 2)
+    assert.deepEqual(reportB.sessions.map((s: { sessionId: string }) => s.sessionId).sort(), [
+      'cc-repo-b',
+      'sess-repo-b',
+    ])
   })
 
   test('collapses linked git worktrees to canonical repo_root, survives worktree deletion, and surfaces worktreePath', async () => {
@@ -4920,91 +3424,37 @@ describe('global sessions.db and linked git worktree support', () => {
     assert.equal(resolveWorktreeRoot(join(wtDir, 'src')), realWtDir)
     assert.notEqual(realWtDir, canonicalMain)
 
-    // Record a session in the main checkout.
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-main-01',
-        workspace_roots: [mainRepo],
+    // A session in the main checkout, and one inside the linked worktree (its file paths
+    // normalized against the worktree), read while the worktree still exists.
+    const main = cursorBubbles(Date.parse('2026-12-04T09:20:00Z'))
+    const wt = cursorBubbles(Date.parse('2026-12-04T09:25:00Z'))
+    writeCursorStore(h, [
+      composer('sess-main-01', mainRepo, [main.user(1), main.agent(10)], {
         model: 'composer-2.5',
-        timestamp: '2026-12-04T09:20:00Z',
-      },
-      'sessionStart',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-main-01',
-        workspace_roots: [mainRepo],
-        prompt: 'Main checkout session',
-        timestamp: '2026-12-04T09:20:01Z',
-      },
-      'beforeSubmitPrompt',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-main-01',
-        workspace_roots: [mainRepo],
-        timestamp: '2026-12-04T09:20:10Z',
-      },
-      'sessionEnd',
-    )
-
-    // Record a session inside the linked worktree (normalizing worktree file paths cleanly).
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-wt-01',
-        workspace_roots: [wtDir],
-        model: 'composer-2.5',
-        timestamp: '2026-12-04T09:25:00Z',
-      },
-      'sessionStart',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-wt-01',
-        workspace_roots: [wtDir],
-        prompt: 'Linked worktree feature edit',
-        timestamp: '2026-12-04T09:25:01Z',
-      },
-      'beforeSubmitPrompt',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-wt-01',
-        workspace_roots: [wtDir],
-        tool_name: 'Read',
-        tool_input: { path: join(wtDir, 'docs/guide.md') },
-        duration: 140,
-        timestamp: '2026-12-04T09:25:02Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-wt-01',
-        workspace_roots: [wtDir],
-        tool_name: 'Edit',
-        tool_input: { path: join(wtDir, 'src/app.ts') },
-        duration: 180,
-        timestamp: '2026-12-04T09:25:03Z',
-      },
-      'postToolUse',
-    )
-    ingestHookPayload(
-      'cursor',
-      {
-        conversation_id: 'sess-wt-01',
-        workspace_roots: [wtDir],
-        timestamp: '2026-12-04T09:25:10Z',
-      },
-      'sessionEnd',
-    )
+        name: 'Main checkout session',
+      }),
+      composer(
+        'sess-wt-01',
+        wtDir,
+        [
+          wt.user(1),
+          wt.tool(
+            2,
+            'read_file_v2',
+            { targetFile: join(wtDir, 'docs/guide.md') },
+            { durationMs: 140 },
+          ),
+          wt.tool(3, 'edit_file_v2', { relativeWorkspacePath: 'src/app.ts' }, { durationMs: 180 }),
+          wt.agent(10),
+        ],
+        {
+          model: 'composer-2.5',
+          name: 'Linked worktree feature edit',
+          branch: 'feat/worktree-test',
+        },
+      ),
+    ])
+    assert.equal(scan(mainRepo).read, 2)
 
     // Delete the linked worktree completely.
     execFileSync('git', ['worktree', 'remove', '--force', wtDir], {
@@ -5059,7 +3509,7 @@ describe('global sessions.db and linked git worktree support', () => {
   })
 })
 
-describe('hooks and git layout in linked worktrees', () => {
+describe('git layout in linked worktrees', () => {
   const git = (cwd: string, ...args: string[]) =>
     execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
 
@@ -5081,27 +3531,6 @@ describe('hooks and git layout in linked worktrees', () => {
       process.env.PATH = saved
     }
   }
-
-  test("hook command in a linked worktree without node_modules runs the main checkout's reeval", () => {
-    const mainRepo = makeTempRepo({ 'package.json': '{}\n' })
-    const wt = addWorktree(mainRepo, 'feat/hook-fallback')
-    const marker = join(dirname(wt), 'called.txt')
-    const mainBin = join(mainRepo, 'node_modules', '.bin', 'reeval')
-    mkdirSync(dirname(mainBin), { recursive: true })
-    writeFileSync(mainBin, `#!/bin/sh\nprintf '%s' "$*" > "${marker}"\nexit 1\n`, 'utf8')
-    chmodSync(mainBin, 0o755)
-
-    const res = spawnSync('sh', ['-c', buildHookCommand('claude-code', 'Stop')], {
-      cwd: wt,
-      env: { PATH: '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin' },
-      input: '{}',
-      encoding: 'utf8',
-    })
-    assert.equal(res.status, 0)
-    assert.equal(res.stdout, '')
-    assert.equal(res.stderr, '')
-    assert.equal(readFileSync(marker, 'utf8'), 'sessions _hook claude-code Stop')
-  })
 
   test('resolves roots and HEAD of a linked worktree from disk, with branch refs packed in the main repo', () => {
     const mainRepo = makeTempRepo({ 'a.txt': 'a\n' })
@@ -5190,39 +3619,6 @@ describe('hooks and git layout in linked worktrees', () => {
     assert.equal(snapshotContext(repo).repoRoot, checkout.repoRoot)
   })
 
-  test('init lists Claude Code settings in .worktreeinclude once and notes hook files new worktrees would miss', () => {
-    const repo = makeTempRepo({ '.worktreeinclude': '.env' })
-    // Hold the check-ignore note to this repo's own .gitignore, not the machine's global excludes.
-    git(repo, 'config', 'core.excludesFile', '/dev/null')
-    const include = join(repo, '.worktreeinclude')
-    const settings = '.claude/settings.local.json'
-
-    const dry = initSessionHooks({ cwd: repo, dryRun: true })
-    assert.deepEqual(dry.worktreeInclude, { path: '.worktreeinclude', status: 'updated' })
-    assert.equal(readFileSync(include, 'utf8'), '.env')
-
-    const first = initSessionHooks({ cwd: repo })
-    assert.deepEqual(first.worktreeInclude, { path: '.worktreeinclude', status: 'updated' })
-    assert.equal(readFileSync(include, 'utf8'), `.env\n${settings}\n`)
-    assert.equal(first.notes.length, 2)
-    assert.ok(first.notes[0]?.includes(`${settings} is not gitignored`))
-    assert.ok(first.notes[1]?.includes('Commit .cursor/hooks.json'))
-
-    writeFileSync(join(repo, '.gitignore'), `${settings}\n`, 'utf8')
-    git(repo, 'add', '.gitignore', '.worktreeinclude', '.cursor/hooks.json')
-    git(repo, 'commit', '-m', 'hooks')
-
-    const second = initSessionHooks({ cwd: repo })
-    assert.deepEqual(second.worktreeInclude, { path: '.worktreeinclude', status: 'unchanged' })
-    assert.equal(readFileSync(include, 'utf8'), `.env\n${settings}\n`)
-    assert.deepEqual(second.notes, [])
-
-    const cursorOnly = makeTempRepo({ 'AGENTS.md': '# Repo\n' })
-    const result = initSessionHooks({ cwd: cursorOnly, harnesses: ['cursor'] })
-    assert.equal(result.worktreeInclude, null)
-    assert.equal(existsSync(join(cursorOnly, '.worktreeinclude')), false)
-  })
-
   test('normalizes non-existent file paths through symlinked repo roots (e.g. macOS /var -> /private/var)', () => {
     const repo = makeTempRepo({ 'AGENTS.md': '# Repo\n' })
     const linkParent = mkdtempSync(join(tmpdir(), 'reeval-symlink-'))
@@ -5237,24 +3633,18 @@ describe('hooks and git layout in linked worktrees', () => {
     )
 
     // End-to-end thrash check when tool edits reference non-existent paths through a symlinked repo root.
-    for (const ts of ['2026-12-03T13:00:05Z', '2026-12-03T13:00:10Z', '2026-12-03T13:00:15Z']) {
-      ingestHookPayload(
-        'cursor',
-        {
-          session_id: 'sess-symlink-thrash',
-          cwd: symlinkRepo,
-          tool_name: 'edit_file',
-          tool_input: { file_path: join(symlinkRepo, 'docs/guide.mdx') },
-          timestamp: ts,
-        },
-        'postToolUse',
-      )
-    }
-    ingestHookPayload(
-      'cursor',
-      { session_id: 'sess-symlink-thrash', cwd: symlinkRepo, timestamp: '2026-12-03T13:00:20Z' },
-      'sessionEnd',
-    )
+    // End-to-end thrash check when a conversation in the symlinked folder edits a non-existent path
+    // through it.
+    const b = cursorBubbles(Date.parse('2026-12-03T13:00:00Z'))
+    writeCursorStore(h, [
+      composer('sess-symlink-thrash', symlinkRepo, [
+        b.user(1),
+        ...[5, 10, 15].map((s) =>
+          b.tool(s, 'edit_file_v2', { targetFile: join(symlinkRepo, 'docs/guide.mdx') }),
+        ),
+        b.agent(20),
+      ]),
+    ])
 
     const report = buildSessionsReport({ cwd: repo })
     assert.ok(

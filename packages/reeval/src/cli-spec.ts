@@ -105,8 +105,6 @@ export const FLAGS = {
   regrades: { type: 'boolean' },
   questions: { type: 'boolean' },
   oracle: { type: 'string', optional: true },
-  'claude-code': { type: 'boolean' },
-  cursor: { type: 'boolean' },
   harness: { type: 'string' },
   spec: { type: 'string' },
   'no-interactive': { type: 'boolean' },
@@ -810,7 +808,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
     usage: 'sessions',
     summary: 'Passive telemetry for interactive Claude Code and Cursor sessions',
     description:
-      'Inspect recorded Claude Code and Cursor sessions (opens interactive TUI on TTY, or static report non-TTY)',
+      'Inspect the Claude Code and Cursor sessions their transcripts on disk record (opens interactive TUI on TTY, or static report non-TTY)',
     options: [
       { flags: '--since <duration>', help: 'Only sessions in the last duration, e.g. 7d' },
       {
@@ -830,38 +828,12 @@ export const COMMANDS: Record<string, CommandSpec> = {
       { flags: '-v, --verbose', help: 'Include per-session details and event timelines' },
     ],
     sub: {
-      init: {
-        flags: ['agent', 'all', 'yes', 'claude-code', 'cursor', 'dry-run', 'json'],
-        positionals: 0,
-        usage: 'sessions init',
-        summary: 'Install fail-open project hooks for Claude Code and Cursor',
-        options: [
-          {
-            flags: '-a, --agent <name>',
-            help: 'Agent(s) to configure: claude-code, cursor (repeatable or comma-separated)',
-          },
-          { flags: '--all', help: 'Configure hooks for all supported agents without prompting' },
-          { flags: '-y, --yes', help: 'Accept defaults without prompting' },
-          { flags: '--claude-code', help: 'Install hooks for Claude Code only', hidden: true },
-          { flags: '--cursor', help: 'Install hooks for Cursor only', hidden: true },
-          { flags: '--dry-run', help: 'Show what would be written without modifying files' },
-          { flags: '--json', help: 'Output as JSON' },
-        ],
-      },
       uninstall: {
-        flags: ['agent', 'all', 'yes', 'claude-code', 'cursor', 'dry-run', 'json'],
+        flags: ['dry-run', 'json'],
         positionals: 0,
         usage: 'sessions uninstall',
-        summary: 'Remove reeval sessions hooks from Claude Code and Cursor',
+        summary: 'Remove the Claude Code and Cursor hooks an older reeval sessions init installed',
         options: [
-          {
-            flags: '-a, --agent <name>',
-            help: 'Agent(s) to remove hooks from: claude-code, cursor (repeatable or comma-separated)',
-          },
-          { flags: '--all', help: 'Remove hooks from all supported agents without prompting' },
-          { flags: '-y, --yes', help: 'Accept defaults without prompting' },
-          { flags: '--claude-code', help: 'Remove hooks from Claude Code only', hidden: true },
-          { flags: '--cursor', help: 'Remove hooks from Cursor only', hidden: true },
           { flags: '--dry-run', help: 'Show what would be removed without modifying files' },
           { flags: '--json', help: 'Output as JSON' },
         ],
@@ -903,7 +875,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
         flags: [],
         positionals: 2,
         usage: 'sessions _hook <harness> [event]',
-        summary: 'Internal fail-open hook entrypoint for Claude Code and Cursor',
+        summary: 'No-op kept for hooks an older reeval installed',
       },
     },
   },

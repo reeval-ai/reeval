@@ -188,7 +188,7 @@ function sessionsBox(r: SessionsReport): DashboardBox {
         sessionId: s.sessionId,
       })),
     },
-    empty: 'No sessions recorded yet. Run `reeval sessions init`.',
+    empty: 'No sessions recorded yet. Start a Claude Code or Cursor session in this repository.',
   }
 }
 

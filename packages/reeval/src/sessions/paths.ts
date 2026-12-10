@@ -746,7 +746,6 @@ export function isGitCommitCommand(command: string): boolean {
 }
 
 export const SESSIONS_DB_ENV = 'REEVAL_SESSIONS_DB'
-export const SESSIONS_SPOOL_RELATIVE = join('.reeval', 'sessions-spool')
 export const SESSIONS_SPECS_RELATIVE = join('.reeval', 'specs.json')
 
 /**
@@ -758,5 +757,3 @@ export function sessionsDbPath(env: NodeJS.ProcessEnv = process.env): string {
   if (override) return resolve(override)
   return join(configDir(env), 'sessions.db')
 }
-
-export const sessionsSpoolDir = (repoRoot: string) => join(repoRoot, SESSIONS_SPOOL_RELATIVE)

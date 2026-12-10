@@ -77,7 +77,8 @@ const isSessionHook =
   !process.argv.includes('-h') &&
   !process.argv.includes('--version')
 if (process.argv[2] === '__worker') await import('./engine/worker-entry.ts')
-else if (isSessionHook) await import('./sessions/hook-entry.ts')
+// Hooks an older reeval installed still run this on every agent event; it does nothing.
+else if (isSessionHook) process.exitCode = 0
 else if (process.argv.length === 3 && process.argv[2] === '--version') {
   takeSecretsFile()
   fastVersion()

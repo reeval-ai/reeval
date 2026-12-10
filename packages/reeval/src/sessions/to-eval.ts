@@ -5,7 +5,6 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { UsageError } from '../errors.ts'
 import { findSessionByIdOrPrefix, listSessionEvents, openSessionsDb } from './db.ts'
-import { drainPendingSpools, recomputeStaleSessionTimes } from './hook.ts'
 import {
   isValidationCommand,
   resolveRepoRoot,
@@ -13,6 +12,7 @@ import {
   sessionsDbPath,
   summarizeShellProgram,
 } from './paths.ts'
+import { scanSessions } from './scan.ts'
 import { classifySessionSlice, loadRepoSpecs } from './spec.ts'
 import type { NormalizedEvent, SessionRecord } from './types.ts'
 
@@ -147,11 +147,10 @@ export function generateSessionEval(options: {
   const repoRoot = resolveRepoRoot(options.cwd)
   const worktreeRoot = resolveWorktreeRoot(options.cwd)
   const dbPath = options.dbPath ?? sessionsDbPath()
-  drainPendingSpools(repoRoot, dbPath)
-  recomputeStaleSessionTimes(repoRoot, dbPath)
+  scanSessions(repoRoot, { dbPath })
   if (!existsSync(dbPath)) {
     throw new UsageError(
-      `No sessions database found at ${dbPath}. Run \`reeval sessions init\` and record a session first.`,
+      `No sessions database found at ${dbPath}. Record a Claude Code or Cursor session in this repository first.`,
     )
   }
 

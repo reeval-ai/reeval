@@ -135,6 +135,19 @@ export type SessionSubagentUsage = 'counted' | 'missing' | 'unknown'
  */
 export type SessionCostSource = 'recorded' | 'estimated'
 
+/**
+ * How a session was recorded: `transcript`, read from the files its harness keeps on disk;
+ * `hook`, by the hooks an older reeval installed.
+ */
+export type SessionSource = 'transcript' | 'hook'
+
+/**
+ * Where a session's tokens come from: `harness`, what the harness recorded with the session;
+ * `usage_export`, the rows of Cursor's usage export made during the session (Cursor keeps none on
+ * disk); `none`, nowhere, so the tokens and cost are unknown rather than zero.
+ */
+export type SessionUsageSource = 'harness' | 'usage_export' | 'none'
+
 /** One model's tokens in a session, split the way they're billed. */
 export type ModelUsage = {
   /** Null when the harness named no model for these calls. */
@@ -192,6 +205,10 @@ export type SessionRecord = {
   subagentCount?: number
   /** Whether `inputTokens` … `costUsd` count those subagents; null when it spawned none. */
   subagentUsage?: SessionSubagentUsage | null
+  /** How it was recorded; `hook` when absent. */
+  source?: SessionSource
+  /** Where its tokens come from; `harness` when absent. */
+  usageSource?: SessionUsageSource
   updatedAt: string
 }
 

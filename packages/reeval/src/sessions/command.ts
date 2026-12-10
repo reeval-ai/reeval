@@ -1,5 +1,5 @@
-// CLI command handler for `reeval sessions` and its subcommands (`init`, `uninstall`,
-// `cursor-usage`, `to-eval`, `_hook`).
+// CLI command handler for `reeval sessions` and its subcommands (`uninstall`, `cursor-usage`,
+// `to-eval`).
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { Flags } from '../cli-spec.ts'
@@ -26,16 +26,7 @@ import {
   writeCursorUsageSyncState,
 } from './cursor-usage.ts'
 import { openSessionsDb } from './db.ts'
-import { runHookFailOpen } from './hook.ts'
-import {
-  formatInitOutput,
-  formatUninstallOutput,
-  initSessionHooks,
-  parseAgentSelection,
-  promptSessionAgents,
-  uninstallSessionHooks,
-} from './init.ts'
-import { resolveWorktreeRoot, sessionsDbPath } from './paths.ts'
+import { sessionsDbPath } from './paths.ts'
 import {
   comparePeriods,
   formatComparison,
@@ -50,6 +41,7 @@ import { refreshSessionPrices } from './pricing.ts'
 import { buildSessionsReport, formatSessionsMarkdown, formatSessionsReport } from './report.ts'
 import { generateSessionEval } from './to-eval.ts'
 import { isSessionHarness, SESSION_HARNESSES, type SessionHarness } from './types.ts'
+import { formatUninstallOutput, uninstallSessionHooks } from './uninstall.ts'
 
 /** Parses `--since`: `7d`, `12h`, `2w` or `90m`, in milliseconds. */
 function sinceMs(value: string): number {
@@ -67,11 +59,6 @@ export type SessionsIo = {
   cwd: string
   stdin?: NodeJS.ReadStream
   stdout?: NodeJS.WriteStream
-  /** Injectable prompt hook for tests; defaults to `@clack/prompts` multiselect on TTY. */
-  promptAgents?: (
-    repoRoot: string,
-    action: 'install' | 'remove',
-  ) => Promise<SessionHarness[] | null>
   /** Injectable TUI launcher for tests; defaults to the live Ink TUI. */
   launchTui?: (options: {
     cwd: string
@@ -103,59 +90,18 @@ export async function sessionsCommand(
 ): Promise<number> {
   const [sub, ...rest] = args
   if (!sub) return runSessionsView(flags, io)
-  if (sub === 'init') return runInit(flags, io)
   if (sub === 'uninstall') return runUninstall(flags, io)
   if (sub === 'cursor-usage') return runCursorUsage(flags, rest, io)
   if (sub === 'to-eval') return runToEval(flags, rest, io)
-  if (sub === '_hook') return runHookFailOpen(rest[0], rest[1])
+  // Hooks an older reeval installed still call this; sessions are read from disk instead.
+  if (sub === '_hook') return 0
   throw new UsageError(
-    `Unknown command "sessions ${sub}". Use reeval sessions, or reeval sessions init, uninstall, cursor-usage or to-eval.`,
+    `Unknown command "sessions ${sub}". Use reeval sessions, or reeval sessions uninstall, cursor-usage or to-eval.`,
   )
 }
 
-async function resolveSelectedHarnesses(
-  flags: Flags,
-  io: SessionsIo,
-  action: 'install' | 'remove',
-): Promise<SessionHarness[] | null> {
-  const explicit = parseAgentSelection({
-    ...(flags.agent ? { agents: flags.agent } : {}),
-    all: !!flags.all,
-    claudeCode: !!flags['claude-code'],
-    cursor: !!flags.cursor,
-  })
-  if (explicit) return explicit
-
-  const isTTY = Boolean(io.stdin?.isTTY && io.stdout?.isTTY)
-  if (isTTY && !flags.yes && !flags.json) {
-    const repoRoot = resolveWorktreeRoot(io.cwd)
-    const prompt = io.promptAgents ?? promptSessionAgents
-    return prompt(repoRoot, action)
-  }
-
-  return [...SESSION_HARNESSES]
-}
-
-async function runInit(flags: Flags, io: SessionsIo): Promise<number> {
-  const harnesses = await resolveSelectedHarnesses(flags, io, 'install')
-  if (!harnesses || harnesses.length === 0) return 0
-  const result = initSessionHooks({
-    cwd: io.cwd,
-    harnesses,
-    dryRun: !!flags['dry-run'],
-  })
-  io.out(flags.json ? JSON.stringify(result, null, 2) : formatInitOutput(result))
-  return 0
-}
-
 async function runUninstall(flags: Flags, io: SessionsIo): Promise<number> {
-  const harnesses = await resolveSelectedHarnesses(flags, io, 'remove')
-  if (!harnesses || harnesses.length === 0) return 0
-  const result = uninstallSessionHooks({
-    cwd: io.cwd,
-    harnesses,
-    dryRun: !!flags['dry-run'],
-  })
+  const result = uninstallSessionHooks({ cwd: io.cwd, dryRun: !!flags['dry-run'] })
   io.out(flags.json ? JSON.stringify(result, null, 2) : formatUninstallOutput(result))
   return 0
 }

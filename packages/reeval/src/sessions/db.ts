@@ -130,7 +130,23 @@ CREATE TABLE IF NOT EXISTS sessions (
   subagent_usage TEXT,
   updated_at TEXT NOT NULL,
   -- The SESSION_TIME_RULES its times were measured by; NULL when an older reeval measured them.
-  time_rules INTEGER
+  time_rules INTEGER,
+  -- 'transcript' when read from the harness's files on disk; NULL when hooks recorded it.
+  source TEXT,
+  -- 'usage_export' or 'none' (see SessionUsageSource); NULL when the harness recorded them.
+  usage_source TEXT
+);
+
+-- One transcript or store entry a repository's scan read, so an unchanged one is skipped next
+-- time. Per repository: a scan also records the files it found belong to another one.
+CREATE TABLE IF NOT EXISTS scan_sources (
+  path TEXT NOT NULL,
+  harness TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  repo_root TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  scanned_at TEXT NOT NULL,
+  PRIMARY KEY (repo_root, path)
 );
 
 CREATE TABLE IF NOT EXISTS events (
@@ -226,6 +242,8 @@ function isSessionsSchemaCurrent(db: DatabaseSync): boolean {
       'time_rules',
       'cost_source',
       'model_usage',
+      'source',
+      'usage_source',
     ]) &&
     hasAll('session_agents', ['tokens_reported']) &&
     hasAll('events', ['detail', 'agent_id', 'error_sig']) &&
@@ -269,6 +287,12 @@ export function openSessionsDb(dbPath = sessionsDbPath()): DatabaseSync {
     }
     if (!cols.some((c) => c.name === 'model_usage')) {
       db.exec('ALTER TABLE sessions ADD COLUMN model_usage TEXT')
+    }
+    if (!cols.some((c) => c.name === 'source')) {
+      db.exec('ALTER TABLE sessions ADD COLUMN source TEXT')
+    }
+    if (!cols.some((c) => c.name === 'usage_source')) {
+      db.exec('ALTER TABLE sessions ADD COLUMN usage_source TEXT')
     }
     const agentCols = db.prepare('PRAGMA table_info(session_agents)').all() as Array<{
       name?: string
@@ -414,7 +438,8 @@ export function readLatestSnapshotHash(db: DatabaseSync, repoRoot: string): stri
  */
 function rowToSession(r: Record<string, unknown>, pricer?: () => SessionPricer): SessionRecord {
   const session = storedSession(r)
-  if (session.costUsd !== null || !pricer) return session
+  // A session whose tokens are unknown has no cost to estimate.
+  if (session.costUsd !== null || !pricer || session.usageSource === 'none') return session
   const costUsd = estimateSessionCostUsd(session, pricer())
   return costUsd === null ? session : { ...session, costUsd, costSource: 'estimated' }
 }
@@ -478,6 +503,9 @@ function storedSession(r: Record<string, unknown>): SessionRecord {
     preCompacts: Number(r.pre_compacts ?? 0),
     subagentCount: Number(r.subagent_count ?? 0),
     subagentUsage: SUBAGENT_USAGES.find((u) => u === r.subagent_usage) ?? null,
+    source: r.source === 'transcript' ? 'transcript' : 'hook',
+    usageSource:
+      r.usage_source === 'usage_export' || r.usage_source === 'none' ? r.usage_source : 'harness',
     updatedAt: String(r.updated_at),
   }
 }
@@ -607,7 +635,7 @@ export function upsertSessionWithEvents(
         cost_usd, cost_source, model_usage, bundle_hash_start, bundle_hash_end, bundle_modified,
         eager_tokens, lazy_tokens_available, lazy_tokens_read,
         tool_calls, tool_errors, pre_compacts, subagent_count, subagent_usage, updated_at,
-        time_rules
+        time_rules, source, usage_source
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?,
@@ -615,7 +643,7 @@ export function upsertSessionWithEvents(
         ?, ?, ?, ?, ?, ?,
         ?, ?, ?,
         ?, ?, ?, ?, ?, ?,
-        ?
+        ?, ?, ?
       )
       ON CONFLICT(session_id) DO UPDATE SET
         repo_root = excluded.repo_root,
@@ -658,6 +686,8 @@ export function upsertSessionWithEvents(
         subagent_count = excluded.subagent_count,
         subagent_usage = excluded.subagent_usage,
         updated_at = excluded.updated_at,
+        source = excluded.source,
+        usage_source = excluded.usage_source,
         time_rules = CASE WHEN ? THEN excluded.time_rules ELSE sessions.time_rules END`,
     ).run(
       session.sessionId,
@@ -693,6 +723,10 @@ export function upsertSessionWithEvents(
       session.subagentUsage ?? null,
       session.updatedAt,
       SESSION_TIME_RULES,
+      session.source === 'transcript' ? 'transcript' : null,
+      session.usageSource === 'usage_export' || session.usageSource === 'none'
+        ? session.usageSource
+        : null,
       turns !== undefined ? 1 : 0,
     )
 
@@ -793,84 +827,6 @@ export function upsertSessionWithEvents(
     if (deleteOrphanIds?.length) {
       const orphans = deleteOrphanIds.filter((id) => id !== session.sessionId)
       deleteSessionsInTx(db, orphans)
-    }
-    db.exec('COMMIT')
-  } catch (error) {
-    try {
-      db.exec('ROLLBACK')
-    } catch {}
-    throw error
-  }
-}
-
-/** Sessions whose times an older `SESSION_TIME_RULES` (or an older reeval) measured. */
-export function listSessionsWithStaleTimes(db: DatabaseSync): SessionRecord[] {
-  const rows = db
-    .prepare(
-      'SELECT * FROM sessions WHERE time_rules IS NULL OR time_rules < ? ORDER BY started_at',
-    )
-    .all(SESSION_TIME_RULES) as Array<Record<string, unknown>>
-  return rows.map((row) => rowToSession(row))
-}
-
-/** Whether a recorded session's times were measured by an older `SESSION_TIME_RULES`. */
-export function sessionTimesAreStale(db: DatabaseSync, sessionId: string): boolean {
-  const row = db.prepare('SELECT time_rules FROM sessions WHERE session_id = ?').get(sessionId) as
-    | { time_rules: number | null }
-    | undefined
-  return row !== undefined && (row.time_rules === null || row.time_rules < SESSION_TIME_RULES)
-}
-
-/** A session's times measured again, for `updateSessionTimes`. */
-export type SessionTimes = {
-  durationMs: number | null
-  /** The session's turn count, when it was counted again. */
-  turns?: number
-  /** Each turn's active time, by turn; a stored turn not in it gets none. */
-  turnActiveMs: ReadonlyMap<number, number | null>
-  /** A stored event's duration, or `undefined` to keep the one it has. */
-  eventDurationMs: (e: NormalizedEvent) => number | null | undefined
-  /** A stored subagent's duration, or `undefined` to keep the one it has. */
-  agentDurationMs: (a: SessionAgentRecord) => number | null | undefined
-}
-
-/**
- * Replaces a session's times in place, leaving its tokens and events otherwise as they are, and
- * marks them measured by the current `SESSION_TIME_RULES`.
- */
-export function updateSessionTimes(db: DatabaseSync, sessionId: string, times: SessionTimes): void {
-  db.exec('BEGIN IMMEDIATE')
-  try {
-    db.prepare(
-      'UPDATE sessions SET duration_ms = ?, turns = COALESCE(?, turns), time_rules = ? WHERE session_id = ?',
-    ).run(times.durationMs, times.turns ?? null, SESSION_TIME_RULES, sessionId)
-    const turns = db
-      .prepare('SELECT turn FROM session_turns WHERE session_id = ?')
-      .all(sessionId) as Array<{ turn: number }>
-    const setTurn = db.prepare(
-      'UPDATE session_turns SET active_ms = ? WHERE session_id = ? AND turn = ?',
-    )
-    for (const { turn } of turns) {
-      setTurn.run(times.turnActiveMs.get(Number(turn)) ?? null, sessionId, turn)
-    }
-    const setEvent = db.prepare('UPDATE events SET duration_ms = ? WHERE id = ?')
-    const events = db.prepare('SELECT * FROM events WHERE session_id = ?').all(sessionId) as Array<
-      Record<string, unknown>
-    >
-    for (const row of events) {
-      const ms = times.eventDurationMs(rowToEvent(row))
-      if (ms !== undefined) setEvent.run(ms, row.id as number)
-    }
-    const setAgent = db.prepare(
-      'UPDATE session_agents SET duration_ms = ? WHERE session_id = ? AND agent_id = ?',
-    )
-    const agents = db
-      .prepare('SELECT * FROM session_agents WHERE session_id = ?')
-      .all(sessionId) as Array<Record<string, unknown>>
-    for (const row of agents) {
-      const agent = rowToAgent(row)
-      const ms = times.agentDurationMs(agent)
-      if (ms !== undefined) setAgent.run(ms, sessionId, agent.agentId)
     }
     db.exec('COMMIT')
   } catch (error) {
@@ -1016,4 +972,54 @@ export function listRepoRoots(
     sessions: Number(r.n ?? 0),
     lastStartedAt: String(r.last ?? ''),
   }))
+}
+
+/** A transcript or store file a scan read, and what it held. */
+export type ScanSource = {
+  path: string
+  harness: SessionHarness
+  sessionId: string
+  repoRoot: string
+  /** Changes whenever the file, or anything else the session was read from, changes. */
+  fingerprint: string
+  scannedAt: string
+}
+
+export function getScanSource(db: DatabaseSync, repoRoot: string, path: string): ScanSource | null {
+  const r = db
+    .prepare('SELECT * FROM scan_sources WHERE repo_root = ? AND path = ?')
+    .get(repoRoot, path) as Record<string, unknown> | undefined
+  if (!r) return null
+  return {
+    path: String(r.path),
+    harness: r.harness as SessionHarness,
+    sessionId: String(r.session_id),
+    repoRoot: String(r.repo_root),
+    fingerprint: String(r.fingerprint),
+    scannedAt: String(r.scanned_at),
+  }
+}
+
+export function saveScanSource(db: DatabaseSync, source: ScanSource): void {
+  db.prepare(
+    `INSERT OR REPLACE INTO scan_sources (path, harness, session_id, repo_root, fingerprint, scanned_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run(
+    source.path,
+    source.harness,
+    source.sessionId,
+    source.repoRoot,
+    source.fingerprint,
+    source.scannedAt,
+  )
+}
+
+/** The worktree paths this repository's stored sessions ran in, removed worktrees included. */
+export function listSessionWorktrees(db: DatabaseSync, repoRoot: string): string[] {
+  const rows = db
+    .prepare(
+      'SELECT DISTINCT worktree_path FROM sessions WHERE repo_root = ? AND worktree_path IS NOT NULL',
+    )
+    .all(repoRoot) as Array<{ worktree_path: string }>
+  return rows.map((r) => r.worktree_path)
 }

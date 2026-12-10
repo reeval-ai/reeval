@@ -91,6 +91,11 @@ describe('parseCommandLine', () => {
   test("the program's own @ is kept outside a package runner", () => {
     assert.deepEqual(parseCommandLine('./tool@2 run'), [{ program: 'tool@2', args: ['run'] }])
   })
+
+  test("a line shell-quote can't parse is read as plain words instead of throwing", () => {
+    const line = ['node -e "console.log(`$', '{plural(n, x)}`)"'].join('')
+    assert.equal(parseCommandLine(line)[0]?.program, 'node')
+  })
 })
 
 describe('shellCommands', () => {

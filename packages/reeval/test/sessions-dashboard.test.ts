@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import stringWidth from 'string-width'
-import { ingestHookPayload } from '../src/sessions/hook.ts'
 import {
   buildDashboardBoxes,
   DASHBOARD_BOX_ROWS,
@@ -28,6 +27,7 @@ import {
   type TuiState,
 } from '../src/sessions/tui-model.ts'
 import { colors, stripAnsi } from '../src/ui/colors.ts'
+import { type SessionsHome, scan, sessionsHome, writeClaudeSession } from './support/sessions.ts'
 
 const dirs: string[] = []
 // Sessions price from the bundled table only: no fetch, and no models.dev copy from this machine.
@@ -35,12 +35,16 @@ process.env.XDG_CACHE_HOME = mkdtempSync(join(tmpdir(), 'reeval-sessions-cache-'
 process.env.REEVAL_SESSIONS_NO_PRICE_FETCH = '1'
 delete process.env.REEVAL_PRICES
 let savedDbEnv: string | undefined
+let h: SessionsHome
 
 beforeEach(() => {
   savedDbEnv = process.env.REEVAL_SESSIONS_DB
   const dbDir = mkdtempSync(join(tmpdir(), 'reeval-dashboard-db-'))
   dirs.push(dbDir)
   process.env.REEVAL_SESSIONS_DB = join(dbDir, 'sessions.db')
+  h = sessionsHome()
+  dirs.push(h.home)
+  h.env.REEVAL_SESSIONS_DB = process.env.REEVAL_SESSIONS_DB
 })
 
 afterEach(() => {
@@ -57,9 +61,8 @@ function makeRepo(): string {
   return dir
 }
 
-/** Records a Claude Code session with one failing `gh` call in a 190s turn. */
+/** Writes and scans a Claude Code session with one failing `gh` call in a 190s turn. */
 function recordSession(repo: string, id: string, day: string): void {
-  const transcript = join(repo, `${id}.jsonl`)
   const rows = [
     {
       type: 'user',
@@ -106,17 +109,13 @@ function recordSession(repo: string, id: string, day: string): void {
       message: { role: 'assistant', usage: { input_tokens: 10, output_tokens: 20 }, content: [] },
     },
   ]
-  writeFileSync(transcript, `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`)
-  ingestHookPayload(
-    'claude-code',
-    { session_id: id, cwd: repo, timestamp: `${day}T10:00:00Z` },
-    'SessionStart',
+  writeClaudeSession(
+    h,
+    repo,
+    id,
+    rows.map((r) => ({ ...r, sessionId: id, cwd: repo })),
   )
-  ingestHookPayload(
-    'claude-code',
-    { session_id: id, cwd: repo, transcript_path: transcript, timestamp: `${day}T10:05:00Z` },
-    'SessionEnd',
-  )
+  scan(repo, h)
 }
 
 function recordedRepo(): string {
@@ -131,7 +130,7 @@ const press = (st: TuiState, ...keys: Array<Parameters<typeof reduceTuiKey>[1]>)
 
 describe('dashboard boxes', () => {
   test('summarize sessions, friction, long turns and tokens from the report', () => {
-    const snap = loadTuiSnapshot({ cwd: recordedRepo() })
+    const snap = loadTuiSnapshot({ env: h.env, cwd: recordedRepo() })
     const boxes = buildDashboardBoxes(snap.report)
     assert.deepEqual(
       boxes.map((b) => b.id),
@@ -161,7 +160,7 @@ describe('dashboard boxes', () => {
   })
 
   test('show an empty message when there is nothing to report', () => {
-    const snap = loadTuiSnapshot({ cwd: makeRepo() })
+    const snap = loadTuiSnapshot({ env: h.env, cwd: makeRepo() })
     const lines = renderDashboardLines(
       initialDashboardState(),
       buildDashboardBoxes(snap.report),
@@ -176,7 +175,7 @@ describe('dashboard boxes', () => {
 describe('dashboard rendering', () => {
   for (const width of [140, 80]) {
     test(`grid lines fit a ${width}-column terminal`, () => {
-      const snap = loadTuiSnapshot({ cwd: recordedRepo() })
+      const snap = loadTuiSnapshot({ env: h.env, cwd: recordedRepo() })
       const boxes = buildDashboardBoxes(snap.report)
       const lines = renderDashboardLines(initialDashboardState(), boxes, width, colors(false))
       for (const l of lines) {
@@ -196,7 +195,7 @@ describe('dashboard rendering', () => {
   }
 
   test('an opened box lists every row and expands details', () => {
-    const snap = loadTuiSnapshot({ cwd: recordedRepo() })
+    const snap = loadTuiSnapshot({ env: h.env, cwd: recordedRepo() })
     const boxes = buildDashboardBoxes(snap.report)
     const state: DashboardState = {
       box: 'friction',
@@ -214,11 +213,13 @@ describe('dashboard rendering', () => {
 })
 
 describe('reduceDashboardKey', () => {
-  // The suite body runs before `beforeEach` sets REEVAL_SESSIONS_DB, so name a DB of its own.
+  // The suite body runs before `beforeEach` sets up a home and DB, so make its own.
   const dbDir = mkdtempSync(join(tmpdir(), 'reeval-dashboard-db-'))
   dirs.push(dbDir)
+  const home = sessionsHome()
+  dirs.push(home.home)
   const boxes = buildDashboardBoxes(
-    loadTuiSnapshot({ cwd: makeRepo(), dbPath: join(dbDir, 'sessions.db') }).report,
+    loadTuiSnapshot({ env: home.env, cwd: makeRepo(), dbPath: join(dbDir, 'sessions.db') }).report,
   )
   const step = (s: DashboardState, key: Parameters<typeof reduceDashboardKey>[2]) => {
     const a = reduceDashboardKey(s, boxes, key)
@@ -258,7 +259,7 @@ describe('reduceDashboardKey', () => {
 
 describe('dashboard in the TUI', () => {
   test('is the first tab and Tab cycles dashboard, threads, overview', () => {
-    let st = createInitialTuiState(loadTuiSnapshot({ cwd: makeRepo() }))
+    let st = createInitialTuiState(loadTuiSnapshot({ env: h.env, cwd: makeRepo() }))
     assert.equal(st.tab, 'dashboard')
     st = press(st, { input: '', tab: true })
     assert.equal(st.tab, 'threads')
@@ -272,7 +273,7 @@ describe('dashboard in the TUI', () => {
   })
 
   test('Enter on a row opens its session, and closing it returns to the dashboard', () => {
-    let st = createInitialTuiState(loadTuiSnapshot({ cwd: recordedRepo() }))
+    let st = createInitialTuiState(loadTuiSnapshot({ env: h.env, cwd: recordedRepo() }))
     st = press(st, { input: '2' }, { input: '', return: true })
     assert.equal(st.dashboard.open, 'friction')
     st = press(st, { input: '', return: true })
@@ -286,7 +287,7 @@ describe('dashboard in the TUI', () => {
   })
 
   test('a thread opened from the threads list does not jump to the dashboard', () => {
-    let st = createInitialTuiState(loadTuiSnapshot({ cwd: recordedRepo() }), 'threads')
+    let st = createInitialTuiState(loadTuiSnapshot({ env: h.env, cwd: recordedRepo() }), 'threads')
     st = press(st, { input: '', rightArrow: true }, { input: '', rightArrow: true })
     assert.notEqual(st.detailSessionId, null)
     st = press(st, { input: '', escape: true })
@@ -297,7 +298,7 @@ describe('dashboard in the TUI', () => {
     const a = recordedRepo()
     const b = makeRepo()
     recordSession(b, 'sess-cccc', '2026-12-03')
-    let st = createInitialTuiState(loadTuiSnapshot({ cwd: a }))
+    let st = createInitialTuiState(loadTuiSnapshot({ env: h.env, cwd: a }))
     assert.deepEqual(
       st.snapshot.projects.map((p) => [p.repoRoot, p.sessions]),
       [
@@ -317,7 +318,7 @@ describe('dashboard in the TUI', () => {
     st = press(st, { input: 'p' }, { input: '', escape: true })
     assert.equal(st.projectPicker, null)
 
-    const switched = createInitialTuiState(loadTuiSnapshot({ cwd: b }))
+    const switched = createInitialTuiState(loadTuiSnapshot({ env: h.env, cwd: b }))
     assert.equal(switched.snapshot.repoRoot, b)
     assert.equal(switched.snapshot.report.totalSessions, 1)
   })
@@ -327,7 +328,7 @@ describe('dashboard review fixes', () => {
   test('wide characters keep every grid line within the terminal width', () => {
     const repo = makeRepo()
     recordSession(repo, 'sess-wide', '2026-12-01')
-    const snap = loadTuiSnapshot({ cwd: repo })
+    const snap = loadTuiSnapshot({ env: h.env, cwd: repo })
     const report = {
       ...snap.report,
       sessions: snap.report.sessions.map((s) => ({
@@ -376,7 +377,7 @@ describe('dashboard review fixes', () => {
   })
 
   test('the session log lists one row per session, and Enter opens that session', () => {
-    let st = createInitialTuiState(loadTuiSnapshot({ cwd: recordedRepo() }))
+    let st = createInitialTuiState(loadTuiSnapshot({ env: h.env, cwd: recordedRepo() }))
     st = press(st, { input: '', return: true })
     assert.equal(st.dashboard.open, 'sessions')
     assert.equal(st.dashboard.row, 'sess-bbbb')
@@ -387,7 +388,7 @@ describe('dashboard review fixes', () => {
   })
 
   test('the selection and expanded rows follow their items when rows reorder', () => {
-    const snap = loadTuiSnapshot({ cwd: recordedRepo() })
+    const snap = loadTuiSnapshot({ env: h.env, cwd: recordedRepo() })
     let st = createInitialTuiState(snap)
     st = press(st, { input: '6' }, { input: '', return: true }, { input: '', downArrow: true })
     const selected = st.dashboard.row
@@ -415,7 +416,7 @@ describe('dashboard review fixes', () => {
   })
 
   test('Esc and ← collapse an expanded row before closing the list', () => {
-    let st = createInitialTuiState(loadTuiSnapshot({ cwd: recordedRepo() }))
+    let st = createInitialTuiState(loadTuiSnapshot({ env: h.env, cwd: recordedRepo() }))
     st = press(st, { input: '2' }, { input: '', return: true }, { input: '', rightArrow: true })
     assert.equal(st.dashboard.expanded.size, 1)
     st = press(st, { input: '', escape: true })
@@ -428,7 +429,7 @@ describe('dashboard review fixes', () => {
   })
 
   test('/ inside a thread opened from the dashboard searches threads', () => {
-    let st = createInitialTuiState(loadTuiSnapshot({ cwd: recordedRepo() }))
+    let st = createInitialTuiState(loadTuiSnapshot({ env: h.env, cwd: recordedRepo() }))
     st = press(st, { input: '2' }, { input: '', return: true }, { input: '', return: true })
     assert.equal(st.detailSessionId, 'sess-bbbb')
     st = press(st, { input: '/' })
@@ -443,7 +444,7 @@ describe('dashboard review fixes', () => {
     const a = recordedRepo()
     const b = makeRepo()
     recordSession(b, 'sess-cccc', '2026-12-03')
-    let st = createInitialTuiState(loadTuiSnapshot({ cwd: a }))
+    let st = createInitialTuiState(loadTuiSnapshot({ env: h.env, cwd: a }))
     st = press(st, { input: 'p' })
     assert.equal(st.projectPicker, a)
     st = applyTuiSnapshot(st, {
@@ -455,7 +456,7 @@ describe('dashboard review fixes', () => {
     st = press(st, { input: 'p' }, { input: 'q' })
     assert.equal(st.quit, true)
 
-    let search = createInitialTuiState(loadTuiSnapshot({ cwd: a }), 'threads')
+    let search = createInitialTuiState(loadTuiSnapshot({ env: h.env, cwd: a }), 'threads')
     search = press(search, { input: '/' }, { input: 'p' })
     assert.equal(search.projectPicker, null)
     assert.equal(search.searchQuery, 'p')
