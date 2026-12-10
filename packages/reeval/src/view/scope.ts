@@ -38,7 +38,6 @@ export function runScope(record: RunRecord): RunScope {
     config: {
       environment: config.environment,
       trials: config.trials,
-      bestOf: config.bestOf,
       judgeModel: config.judgeModel,
       threshold: config.threshold,
       timeoutMs: config.timeoutMs,

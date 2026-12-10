@@ -3,7 +3,7 @@ import { appendFile, readFile, rm, rmdir } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { inspect } from 'node:util'
 import { detectAgent } from 'std-env'
-import { ENGINE_ENV, type EngineReady } from './background.ts'
+import { ENGINE_ENV, type EngineReady, useBackgroundEngine } from './background.ts'
 import { parseCli } from './cli-parse.ts'
 import { commandHelpText, type Flags, helpText } from './cli-spec.ts'
 import type { DownloadWatch } from './cloud-files.ts'
@@ -33,10 +33,11 @@ import {
   UsageError,
   withSuiteHistory,
 } from './config.ts'
+import { ORACLE_NAME } from './contract/shared.ts'
 import { ciRunner, directOnCloud, isDirect, rootlessPodmanSwitch, setupEgress } from './egress.ts'
 import { budgetMarker } from './engine/budget.ts'
 import type { CollectedPlan, EngineRun, PlannedItem } from './engine/node.ts'
-import { inCI, loadEnvFiles } from './env.ts'
+import { inCI, inPlayground, loadEnvFiles } from './env.ts'
 import { environmentSandbox, placedSandbox, workspaceLabel } from './environment.ts'
 import {
   abandonedSockets,
@@ -53,8 +54,6 @@ import {
   teeRenderer,
 } from './events.ts'
 import { gatewayScope, modelGatewayOrNone, resolveModelGateway } from './gateway/models.ts'
-import { openRouterFallbacks } from './gateway/openrouter-models.ts'
-import { vertexSettingsIn } from './gateway/vertex.ts'
 import { author, gitInfo, runnerInfo, runtimeInfo } from './history/provenance.ts'
 import type { GitInfo, RunInvocation } from './history/types.ts'
 import {
@@ -69,10 +68,9 @@ import {
 import { judgeModelName, unusedGatewayKey } from './judge/index.ts'
 import { type LiveKept, type LiveProgressWriter, writeLiveProgress } from './live.ts'
 import { checkSuiteAgents, harnessId, plannedSandboxes, plannedSandboxIds } from './options.ts'
-import { ORACLE_NAME } from './oracle/define.ts'
 import { asOwnReads } from './own-reads.ts'
 import type { PlanDocument, RunPlan } from './plan.ts'
-import { preflight, type SandboxVersions } from './preflight.ts'
+import type { SandboxVersions } from './preflight.ts'
 import type { PlannedEvalQuestionCall } from './questions/runner.ts'
 import { isPlaceholder, redactSecrets, registerSecret, stripCredentials } from './redact.ts'
 import { logInvocation } from './report/invocations.ts'
@@ -117,7 +115,6 @@ import {
 } from './sandbox/kinds.ts'
 import { heldSecrets, hostEnv, readSecretsFile, SECRETS_SERVICE } from './secrets-file.ts'
 import { localStudio } from './store/resolve.ts'
-import { isRemote, pullStore, storeCredentials } from './store/sync.ts'
 import { clip, formatDuration } from './text.ts'
 import { checkTraitKeys, traitFilters, traitFlags } from './traits.ts'
 import type {
@@ -168,7 +165,13 @@ const EXPECTED_ERRORS = [
   'NewerSchemaError',
 ]
 /** Errors that exit 3: reeval couldn't reach what the run needs, not a mistake in the command. */
-const INFRA_ERRORS = ['PreflightInfraError', 'StoreError', 'EventStreamError', 'CloudError']
+const INFRA_ERRORS = [
+  'PreflightInfraError',
+  'StoreError',
+  'EventStreamError',
+  'CloudError',
+  'PlaygroundError',
+]
 
 const EXIT = {
   ok: 0,
@@ -281,11 +284,22 @@ async function run(argv: string[]): Promise<number> {
     return EXIT.ok
   }
   if (command === 'init') {
-    const { initCommand } = await import('./init.ts')
-    return initCommand(values, filters, {
-      out: (s) => console.log(s),
+    const { initCommand, initHelloWorldCommand } = await import('./init.ts')
+    const io = {
+      out: (s: string) => console.log(s),
       input: process.stdin,
       output: process.stdout,
+      cwd: process.cwd(),
+    }
+    if (filters[0] === 'hello-world') {
+      return initHelloWorldCommand(values, filters.slice(1), io)
+    }
+    return initCommand(values, filters, io)
+  }
+  if (command === 'try') {
+    const { tryCommand } = await import('./try.ts')
+    return tryCommand(values, filters, {
+      out: (s: string) => console.log(s),
       cwd: process.cwd(),
     })
   }
@@ -420,6 +434,11 @@ async function run(argv: string[]): Promise<number> {
     })
   }
   if (command === 'studio') {
+    if (inPlayground()) {
+      const { playgroundStudioLines } = await import('./studio/command.ts')
+      for (const line of playgroundStudioLines()) console.log(line)
+      return EXIT.ok
+    }
     const config = await historyConfig(configPath, 'studio', values.suite, values)
     localStudio(config)
     const { studioCommand } = await import('./studio/command.ts')
@@ -603,14 +622,17 @@ async function historyConfig(
   const history = values['all-branches']
     ? { ...config.history, scope: 'all' as const }
     : config.history
-  if (isRemote(history) && command in PULLS && !values.offline) {
-    const { cachedAt, unreachable } = await pullStore(history)
-    if (unreachable) {
-      console.error(
-        yellow(
-          `${history.store.name} is unreachable (${unreachable}); showing the runs pulled at ${cachedAt}`,
-        ),
-      )
+  if (history.store.kind !== 'local' && command in PULLS && !values.offline) {
+    const { isRemote, pullStore } = await import('./store/sync.ts')
+    if (isRemote(history)) {
+      const { cachedAt, unreachable } = await pullStore(history)
+      if (unreachable) {
+        console.error(
+          yellow(
+            `${history.store.name} is unreachable (${unreachable}); showing the runs pulled at ${cachedAt}`,
+          ),
+        )
+      }
     }
   }
   return { ...config, history }
@@ -1440,7 +1462,10 @@ async function cloudTarget(
     const why = result.why.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())
     if (!setup.dryRun) {
       console.log(dim(`Running here, not in the cloud: ${why}`))
-      if (setup.recording) storeCredentials(setup.config.history)
+      if (setup.recording && setup.config.history.store.kind !== 'local') {
+        const { storeCredentials } = await import('./store/sync.ts')
+        storeCredentials(setup.config.history)
+      }
     }
     return {
       target: { kind: 'local', why },
@@ -1569,15 +1594,16 @@ async function runCommand(
   }
   // A run that draws the interactive list runs in the background, and this terminal follows it.
   if (
-    !ENGINE &&
-    !bundled &&
-    (flags.detach ||
-      (setup.output.interactive &&
-        !setup.dryRun &&
-        url === undefined &&
-        eventsFileFlag === undefined &&
-        process.platform !== 'win32' &&
-        !wantsCloud(runFlags, setup.config)))
+    useBackgroundEngine({
+      engine: ENGINE,
+      bundled: Boolean(bundled),
+      detach: !!flags.detach,
+      interactive: setup.output.interactive,
+      dryRun: setup.dryRun,
+      hasEventsUrl: url !== undefined,
+      hasEventsFile: eventsFileFlag !== undefined,
+      cloud: wantsCloud(runFlags, setup.config),
+    })
   ) {
     return inBackground(flags, setup.config.root)
   }
@@ -2251,7 +2277,13 @@ async function prepareRun(
       (suite?.record ?? config.record) === 'always' ||
       ((suite?.record ?? config.record) === 'ci' && inCI()))
   // A cloud run's credentials are checked once it's known to run here.
-  if (recording && !flags['dry-run'] && !wantsCloud(flags, config)) {
+  if (
+    recording &&
+    !flags['dry-run'] &&
+    !wantsCloud(flags, config) &&
+    config.history.store.kind !== 'local'
+  ) {
+    const { storeCredentials } = await import('./store/sync.ts')
     storeCredentials(config.history)
   }
   let trials: number | undefined
@@ -2399,9 +2431,10 @@ async function startRun(
 ): Promise<StartedRun> {
   const startedAt = new Date()
   const git = bundled ? bundled.git : await gitInfo(config.root, [config.history.dir])
-  const { worktreePatch } = await import('./history/state.ts')
   const patch =
-    git?.dirty && !bundled ? await worktreePatch(config.root, [config.history.dir]) : null
+    git?.dirty && !bundled && !dryRun
+      ? await (await import('./history/state.ts')).worktreePatch(config.root, [config.history.dir])
+      : null
   const who = bundled?.author ?? (await author(config.root))
   const { stagingDir } = await import('./results.ts')
   const { scratchDir } = await import('./history/files.ts')
@@ -2672,8 +2705,7 @@ async function executeRun(
       ? noteRetries(planned, stagingDir, ctx.previous, false)
       : { errored: new Set<string>() }
     const completed = completedKeysFor(planned, stagingDir, ctx.previous)
-    // A retry runs the infra errors and the trials a cancel stopped, and nothing else: not even
-    // a trial the run skipped, such as one a best-of cell didn't need.
+    // A retry runs the infra errors and the trials a cancel stopped, and nothing else.
     if (ctx.retry) {
       for (const { key } of planned) {
         const was = previousTrial(ctx.previous, key)
@@ -2962,23 +2994,28 @@ async function executeRun(
       if (row.plan.skip || !models) continue
       const evalKey = row.family?.id ?? row.id
       if (plannedQuestions.has(evalKey)) continue
-      const qs = (row.plan.questions ?? [])
-        .filter((q) => !q.skipped)
-        .map((q): PlannedEvalQuestionCall => {
-          const model = models.questionModel(config, q, row.id, judge)
-          const gateway = resolveModelGateway(model, undefined, scope, 'the question model')
-          return {
-            n: q.n,
-            question: q.question,
-            ...(q.pairwise ? { pairwise: true } : {}),
-            model,
-            ...(gateway ? { gateway } : {}),
-            ...(gateway === 'openrouter' && openRouterFallbacks(scope.gateways)
-              ? { fallbacks: true }
-              : {}),
-            ...(gateway === 'vertex' ? { vertex: vertexSettingsIn(scope.gateways) } : {}),
-          }
+      const active = (row.plan.questions ?? []).filter((q) => !q.skipped)
+      const qs: PlannedEvalQuestionCall[] = []
+      for (const q of active) {
+        const model = models.questionModel(config, q, row.id, judge)
+        const gateway = resolveModelGateway(model, undefined, scope, 'the question model')
+        const fallbacks =
+          gateway === 'openrouter' &&
+          (await import('./gateway/openrouter-models.ts')).openRouterFallbacks(scope.gateways)
+        const vertex =
+          gateway === 'vertex'
+            ? (await import('./gateway/vertex.ts')).vertexSettingsIn(scope.gateways)
+            : undefined
+        qs.push({
+          n: q.n,
+          question: q.question,
+          ...(q.pairwise ? { pairwise: true } : {}),
+          model,
+          ...(gateway ? { gateway } : {}),
+          ...(fallbacks ? { fallbacks: true } : {}),
+          ...(vertex ? { vertex } : {}),
         })
+      }
       for (const q of qs) if (typeof q.model === 'string') questionModels.add(q.model)
       if (qs.length) plannedQuestions.set(evalKey, qs)
     }
@@ -3051,7 +3088,10 @@ async function executeRun(
       renderer.onEvent({ type: 'notice', at: Date.now(), level: 'warn', text })
     }
     try {
-      const { GRADER_HARNESS } = await import('./grade/sandbox.ts')
+      const [{ GRADER_HARNESS }, { preflight }] = await Promise.all([
+        import('./grade/sandbox.ts'),
+        import('./preflight.ts'),
+      ])
       sandboxVersions = await preflight(
         skipped
           .filter((p) => !p.trial.plan.skip)
@@ -3448,7 +3488,7 @@ run(process.argv.slice(2))
     (error: unknown) => {
       const name = (error as Error).name
       const infra = INFRA_ERRORS.includes(name)
-      if (name === 'StoreError') invocation.machineState = true
+      if (name === 'StoreError' || name === 'PlaygroundError') invocation.machineState = true
       const expected = error instanceof UsageError || EXPECTED_ERRORS.includes(name) || infra
       console.error(red(`reeval: ${redactSecrets((error as Error).message)}`))
       if (!expected && process.env.REEVAL_DEBUG) console.error(redactSecrets(inspect(error)))

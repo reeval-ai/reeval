@@ -7,11 +7,11 @@
 // linked in by its real path, is.
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname, extname, relative, sep } from 'node:path'
-import { originalText } from '../engine/loader.ts'
 import { DefinitionError, OWN_DIRS } from '../environment.ts'
 import { canonicalJson } from '../eval-source.ts'
 import { sha256 } from '../ids.ts'
 import { resolveImport } from '../jiti.ts'
+import { lookupOriginalText } from '../source-lookup.ts'
 
 const SPECIFIER =
   /\b(?:import|export)\s+(?:type\s+)?(?:[^'"`;]*?\sfrom\s*)?['"]([^'"]+)['"]|\b(?:import|require)\s*\(\s*['"]([^'"]+)['"]\s*\)/g
@@ -70,7 +70,7 @@ export function functionDigest(
       `${where} is a bound or built-in function, whose source reeval can't read to fingerprint the grader. Pass the function itself, e.g. (c) => …, not fn.bind(…).`,
     )
   }
-  const source = originalText(text, file) ?? text
+  const source = lookupOriginalText(text, file) ?? text
   return sha256(
     canonicalJson({ source, ...(file && isFile(file) ? { module: moduleDigest(file) } : {}) }),
   )

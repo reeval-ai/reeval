@@ -75,7 +75,7 @@ const sorted = (facts: TrialFacts): TrialFacts => ({
 
 describe('trialFacts', () => {
   test("agrees with history.db's tool_calls, skill_uses and context_reads on every corpus run", {
-    skip: !nodeAtLeast(process.versions.node) && 'reeval query needs Node 22.16',
+    skip: !nodeAtLeast(process.versions.node) && 'reeval query needs Node 24',
   }, async () => {
     let trials = 0
     let calls = 0

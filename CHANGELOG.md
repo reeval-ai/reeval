@@ -1,5 +1,83 @@
 # Changelog
 
+## [0.35.1](https://github.com/reeval-ai/reeval/compare/v0.35.0...v0.35.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **harnesses:** avoid BSD chmod failure on macOS and fix install lock teardown race ([#1271](https://github.com/reeval-ai/reeval/issues/1271)) ([0c1e09a](https://github.com/reeval-ai/reeval/commit/0c1e09a965919d578e8fdfc773875fd553734c5b))
+
+## [0.35.0](https://github.com/reeval-ai/reeval/compare/v0.34.0...v0.35.0) (2026-12-09)
+
+
+### Features
+
+* **cli:** add compact tokens column to result tables ([#1259](https://github.com/reeval-ai/reeval/issues/1259)) ([818adee](https://github.com/reeval-ai/reeval/commit/818adeed76613d720e950bea0287dc00e4db8f4e))
+* **cli:** add reeval try command and hide studio from CLI listings ([#1257](https://github.com/reeval-ai/reeval/issues/1257)) ([07ce19a](https://github.com/reeval-ai/reeval/commit/07ce19ad8858dbafd54f2058075ef4cda22073b6))
+* **fx:** record model-call telemetry on host() via in-process fx-relay ([#1246](https://github.com/reeval-ai/reeval/issues/1246)) ([4ca113a](https://github.com/reeval-ai/reeval/commit/4ca113a4d766f4a051cc81181997dea21e74a60d))
+* **host:** capture model-call telemetry via in-process proxy for all harnesses ([#1248](https://github.com/reeval-ai/reeval/issues/1248)) ([539ffb0](https://github.com/reeval-ai/reeval/commit/539ffb03d12f48816df535b985fa90e038882840))
+* **metrics:** align trials config, pass@k/pass^k estimators, and report tables ([#1242](https://github.com/reeval-ai/reeval/issues/1242)) ([6ffa04a](https://github.com/reeval-ai/reeval/commit/6ffa04a6ca4035aba111a17c5ba0699bafc43a78))
+* **ui:** always show summary table at end of reeval run ([#1247](https://github.com/reeval-ai/reeval/issues/1247)) ([ea382ae](https://github.com/reeval-ai/reeval/commit/ea382ae4b78f689b9fb2f72bf42f9eb534e9ebb8))
+
+
+### Bug Fixes
+
+* **agents:** wait for killed process groups to exit in local().close() ([#1269](https://github.com/reeval-ai/reeval/issues/1269)) ([00609bf](https://github.com/reeval-ai/reeval/commit/00609bfa4d8e3dd13cdf98b4aa6f9a21187a65b2))
+* **cli:** polish run output, hide studio hints, and remove report-only labels ([#1270](https://github.com/reeval-ai/reeval/issues/1270)) ([24a0a31](https://github.com/reeval-ai/reeval/commit/24a0a31a1c957de03b31100a79e2e5d3c7da7258))
+* **cursor:** accept reasoningTokens in stream format and telemetry ([#1255](https://github.com/reeval-ai/reeval/issues/1255)) ([ba9aec3](https://github.com/reeval-ai/reeval/commit/ba9aec3b671b31c257b518b4044d0ae9906ab186))
+* **daytona:** support @daytona/sdk 2.x via daytona.v0 ([#1143](https://github.com/reeval-ai/reeval/issues/1143)) ([62ef077](https://github.com/reeval-ai/reeval/commit/62ef077c42582aec861811d57b281f9d2d520e6d))
+* **fx:** bump fx to 0.0.19 and capture statusless command output ([#1252](https://github.com/reeval-ai/reeval/issues/1252)) ([8ab43d4](https://github.com/reeval-ai/reeval/commit/8ab43d44022dc7038c6594f9fc63bfe9de213481))
+* **sandbox-docker:** clear colliding node/npm/pnpm paths in toolchainDockerfile ([#1258](https://github.com/reeval-ai/reeval/issues/1258)) ([3f711fd](https://github.com/reeval-ai/reeval/commit/3f711fd70639cd2da13c1019a28f03bf0fd38a2d))
+
+## [0.34.0](https://github.com/reeval-ai/reeval/compare/v0.33.0...v0.34.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* **metrics:** align pass^k with unbiased pass@k across matched k=3 windows ([#1236](https://github.com/reeval-ai/reeval/issues/1236))
+
+### Features
+
+* **cli:** add internal REEVAL_PLAYGROUND env control knob ([#1226](https://github.com/reeval-ai/reeval/issues/1226)) ([d478522](https://github.com/reeval-ai/reeval/commit/d478522c08909b1575f24660bff48e7c1d804b78))
+* **cli:** add reeval init hello-world starter ([#1230](https://github.com/reeval-ai/reeval/issues/1230)) ([5bea683](https://github.com/reeval-ai/reeval/commit/5bea683adef1fc05922f12efe321c616294acb3c))
+* **cli:** polish reeval init tree output and auto-install ([#1231](https://github.com/reeval-ai/reeval/issues/1231)) ([8c2bb33](https://github.com/reeval-ai/reeval/commit/8c2bb338ef7fc968c24f91de3ad40b9d8438ad7e))
+* **fx:** run fx-relay in-process on host() sandboxes ([#1218](https://github.com/reeval-ai/reeval/issues/1218)) ([f0fc055](https://github.com/reeval-ai/reeval/commit/f0fc055f0e95181f1649a15b5efaed185db294af))
+* **metrics:** align pass^k with unbiased pass@k across matched k=3 windows ([#1236](https://github.com/reeval-ai/reeval/issues/1236)) ([78b75d5](https://github.com/reeval-ai/reeval/commit/78b75d569e0327989e19073c3a7be4590e4b40a4))
+* **reeval:** validate direct() model capabilities fail-fast ([#1235](https://github.com/reeval-ai/reeval/issues/1235)) ([df5400a](https://github.com/reeval-ai/reeval/commit/df5400a3545c467b34c356e5088bbb719da99685))
+* **sandbox:** add REEVAL_NO_HOST_WARNING to silence host() warnings ([#1224](https://github.com/reeval-ai/reeval/issues/1224)) ([75772b9](https://github.com/reeval-ai/reeval/commit/75772b98f0fddb94bde278760a631a3476d1e845))
+* **ui:** auto-open first running eval and allow opening finished evals ([#1225](https://github.com/reeval-ai/reeval/issues/1225)) ([78648c9](https://github.com/reeval-ai/reeval/commit/78648c9b0dbbb070580dea3f78abf27e2a5ebea5))
+
+
+### Bug Fixes
+
+* **metrics:** align multi-case pass^k/pass@k, rounding, and CLI rollup ([#1238](https://github.com/reeval-ai/reeval/issues/1238)) ([a70db3c](https://github.com/reeval-ai/reeval/commit/a70db3c89fe579cbbee748d61ef1ea8a4e1c08d7))
+* **sandbox:** expose allocated bridge port on host() sandboxes ([#1216](https://github.com/reeval-ai/reeval/issues/1216)) ([f737b25](https://github.com/reeval-ai/reeval/commit/f737b259be231c339097e81ea44f22116da853f3))
+
+
+### Performance Improvements
+
+* **cli:** cut startup imports, use native Node TypeScript, and require Node &gt;=24 ([#1219](https://github.com/reeval-ai/reeval/issues/1219)) ([bc60ed3](https://github.com/reeval-ai/reeval/commit/bc60ed325fba05b5b0d019dd3584e1027949e26c))
+* **engine:** reuse collect workers and support in-process worker and foreground TUI ([#1220](https://github.com/reeval-ai/reeval/issues/1220)) ([6020204](https://github.com/reeval-ai/reeval/commit/6020204bf67edfc02b3bd2cfebfe8c0bea0d6ff1))
+
+## [0.33.0](https://github.com/reeval-ai/reeval/compare/v0.32.0...v0.33.0) (2026-12-04)
+
+
+### Features
+
+* **sandbox:** add host() sandbox for running harnesses without Docker ([#1209](https://github.com/reeval-ai/reeval/issues/1209)) ([dec4df9](https://github.com/reeval-ai/reeval/commit/dec4df9e0d79f28719402b46ba7fd089a5d2b98e))
+
+
+### Bug Fixes
+
+* **antigravity:** bump agy to 1.5.23 and map new built-in tools ([#1181](https://github.com/reeval-ai/reeval/issues/1181)) ([559e5da](https://github.com/reeval-ai/reeval/commit/559e5da8cc594c8488f7eb43757c3bff6c647272))
+* **ci:** replace removed --profile flag with --suite ([#1172](https://github.com/reeval-ai/reeval/issues/1172)) ([d6f023f](https://github.com/reeval-ai/reeval/commit/d6f023f09019513f831706a2e5288aaea9e30567))
+* **cli:** match bare eval names against case-based evals ([#1173](https://github.com/reeval-ai/reeval/issues/1173)) ([73c403f](https://github.com/reeval-ai/reeval/commit/73c403f2ab1c48dc7fe097e19a9a72812826fd91))
+* **fx:** bump fx to 0.0.18 and handle toolbox skill loads ([#1182](https://github.com/reeval-ai/reeval/issues/1182)) ([baf5ff5](https://github.com/reeval-ai/reeval/commit/baf5ff5ba22bc8ab40080416cc9c99ae9ee72528))
+* **goose:** bump Goose to 1.61.1 and handle extensionless tool calls ([#1178](https://github.com/reeval-ai/reeval/issues/1178)) ([601e00d](https://github.com/reeval-ai/reeval/commit/601e00d0f81c4fdf6fd7104552f6712348ba23d8))
+* **opencode:** bump @opencode/cli to 2.4.4 and adapt to Interactions API ([#1183](https://github.com/reeval-ai/reeval/issues/1183)) ([71a570d](https://github.com/reeval-ai/reeval/commit/71a570dc058efa0c65683cd1dd8017d2c9e7070a))
+* resolve Node 22.16/24 SQLite bindings, macOS test regressions, and timing flakes ([#1163](https://github.com/reeval-ai/reeval/issues/1163)) ([aba5280](https://github.com/reeval-ai/reeval/commit/aba5280b43a1ac23f754b47ee0ee996e4972e2b5))
+* **types:** make secret.fromEnv() assignable to provider credential types ([#1171](https://github.com/reeval-ai/reeval/issues/1171)) ([ec74aa3](https://github.com/reeval-ai/reeval/commit/ec74aa3db2ce9f6bce42c6147cd4e5161dd87dc0))
+
 ## [0.32.0](https://github.com/reeval-ai/reeval/compare/v0.31.0...v0.32.0) (2026-12-03)
 
 

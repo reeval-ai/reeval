@@ -167,9 +167,9 @@ A `typesafe-ai/` `judge.model` uses `TYPESAFE_AI_API_KEY` directly when it is se
 
 `DAYTONA_API_KEY` is the Daytona API key for `daytona()`, unless `createDaytona({ apiKey })` names another variable. It stays on the host.
 
-## `DAYTONA_API_URL`
+## `DAYTONA_V0_API_URL`
 
-`DAYTONA_API_URL` points `daytona()` at another Daytona API, such as `http://127.0.0.1:3000/api` for a local one. With no value, reeval uses Daytona's own.
+`DAYTONA_V0_API_URL` points `daytona()` at another Daytona API, such as `http://127.0.0.1:3000/api` for a local one. With no value, reeval uses Daytona's own.
 
 ## `VERCEL_TOKEN`
 
@@ -190,6 +190,14 @@ A `typesafe-ai/` `judge.model` uses `TYPESAFE_AI_API_KEY` directly when it is se
 ## `REEVAL_ALLOW_HOST_SANDBOX`
 
 `REEVAL_ALLOW_HOST_SANDBOX=1` opts `reeval run` into executing unisolated `host()` sandboxes directly on the current machine, equivalent to passing `--allow-host`.
+
+## `REEVAL_NO_HOST_WARNING`
+
+A non-empty `REEVAL_NO_HOST_WARNING` other than `0` or `false` hides the `host()` sandbox plan warning and the harness credential-forwarding fallback warning. It does not bypass `--allow-host` or `REEVAL_ALLOW_HOST_SANDBOX=1`.
+
+## `REEVAL_PLAYGROUND_URL`
+
+`REEVAL_PLAYGROUND_URL` sets the base URL `reeval try <id>` fetches bare snapshot ids from (default `https://try.reeval.ai`). Full snapshot URLs use their own origin.
 
 ## `AWS_REGION`
 

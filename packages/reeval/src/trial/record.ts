@@ -1,5 +1,6 @@
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import { AgentError, statusCause } from '@reeval/agents'
 import { debugLog } from '../debug/trial.ts'
@@ -15,6 +16,7 @@ import { sandboxProvider } from '../options.ts'
 import { redactJson, redactJsonText, redactSecrets, redactSplitSecrets } from '../redact.ts'
 import { InfraError, RunStopped, type Sandbox } from '../sandbox/index.ts'
 import { PrepareError } from '../sandbox/provider.ts'
+import { lookupOriginalStack } from '../source-lookup.ts'
 import { capMiddle, clip } from '../text.ts'
 import type {
   ErrorKind,
@@ -141,6 +143,19 @@ const oneLine = (text: string) =>
 /** How many `cause`s deep a recorded stack follows. */
 const CAUSE_DEPTH = 5
 
+/** Convert native ESM `file://` stack frames to local paths so project roots strip cleanly. */
+const stripFileUrls = (stack: string): string =>
+  stack.replace(
+    /^(\s+at (?:async )?(?:.*\()?)(file:\/\/.+?)(:\d+:\d+\)?)$/gm,
+    (_whole, before: string, url: string, after: string) => {
+      try {
+        return `${before}${fileURLToPath(url)}${after}`
+      } catch {
+        return `${before}${url}${after}`
+      }
+    },
+  )
+
 /** `error`'s stack, then each of its `cause`s' as `Caused by: …`, as Python's traceback chains them. */
 function chainedStack(error: Error): string | undefined {
   let stack = error.stack
@@ -151,7 +166,7 @@ function chainedStack(error: Error): string | undefined {
     stack = `${stack ?? `${error.name}: ${error.message}`}\nCaused by: ${said}`
     cause = cause instanceof Error ? cause.cause : undefined
   }
-  return stack
+  return stack ? (lookupOriginalStack(stack) ?? stripFileUrls(stack)) : undefined
 }
 
 /** An `EvalError`'s meta, masked; past `OBSERVATION_INLINE` of JSON, a marker saying how big it was. */
@@ -250,7 +265,17 @@ export function recordEgress(a: Trial, sandbox: Sandbox | undefined): void {
     const hosts = expectedBlocked.map((h) => `${h.host}:${h.port} ×${h.connections}`).join(', ')
     debugLog('gateway', `expected blocks, not logged per request: ${hosts} · ${expected.why}`)
   }
-  a.record.servedModels = sandbox?.servedModels?.() ?? null
+  const recordedModels = sandbox?.servedModels?.()
+  if (recordedModels !== undefined) {
+    a.record.servedModels = recordedModels
+  } else if (!traffic) {
+    const fromCalls = [
+      ...new Set((sandbox?.modelCalls?.() ?? []).flatMap((c) => (c.model ? [c.model] : []))),
+    ]
+    a.record.servedModels = fromCalls.length ? fromCalls : null
+  } else {
+    a.record.servedModels = null
+  }
   const asked = sandbox?.askedModels?.() ?? []
   if (asked.length) a.record.askedModels = asked
   const upstreams = sandbox?.upstreams?.() ?? []

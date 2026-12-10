@@ -13,7 +13,7 @@ export const OPENCODE_PACKAGE_JSON = `{
   "dependencies": {
     "@agentclientprotocol/sdk": "1.9.0",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@opencode/cli": "2.4.4",
+    "@opencode/cli": "2.4.6",
     "ws": "8.21.0",
     "zod": "4.6.7"
   }
@@ -21,7 +21,7 @@ export const OPENCODE_PACKAGE_JSON = `{
 `
 
 export const OPENCODE_PNPM_WORKSPACE = `allowBuilds:
-  '@opencode/cli@2.4.4': true
+  '@opencode/cli@2.4.6': true
 ignoredOptionalDependencies:
   - '@opencode/cli-linux-arm64-musl'
   - '@opencode/cli-linux-x64-baseline-musl'
@@ -45,8 +45,8 @@ importers:
         specifier: 1.32.2
         version: 1.32.2(zod@4.6.7)
       '@opencode/cli':
-        specifier: 2.4.4
-        version: 2.4.4
+        specifier: 2.4.6
+        version: 2.4.6
       ws:
         specifier: 8.21.0
         version: 8.21.0
@@ -77,53 +77,53 @@ packages:
       '@cfworker/json-schema':
         optional: true
 
-  '@opencode/cli-darwin-arm64@2.4.4':
-    resolution: {integrity: sha512-byY+VGC4mANHudXNcEqlqh9AIXoZahlf+FcfAIPF59JLSw+rwjn1U8tTIzusQg0FgnZ5C2qRnLeMvqkSMgpGpw==}
+  '@opencode/cli-darwin-arm64@2.4.6':
+    resolution: {integrity: sha512-ofQ6QaPmN1JvCQqM/n+VWDKM6dibb5TH6TH+97bXXY77hJBIfNCIpv2kU3RNWpLzherLGQDUKriPh7/mdOGGsA==}
     cpu: [arm64]
     os: [darwin]
 
-  '@opencode/cli-darwin-x64-baseline@2.4.4':
-    resolution: {integrity: sha512-56tsKK9qH8P/q/LqpbzrJ+3eh2So748d5Ir+LfCcqqGvsoRVUMSnly0hn1stDZviVxNPtaI+UKYMt4mSH8f8og==}
+  '@opencode/cli-darwin-x64-baseline@2.4.6':
+    resolution: {integrity: sha512-1CTMkbxrqZTTBU6dFJTTYS3auV9r4rH8icIlp7pEkAeokx5MZMOk+JVg+Z3TZ3dQDwKlMU4LgEQBULNYxckaqQ==}
     cpu: [x64]
     os: [darwin]
 
-  '@opencode/cli-darwin-x64@2.4.4':
-    resolution: {integrity: sha512-5IDzfo90/5q5I5hNK7imwEpblVyigdS1y0rk2FHemlgKfNxWnB8wAEQa5RwNCVmxsFFftVUUeozSpPD/iaXwhg==}
+  '@opencode/cli-darwin-x64@2.4.6':
+    resolution: {integrity: sha512-EuD7JEO6gKyPh9id0jIjlk4mdpVaPwv1gV6UsDUVLSUH1CTTOAZGxYFu3EF9jBKckG56YIMLT+rwjjtS+rqmiQ==}
     cpu: [x64]
     os: [darwin]
 
-  '@opencode/cli-linux-arm64@2.4.4':
-    resolution: {integrity: sha512-gPmiO1m5jQS7efiF8x+3PfwueW6HCS94uC1cN5VLgTjH8GsQG3C5SbVdVZFFoZ704sV8Xjhj8xT3NdHeNDiPLQ==}
+  '@opencode/cli-linux-arm64@2.4.6':
+    resolution: {integrity: sha512-cEi/8gfcYAuYBNfWfvhBfjv37fgdpN4rDEP+x8QXt8OaSQEibJsIneUVUtzi3Bq/J53fAY+kdaNnGwvV2uz94Q==}
     cpu: [arm64]
     os: [linux]
 
-  '@opencode/cli-linux-x64-baseline@2.4.4':
-    resolution: {integrity: sha512-EdeFjxgx6zEzMdFj2Q30Xo/EpDz8C39KYltiCQahbnuo/JiUWl7ykmVHeqVtHBB4/u+W4fAvCQXYj6CBNUJcxg==}
+  '@opencode/cli-linux-x64-baseline@2.4.6':
+    resolution: {integrity: sha512-S//87LCQjXTllsp1/rD+DzAHbVkJz7FJdAkCpo75mvbtH8ew2mhjjASpqmLq7jxNMapH4Nxv6THY+U1HLsJ27A==}
     cpu: [x64]
     os: [linux]
 
-  '@opencode/cli-linux-x64@2.4.4':
-    resolution: {integrity: sha512-INPN459nna3+9qIsYpbUHL/lNRNFJG8xO6F80FGoVThDp/zsuLTdMpFRvzTvAp0qjA0q4Ob5b/ZJFopyEViYRQ==}
+  '@opencode/cli-linux-x64@2.4.6':
+    resolution: {integrity: sha512-yTgIhVV52NAgbbRQZ+p/Y7nhGIXLuqJQXjE6LpVXjll77YsjFdpOrx1wXWHfswXoZHnwpY4MEKf5Kz40eBBU6g==}
     cpu: [x64]
     os: [linux]
 
-  '@opencode/cli-windows-arm64@2.4.4':
-    resolution: {integrity: sha512-XniEeXNB1drRAKfUVhbt3Tv8KueGjKMyvSdfM8JAzfWaR6pmxXLFGONvF7WwPSZMVzcV2t6LYrsUwKchiV69wA==}
+  '@opencode/cli-windows-arm64@2.4.6':
+    resolution: {integrity: sha512-Tt4dC9lgyrBkIh7iOqYVM9V8DaGlRt7S3vUAIAB1vldY5TmYWHY3RlVUAfal+wLHEScnhYXr5ZgqEft+xP1C4w==}
     cpu: [arm64]
     os: [win32]
 
-  '@opencode/cli-windows-x64-baseline@2.4.4':
-    resolution: {integrity: sha512-VkvurP0kQtNWtPg1vburQC7wxwtRMsEGpzLNqrPjEiFGBFnnQU9je+V0uX1iplP7+FlP8YqtbcxHMro+AXzkfQ==}
+  '@opencode/cli-windows-x64-baseline@2.4.6':
+    resolution: {integrity: sha512-1pdg8Wth2n5Ym6/qHRpQRyN/op5wO/F3SPwqWCu+WtmFsU6X54yd/+V1bL6qdBSpmEM4efCorPlrfd5NHUp90A==}
     cpu: [x64]
     os: [win32]
 
-  '@opencode/cli-windows-x64@2.4.4':
-    resolution: {integrity: sha512-8Hvn4pQEMA3eomp4q9yh6JARa2erqI0ViOWVSUWSvIZfG/4+8tujsbpsG/dcmMfzX7FzoX940xQMHTzR7sjkjg==}
+  '@opencode/cli-windows-x64@2.4.6':
+    resolution: {integrity: sha512-lBEHAAxGi/qzwSxrBKEF07ZBNyevXAwzuP6heFHQGB/m/pY8fygO4KMnlpuXQ4ETOAAW6WBNAY7YM3XW1DC0DQ==}
     cpu: [x64]
     os: [win32]
 
-  '@opencode/cli@2.4.4':
-    resolution: {integrity: sha512-WMm4Id5cAbFmdw6KWl1Gts6YQ8ZPCXbjNKDHiKYoNB3k6xtDlR3J8k2Efh8U4EFU4mMMqrjt7U8utzJBEDLSTw==}
+  '@opencode/cli@2.4.6':
+    resolution: {integrity: sha512-f6iY0kqnuu2DeMJY07+yCM2iLZB4HxBAHeZvNkFzAghOXJkzvZFsotMTXFYqL7jAYlsWF+Rwdec/egTV9aYuXA==}
     cpu: [arm64, x64]
     os: [darwin, linux, win32]
     hasBin: true
@@ -289,8 +289,8 @@ packages:
     resolution: {integrity: sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==}
     engines: {node: '>= 0.4'}
 
-  hono@4.13.23:
-    resolution: {integrity: sha512-OS90dj7dcsftEEWCOef8jRbnHE5lbrOq0hNRqjSyPsOnaGZvvfof1KS05hQNb4kUOCfDq1mG3PmHoX37DMnHQg==}
+  hono@4.13.24:
+    resolution: {integrity: sha512-p981GJXImXdtToFBi2P9SiopUeDDqGiFYj/J29F0bNw9QiiTS/pyU5MwA2VhJCOdg0BD9rCamVrxVSv23PxPeg==}
     engines: {node: '>=16.9.0'}
 
   http-errors@2.0.1:
@@ -318,8 +318,8 @@ packages:
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
 
-  jose@6.2.19:
-    resolution: {integrity: sha512-NnThKzdK4dJTUQOBoMB0bF3Xmw4EtbFTo4xzeLaoBwcuOdBVDQcKB3/86DUTWjVMXkZOdaqZVo2OU6DllhS+9Q==}
+  jose@6.3.1:
+    resolution: {integrity: sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg==}
 
   json-schema-traverse@1.0.0:
     resolution: {integrity: sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug==}
@@ -505,13 +505,13 @@ snapshots:
     dependencies:
       zod: 4.6.7
 
-  '@hono/node-server@2.1.11(hono@4.13.23)':
+  '@hono/node-server@2.1.11(hono@4.13.24)':
     dependencies:
-      hono: 4.13.23
+      hono: 4.13.24
 
   '@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)':
     dependencies:
-      '@hono/node-server': 2.1.11(hono@4.13.23)
+      '@hono/node-server': 2.1.11(hono@4.13.24)
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
@@ -521,8 +521,8 @@ snapshots:
       eventsource-parser: 3.1.1
       express: 5.3.0
       express-rate-limit: 8.7.5(express@5.3.0)
-      hono: 4.13.23
-      jose: 6.2.19
+      hono: 4.13.24
+      jose: 6.3.1
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.2
       raw-body: 3.0.2
@@ -531,44 +531,44 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@opencode/cli-darwin-arm64@2.4.4':
+  '@opencode/cli-darwin-arm64@2.4.6':
     optional: true
 
-  '@opencode/cli-darwin-x64-baseline@2.4.4':
+  '@opencode/cli-darwin-x64-baseline@2.4.6':
     optional: true
 
-  '@opencode/cli-darwin-x64@2.4.4':
+  '@opencode/cli-darwin-x64@2.4.6':
     optional: true
 
-  '@opencode/cli-linux-arm64@2.4.4':
+  '@opencode/cli-linux-arm64@2.4.6':
     optional: true
 
-  '@opencode/cli-linux-x64-baseline@2.4.4':
+  '@opencode/cli-linux-x64-baseline@2.4.6':
     optional: true
 
-  '@opencode/cli-linux-x64@2.4.4':
+  '@opencode/cli-linux-x64@2.4.6':
     optional: true
 
-  '@opencode/cli-windows-arm64@2.4.4':
+  '@opencode/cli-windows-arm64@2.4.6':
     optional: true
 
-  '@opencode/cli-windows-x64-baseline@2.4.4':
+  '@opencode/cli-windows-x64-baseline@2.4.6':
     optional: true
 
-  '@opencode/cli-windows-x64@2.4.4':
+  '@opencode/cli-windows-x64@2.4.6':
     optional: true
 
-  '@opencode/cli@2.4.4':
+  '@opencode/cli@2.4.6':
     optionalDependencies:
-      '@opencode/cli-darwin-arm64': 2.4.4
-      '@opencode/cli-darwin-x64': 2.4.4
-      '@opencode/cli-darwin-x64-baseline': 2.4.4
-      '@opencode/cli-linux-arm64': 2.4.4
-      '@opencode/cli-linux-x64': 2.4.4
-      '@opencode/cli-linux-x64-baseline': 2.4.4
-      '@opencode/cli-windows-arm64': 2.4.4
-      '@opencode/cli-windows-x64': 2.4.4
-      '@opencode/cli-windows-x64-baseline': 2.4.4
+      '@opencode/cli-darwin-arm64': 2.4.6
+      '@opencode/cli-darwin-x64': 2.4.6
+      '@opencode/cli-darwin-x64-baseline': 2.4.6
+      '@opencode/cli-linux-arm64': 2.4.6
+      '@opencode/cli-linux-x64': 2.4.6
+      '@opencode/cli-linux-x64-baseline': 2.4.6
+      '@opencode/cli-windows-arm64': 2.4.6
+      '@opencode/cli-windows-x64': 2.4.6
+      '@opencode/cli-windows-x64-baseline': 2.4.6
 
   accepts@2.0.0:
     dependencies:
@@ -755,7 +755,7 @@ snapshots:
     dependencies:
       function-bind: 1.1.2
 
-  hono@4.13.23: {}
+  hono@4.13.24: {}
 
   http-errors@2.0.1:
     dependencies:
@@ -779,7 +779,7 @@ snapshots:
 
   isexe@2.0.0: {}
 
-  jose@6.2.19: {}
+  jose@6.3.1: {}
 
   json-schema-traverse@1.0.0: {}
 

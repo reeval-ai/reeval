@@ -1,25 +1,30 @@
+import { posix } from 'node:path'
 import type { HarnessV1, HarnessV1AuthenticationEnvironment } from '@ai-sdk/harness'
 import {
   createCredentialRequestTransformation,
+  harnessStateDirectoryPath,
   isHarnessAuthenticationEnvironment,
+  resolveSandboxHomeDir,
+  shellQuote,
 } from '@ai-sdk/harness/utils'
 import { createACP } from '@ai-sdk/harness-acp'
+import type { Experimental_SandboxSession } from '@ai-sdk/provider-utils'
 import { GrokBuildStreamTranslator } from './grok-build-stream.ts'
 import { GROK_BUILD_BUILTIN_TOOLS, type GrokBuildBuiltinTools } from './grok-build-tools.ts'
 
 export const GROK_BUILD_HARNESS_ID = 'grok-build'
 /** The Grok Build release the bootstrap installs, checked against npm's published sha512s. */
-export const GROK_CLI_VERSION = '1.0.77'
+export const GROK_CLI_VERSION = '1.0.106'
 /**
  * The `dist.integrity` of `@xai-official/grok-<platform>@<version>`, its native builds: Linux's
  * for each arch, and macOS's for Apple Silicon (a Tart VM).
  */
 export const GROK_CLI_INTEGRITY = {
-  x64: 'sha512-DuPSEw1NYj/bwLOCK/7LJw83N1rgKc8hEsIg4CggJ9y74yabAOUdamr4lfI+i2cKLPq9h8TQf2KNbyE/zX89yg==',
+  x64: 'sha512-ZYx23oPx9WicfBZ1M1QrvFt7YdEdLcz5M8XWCvypdQqxsOGHez4xrPOfQXJuvopQzkUUdvNOoZgW0Yn8Kh2EnA==',
   arm64:
-    'sha512-Kb4yKbVEztX07iM7cvKB2L/xiQP1M/kLjJnyRk84gNtr3IG7ahqJp6005uB/VLvw0isv1Cj50zJ9jYTK7NiOqw==',
+    'sha512-a9o0vbycbz4p4kPUFl3Iehg8rLhDtFJyrxJoXEluGDPc6HfylbzSmhxb1Xi/TQw3RpV0wCl3HL2Ju92Si2AQCA==',
   'darwin-arm64':
-    'sha512-84xJbu3gT5CdY1o3uSxRXtcZyoPLdn2KmrkODUHyzB45+DnlpZDzZK33dSM3nlxh6X9NSeqWoqtO4eQnACo0Wg==',
+    'sha512-6Nt91h3GpVP6iBPjosYiXrNQha0Gx2KfwLxnNuhgg02HN+nMaQnmrO/9AHNZyNcaHVcypzrkRdqxakZ8i4mryg==',
 } as const
 /** The credential the adapter uses by default: an xAI API key. */
 export const GROK_CREDENTIAL_ENV = 'XAI_API_KEY'
@@ -280,8 +285,11 @@ export function createGrokBuild(
     modelMapping: { type: 'session-model', path: 'modelId' },
     skillsDirectory: GROK_HOME_SKILLS_DIR,
     ...(settings.mcpServers ? { mcpServers: settings.mcpServers } : {}),
-    // Not authentication: the hook that writes into Grok's private home before it starts.
-    authenticationFiles: () => [grokConfig(settings)],
+    // Write into Grok's private home in `prepareSandbox` instead of `authenticationFiles`:
+    // `@ai-sdk/harness-acp` runs `chmod 600 -- <path>` for `authenticationFiles`, which BSD
+    // chmod on macOS rejects by treating `--` after the mode as a filename.
+    prepareSandbox: async ({ sandbox, abortSignal }) =>
+      writeGrokConfig(sandbox, grokConfig(settings), abortSignal),
   })
   return {
     ...acp,
@@ -297,6 +305,39 @@ export function createGrokBuild(
       }
       return translated(await acp.doStart(options), mcpServers)
     },
+  }
+}
+
+/** Writes Grok's `config.toml` into its private home with POSIX/BSD-portable `chmod 600`. */
+async function writeGrokConfig(
+  sandbox: Experimental_SandboxSession,
+  file: { path: string; content: string },
+  abortSignal?: AbortSignal,
+) {
+  const sandboxHomeDir = await resolveSandboxHomeDir({
+    sandbox,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  const path = posix.join(
+    harnessStateDirectoryPath({ sandboxHomeDir }),
+    '.harness-bootstrap',
+    GROK_BUILD_HARNESS_ID,
+    'home',
+    file.path,
+  )
+  await sandbox.writeTextFile({
+    path,
+    content: file.content,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  const chmod = await sandbox.run({
+    command: `chmod 600 ${shellQuote(path.startsWith('-') ? `./${path}` : path)}`,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  if (chmod.exitCode !== 0) {
+    throw new Error(
+      `Failed to secure Grok Build config file (exit ${chmod.exitCode})${chmod.stderr ? `: ${chmod.stderr}` : ''}`,
+    )
   }
 }
 

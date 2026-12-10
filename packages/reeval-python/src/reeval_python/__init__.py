@@ -20,7 +20,6 @@ from reeval_python.environment import (
 )
 from reeval_python.errors import EvalError, ReevalCallError
 from reeval_python.options import (
-    BestOf,
     BuiltinGrader,
     Case,
     CaseOptions,
@@ -44,7 +43,6 @@ __all__ = [
     "BackgroundHandle",
     "Decision",
     "DecisionUsage",
-    "BestOf",
     "BuiltinGrader",
     "Diff",
     "DockerSandbox",

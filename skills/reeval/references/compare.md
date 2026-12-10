@@ -39,10 +39,14 @@ does not layer, inherit or extend. Share setup first (the example is in SKILL.md
 
 - Only variant cells gate, by the eval's `gate`. A baseline's misses
   show in its environment's count (`plain  0 of 4`) and never fail the run. `compare.agents: [cursor({ model: 'composer-2.5' })]` compares on some harnesses only.
-- With `trials > 1` and `gate: allPass()`, a cell passes only if every counted trial passes
-  (pass^k); `anyPass()` passes when at least one does (pass@k), `passRate(r)` when the pass rate
-  reaches `r`, and unset `gate` only reports. Infra errors don't count; a cell is `infra_error`
-  only when nothing counted.
+- With `trials > 1` and `gate: allPass()`, a cell passes only if every counted trial (`n`)
+  passes; `anyPass()` passes when at least one counted trial passes, `passRate(r)` when the pass
+  rate reaches `r`, and unset `gate` only reports. Infra errors don't count; a cell is `infra_error`
+  only when nothing counted. Headline tables show `pass rate`, `avg score`, `pass^<k>` and
+  `pass@<k>` (whenever any cell plans more than 1 trial; hidden only when every cell plans 1),
+  all-trial `steps (med)`, `time (med)`, and `tokens (med)`, `cost / pass`, `gate` when gated, and `vs baseline`.
+  Under the default `'unbiased'` estimator, rows need `n >= k` valid trials (else `n/a` with a
+  diagnostic note); under `'simple'`, headers append `(simple)` and rows need `n > 1`.
 - **Lift** is the variant's mean score minus the baseline's, with a 95% interval. The result block
   prints it as an effect word after the variant's count: `helped`, `made it worse`, or `can't
   tell yet` below four trials a side or when the interval crosses 0; `-v` adds the difference

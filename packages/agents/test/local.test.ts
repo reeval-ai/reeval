@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { local } from '../src/local.ts'
+import { withFallbacks } from '../src/runner.ts'
 import { run, runnerConformance, text } from './runner-conformance.ts'
 
 const dirs: string[] = []
@@ -19,6 +21,8 @@ runnerConformance('local()', async () => local({ cwd: await workspace() }))
 test('local() resolves its workspace and reports this machine', async () => {
   const cwd = await workspace()
   const runner = local({ cwd: join(cwd, '.') })
+  assert.equal(runner.local, true)
+  assert.equal(withFallbacks(runner).local, true)
   const info = await runner.info()
   assert.equal(info.cwd, cwd)
   assert.equal(info.platform, `${process.platform}-${process.arch}`)
@@ -52,16 +56,77 @@ test('local() close kills a process its command left in the background', async (
   assert.equal((await proc.exited).code, 0)
   assert.doesNotThrow(() => process.kill(pid, 0))
   await runner.close()
-  const until = Date.now() + 5000
-  while (Date.now() < until) {
-    try {
-      process.kill(pid, 0)
-    } catch {
-      return
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+})
+
+test('local() close waits for shell descendants to release listening sockets before resolving', async () => {
+  const runner = local({ cwd: await workspace() })
+  try {
+    const script =
+      "const s = require('http').createServer((_, r) => r.end('ok')).listen(0, '0.0.0.0', () => console.log(s.address().port))"
+    const proc = runner.spawn(`node -e ${JSON.stringify(script)}`)
+    const reader = proc.stdout.getReader()
+    const decoder = new TextDecoder()
+    let out = ''
+    while (!out.includes('\n')) {
+      const { done, value } = await reader.read()
+      if (done) break
+      out += decoder.decode(value, { stream: true })
     }
-    await new Promise((r) => setTimeout(r, 50))
+    reader.releaseLock()
+    const port = Number(out.trim())
+    assert.ok(Number.isInteger(port) && port > 0)
+    assert.equal(await (await fetch(`http://127.0.0.1:${port}`)).text(), 'ok')
+
+    const first = runner.close()
+    const second = runner.close()
+    assert.strictEqual(first, second)
+    await second
+
+    await new Promise<void>((resolveBind, rejectBind) => {
+      const probe = createServer()
+      probe.once('error', rejectBind)
+      probe.listen(port, '0.0.0.0', () => probe.close(() => resolveBind()))
+    })
+  } finally {
+    await runner.close()
   }
-  assert.fail(`sleep ${pid} outlived close()`)
+})
+
+test('local() close continues past EPERM on a recycled group without stalling', async (t) => {
+  const runner = local({ cwd: await workspace() })
+  const kill = process.kill.bind(process)
+  const first = runner.spawn('sleep 300 > /dev/null 2>&1 & echo $!')
+  const firstPid = Number((await text(first.stdout)).trim())
+  assert.equal((await first.exited).code, 0)
+  const second = runner.spawn('sleep 300 > /dev/null 2>&1 & echo $!')
+  const secondPid = Number((await text(second.stdout)).trim())
+  assert.equal((await second.exited).code, 0)
+  const seen: number[] = []
+  try {
+    t.mock.method(process, 'kill', (pid: number, signal?: string | number) => {
+      if (signal === 'SIGKILL' && pid < 0) {
+        seen.push(pid)
+        if (seen.length === 1) {
+          const error = Object.assign(new Error('EPERM'), { code: 'EPERM' })
+          throw error
+        }
+      }
+      return kill(pid, signal)
+    })
+    const started = Date.now()
+    await runner.close()
+    assert.ok(Date.now() - started < 2000, 'close() should not stall on an EPERM group')
+    assert.equal(seen.length, 2, 'close() still signals remaining groups after EPERM')
+    assert.throws(() => kill(secondPid, 0), { code: 'ESRCH' })
+  } finally {
+    try {
+      kill(firstPid, 'SIGKILL')
+    } catch {}
+    try {
+      kill(secondPid, 'SIGKILL')
+    } catch {}
+  }
 })
 
 test('local() never signals a group once it is empty, since its id can be reused', async (t) => {

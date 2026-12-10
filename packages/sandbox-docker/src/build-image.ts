@@ -131,9 +131,9 @@ SHELL ["/bin/sh", "-c"]
 RUN command -v apt-get >/dev/null || { echo "reeval needs a Debian or Ubuntu based image (glibc and apt-get)" >&2; exit 1; } \\
   && apt-get update \\
   && apt-get install -y --no-install-recommends bash ca-certificates curl git libatomic1 procps \\
-  && rm -rf /var/lib/apt/lists/*
+  && rm -rf /var/lib/apt/lists/* /usr/local/bin/node /usr/local/bin/pnpm /usr/local/bin/pnpx /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/pnpm
 COPY --from=${NODE_IMAGE} /usr/local/bin/node /usr/local/bin/node
-COPY --from=${NODE_IMAGE} /usr/local/lib/node_modules /usr/local/lib/node_modules
+COPY --from=${NODE_IMAGE} /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \\
   && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \\
   && npm install --global npm@${NPM_VERSION} \\

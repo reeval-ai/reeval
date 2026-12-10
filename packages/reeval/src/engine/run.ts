@@ -7,6 +7,7 @@ import { format } from 'node:util'
 import { processError } from '@vitest/utils/error'
 import { TimeoutError } from '../errors.ts'
 import { redactSecrets, redactStrings, redactValue } from '../redact.ts'
+import { CREDENTIAL_BROKERING_FALLBACK_WARNING, hostWarningSilenced } from '../sandbox/host.ts'
 import { acquire, type Lease } from '../scheduler/client.ts'
 import type { EvalMeta } from '../types.ts'
 import type { Progress } from '../ui/events.ts'
@@ -63,20 +64,54 @@ const CONSOLE = {
 
 const currentTrial = new AsyncLocalStorage<number>()
 
-/** Sends console output, masked, to the trial that wrote it, or to the file when no trial did. */
-export function routeConsole(reporter: Reporter): void {
+/**
+ * Sends console output, masked, to the trial that wrote it, or to the file when no trial did.
+ * With `trialOnly`, output outside any trial goes to the original console method untouched.
+ * Returns a function that restores the original console methods.
+ */
+export function routeConsole(
+  reporter: Reporter,
+  options: { trialOnly?: boolean } = {},
+): () => void {
   const target = globalThis.console
+  const saved = {
+    log: target.log,
+    info: target.info,
+    debug: target.debug,
+    warn: target.warn,
+    error: target.error,
+  }
+  const wrappers = {} as typeof saved
+  let active = true
   for (const [method, stream] of Object.entries(CONSOLE) as [
     keyof typeof CONSOLE,
     'stdout' | 'stderr',
   ][]) {
-    target[method] = (...args: unknown[]) =>
-      reporter.log(
-        currentTrial.getStore(),
-        Date.now(),
-        stream,
-        redactSecrets(`${format(...args)}\n`),
-      )
+    const original = saved[method]
+    const wrapper = (...args: unknown[]) => {
+      const trial = active ? currentTrial.getStore() : undefined
+      if (!active || (options.trialOnly && trial === undefined)) {
+        original.apply(target, args)
+        return
+      }
+      const message = format(...args)
+      if (
+        method === 'warn' &&
+        hostWarningSilenced() &&
+        message === CREDENTIAL_BROKERING_FALLBACK_WARNING
+      ) {
+        return
+      }
+      reporter.log(trial, Date.now(), stream, redactSecrets(`${message}\n`))
+    }
+    wrappers[method] = wrapper
+    target[method] = wrapper
+  }
+  return () => {
+    active = false
+    for (const method of Object.keys(CONSOLE) as (keyof typeof CONSOLE)[]) {
+      if (target[method] === wrappers[method]) target[method] = saved[method]
+    }
   }
 }
 

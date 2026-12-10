@@ -65,12 +65,11 @@ const keyed = (api: RouteApi) => ({
  */
 function claudeCode(env: NodeJS.ProcessEnv): RouteWire {
   const api = vercelApi(env)
+  const messages = on(api, anthropicPath(api, '/v1/messages'), 'POST')
   return {
     ...keyed(api),
-    endpoints: [
-      on(api, anthropicPath(api, '/v1/messages'), 'POST'),
-      on(api, anthropicPath(api, '/v1/messages/count_tokens'), 'POST'),
-    ],
+    endpoints: [messages, on(api, anthropicPath(api, '/v1/messages/count_tokens'), 'POST')],
+    modelCalls: [messages],
     ...(env[VERCEL_BASE_URL] ? { authEnv: { [VERCEL_BASE_URL]: api.anthropic } } : {}),
   }
 }

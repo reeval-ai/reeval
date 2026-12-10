@@ -20,15 +20,15 @@ import { rowsOf } from './rows.ts'
 import type { CellRecord, RunRecord, TrialRecord } from './types.ts'
 
 /** Bump when the tables or views change: a database from another version is rebuilt. */
-const DB_VERSION = 30
+const DB_VERSION = 32
 /** This build of reeval, like the header cache: another reeval re-derives every row. */
 const BUILD = BUILD_ID
 const PART_KEYS = Object.keys(PART_COLUMNS) as Array<keyof typeof PART_COLUMNS>
 
 export const historyDbPath = (root: string) => join(root, '.reeval', 'history.db')
 
-/** The Node floor (package `engines`); `node:sqlite` is in Node from 22.13, and before 24 it warns. */
-export const SQLITE_NODE = '22.16.0'
+/** The Node floor (package `engines`). */
+export const SQLITE_NODE = '24.0.0'
 
 export function nodeAtLeast(version: string, min = SQLITE_NODE): boolean {
   const [a = 0, b = 0, c = 0] = version.replace(/^v/, '').split('.').map(Number)
@@ -65,7 +65,8 @@ CREATE TABLE runs (
   duration_ms INTEGER, author TEXT, git_sha TEXT, branch TEXT, dirty INTEGER, runner TEXT,
   ci_provider TEXT, ci_url TEXT, pr_number INTEGER, pr_base TEXT, reeval TEXT, judge_model TEXT,
   judge_version TEXT, suite TEXT, evals INTEGER, trials INTEGER, pass INTEGER, fail INTEGER,
-  not_gated INTEGER, infra_error INTEGER, skipped INTEGER, oracle INTEGER NOT NULL DEFAULT 0
+  not_gated INTEGER, infra_error INTEGER, skipped INTEGER, oracle INTEGER NOT NULL DEFAULT 0,
+  pass_k INTEGER, estimator TEXT
 );
 CREATE TABLE evals (
   run_id TEXT NOT NULL, key TEXT NOT NULL, id TEXT, slug TEXT, file TEXT, groups TEXT, name TEXT,
@@ -152,7 +153,7 @@ CREATE TABLE cells (
   trials INTEGER, pass INTEGER, fail INTEGER, infra_error INTEGER, skipped INTEGER, pass_rate REAL,
   outcome TEXT, lift_vs TEXT, lift_points REAL, lift_lo REAL, lift_hi REAL, within_noise INTEGER,
   min_lift REAL, comparable TEXT, cases INTEGER, rate_lo REAL, rate_hi REAL, rate_method TEXT,
-  pass_at_k TEXT, pass_hat_k REAL, steps REAL, passing_steps REAL, tool_calls REAL,
+  mean_score REAL, pass_at_k TEXT, pass_hat_k TEXT, steps REAL, passing_steps REAL, tool_calls REAL,
   passing_tool_calls REAL, duration_ms REAL, passing_duration_ms REAL, cost_usd REAL,
   cost_per_success REAL,
   PRIMARY KEY (run_id, eval_key, key)
@@ -559,7 +560,7 @@ function insertRun(
     db.prepare(sql).run(...values.map((v) => v ?? null))
   const { runner, summary, git } = record
   run(
-    `INSERT INTO runs VALUES (${Array(27).fill('?').join(', ')})`,
+    `INSERT INTO runs VALUES (${Array(29).fill('?').join(', ')})`,
     record.runId,
     recorded ? 1 : 0,
     record.status,
@@ -587,6 +588,8 @@ function insertRun(
     summary.infraError,
     summary.skipped,
     record.oracle ? 1 : 0,
+    record.config.passK ?? null,
+    record.config.estimator ?? null,
   )
   for (const env of record.environments) {
     run(
@@ -694,7 +697,7 @@ function insertRun(
       const p = c.fingerprintParts
       const m = c.metrics
       run(
-        `INSERT INTO cells VALUES (${Array(41 + PART_KEYS.length)
+        `INSERT INTO cells VALUES (${Array(42 + PART_KEYS.length)
           .fill('?')
           .join(', ')})`,
         record.runId,
@@ -729,8 +732,9 @@ function insertRun(
         c.rate?.interval.lo ?? null,
         c.rate?.interval.hi ?? null,
         c.rate?.interval.method ?? null,
+        m.meanScore,
         json(m.passAtK),
-        m.passHatK,
+        json(m.passHatK),
         m.steps,
         m.passingSteps,
         m.toolCalls,

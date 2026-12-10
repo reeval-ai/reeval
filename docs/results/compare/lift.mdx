@@ -48,7 +48,7 @@ To print the interval under each variant, pass `-v`:
     difference +100 points, 95% interval +31…+100
 ```
 
-The evaluation's outcome, `pass`, is the variant's, because the target gates only variants. The default target, `capability()`, passes a cell when one of its 4 trials passes, and only reports.
+The evaluation's outcome, `pass`, is the variant's, because `gate` applies only to variants. With `gate` unset, the evaluation is report-only and never fails the run.
 
 For when each effect word applies, and when a difference holds, see [Variant outcomes](/reference/statistics#variant-outcomes).
 
@@ -56,10 +56,11 @@ If the baseline and the variant pass every trial, the harness already does what 
 
 ## Gate on lift
 
-Set `compare.minLift` to the smallest lift you accept, from -1 to 1:
+Set `gate: minLift(min)` to the smallest lift you accept, from -1 to 1:
 
 ```ts title="with-min-lift.eval.ts"
-compare: { baseline: math, variants: [withJsdoc], minLift: 0.2 },
+compare: { baseline: math, variants: [withJsdoc] },
+gate: [allPass(), minLift(0.2)],
 ```
 
 A variant whose lift may be below 20 points fails, even when it `helped`, and its row reads `helped, not by minLift 20`. For a runnable project, see [`with-min-lift`](https://github.com/reeval-ai/reeval/tree/main/examples/with-min-lift).

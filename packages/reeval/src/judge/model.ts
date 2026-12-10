@@ -3,6 +3,12 @@ import { debugTrace } from '../debug/trial.ts'
 import { openRouterBilling, openRouterDecisionModel } from '../gateway/openrouter-models.ts'
 import { vercelDecisionModel } from '../gateway/vercel-models.ts'
 import { type VertexSettings, vertexDecisionModel, vertexSettings } from '../gateway/vertex.ts'
+import {
+  type DirectModelCapabilities,
+  decisionModelCapabilityProblem,
+  directModelCapabilities,
+  stateHasImage,
+} from '../model-capabilities.ts'
 import type { GatewayName, JudgeModel, JudgeOptions, TokenUsage } from '../types.ts'
 import { tokenUsage } from '../usage.ts'
 import {
@@ -88,6 +94,7 @@ function judgeModelRefusal(
   model: string,
   gateway: GatewayName | undefined,
   error: unknown,
+  caps?: DirectModelCapabilities,
 ): string | undefined {
   const e = error as ApiError
   const provider = model.slice(0, model.indexOf('/'))
@@ -107,12 +114,11 @@ function judgeModelRefusal(
         : ''
     return `the judge model "${model}" is a language model, and Vercel AI Gateway judges only with decision models. Use a decision model on vercel(), such as '${RECOMMENDED_JUDGE_MODEL}' or 'openai/${OPENAI_DECISION_MODEL}-decisions'${instead}.`
   }
-  const id = model.slice(provider.length + 1)
   const decision = DIRECT_DECISION_PROVIDERS[provider]
   if (
     (gateway ?? 'direct') === 'direct' &&
     decision &&
-    id !== decision.model &&
+    !caps?.decision &&
     decision.isModelRefusal(e)
   ) {
     return `the judge model "${model}" isn't a decision model: reeval's ${provider}/* judges call ${decision.label}, which answers with '${decision.model}' (${decision.name} said: ${e.message}). Use '${provider}/${decision.model}'.`
@@ -142,6 +148,20 @@ export async function decideWithModel(
   costUsd?: number
   usage: TokenUsage | null
 }> {
+  const isDirect = typeof model === 'string' && (gateway ?? 'direct') === 'direct'
+  const caps = isDirect ? await directModelCapabilities(model) : undefined
+  if (isDirect) {
+    const problem = decisionModelCapabilityProblem(
+      model,
+      caps,
+      {
+        hasImage: stateHasImage(state),
+        questionTypes: [answers ? 'choice' : 'boolean'],
+      },
+      'the judge model',
+    )
+    if (problem) throw new Error(problem)
+  }
   const resolved = await resolveModel(model, gateway, fallbacks, vertex)
   const result = await decide({
     model: resolved,
@@ -160,7 +180,7 @@ export async function decideWithModel(
     // reeval retries itself, with longer backoff, and records each retry with the verdict.
     maxRetries: 0,
   }).catch((error: unknown) => {
-    const refusal = typeof model === 'string' && judgeModelRefusal(model, gateway, error)
+    const refusal = typeof model === 'string' && judgeModelRefusal(model, gateway, error, caps)
     throw refusal ? new Error(refusal, { cause: error }) : error
   })
   const { usage, warnings, response, providerMetadata } = result

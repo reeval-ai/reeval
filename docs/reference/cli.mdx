@@ -44,9 +44,50 @@ Options:
   --bare                    Write only reeval.config.ts, .gitignore and package.json
   --force                   Overwrite an existing reeval.config.ts
   --dry-run                 Show what would be written
+  --no-install              Skip installing dependencies
+
+Commands:
+  hello-world [dir]         Create a minimal hello-world starter
 ```
 
 [//]: # (/generated:cli-help:init)
+
+## `reeval init hello-world`
+
+[//]: # (generated:cli-help:init-hello-world)
+
+```text
+Usage: reeval init hello-world [dir] [options]
+
+Create a minimal hello-world starter in dir (default: .)
+
+Options:
+  --agent <name>            Agent: cursor, claude-code, antigravity, opencode, goose, pi,
+                            codex, fx or grok-build (default: claude-code)
+  --force                   Overwrite an existing reeval.config.ts
+  --dry-run                 Show what would be written
+  --no-install              Skip installing dependencies
+```
+
+[//]: # (/generated:cli-help:init-hello-world)
+
+## `reeval try`
+
+The `reeval try` command pulls a shared playground eval and its companion files locally without running them. In an existing project (`reeval.config.*` or `reeval.yaml`), it leaves the config untouched; outside one, it scaffolds a minimal `reeval.config.ts`.
+
+[//]: # (generated:cli-help:try)
+
+```text
+Usage: reeval try <id|url> [options]
+
+Pull a shared playground eval and its files into a directory without running it
+
+Options:
+  --dir <path>              Target directory (default: project root or .)
+  --force                   Overwrite existing files
+```
+
+[//]: # (/generated:cli-help:try)
 
 ## `reeval doctor`
 
@@ -152,7 +193,7 @@ reeval run --retry-errors 20261022T172927Z
 | The run didn't finish | 2 | `run … didn't finish. reeval run --resume … runs the rest and retries its infra errors.` |
 | Filters, `--tag`, `--trait` or `--resume` beside it | 2 | Leave them out: a retry runs every errored trial of the run |
 
-Each retried trial keeps the errors it ended with before in its record's [`retries`](/reference/run-record), as `{ error, at }`. A run already recorded into the history folder is recorded again with the new outcomes, also when a `--resume` finishes an interrupted retry. A retry runs only the infra errors: a trial the run skipped, such as one a best-of cell didn't need, stays skipped.
+Each retried trial keeps the errors it ended with before in its record's [`retries`](/reference/run-record), as `{ error, at }`. A run already recorded into the history folder is recorded again with the new outcomes, also when a `--resume` finishes an interrupted retry. A retry runs only the infra errors: a trial the run skipped stays skipped.
 
 The record keeps the run's `plan`, `git`, `dependencies` and `stack`, and its `durationMs` is the run's plus the retry's own. In the retry line, a trial a Ctrl-C stopped or aborted counts under `didn't finish`, and the run is then `interrupted`. `reeval run --resume` finishes it as the retry would: with the same refusals, the run's record kept, and no filters, `--tag` or `--trait`. It does so after a kill too, when the retry wrote no record, and keeps the trials that finished before the kill. The record's [`retriedAt`](/reference/run-record) lists when each retry started.
 
@@ -215,7 +256,7 @@ Options:
 
 ## `reeval history`
 
-The `reeval history` command lists pass and fail for each evaluation over recent runs, and `○` for one whose target only reports. `--limit` defaults to 20. Below the strips it lists each run that stopped without writing a record, such as one quit with a second Ctrl-C, and `--json` gives those runs as `stopped`.
+The `reeval history` command lists pass and fail for each evaluation over recent runs, and `○` for one with no `gate` (report-only). `--limit` defaults to 20. Below the strips it lists each run that stopped without writing a record, such as one quit with a second Ctrl-C, and `--json` gives those runs as `stopped`.
 
 [//]: # (generated:cli-help:history)
 
@@ -449,26 +490,6 @@ Options:
 [//]: # (/generated:cli-help:mcp)
 
 For more information about the tools and resources, see [the history MCP server](/reference/history-mcp-server).
-
-## `reeval studio`
-
-The `reeval studio` command serves your local runs on 127.0.0.1 to the hosted studio page, which pairs with it by a one-time token.
-
-[//]: # (generated:cli-help:studio)
-
-```text
-Usage: reeval studio [run] [options]
-
-Open local runs in the studio (default: newest)
-
-Options:
-  --port <n>                First port to try (default: 4984)
-  --no-open                 Print the URL without opening a browser
-  --no-scratch              Hide unrecorded runs
-  -s, --suite <name>        Suite whose history store to use
-```
-
-[//]: # (/generated:cli-help:studio)
 
 ## `reeval sessions`
 
@@ -718,11 +739,11 @@ Options:
 
 [//]: # (/generated:exit-codes)
 
-`reeval run` exits 0 on a pass, 1 on a fail, and 3 on an infrastructure error. A fail is a failed cell under a target that blocks, a `budget.duration` stop, or an error outside any trial. A harness key the model API rejects, at the session start or in a turn, or a turn the model provider stopped (out of credit, over its quota, rate limited or overloaded), makes the trial an infrastructure error, and the turn's `c.send()` throws, so no later check or judge runs. A turn in which the key served any call isn't a rejected key, and neither is a 401 the agent's own commands get. A cell under a target that only reports, such as the default `capability()`, can fail on a run that exits 0. Ctrl-C exits 130, and SIGTERM exits 143. Either one cancels the run and writes its record. A second Ctrl-C, or a second SIGTERM, quits at once without a record (a SIGTERM and a Ctrl-C within a second of each other, in either order, as pnpm passes it on, are one press and exit 130); a later `reeval run --resume` finishes that run.
+`reeval run` exits 0 on a pass, 1 on a fail, and 3 on an infrastructure error. A fail is a failed cell under a blocking `gate`, a `budget.duration` stop, or an error outside any trial. A harness key the model API rejects, at the session start or in a turn, or a turn the model provider stopped (out of credit, over its quota, rate limited or overloaded), makes the trial an infrastructure error, and the turn's `c.send()` throws, so no later check or judge runs. A turn in which the key served any call isn't a rejected key, and neither is a 401 the agent's own commands get. A cell with no `gate` (report-only) can fail on a run that exits 0. Ctrl-C exits 130, and SIGTERM exits 143. Either one cancels the run and writes its record. A second Ctrl-C, or a second SIGTERM, quits at once without a record (a SIGTERM and a Ctrl-C within a second of each other, in either order, as pnpm passes it on, are one press and exit 130); a later `reeval run --resume` finishes that run.
 
 `reeval doctor` exits 1 when a check fails. A warning alone exits 0.
 
-`reeval compare --fail-on-regression` exits 1 on a regression, or when an added or incomparable evaluation fails on a head run that was not canceled, for evaluations whose target blocks. An evaluation with `cases` is one row, with a row per case inside it; under a pooled `passRate` or `minLift` gate, the evaluation's rate over its cases decides, not a case that flipped.
+`reeval compare --fail-on-regression` exits 1 on a regression, or when an added or incomparable evaluation fails on a head run that was not canceled, for evaluations with a blocking `gate`. An evaluation with `cases` is one row, with a row per case inside it; under a pooled `passRate` or `minLift` gate, the evaluation's rate over its cases decides, not a case that flipped.
 
 `reeval image build` exits 2 when every failed image is a usage error, or when Docker's or Tart's check refuses the host or config, else 3. In a plan with both, either one's refusal still prints beside the other's results. It exits 3 before any pull when the disk can't hold the `tart()` images it would pull, even once Tart prunes its cache: like a full disk in a Docker build, that's the machine's state, not the config.
 

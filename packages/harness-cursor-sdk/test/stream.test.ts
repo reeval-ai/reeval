@@ -345,7 +345,70 @@ describe('stream translation', () => {
     })
     assert.deepEqual(usage.inputTokens, { total: 113, noCache: 10, cacheRead: 100, cacheWrite: 3 })
     assert.deepEqual(usage.outputTokens, { total: 7, text: 5, reasoning: 2 })
+    assert.deepEqual(
+      toUsage({ inputTokens: 10, outputTokens: 7, reasoningTokens: 0 }).outputTokens,
+      {
+        total: 7,
+        text: 7,
+        reasoning: 0,
+      },
+    )
+    assert.deepEqual(toUsage({ inputTokens: 10, outputTokens: 7 }).outputTokens, {
+      total: 7,
+      text: undefined,
+      reasoning: undefined,
+    })
+    assert.deepEqual(
+      toUsage({ inputTokens: 10, outputTokens: 7, reasoningTokens: 10 }).outputTokens,
+      { total: 7, text: 0, reasoning: 10 },
+    )
     assert.equal(toUsage(undefined).inputTokens.total, undefined)
+  })
+
+  test('reasoningTokens on event/usage and result.usage flow into finish-step, finish and metadata', () => {
+    const stepUsage = {
+      inputTokens: 26227,
+      outputTokens: 241,
+      cacheReadTokens: 25728,
+      cacheWriteTokens: 0,
+      totalTokens: 26468,
+      reasoningTokens: 123,
+    }
+    const resultUsage = { ...stepUsage }
+    const { parts } = translate(
+      [
+        line({ type: 'init', agentId: 'agent-1', model: { id: 'composer-2.5' } }),
+        event({ type: 'thinking', text: 'plan' }),
+        event({ type: 'thinking', text: '', thinking_duration_ms: 40 }),
+        event({ type: 'assistant', message: { content: [{ type: 'text', text: 'done' }] } }),
+        event({ type: 'usage', usage: stepUsage }),
+        line({ type: 'result', status: 'finished', result: 'done', usage: resultUsage }),
+      ].join('\n'),
+    )
+    const step = parts.find((p) => p.type === 'finish-step')
+    assert.ok(step?.type === 'finish-step')
+    assert.deepEqual(step.usage.outputTokens, { total: 241, text: 118, reasoning: 123 })
+    assert.equal((step.usage.raw as Record<string, unknown>)?.reasoningTokens, 123)
+
+    const finish = parts.at(-1)
+    assert.ok(finish?.type === 'finish')
+    assert.deepEqual(finish.totalUsage.outputTokens, { total: 241, text: 118, reasoning: 123 })
+    assert.equal((finish.totalUsage.raw as Record<string, unknown>)?.reasoningTokens, 123)
+    const metaUsage = (finish.harnessMetadata?.cursorSdk as { usage?: Record<string, unknown> })
+      ?.usage
+    assert.equal(metaUsage?.reasoningTokens, 123)
+
+    // Without a preceding event/usage, finish-step falls back to result.usage.
+    const resultOnly = translate(
+      [
+        line({ type: 'init', agentId: 'agent-1' }),
+        event({ type: 'assistant', message: { content: [{ type: 'text', text: 'done' }] } }),
+        line({ type: 'result', status: 'finished', result: 'done', usage: resultUsage }),
+      ].join('\n'),
+    )
+    const fallbackStep = resultOnly.parts.find((p) => p.type === 'finish-step')
+    assert.ok(fallbackStep?.type === 'finish-step')
+    assert.deepEqual(fallbackStep.usage.outputTokens, { total: 241, text: 118, reasoning: 123 })
   })
 })
 

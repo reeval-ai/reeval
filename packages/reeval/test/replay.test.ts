@@ -403,7 +403,7 @@ describe("replay: each harness's steps, from its finish-step parts", () => {
       antigravity: 't1 f2 t3 t4',
       codex: 'r1 t1 t1 f1 t1',
       cursor: 'r1 t1 t1 t1 r1 f1 r1 t1',
-      fx: 't1 t1 f2 t3 t4',
+      fx: 't1 t1 t2 t3 f3 t4 t5',
       goose: 'r1 t1 f2 t3 t4',
       'grok-build': 'r1 t1 t1 f2 t3 t4',
       opencode: 't1 f2 t3 t4',
@@ -678,7 +678,15 @@ describe('replay: the fx adapter, from the captured parts', () => {
       const named =
         part.toolName === 'mcp__stamp__house_stamp'
           ? { ...part, toolName: 'mcp_stamp_house_stamp' }
-          : part
+          : part.toolName === 'skill' && 'open' in record(part.input)
+            ? {
+                ...part,
+                toolName: 'toolbox',
+                input: Object.fromEntries(
+                  Object.entries(record(part.input)).filter(([k]) => k !== 'name'),
+                ),
+              }
+            : part
       if (named.type !== 'tool-result') return named
       const { output: _output, ...rest } = named
       return { ...rest, result: clipped }
@@ -713,6 +721,12 @@ describe('replay: the fx adapter, from the captured parts', () => {
   test("twin: without the server, the MCP call keeps fx's name", () => {
     const lines = parse(read('fx', 'mcp.raw.jsonl'))
     assert.ok(!names(replay(lines)).includes('mcp__stamp__house_stamp'))
+  })
+
+  test('skill.raw.jsonl: a skill-opening toolbox call becomes a named skill call', () => {
+    const lines = parse(read('fx', 'skill.raw.jsonl'))
+    const skillCall = replay(lines).find((p) => p.type === 'tool-call' && p.toolName === 'skill')
+    assert.equal(record(skillCall?.input).name, 'contract-probe')
   })
 })
 
@@ -901,6 +915,34 @@ describe("replay: the Cursor runner's format holds every failure it can report",
       ['"status":"completed"', '"status":"failed"'],
     ] as const)
       assert.notDeepEqual(unknownSignatures('cursor', substituted('cursor', [from, to])), [], to)
+  })
+
+  test('reasoningTokens on event/usage and result.usage is accepted and normalized', async () => {
+    const events = substituted('cursor', [
+      '"totalTokens":25927',
+      '"totalTokens":25927,"reasoningTokens":123',
+    ])
+    assert.deepEqual(unknownSignatures('cursor', events), [])
+    const unknown = substituted('cursor', [
+      '"totalTokens":25927',
+      '"totalTokens":25927,"unknownTokens":1',
+    ])
+    assert.deepEqual(unknownSignatures('cursor', unknown), [
+      'event/usage .event.usage.unknownTokens',
+      'result .usage.unknownTokens',
+    ])
+
+    const t = new CursorSdkStreamTranslator({ workDir: '/reeval/workspace' })
+    const parts = events.flatMap((e) => t.push(JSON.stringify(e)))
+    const { usage } = await turnThrough(parts)
+    assert.deepEqual(usage, {
+      input: 25659 - 19712,
+      output: 268,
+      cacheRead: 19712,
+      cacheWrite: 0,
+      reasoning: 123,
+    })
+    assert.equal(promptTokens(usage) + usage.output, 25927)
   })
 })
 

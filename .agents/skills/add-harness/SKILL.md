@@ -36,7 +36,7 @@ CLI with its own NDJSON stream; Antigravity for one that recovers data from disk
      case in `src/harnesses.ts` (`catalogAdapter`). Then `pnpm --filter @reeval/agents test`.
    - **Wire**, reeval's `packages/reeval/src/environment/harness-wire.ts` (`WIRE`): `endpoints`
      (the brokered hosts and paths), `hosts`, and `servedModel` or `modelResponses`.
-   - **reeval**: the `kind` in `src/contract/harness.ts`, the helper in `src/harness.ts`,
+   - **reeval**: the `kind` in `src/contract/harness.ts`, the helper in `src/agent.ts`,
      `src/types.ts` and `src/init.ts`. Run `pnpm --filter reeval typecheck` and
      `pnpm --filter reeval schema:check`.
 3. **Image and pin.** Add the harness's install (the CLI it leaves, a `probe` for an adapter

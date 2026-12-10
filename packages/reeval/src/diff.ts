@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { shellQuote } from '@reeval/sandbox-docker/process'
 import type { Sandbox } from './sandbox/types.ts'
 import { InfraError } from './sandbox/types.ts'
@@ -91,15 +92,10 @@ export type Blobs = ReadonlyMap<string, string>
 
 type RawChange = FileChange & { blob: string }
 
-async function rawChanges(sandbox: Sandbox, signal?: AbortSignal): Promise<RawChange[]> {
-  const r = await sandbox.execOwn(
-    `${snapshotEnv(sandbox)} && ${GIT} add -A && ${GIT} diff --cached --raw --no-renames --no-abbrev -z HEAD`,
-    { signal },
-  )
-  if (r.exitCode !== 0) throw new InfraError(`Failed to diff the workspace: ${r.stderr}`)
+function parseRawChanges(stdout: string): RawChange[] {
   const status = { A: 'added', M: 'modified', D: 'deleted' } as const
   // `-z` gives `:<mode> <mode> <old id> <new id> <status>\0<path>\0` pairs, the path as is.
-  const fields = r.stdout.split('\0')
+  const fields = stdout.split('\0')
   const changes: RawChange[] = []
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [, mode = '', , id = '', code = ''] = (fields[i] as string).split(' ')
@@ -112,20 +108,37 @@ async function rawChanges(sandbox: Sandbox, signal?: AbortSignal): Promise<RawCh
   return changes
 }
 
+async function rawChanges(sandbox: Sandbox, signal?: AbortSignal): Promise<RawChange[]> {
+  const r = await sandbox.execOwn(
+    `${snapshotEnv(sandbox)} && ${GIT} add -A && ${GIT} diff --cached --raw --no-renames --no-abbrev -z HEAD`,
+    { signal },
+  )
+  if (r.exitCode !== 0) throw new InfraError(`Failed to diff the workspace: ${r.stderr}`)
+  return parseRawChanges(r.stdout)
+}
+
 const blobsOf = (changes: RawChange[]): Blobs => new Map(changes.map((c) => [c.path, c.blob]))
 
 export async function diffSinceSnapshot(
   sandbox: Sandbox,
   signal?: AbortSignal,
 ): Promise<{ diff: Diff; blobs: Blobs }> {
-  const patch = await sandbox.execOwn(
-    `${snapshotEnv(sandbox)} && ${GIT} add -A && ${GIT} diff --cached --binary HEAD`,
+  const sentinel = `__REEVAL_DIFF_${randomBytes(16).toString('hex')}__`
+  const marker = `\0${sentinel}\0`
+  const r = await sandbox.execOwn(
+    `${snapshotEnv(sandbox)} && ${GIT} add -A && ` +
+      `${GIT} diff --cached --raw --no-renames --no-abbrev -z HEAD && ` +
+      `printf '\\0%s\\0' ${sentinel} && ` +
+      `${GIT} diff --cached --binary HEAD`,
     { signal },
   )
-  if (patch.exitCode !== 0) throw new InfraError(`Failed to diff the workspace: ${patch.stderr}`)
-  const changes = await rawChanges(sandbox, signal)
+  if (r.exitCode !== 0) throw new InfraError(`Failed to diff the workspace: ${r.stderr}`)
+  const split = r.stdout.indexOf(marker)
+  if (split < 0) throw new InfraError('Failed to diff the workspace: missing diff separator')
+  const changes = parseRawChanges(r.stdout.slice(0, split))
+  const patch = r.stdout.slice(split + marker.length)
   const files = changes.map(({ path, status }) => ({ path, status }))
-  return { diff: { patch: patch.stdout, files }, blobs: blobsOf(changes) }
+  return { diff: { patch, files }, blobs: blobsOf(changes) }
 }
 
 /** The workspace's `Blobs` now, to tell later which files a turn changed. */

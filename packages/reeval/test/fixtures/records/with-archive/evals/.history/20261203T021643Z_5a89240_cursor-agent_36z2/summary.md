@@ -14,8 +14,6 @@ Run `20261203T021643Z_5a89240_cursor-agent_36z2` by cursor-agent, 2026-12-03, re
 
 ## Summary
 
-The house-style skill lifts the pass rate.
-
 | Evaluation | Shape / environments | Primary result | Effort |
 | --- | --- | --- | --- |
 | [cases](#cases) | ab; 2 prompts, 1 coding harness, 2 environments, 4 trials | with-house-greeting vs plain: +100 pts pass rate (100% vs 0%) | not reported |
@@ -25,11 +23,6 @@ The house-style skill lifts the pass rate.
 | [never-starts](#never-starts) | task; 1 coding harness, 1 trial | infra error | not reported |
 | [skill](#skill) | ab; 1 coding harness, 2 environments, 8 trials | with-house-greeting vs plain: ±0 pts pass rate (100% vs 100%) | not reported |
 | [writes-greet-js](#writes-greet-js) | task; 1 coding harness, 1 trial | 100% (1/1) (report-only) | not reported |
-
-### Key findings across evaluations
-
-- Every eval ran once.
-- The variant passed where the baseline failed.
 
 ## Coding harnesses
 
@@ -48,20 +41,14 @@ with-house-greeting against the plain baseline
 
 n = 2 vs 2 counted trials. 95% CI +7 pts to +100 pts. 2 per side is below 4, so this cannot come back helped or made worse.
 
-### Key findings
-
-- Every eval ran once.
-- The variant passed where the baseline failed.
-- The broken harness never started.
-
 ### Cell metrics
 
 Gates: allPass() passed; minLift(0.2) failed.
 
-| Variant | Pass rate | pass^2 | pass@2 | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| plain | 0% (0/2) | 0% | 0% | n/a | (1) | (3s) | n/a |
-| with-house-greeting | 100% (2/2) | 100% | 100% | n/a | 1 | 3s | n/a |
+| Variant | Pass rate | Steps | Tools | Time | Cost / pass |
+| --- | --- | --- | --- | --- | --- |
+| plain | 0% (0/2) | n/a | (1) | (3s) | n/a |
+| with-house-greeting | 100% (2/2) | n/a | 1 | 3s | n/a |
 
 ### Baseline vs. variants
 
@@ -86,10 +73,6 @@ Gates: allPass() passed; minLift(0.2) failed.
 | --- | --- | --- | --- | --- |
 | error | score 0.00 below 1: succeeded:grep -q Ahoy greet.js scored 0.00 | n/a | 2 of 4 | [A1](./cases-ada-756e9f/fake-plain-docker-98d88a/1/trajectory.jsonl), [A3](./cases-grace-113891/fake-plain-docker-98d88a/1/trajectory.jsonl) |
 
-#### Worth knowing
-
-- (concern) The with-house-greeting variant, paired over 2 cases: better, but a paired lift needs 6 cases that differ between the environments to hold. It runs 2.6× faster, but 2 cases can't confirm it; 5 is the least that can. Fix at evals/cases.eval.ts: add cases, so 6 or more can differ between the environments.
-
 ## fails-a-grader-and-a-judge
 
 `evals/fails-a-grader-and-a-judge.eval.ts`. Task. 1 coding harness, 1 trial.
@@ -97,12 +80,6 @@ Gates: allPass() passed; minLift(0.2) failed.
 **0% (0/1)** (report-only)
 
 Report only: ungated, never fails the run. 1 counted trial, 1 coding harness.
-
-### Key findings
-
-- Every eval ran once.
-- The variant passed where the baseline failed.
-- The broken harness never started.
 
 ### Cell metrics
 
@@ -126,12 +103,6 @@ Gates: report-only.
 
 Not run.
 
-### Key findings
-
-- Every eval ran once.
-- The variant passed where the baseline failed.
-- The broken harness never started.
-
 ### Cell metrics
 
 Gates: report-only.
@@ -148,12 +119,6 @@ Gates: report-only.
 
 Not run.
 
-### Key findings
-
-- Every eval ran once.
-- The variant passed where the baseline failed.
-- The broken harness never started.
-
 ### Cell metrics
 
 Gates: report-only.
@@ -169,12 +134,6 @@ Gates: report-only.
 **infra error**
 
 No trial counted: each ended in an infra error.
-
-### Key findings
-
-- Every eval ran once.
-- The variant passed where the baseline failed.
-- The broken harness never started.
 
 ### Cell metrics
 
@@ -200,17 +159,11 @@ with-house-greeting against the plain baseline
 
 n = 4 vs 4 counted trials. 95% CI -49 pts to +49 pts. The interval spans 0: within noise.
 
-### Key findings
-
-- Every eval ran once.
-- The variant passed where the baseline failed.
-- The broken harness never started.
-
 ### Cell metrics
 
 Gates: report-only.
 
-| Variant | Pass rate | pass^4 | pass@3 | Steps | Tools | Time | Cost / pass |
+| Variant | Pass rate | pass^3 | pass@3 | Steps | Tools | Time | Cost / pass |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | plain | 100% (4/4) | 100% | 100% | n/a | 1 | 3s | n/a |
 | with-house-greeting | 100% (4/4) | 100% | 100% | n/a | 1 | 3s | n/a |
@@ -252,12 +205,6 @@ Gates: report-only.
 
 Report only: ungated, never fails the run. 1 counted trial, 1 coding harness.
 
-### Key findings
-
-- Every eval ran once.
-- The variant passed where the baseline failed.
-- The broken harness never started.
-
 ### Cell metrics
 
 Gates: report-only.
@@ -265,10 +212,6 @@ Gates: report-only.
 | Agent | Pass rate | Steps | Tools | Time | Cost / pass |
 | --- | --- | --- | --- | --- | --- |
 | fake | 100% (1/1) | n/a | 1 | 123ms | n/a |
-
-## Recommended actions
-
-- Rerun the compare
 
 ## State
 

@@ -1,4 +1,5 @@
 no suite · 5 evals · 10 cells · 24 trials
+warning: pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
 added-agent     a/-/docker  baseline  ungated  ×1
                 b/-/docker  baseline  ungated  ×1
                 c/-/docker  baseline  ungated  ×1

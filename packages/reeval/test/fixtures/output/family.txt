@@ -1,12 +1,17 @@
-· adds-a-button-that-builds  report-only
-  trial    result  what happened    steps  tools  time   cost
-  #reset   Pass                     –      1      148ms  –
-  #double  Fail    the build fails  –      1      150ms  –
+· adds-a-button-that-builds
+  agent            pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass
+  fake             67% (2/3)  67%        –            150ms       –             –
+  trial    score  result  what happened    steps  tools  time   tokens  cost
+  #reset   100%   Pass                     –      1      148ms  –       –
+  #double  0%     Fail    the build fails  –      1      150ms  –       –
     button: double
     exitCode: 1
     after turn 1
-  #clear   Pass                     –      1      151ms  –
+  #clear   100%   Pass                     –      1      151ms  –       –
 
-✓ choose                     gate: passRate(0.6) passed
+✓ choose  gate: passRate(0.6) passed
+  agent            pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  gate (>= 60%)
+  advisor          67% (4/6)  83%        n/a     n/a     –            92ms        –             –            PASS
+  pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
 
-2 evals · 1 passed · 1 report-only
+2 evals · 1 passed

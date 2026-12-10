@@ -1,4 +1,5 @@
 no suite · 4 evals · 4 cells · 7 trials
+warning: pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
 case revision 1                 fake/-/docker  baseline  ungated  ×2  2 cases
                                 case 1         fake/-/docker ×1
                                 case 2         fake/-/docker ×1

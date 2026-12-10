@@ -70,6 +70,11 @@ export function useSchedulerChannel(send: (message: ClientMessage) => void): (id
   return (id) => channel.grant(id)
 }
 
+/** Restores the default local scheduler after an in-process worker exits. */
+export function resetSchedulerChannel(): void {
+  transport = undefined
+}
+
 /**
  * Waits until every resource in `limits` has room, then holds a lease on each until released.
  * Rejects with the signal's reason if it aborts first.

@@ -94,26 +94,6 @@ export const inventory: InventoryFeature[] = [
     unit: ['reeval/test/unit.test.ts', 'reeval/test/options.test.ts'],
   },
   {
-    id: 'runs.best-of',
-    area: 'Config and selection',
-    name: '`trials: { bestOf }`: each cell stops once a majority of its trials agree, gates on that majority and marks the trials it added or skipped; refused on a compare and when not odd and 3 or more',
-    plan: [
-      'best-of/default',
-      'best-of/trials-override',
-      'best-of/limited',
-      'best-of/profile-defaults',
-      'best-of/yaml',
-      'best-of/yaml-limited',
-    ],
-    fixtures: ['run/best-of'],
-    unit: [
-      'reeval/test/best-of.test.ts',
-      'reeval/test/engine-run.test.ts',
-      'reeval/test/refusals.test.ts',
-      'reeval/test/conformance.test.ts',
-    ],
-  },
-  {
     id: 'matrix.cascade',
     area: 'Config and selection',
     name: 'Option cascade through config, profiles and evals; agent edits (`{ add }`, `{ only }`, functions)',
@@ -243,7 +223,7 @@ export const inventory: InventoryFeature[] = [
     id: 'target',
     area: 'Config and selection',
     name: "`target`: `regression(threshold)` over every trial (pass^k), `capability(threshold, { blocking })` over any (pass@k); a trial passes at the threshold, a compare's baseline only reports, and each eval records its target and prints and records its mean score, pass@k and pass^k",
-    plan: ['targets/targets', 'best-of/default'],
+    plan: ['targets/targets'],
     fixtures: ['run/target-regression', 'run/target-capability'],
     unit: [
       'reeval/test/results.test.ts',
@@ -2788,7 +2768,7 @@ export const inventory: InventoryFeature[] = [
   {
     id: 'output.status-list',
     area: 'CLI and runner',
-    name: "`reeval run`'s per-eval status list: one line a passing eval, a line for each way one failed (harnesses, each failed check as `✗` with the runs or environments it failed on, errors, a family's cases), a compare's table of environments, `Worth knowing:` for its remarks in one short line each (`-v` the whole sentence), and on an interactive terminal an Ink list you browse with the arrow keys, → again for the full detail",
+    name: "`reeval run`'s per-eval status list: a per-cell summary table under every ran eval, a trial breakdown for each way one failed (harnesses, each failed check, errors, a family's cases), a compare's table of environments, `Worth knowing:` for its remarks in one short line each (`-v` the whole sentence), and on an interactive terminal an Ink list you browse with the arrow keys, → again for the full detail",
     unit: ['reeval/test/status.test.ts', 'reeval/test/ink-list.test.ts', 'reeval/test/ui.test.ts'],
   },
   {
@@ -2978,5 +2958,11 @@ export const inventory: InventoryFeature[] = [
     fixtures: ['python-sdk/hello', 'python-sdk/trial-isolation', 'python-sdk/caught-asserts'],
     plan: ['python/hello', 'python/dataclass-future', 'builtin-graders/builtin-graders'],
     unit: ['reeval/test/python-sdk.test.ts'],
+  },
+  {
+    id: 'cli.try',
+    area: 'CLI and runner',
+    name: '`reeval try <id|url>`: pull a shared playground eval and companion files locally without running them',
+    unit: ['reeval/test/try.test.ts'],
   },
 ]

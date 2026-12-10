@@ -34,7 +34,7 @@ export function standing(
 }
 
 /**
- * Header gate status line: `gate: allPass() failed · minLift(0.2) passed`, `report-only`,
+ * Header gate status line: `gate: allPass() failed · minLift(0.2) passed`, `''` when ungated,
  * or the eval's non-counted status (`todo`, `not run`, `skipped`, `canceled`, `infra error`).
  */
 export function gateStatusLine(
@@ -45,7 +45,7 @@ export function gateStatusLine(
   if (e.outcome === 'skipped') return 'skipped'
   if (e.outcome === 'canceled') return 'canceled'
   if (!e.scored.some(counts) && e.outcome === 'infra_error') return 'infra error'
-  if (!e.gated || e.gates.length === 0) return 'report-only'
+  if (!e.gated || e.gates.length === 0) return ''
   const parts = e.gates.map((g) => {
     const word =
       g.outcome === 'pass'
@@ -80,7 +80,7 @@ export function gateSummary(e: EvalResult): string {
   const hits = runs.filter((a) => a.outcome === 'pass').length
   if (e.minScore < 1) {
     const meanScore = e.meanScore ?? runs.reduce((s, a) => s + (a.score ?? 0), 0) / runs.length
-    return `mean ${percent(meanScore, e.minScore)} · ${hits}/${plural(runs.length, 'trial')} ≥ ${percent(e.minScore)}${more}`
+    return `mean ${percent(meanScore, e.minScore)} · ${hits}/${plural(runs.length, 'trial')} ≥ ${percent(e.minScore, e.minScore)}${more}`
   }
   return `${percent(hits / runs.length)} (${hits}/${runs.length})${more}`
 }
@@ -88,7 +88,7 @@ export function gateSummary(e: EvalResult): string {
 export type TallyPart = { text: string; tone?: 'red' | 'green' | 'yellow' | 'dim' }
 
 /**
- * `1 eval · 0 passed · 1 failed gate (allPass)` or `3 evals · 1 passed · 1 failed gate (allPass) · 1 report-only`,
+ * `1 eval · 0 passed · 1 failed gate (allPass)` or `3 evals · 1 passed · 1 failed gate (allPass)`,
  * with run errors first and non-counted evals after.
  */
 export function tallyParts(t: SuiteTally): TallyPart[] {
@@ -106,7 +106,6 @@ export function tallyParts(t: SuiteTally): TallyPart[] {
       : ''
     parts.push({ text: `${t.failed} failed${gates}`, tone: 'red' })
   }
-  if (t.reportOnly > 0) parts.push({ text: `${t.reportOnly} report-only`, tone: 'dim' })
   if (t.infraError > 0) parts.push({ text: plural(t.infraError, 'infra error'), tone: 'yellow' })
   if (t.canceled > 0) parts.push({ text: `${t.canceled} canceled`, tone: 'yellow' })
   if (t.skipped > 0) parts.push({ text: `${t.skipped} skipped`, tone: 'dim' })

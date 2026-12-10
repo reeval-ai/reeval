@@ -229,7 +229,12 @@ async function trialBody(
       await takeSnapshot(a, sandbox, 'final', 'teardown')
     }
     // Without a session, the workspace never had the git index the kept files are listed from.
-    if (sandbox && a.session && !a.signal.aborted) {
+    if (
+      sandbox &&
+      a.session &&
+      !a.signal.aborted &&
+      process.env.REEVAL_SKIP_WORKSPACE_ARCHIVE !== '1'
+    ) {
       await keepWorkspace(a, sandbox, workspaceSidecar(stagingDir, key))
     }
     await sandbox?.destroy()

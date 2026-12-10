@@ -6,6 +6,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { stripVTControlCharacters } from 'node:util'
+import { warnCredentialBrokeringUnavailable } from '@ai-sdk/harness/utils'
 import { backstops, backstopTimer } from '../src/engine/backstop.ts'
 import { budgetMarker } from '../src/engine/budget.ts'
 import { type CollectedTest, collect, registerTest } from '../src/engine/collector.ts'
@@ -14,6 +15,7 @@ import type { WireResult } from '../src/engine/protocol.ts'
 import { type Reporter, routeConsole, runTests, serializeError } from '../src/engine/run.ts'
 import type { Settled, TestHandle, TestOptions } from '../src/engine/runtime.ts'
 import { registerExecEnv } from '../src/redact.ts'
+import { CREDENTIAL_BROKERING_FALLBACK_WARNING, HOST_NO_WARNING_ENV } from '../src/sandbox/host.ts'
 import { useSchedulerChannel } from '../src/scheduler/client.ts'
 import type { EvalMeta } from '../src/types.ts'
 import { tempDir } from './helpers.ts'
@@ -357,9 +359,10 @@ describe('runTests', () => {
 
 describe('console routing and error serialization', () => {
   test("console output goes to the trial that wrote it, or to the file's log", async () => {
-    const saved = { ...console }
+    const originalLog = console.log
+    const originalError = console.error
     const { events, reporter } = recorder()
-    routeConsole(reporter)
+    const restore = routeConsole(reporter)
     try {
       console.log('outside', 1)
       const collected = await tests(['logs', {}, async () => console.error('inside')])
@@ -371,8 +374,10 @@ describe('console routing and error serialization', () => {
         onReady: () => {},
       })
     } finally {
-      Object.assign(console, saved)
+      restore()
     }
+    assert.equal(console.log, originalLog)
+    assert.equal(console.error, originalError)
     assert.deepEqual(
       events.filter((e) => e[0] === 'log'),
       [
@@ -382,10 +387,148 @@ describe('console routing and error serialization', () => {
     )
   })
 
+  test('routeConsole with trialOnly forwards non-trial output to original console and restores on cleanup', async () => {
+    const outside: unknown[][] = []
+    const savedLog = console.log
+    const savedError = console.error
+    const stubLog = (...args: unknown[]) => void outside.push(args)
+    console.log = stubLog
+    const { events, reporter } = recorder()
+    const restore = routeConsole(reporter, { trialOnly: true })
+    try {
+      console.log('from-cli', 42)
+      const collected = await tests(['logs', {}, async () => console.log('from-trial')])
+      await runTests(collected, new Set([0]), {
+        file: '/f',
+        stagingDir: stagingDir(),
+        signal: new AbortController().signal,
+        reporter,
+        onReady: () => {},
+      })
+    } finally {
+      restore()
+      const restoredLog = console.log
+      const restoredError = console.error
+      console.log = savedLog
+      console.error = savedError
+      assert.equal(restoredLog, stubLog)
+      assert.equal(restoredError, savedError)
+    }
+    assert.deepEqual(outside, [['from-cli', 42]])
+    assert.deepEqual(
+      events.filter((e) => e[0] === 'log'),
+      [['log', 0, 'stdout:from-trial\n']],
+    )
+  })
+
+  test('routeConsole does not clobber an outer patch on restore, and a stale wrapper delegates safely', () => {
+    const outside: unknown[][] = []
+    const savedLog = console.log
+    const baseLog = (...args: unknown[]) => void outside.push(args)
+    const outerLog = (...args: unknown[]) => void outside.push(['outer', ...args])
+    console.log = baseLog
+    const { events, reporter } = recorder()
+    const restore = routeConsole(reporter, { trialOnly: true })
+    const wrapped = console.log
+    try {
+      // Simulate another patcher (such as Ink) replacing console.log on top of routeConsole.
+      console.log = outerLog
+      restore()
+      assert.equal(console.log, outerLog, 'restore leaves the outer patch untouched')
+      // If the outer patcher later restores `wrapped`, it forwards to `baseLog` instead of the dead reporter.
+      wrapped('after-restore')
+    } finally {
+      console.log = savedLog
+    }
+    assert.deepEqual(outside, [['after-restore']])
+    assert.deepEqual(events, [])
+  })
+
+  test('routeConsole silences the @ai-sdk/harness credential-forwarding warning only when REEVAL_NO_HOST_WARNING is set', async () => {
+    const emitFallbackWarning = () =>
+      warnCredentialBrokeringUnavailable({
+        environment: { OPENAI_API_KEY: 'sk-test' },
+        forwardedEnvironment: { OPENAI_API_KEY: 'sk-test' },
+        credentialEnvironmentVariables: ['OPENAI_API_KEY'],
+      })
+    const prev = process.env[HOST_NO_WARNING_ENV]
+    try {
+      for (const value of [undefined, '', '0', 'false']) {
+        if (value === undefined) delete process.env[HOST_NO_WARNING_ENV]
+        else process.env[HOST_NO_WARNING_ENV] = value
+        const { events, reporter } = recorder()
+        const restore = routeConsole(reporter)
+        try {
+          const collected = await tests([
+            'default',
+            {},
+            async () => {
+              emitFallbackWarning()
+              console.warn('keep-me')
+            },
+          ])
+          await runTests(collected, new Set([0]), {
+            file: '/f',
+            stagingDir: stagingDir(),
+            signal: new AbortController().signal,
+            reporter,
+            onReady: () => {},
+          })
+        } finally {
+          restore()
+        }
+        assert.deepEqual(
+          events.filter((e) => e[0] === 'log'),
+          [
+            ['log', 0, `stderr:${CREDENTIAL_BROKERING_FALLBACK_WARNING}\n`],
+            ['log', 0, 'stderr:keep-me\n'],
+          ],
+          `expected warning for ${HOST_NO_WARNING_ENV}=${String(value)}`,
+        )
+      }
+
+      process.env[HOST_NO_WARNING_ENV] = '1'
+      for (const trialOnly of [false, true]) {
+        const { events, reporter } = recorder()
+        const restore = routeConsole(reporter, { trialOnly })
+        try {
+          const collected = await tests([
+            'silenced',
+            {},
+            async () => {
+              emitFallbackWarning()
+              console.warn('keep-me')
+            },
+          ])
+          await runTests(collected, new Set([0]), {
+            file: '/f',
+            stagingDir: stagingDir(),
+            signal: new AbortController().signal,
+            reporter,
+            onReady: () => {},
+          })
+        } finally {
+          restore()
+        }
+        assert.deepEqual(
+          events.filter((e) => e[0] === 'log'),
+          [['log', 0, 'stderr:keep-me\n']],
+          `expected fallback warning silenced (trialOnly=${trialOnly})`,
+        )
+      }
+    } finally {
+      if (prev === undefined) delete process.env[HOST_NO_WARNING_ENV]
+      else process.env[HOST_NO_WARNING_ENV] = prev
+    }
+  })
+
   test('serializeError maps stacks, and serializes anything thrown', async () => {
     const root = tempDir('serialize')
     const file = join(root, 'x.ts')
-    writeFileSync(file, 'type T = 1\nexport function f(): void {\n  throw new Error("mapped")\n}\n')
+    writeFileSync(
+      file,
+      'enum T { A = 1 }\nexport function f(): void {\n  throw new Error("mapped")\n}\n',
+    )
     const { f } = (await loadEvalFile(file, root)) as { f: () => void }
     let thrown: Error | undefined
     try {

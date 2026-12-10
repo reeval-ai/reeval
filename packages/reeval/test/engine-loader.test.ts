@@ -2,7 +2,7 @@
 // CommonJS mixes through jiti, tsconfig checks, and stacks mapped back to the sources.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -205,6 +205,31 @@ export const out = { a, fromB: fromB(), cjs, named, data, m, c, waited, req: req
     })
   })
 
+  test('reloading the same file re-executes the file and its local helpers without stale cache', async () => {
+    for (const pkg of [undefined, '{"type":"module"}\n']) {
+      const root = tree({
+        ...(pkg ? { 'package.json': pkg } : {}),
+        'evals/helper.ts': 'export const value: number = 1\n',
+        'evals/reload.eval.ts': `import { value } from './helper.ts'
+;(globalThis as { __reloadCount?: number }).__reloadCount =
+  ((globalThis as { __reloadCount?: number }).__reloadCount ?? 0) + 1
+export const out = { value, count: (globalThis as { __reloadCount?: number }).__reloadCount }
+`,
+      })
+      const file = join(root, 'evals/reload.eval.ts')
+      ;(globalThis as { __reloadCount?: number }).__reloadCount = 0
+      try {
+        const first = (await loadEvalFile(file, root)) as { out: { value: number; count: number } }
+        writeFileSync(join(root, 'evals/helper.ts'), 'export const value: number = 2\n')
+        const second = (await loadEvalFile(file, root)) as { out: { value: number; count: number } }
+        assert.deepEqual(first.out, { value: 1, count: 1 })
+        assert.deepEqual(second.out, { value: 2, count: 2 })
+      } finally {
+        delete (globalThis as { __reloadCount?: number }).__reloadCount
+      }
+    }
+  })
+
   test("tsconfig paths don't resolve, as under Vite: the import fails loudly", async () => {
     const root = tree({
       'tsconfig.json':
@@ -245,16 +270,24 @@ export const out = { a, fromB: fromB(), cjs, named, data, m, c, waited, req: req
         `Cannot find module './nope.ts' imported from ${join(root, 'evals/m.eval.ts')}`,
     )
     await assert.rejects(loadEvalFile(join(root, 'evals/throws.eval.ts'), root), /^Error: odd$/)
-    const other = tree({ 'evals/nothing.eval.ts': 'throw undefined\n' })
+    const other = tree({
+      'evals/nothing.eval.ts': 'throw undefined\n',
+      'evals/nothing-jiti.eval.ts': 'enum _ { A }\nthrow undefined\n',
+    })
     await assert.rejects(
       loadEvalFile(join(other, 'evals/nothing.eval.ts'), other),
+      (e) => e === undefined,
+    )
+    await assert.rejects(
+      loadEvalFile(join(other, 'evals/nothing-jiti.eval.ts'), other),
       (e) => e === undefined,
     )
   })
 
   test("loading leaves Error.prepareStackTrace as it was: Babel's hook breaks Bun's", () => {
     // Babel installs its hook once per process, so this needs a process where nothing has loaded.
-    const root = tree({ 'evals/x.eval.ts': 'export const x: number = 1\n' })
+    // `enum` triggers the jiti/Babel fallback so Babel's hook actually runs.
+    const root = tree({ 'evals/x.eval.ts': 'enum E { A = 1 }\nexport const x: number = E.A\n' })
     const loader = pathToFileURL(join(import.meta.dirname, '../src/engine/loader.ts')).href
     const script = `import { loadEvalFile } from ${JSON.stringify(loader)}
 const own = () => 'own'
@@ -269,6 +302,168 @@ process.stdout.write(String(Error.prepareStackTrace === own))`
     assert.equal(r.stderr, '')
     assert.equal(r.status, 0)
     assert.equal(r.stdout, 'true')
+  })
+
+  test('erasable TypeScript loads natively in ESM packages and .mts without stderr warnings, falling back on typeless/CJS', () => {
+    const esmRoot = tree({
+      'package.json': '{"type":"module"}\n',
+      'evals/plain.eval.ts': 'export const add = (a: number, b: number): number => a + b\n',
+    })
+    const mtsRoot = tree({
+      'evals/explicit.eval.mts': 'export const add = (a: number, b: number): number => a + b\n',
+    })
+    const typelessRoot = tree({
+      'package.json': '{}\n',
+      'evals/typeless.eval.ts': 'export const add = (a: number, b: number): number => a + b\n',
+    })
+    const cjsRoot = tree({
+      'package.json': '{"type":"commonjs"}\n',
+      'evals/cjs.eval.ts': 'export const add = (a: number, b: number): number => a + b\n',
+    })
+    const loader = pathToFileURL(join(import.meta.dirname, '../src/engine/loader.ts')).href
+    const jitiMod = pathToFileURL(join(import.meta.dirname, '../src/jiti.ts')).href
+    const script = `import { loadEvalFile, originalText } from ${JSON.stringify(loader)}
+import { transformedFiles } from ${JSON.stringify(jitiMod)}
+const esmFile = ${JSON.stringify(join(esmRoot, 'evals/plain.eval.ts'))}
+const esm = await loadEvalFile(esmFile, ${JSON.stringify(esmRoot)})
+const orig = originalText(String(esm.add), esmFile)
+const afterEsm = transformedFiles.size
+const mts = await loadEvalFile(${JSON.stringify(join(mtsRoot, 'evals/explicit.eval.mts'))}, ${JSON.stringify(mtsRoot)})
+const afterMts = transformedFiles.size
+const typeless = await loadEvalFile(${JSON.stringify(join(typelessRoot, 'evals/typeless.eval.ts'))}, ${JSON.stringify(typelessRoot)})
+const afterTypeless = transformedFiles.size
+const cjs = await loadEvalFile(${JSON.stringify(join(cjsRoot, 'evals/cjs.eval.ts'))}, ${JSON.stringify(cjsRoot)})
+const afterCjs = transformedFiles.size
+process.stdout.write(JSON.stringify({
+  sums: [esm.add(2, 3), mts.add(2, 3), typeless.add(2, 3), cjs.add(2, 3)],
+  orig,
+  afterEsm,
+  afterMts,
+  afterTypeless,
+  afterCjs,
+}))`
+    // Run without --no-warnings to verify zero MODULE_TYPELESS_PACKAGE_JSON, CJS, or stripTypeScriptTypes warnings.
+    const r = spawnSync(
+      process.execPath,
+      ['--experimental-strip-types', '--input-type=module', '-e', script],
+      { encoding: 'utf8', timeout: 60_000 },
+    )
+    assert.equal(r.stderr, '')
+    assert.equal(r.status, 0)
+    const out = JSON.parse(r.stdout) as {
+      sums: number[]
+      orig: string
+      afterEsm: number
+      afterMts: number
+      afterTypeless: number
+      afterCjs: number
+    }
+    assert.deepEqual(out.sums, [5, 5, 5, 5])
+    assert.equal(out.orig, '(a: number, b: number): number => a + b')
+    assert.equal(out.afterEsm, 0)
+    assert.equal(out.afterMts, 0)
+    assert.ok(out.afterTypeless > 0)
+    assert.ok(out.afterCjs > out.afterTypeless)
+  })
+
+  test('runtime SyntaxError and dynamic ERR_MODULE_NOT_FOUND do not fall back or re-run side effects', async () => {
+    const root = tree({ 'package.json': '{"type":"module"}\n', 'evals/.keep': '' })
+    const syntaxLog = join(root, 'syntax.log')
+    const dynLog = join(root, 'dyn.log')
+    writeFileSync(
+      join(root, 'evals/runtime-syntax.eval.ts'),
+      `import { appendFileSync } from 'node:fs'\nappendFileSync(${JSON.stringify(syntaxLog)}, 'ran\\n')\nJSON.parse('{')\n`,
+    )
+    writeFileSync(
+      join(root, 'evals/runtime-dyn.eval.ts'),
+      `import { appendFileSync } from 'node:fs'\nappendFileSync(${JSON.stringify(dynLog)}, 'ran\\n')\nawait import('./does-not-exist.ts')\n`,
+    )
+    await assert.rejects(
+      loadEvalFile(join(root, 'evals/runtime-syntax.eval.ts'), root),
+      SyntaxError,
+    )
+    await assert.rejects(loadEvalFile(join(root, 'evals/runtime-dyn.eval.ts'), root), {
+      code: 'ERR_MODULE_NOT_FOUND',
+    })
+    assert.equal(readFileSync(syntaxLog, 'utf8'), 'ran\n')
+    assert.equal(readFileSync(dynLog, 'utf8'), 'ran\n')
+  })
+
+  test('non-type interface imports, .cts export default, and .cjs syntax errors fall back to jiti cleanly', async () => {
+    const root = tree({
+      'package.json': '{"type":"module"}\n',
+      'evals/types.ts': 'export interface Foo { n: number }\nexport const real = 42\n',
+      'evals/iface.eval.ts':
+        "import { Foo, real } from './types.ts'\nconst v: Foo = { n: real }\nexport const out = v.n\n",
+      'evals/cts.eval.cts': 'const n: number = 7\nexport default n\n',
+      'evals/bad.eval.cjs': 'const x = (\n',
+    })
+    const iface = (await loadEvalFile(join(root, 'evals/iface.eval.ts'), root)) as { out: number }
+    assert.equal(iface.out, 42)
+    const cts = (await loadEvalFile(join(root, 'evals/cts.eval.cts'), root)) as { default: number }
+    assert.equal(cts.default, 7)
+    await assert.rejects(loadEvalFile(join(root, 'evals/bad.eval.cjs'), root), (error: Error) => {
+      assert.equal(error.name, 'SyntaxError')
+      assert.match(error.message, /\(evals\/bad\.eval\.cjs:/)
+      return true
+    })
+  })
+
+  test('loadConfig loads ESM TypeScript configs natively with zero warnings, falls back for enums/typeless/.cts, and reloads symlinked CJS', () => {
+    const root = tree({
+      'package.json': '{"type":"module"}\n',
+      'reeval.config.ts': 'const n: number = 2\nexport default { trials: n }\n',
+      'enum.config.ts': 'enum T { N = 3 }\nexport default { trials: T.N }\n',
+      'cts.config.cts': 'const n: number = 7\nexport default { trials: n }\n',
+      'real/reeval.config.cjs': 'module.exports = { trials: 5 }\n',
+    })
+    symlinkSync(join(root, 'real'), join(root, 'link'))
+    const typelessRoot = tree({
+      'package.json': '{}\n',
+      'reeval.config.ts': 'const n: number = 4\nexport default { trials: n }\n',
+    })
+    const configMod = pathToFileURL(join(import.meta.dirname, '../src/config.ts')).href
+    const jitiMod = pathToFileURL(join(import.meta.dirname, '../src/jiti.ts')).href
+    const linkCfg = join(root, 'link/reeval.config.cjs')
+    const realCfg = join(root, 'real/reeval.config.cjs')
+    const script = `import { writeFileSync } from 'node:fs'
+import { loadConfig } from ${JSON.stringify(configMod)}
+import { transformedFiles } from ${JSON.stringify(jitiMod)}
+const a = await loadConfig(${JSON.stringify(join(root, 'reeval.config.ts'))}, ${JSON.stringify(root)})
+const afterPlain = transformedFiles.size
+const b = await loadConfig(${JSON.stringify(join(root, 'enum.config.ts'))}, ${JSON.stringify(root)})
+const afterEnum = transformedFiles.size
+const c = await loadConfig(${JSON.stringify(typelessRoot + '/reeval.config.ts')}, ${JSON.stringify(typelessRoot)})
+const cts = await loadConfig(${JSON.stringify(join(root, 'cts.config.cts'))}, ${JSON.stringify(root)})
+const d1 = await loadConfig(${JSON.stringify(linkCfg)}, ${JSON.stringify(join(root, 'link'))})
+writeFileSync(${JSON.stringify(realCfg)}, 'module.exports = { trials: 6 }\\n')
+const d2 = await loadConfig(${JSON.stringify(linkCfg)}, ${JSON.stringify(join(root, 'link'))})
+process.stdout.write(JSON.stringify({ a: a.trials, afterPlain, b: b.trials, afterEnum, c: c.trials, cts: cts.trials, d1: d1.trials, d2: d2.trials }))`
+    const r = spawnSync(
+      process.execPath,
+      ['--experimental-strip-types', '--input-type=module', '-e', script],
+      { encoding: 'utf8', timeout: 60_000 },
+    )
+    assert.equal(r.stderr, '')
+    assert.equal(r.status, 0)
+    const out = JSON.parse(r.stdout) as {
+      a: number
+      afterPlain: number
+      b: number
+      afterEnum: number
+      c: number
+      cts: number
+      d1: number
+      d2: number
+    }
+    assert.equal(out.a, 2)
+    assert.equal(out.afterPlain, 0)
+    assert.equal(out.b, 3)
+    assert.ok(out.afterEnum > 0)
+    assert.equal(out.c, 4)
+    assert.equal(out.cts, 7)
+    assert.equal(out.d1, 5)
+    assert.equal(out.d2, 6)
   })
 
   test('syntaxError reads only jiti parse errors, and still reports one whose file is gone', () => {
@@ -362,7 +557,9 @@ export function run(): void {
   })
 
   test('other frames, unmapped positions and line 1 are handled', async () => {
-    const root = tree({ 'evals/one.ts': 'export const f = () => { throw new Error("x") }\n' })
+    const root = tree({
+      'evals/one.ts': 'export const f = () => { throw new Error("x") }; enum _ { A }\n',
+    })
     const file = join(root, 'evals/one.ts')
     const { f } = (await loadEvalFile(file, root)) as { f: () => void }
     let raw = ''
@@ -385,6 +582,29 @@ export function run(): void {
     rmSync(file)
     assert.throws(() => originalStack(raw), /ENOENT/)
   })
+
+  test('native ESM frames strip file:// URLs (including async frames) and ignore malformed URLs', async () => {
+    const root = tree({
+      'package.json': '{"type":"module"}\n',
+      'evals/native.ts': 'export const boom = (): never => {\n  throw new Error("native")\n}\n',
+    })
+    const file = join(root, 'evals/native.ts')
+    const { boom } = (await loadEvalFile(file, root)) as { boom: () => void }
+    let raw = ''
+    try {
+      boom()
+    } catch (error) {
+      raw = (error as Error).stack ?? ''
+    }
+    assert.match(raw, /file:\/\//)
+    const mapped = originalStack(raw)
+    assert.match(mapped, new RegExp(`at boom \\(${pathRe(file)}:2:9\\)`))
+    assert.doesNotMatch(mapped, /file:\/\//)
+    const asyncFrame = `    at async ${pathToFileURL(file).href}:2:9`
+    assert.equal(originalStack(asyncFrame), `    at async ${file}:2:9`)
+    const badUrl = '    at file://%bad/path.ts:1:1'
+    assert.equal(originalStack(badUrl), badUrl)
+  })
 })
 
 describe('originalText', () => {
@@ -392,6 +612,12 @@ describe('originalText', () => {
     const body = `async (c: { send(s: string): void }) => {
     c.send(prompt)
   }`
+    const multiline = `(
+  x: number
+): {
+  a: string
+} => ({ a: String(x) })`
+    const emoji = '(x: "🚀"): number => x.length'
     const root = tree({
       'evals/helpers.ts': "export const prompt = 'go'\n",
       'x/helpers.ts': "export const other = 'x'\nexport const pick = (n: number) => n * 2\n",
@@ -404,17 +630,43 @@ export const fns = {
   text: () => 'a string',
 }
 `,
+      'esm/package.json': '{"type":"module"}\n',
+      'esm/plain.mjs': 'export const plainJs = () => 99\n',
+      'esm/helper.ts': `// import './ghost.ts'
+export const emojiFn = ${emoji}
+export const multiFn = ${multiline}
+export const helperFn = (n: number): number => n * 3
+`,
+      'esm/main.ts': `import { emojiFn, helperFn, multiFn } from './helper.ts'
+import { plainJs } from './plain.mjs'
+export const load = () => import('./helper.ts')
+export { emojiFn, helperFn, multiFn, plainJs }
+export const nativeMain = (v: string): string => v
+`,
     })
     const file = join(root, 'evals/main.ts')
+    const helpersFile = join(root, 'x/helpers.ts')
+    const esmMain = join(root, 'esm/main.ts')
     const { fns } = (await loadEvalFile(file, root)) as { fns: Record<string, () => void> }
-    const { pick } = (await loadEvalFile(join(root, 'x/helpers.ts'), root)) as {
-      pick: () => void
+    const { pick } = (await loadEvalFile(helpersFile, root)) as { pick: () => void }
+    const native = (await loadEvalFile(esmMain, root)) as {
+      emojiFn: () => void
+      helperFn: () => void
+      multiFn: () => void
+      plainJs: () => void
+      nativeMain: () => void
     }
     assert.match(String(fns.body), /_helpers2\.prompt/, 'the transform renamed the import')
     assert.equal(originalText(String(fns.body), file), body)
     assert.equal(originalText(String(fns.word), file), '(n: number) => n')
     assert.equal(originalText(String(fns.text)), "() => 'a string'")
     assert.equal(originalText(String(pick), file), '(n: number) => n * 2', 'found in another file')
+    assert.equal(originalText(String(native.nativeMain), esmMain), '(v: string): string => v')
+    assert.equal(originalText(String(native.helperFn), esmMain), '(n: number): number => n * 3')
+    assert.equal(originalText(String(native.emojiFn), esmMain), emoji)
+    assert.equal(originalText(String(native.multiFn), esmMain), multiline)
+    assert.equal(originalText(String(native.plainJs), esmMain), '() => 99')
+    assert.equal(originalText(String(native.nativeMain)), '(v: string): string => v')
     assert.equal(originalText('() => "nowhere"', file), undefined)
     assert.equal(originalText(String(pick), join(root, 'not-loaded.ts')), '(n: number) => n * 2')
   })

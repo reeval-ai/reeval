@@ -1,6 +1,6 @@
 # ci.yml's full-run legs, which PRs skip unless labeled ci:full: macOS (and Windows, off for now) through
 # scripts/ci-os.sh, and (when `floor` is true) the unit and plan files on the engines floor
-# (Node 22.16). ci.yml calls this on main, nightly, on demand, on release and for ci:full, and
+# (Node 24). ci.yml calls this on main, nightly, on demand, on release and for ci:full, and
 # its `ci` check fails when any of these fails. No concurrency group: the caller's applies.
 #
 # The Docker tier runs on Linux only: GitHub's Windows runners have Windows containers only, while
@@ -19,7 +19,7 @@ on:
         type: string
         default: ''
       floor:
-        description: Run the Node 22.16 unit floor (off ordinary main pushes)
+        description: Run the Node 24 unit floor (off ordinary main pushes)
         type: boolean
         default: true
 
@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   unit-floor:
-    name: unit and plan (node 22.16, ${{ matrix.shard }})
+    name: unit and plan (node 24, ${{ matrix.shard }})
     if: inputs.floor
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -42,9 +42,9 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: ./.github/actions/setup
-        with: { node-version: '22.16' }
+        with: { node-version: '24' }
       - run: pnpm build
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # Its default glob walks node_modules for pyproject.toml files: half a minute on Linux,
           # over a minute on Windows.
@@ -54,7 +54,7 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: reeval (every test file but the fixture, Docker, studio, pack and real-agent ones)
         working-directory: packages/reeval
-        # On Node 22.16 an example-*, plan or options test file can take over 600s.
+        # On Node 24 an example-*, plan or options test file can take over 600s.
         run: |
           shopt -s extglob
           node --test --test-timeout=900000 --experimental-strip-types --no-warnings \
@@ -94,7 +94,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm build
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # Its default glob walks node_modules for pyproject.toml files: half a minute on Linux,
           # over a minute on Windows.
@@ -121,7 +121,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm build
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # Its default glob walks node_modules for pyproject.toml files: half a minute on Linux,
           # over a minute on Windows.

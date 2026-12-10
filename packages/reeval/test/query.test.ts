@@ -609,7 +609,10 @@ export default defineEval({
     ])
     assert.equal(r.code, 0, r.stderr)
     assert.doesNotMatch(r.stdout, /…/)
-    assert.match(r.stdout, /CREATE TABLE runs \([\s\S]*oracle INTEGER NOT NULL DEFAULT 0\n\)/)
+    assert.match(
+      r.stdout,
+      /CREATE TABLE runs \([\s\S]*oracle INTEGER NOT NULL DEFAULT 0,\n {2}pass_k INTEGER, estimator TEXT\n\)/,
+    )
     const long = await runCli(p.dir, ['query', `SELECT '${'x'.repeat(80)}' AS other`])
     assert.match(long.stdout, /x…$/m)
   })
@@ -1241,11 +1244,11 @@ describe('reeval query plumbing', () => {
     for (const [sql, uses] of cases) assert.equal(usesRunParameter(sql), uses, sql)
   })
 
-  test('the Node floor is where node:sqlite arrives, in engines too', () => {
-    assert.ok(nodeAtLeast('22.16.0') && nodeAtLeast('v24.1.0') && nodeAtLeast('23.0.0'))
-    assert.ok(!nodeAtLeast('22.15.1') && !nodeAtLeast('22.6.0') && !nodeAtLeast('20.19.0'))
+  test('the Node floor is in engines too', () => {
+    assert.ok(nodeAtLeast('24.0.0') && nodeAtLeast('v24.1.0') && nodeAtLeast('26.0.0'))
+    assert.ok(!nodeAtLeast('23.9.0') && !nodeAtLeast('22.16.0') && !nodeAtLeast('20.19.0'))
     const pkg = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8'))
-    assert.equal(pkg.engines.node, `>=${SQLITE_NODE.replace(/\.0$/, '')}`)
+    assert.equal(pkg.engines.node, `>=${SQLITE_NODE.replace(/(?:\.0)+$/, '')}`)
   })
 })
 

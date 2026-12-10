@@ -1,19 +1,21 @@
 // The result blocks every surface prints (the terminal, `reeval show`): eval header with its
-// gates, per-cell rollup table (`pass rate`, `pass^k`, `pass@k`, passing-only effort, `cost / pass`,
-// `vs baseline`), per-trial breakdown with deterministic `what happened`, then `questions
-// (report-only)`, observations, and the tally. Pure and deterministic.
+// gates, per-cell rollup table (`pass rate`, `avg score`, `pass^k`, `pass@k`, all-trial effort,
+// `cost / pass`, `gate`, `vs baseline`), per-trial breakdown with score and deterministic
+// `what happened`, then `questions (report-only)`, observations, and the tally. Pure and deterministic.
 
 import stringWidth from 'string-width'
 import type { Interval } from '../stats.ts'
-import { median } from '../stats.ts'
+import { cellDiagnosticNotes, meanPassMap, median } from '../stats.ts'
 import { clip, formatDuration, plural } from '../text.ts'
+import type { GateResult, PassEstimator } from '../types.ts'
+import { formatCompactTokens } from '../usage.ts'
 import { formatUsd } from '../view/cost.ts'
 import { formatCount } from '../view/effort.ts'
 import { gateStatusLine, standing, tallyParts } from '../view/gate-display.ts'
 import type { Measure } from '../view/measures.ts'
 import { type ObservedTally, observedLine } from '../view/observations.ts'
 import type { RunRemarks } from '../view/remarks.ts'
-import { scorePercent } from '../view/report/format.ts'
+import { gateColumnHeader, scorePercent } from '../view/report/format.ts'
 import type {
   Across,
   CaseResult,
@@ -24,6 +26,7 @@ import type {
   EvalResult,
   PooledEnvironment,
   QuestionResult,
+  ResultOutcome,
   ScoredTrial,
   SuiteResult,
 } from '../view/suite.ts'
@@ -120,13 +123,14 @@ export function table(items: Item[], width = LABEL): string[] {
 }
 
 /**
- * `80% (4/5)`, with trials that didn't count named (`· 1 infra error · 1 canceled · 1 skipped`).
+ * `80% (4/5)`, `n/a` when all trials crashed, or trials that didn't count (`· 1 infra error · 1 canceled · 1 skipped`).
  */
-function passRateCell(cell: CellResult): string {
+function passRateCell(c: Colors, cell: CellResult): string | Text {
   const canceled = canceledOf(cell)
   const counted = countedOf(cell)
-  const notNeeded = cell.notNeeded ?? 0
-  const skipped = cell.skipped - notNeeded
+  if (counted === 0 && cell.infraError > 0 && canceled === 0 && cell.skipped === 0) {
+    return t('n/a', c.dim)
+  }
   const head =
     counted > 0 && cell.metrics.passRate !== null
       ? `${scorePercent(cell.metrics.passRate)} (${cell.passed}/${counted})`
@@ -135,33 +139,29 @@ function passRateCell(cell: CellResult): string {
     head,
     cell.infraError ? plural(cell.infraError, 'infra error') : '',
     canceled ? `${canceled} canceled` : '',
-    skipped ? `${skipped} skipped` : '',
-    notNeeded ? `${notNeeded} not needed (best of ${cell.bestOf})` : '',
+    cell.skipped ? `${cell.skipped} skipped` : '',
   ].filter(Boolean)
   return parts.length ? parts.join(' · ') : 'not run'
 }
 
-/**
- * Passing-trial median when `hasPass`, else all-trial median in dim parentheses `(value)`,
- * else dim `–` when unreported.
- */
-function effortCell(
+const medianCell = (
   c: Colors,
-  passing: number | null,
-  all: number | null,
-  hasPass: boolean,
-  fmt: (v: number) => string,
-): string | Text {
-  if (hasPass) return passing !== null ? fmt(passing) : t('–', c.dim)
-  return all !== null ? t(`(${fmt(all)})`, c.dim) : t('–', c.dim)
-}
+  v: number | null | undefined,
+  fmt: (x: number) => string,
+): string | Text => (v != null && Number.isFinite(v) ? fmt(v) : t('–', c.dim))
 
-/** `pass@k` column value: `3` when `maxK >= 3` (unless an `any-pass` gate targets `maxK`), else `maxK`. */
-function pickPassAtK(cells: readonly CellResult[], hasAnyPass: boolean): number {
-  const maxK = Math.max(0, ...cells.map((x) => countedOf(x)))
-  if (maxK < 2) return 0
-  if (!hasAnyPass && maxK >= 3 && cells.some((x) => x.metrics.passAtK['3'] !== undefined)) return 3
-  return maxK
+function gateCellText(
+  c: Colors,
+  gated: boolean,
+  outcome: ResultOutcome,
+  counted: number,
+  crashed: number,
+): string | Text {
+  if (!gated) return t('n/a', c.dim)
+  if (counted === 0) return crashed > 0 ? t('FAIL', c.red) : t('n/a', c.dim)
+  if (outcome === 'pass') return t('PASS', c.green)
+  if (outcome === 'fail') return t('FAIL', c.red)
+  return t('n/a', c.dim)
 }
 
 const failing = (k: CheckResult) =>
@@ -285,11 +285,15 @@ function checkMatrix(
   return table(items, width)
 }
 
-/**
- * `hasAnyPass`: whether the eval has an `any-pass` gate. `explained`: the cells whose errors the
- * per-trial breakdown already shows.
- */
-type BodyOptions = { hasAnyPass: boolean; verbose: boolean; explained: Set<string> }
+/** `explained`: the cells whose errors the per-trial breakdown already shows. */
+type BodyOptions = {
+  verbose: boolean
+  explained: Set<string>
+  minScore: number
+  passK: number
+  estimator: PassEstimator
+  gates: readonly GateResult[]
+}
 
 /**
  * A variant's comparison with its baseline beyond pass rate: `5× faster · judge "tidy" +0.12`. Only
@@ -330,8 +334,9 @@ function vsBaselineCell(
 }
 
 /**
- * Per-cell rollup table: `variant`/`agent | pass rate | [pass^k | pass@k] | steps | tools | time |
- * cost / pass | [vs baseline]`, plus `-v` intervals, unexplained errors, and failed grader matrix.
+ * Per-cell rollup table: `variant`/`agent | pass rate | avg score | [pass^k | pass@k] |
+ * steps (med) | time (med) | tokens (med) | cost / pass | [gate] | [vs baseline]`, plus `-v`
+ * intervals, unbiased footnote when `sampleN < k`, unexplained errors, and failed grader matrix.
  */
 function cellMetricsTable(
   c: Colors,
@@ -342,20 +347,25 @@ function cellMetricsTable(
   o: BodyOptions,
 ): string[] {
   if (!cells.length) return []
-  const maxK = Math.max(0, ...cells.map((x) => countedOf(x)))
-  const showK = maxK >= 2
-  const atK = showK ? pickPassAtK(cells, o.hasAnyPass) : 0
+  const k = o.passK
+  const kKey = String(k)
+  const showK = cells.some((x) => x.planned > 1)
+  const passHatHeader = o.estimator === 'simple' ? `pass^${k} (simple)` : `pass^${k}`
+  const passAtHeader = o.estimator === 'simple' ? `pass@${k} (simple)` : `pass@${k}`
+  const showGate = o.gates.length > 0
   const hasVs = cells.some((x) => x.vs !== null)
   const header: Row = {
     indent,
     cells: [
       head,
       t('pass rate', c.dim),
-      ...(showK ? [t(`pass^${maxK}`, c.dim), t(`pass@${atK}`, c.dim)] : []),
-      t('steps', c.dim),
-      t('tools', c.dim),
-      t('time', c.dim),
+      t('avg score', c.dim),
+      ...(showK ? [t(passHatHeader, c.dim), t(passAtHeader, c.dim)] : []),
+      t('steps (med)', c.dim),
+      t('time (med)', c.dim),
+      t('tokens (med)', c.dim),
       t('cost / pass', c.dim),
+      ...(showGate ? [t(gateColumnHeader(o.gates, 'lower') ?? 'gate', c.dim)] : []),
       ...(hasVs ? [t('vs baseline', c.dim)] : []),
     ],
   }
@@ -363,24 +373,34 @@ function cellMetricsTable(
   for (const cell of cells) {
     const hasPass = cell.passed > 0
     const m = cell.metrics
-    const passHat =
-      showK && m.passHatK !== null && countedOf(cell) >= 2
-        ? scorePercent(m.passHatK)
-        : t('–', c.dim)
-    const passAtVal = showK ? m.passAtK[String(atK)] : undefined
-    const passAt = passAtVal !== undefined ? scorePercent(passAtVal) : t('–', c.dim)
+    const counted = countedOf(cell)
+    const allCrashed = counted === 0 && cell.infraError > 0
+    const n = cell.sampleN
+    const avgScore =
+      m.meanScore != null
+        ? scorePercent(m.meanScore, o.minScore)
+        : allCrashed
+          ? t('n/a', c.dim)
+          : t('–', c.dim)
+    const kValid = o.estimator === 'simple' ? n > 1 : n >= k
+    const passHatVal = showK && kValid ? m.passHatK[kKey] : undefined
+    const passHat = passHatVal !== undefined ? scorePercent(passHatVal) : t('n/a', c.dim)
+    const passAtVal = showK && kValid ? m.passAtK[kKey] : undefined
+    const passAt = passAtVal !== undefined ? scorePercent(passAtVal) : t('n/a', c.dim)
     const costPerPass =
       hasPass && m.costPerSuccess !== null ? formatUsd(m.costPerSuccess) : t('–', c.dim)
     items.push({
       indent,
       cells: [
         label(cell),
-        passRateCell(cell),
+        passRateCell(c, cell),
+        avgScore,
         ...(showK ? [passHat, passAt] : []),
-        effortCell(c, m.passingSteps, m.steps, hasPass, formatCount),
-        effortCell(c, m.passingToolCalls, m.toolCalls, hasPass, formatCount),
-        effortCell(c, m.passingDurationMs, m.durationMs, hasPass, formatDuration),
+        medianCell(c, m.steps, formatCount),
+        medianCell(c, m.durationMs, formatDuration),
+        medianCell(c, cell.tokens, formatCompactTokens),
         costPerPass,
+        ...(showGate ? [gateCellText(c, cell.gated, cell.outcome, counted, cell.infraError)] : []),
         ...(hasVs ? [vsBaselineCell(c, cell, cells, o.verbose)] : []),
       ],
     })
@@ -393,6 +413,19 @@ function cellMetricsTable(
       })
     }
   }
+  const notes = cellDiagnosticNotes(
+    cells.map((x) => ({
+      planned: x.planned,
+      valid: countedOf(x),
+      crashed: x.infraError,
+      canceled: canceledOf(x),
+      skipped: x.skipped,
+      sampleN: x.sampleN,
+    })),
+    k,
+    o.estimator,
+  )
+  for (const note of notes) items.push({ indent, free: t(note, c.dim) })
   const labels = [
     ...cells.map(label),
     ...cells.flatMap((x) => x.checks.filter(failing).map((k) => checkLabel(k.label))),
@@ -431,7 +464,7 @@ function bothBody(c: Colors, cells: CellResult[], indent: number, o: BodyOptions
 function questionLines(c: Colors, questions: QuestionResult[], indent: number): string[] {
   if (!questions.length) return []
   const pad = ' '.repeat(indent)
-  const out = [`${pad}${c.dim('questions (report-only)')}`]
+  const out = [`${pad}${c.dim('questions')}`]
   for (const q of questions) {
     if (q.mode === 'freeform') {
       out.push(`${pad}  ${clip(q.question, 100)}`)
@@ -508,29 +541,62 @@ function observedLines(
 function pooledMetrics(cases: CaseResult[], key: string) {
   let passed = 0
   let counted = 0
+  let infraError = 0
+  let canceled = 0
+  let skipped = 0
+  let minCaseCounted = Infinity
+  let maxPlanned = 0
+  const passAtEntries: Array<{ map: Record<string, number>; weight: number }> = []
+  const passHatEntries: Array<{ map: Record<string, number>; weight: number }> = []
+  const cellMeanScores: Array<{ mean: number; weight: number }> = []
   const trials: CellResult['trialRows'] = []
   for (const k of cases) {
     const cell = k.cells.find((x) => x.key === key)
     if (!cell) continue
+    const n = countedOf(cell)
     passed += cell.passed
-    counted += countedOf(cell)
+    counted += n
+    infraError += cell.infraError
+    canceled += canceledOf(cell)
+    skipped += cell.skipped
+    minCaseCounted = Math.min(minCaseCounted, n)
+    maxPlanned = Math.max(maxPlanned, cell.planned)
+    passAtEntries.push({ map: cell.metrics.passAtK, weight: n })
+    passHatEntries.push({ map: cell.metrics.passHatK, weight: n })
+    if (cell.metrics.meanScore != null && n > 0) {
+      cellMeanScores.push({ mean: cell.metrics.meanScore, weight: n })
+    }
     trials.push(...cell.trialRows.filter((tr) => tr.outcome === 'pass' || tr.outcome === 'fail'))
   }
-  const passing = trials.filter((tr) => tr.outcome === 'pass')
   const stepsOf = (list: typeof trials) =>
     median(list.flatMap((tr) => (tr.steps !== null ? [tr.steps] : [])))
+  const tokensOf = (list: typeof trials) =>
+    median(list.flatMap((tr) => (tr.tokens !== null ? [tr.tokens] : [])))
+  const scores = trials.flatMap((tr) => (tr.score !== null ? [tr.score] : []))
+  const weightedCellMeanScore = cellMeanScores.length
+    ? cellMeanScores.reduce((a, b) => a + b.mean * b.weight, 0) /
+      cellMeanScores.reduce((a, b) => a + b.weight, 0)
+    : null
+  const meanScore = scores.length
+    ? scores.reduce((a, b) => a + b, 0) / scores.length
+    : weightedCellMeanScore
   const costs = trials.flatMap((tr) => (tr.costUsd !== null ? [tr.costUsd] : []))
   const totalCost = costs.length ? costs.reduce((a, b) => a + b, 0) : null
   return {
     passed,
     counted,
+    infraError,
+    canceled,
+    skipped,
+    minCaseCounted: Number.isFinite(minCaseCounted) ? minCaseCounted : 0,
+    maxPlanned,
     passRate: counted ? passed / counted : null,
+    meanScore,
+    passAtK: meanPassMap(passAtEntries),
+    passHatK: meanPassMap(passHatEntries),
     steps: stepsOf(trials),
-    passingSteps: stepsOf(passing),
-    toolCalls: median(trials.map((tr) => tr.toolCalls)),
-    passingToolCalls: median(passing.map((tr) => tr.toolCalls)),
     durationMs: median(trials.map((tr) => tr.durationMs)),
-    passingDurationMs: median(passing.map((tr) => tr.durationMs)),
+    tokens: tokensOf(trials),
     costPerSuccess: passed > 0 && totalCost !== null ? totalCost / passed : null,
   }
 }
@@ -568,24 +634,33 @@ function pooledBody(
 ): string[] {
   const cases = e.cases ?? []
   const pooled = e.pooled ?? []
-  if (!pooled.length) return []
+  if (!cases.length) return []
   const columns = [
     ...new Map(cases.flatMap((k) => k.cells).map((cell) => [cell.key, cell])).values(),
   ]
-  const label = labeler(columns, ['harness', 'environment', 'sandbox'])
   const byKey = new Map(pooled.map((p) => [p.key, p]))
   const metricsByKey = new Map(columns.map((col) => [col.key, pooledMetrics(cases, col.key)]))
+  const k = e.passK
+  const kKey = String(k)
+  const showK = columns.some((col) => (metricsByKey.get(col.key)?.maxPlanned ?? 0) > 1)
+  const passHatHeader = e.estimator === 'simple' ? `pass^${k} (simple)` : `pass^${k}`
+  const passAtHeader = e.estimator === 'simple' ? `pass@${k} (simple)` : `pass@${k}`
+  const showGate = e.gates.length > 0
+  const label = labeler(columns, ['harness', 'environment', 'sandbox'])
   const hasVs = columns.some((col) => byKey.has(col.key))
   const items: Item[] = [
     {
       indent,
       cells: [
-        kind === 'agents' ? 'agent' : 'variant',
+        hasVs || kind === 'measure' || kind === 'both' ? 'variant' : 'agent',
         t('pass rate', c.dim),
-        t('steps', c.dim),
-        t('tools', c.dim),
-        t('time', c.dim),
+        t('avg score', c.dim),
+        ...(showK ? [t(passHatHeader, c.dim), t(passAtHeader, c.dim)] : []),
+        t('steps (med)', c.dim),
+        t('time (med)', c.dim),
+        t('tokens (med)', c.dim),
         t('cost / pass', c.dim),
+        ...(showGate ? [t(gateColumnHeader(e.gates, 'lower') ?? 'gate', c.dim)] : []),
         ...(hasVs ? [t('vs baseline', c.dim)] : []),
       ],
     },
@@ -595,10 +670,34 @@ function pooledBody(
     const m = metricsByKey.get(col.key)
     if (!m) continue
     const hasPass = m.passed > 0
-    const passText =
+    const allCrashed = m.counted === 0 && m.infraError > 0
+    const passHead =
       m.counted > 0 && m.passRate !== null
         ? `${scorePercent(m.passRate)} (${m.passed}/${m.counted})`
-        : 'not run'
+        : ''
+    const passParts = [
+      passHead,
+      m.infraError ? plural(m.infraError, 'infra error') : '',
+      m.canceled ? `${m.canceled} canceled` : '',
+      m.skipped ? `${m.skipped} skipped` : '',
+    ].filter(Boolean)
+    const passText: string | Text =
+      allCrashed && m.canceled === 0 && m.skipped === 0
+        ? t('n/a', c.dim)
+        : passParts.length
+          ? passParts.join(' · ')
+          : 'not run'
+    const avgScore =
+      m.meanScore != null
+        ? scorePercent(m.meanScore, e.minScore)
+        : allCrashed
+          ? t('n/a', c.dim)
+          : t('–', c.dim)
+    const kValid = e.estimator === 'simple' ? m.minCaseCounted > 1 : m.minCaseCounted >= k
+    const passHatVal = showK && kValid ? m.passHatK[kKey] : undefined
+    const passHat = passHatVal !== undefined ? scorePercent(passHatVal) : t('n/a', c.dim)
+    const passAtVal = showK && kValid ? m.passAtK[kKey] : undefined
+    const passAt = passAtVal !== undefined ? scorePercent(passAtVal) : t('n/a', c.dim)
     const base = col.vs ? metricsByKey.get(col.vs) : undefined
     let vs: Text = t('')
     if (p) {
@@ -612,20 +711,40 @@ function pooledBody(
       const text = [delta, effect.text, extra].filter(Boolean).join(' · ')
       vs = text ? t(text, effect.paint) : t('')
     }
+    const cellOutcome = e.cellOutcomes?.[col.key] ?? col.outcome
     items.push({
       indent,
       cells: [
         label(col),
         passText,
-        effortCell(c, m.passingSteps, m.steps, hasPass, formatCount),
-        effortCell(c, m.passingToolCalls, m.toolCalls, hasPass, formatCount),
-        effortCell(c, m.passingDurationMs, m.durationMs, hasPass, formatDuration),
+        avgScore,
+        ...(showK ? [passHat, passAt] : []),
+        medianCell(c, m.steps, formatCount),
+        medianCell(c, m.durationMs, formatDuration),
+        medianCell(c, m.tokens, formatCompactTokens),
         hasPass && m.costPerSuccess !== null ? formatUsd(m.costPerSuccess) : t('–', c.dim),
+        ...(showGate ? [gateCellText(c, col.gated, cellOutcome, m.counted, m.infraError)] : []),
         ...(hasVs ? [vs] : []),
       ],
     })
     if (p && verbose) items.push({ indent: indent + 2, free: t(pairedStats(p), c.dim) })
   }
+  const notes = cellDiagnosticNotes(
+    columns
+      .map((col) => metricsByKey.get(col.key))
+      .filter((m): m is NonNullable<typeof m> => m !== undefined)
+      .map((m) => ({
+        planned: m.maxPlanned,
+        valid: m.counted,
+        crashed: m.infraError,
+        canceled: m.canceled,
+        skipped: m.skipped,
+        sampleN: m.minCaseCounted,
+      })),
+    k,
+    e.estimator,
+  )
+  for (const note of notes) items.push({ indent, free: t(note, c.dim) })
   return table(items)
 }
 
@@ -685,11 +804,12 @@ export const workspaceLines = (c: Colors, cells: CellResult[], indent: number): 
 const nameOf = (e: Pick<EvalResult, 'group' | 'name' | 'template'>) =>
   [...e.group, e.template ?? e.name].join(' › ')
 
-/** The eval's head: `✓`, `✗`, `·` or `–`, its name, and its gate status line. */
+/** The eval's head: `✓`, `✗`, `·` or `–`, its name, and its gate status line when present. */
 function headCells(c: Colors, e: EvalResult): Array<string | Text> {
   const s = standing(e)
   const paint = s === 'infra' ? c.yellow : s === 'skipped' || s === 'report' ? c.dim : undefined
-  return [nameOf(e), t(gateStatusLine(e), paint)]
+  const gateLine = gateStatusLine(e)
+  return gateLine ? [nameOf(e), t(gateLine, paint)] : [nameOf(e)]
 }
 
 /** The eval's mark, as the run list's: `○` for one the run's interrupt canceled. */
@@ -721,7 +841,7 @@ function trialResultText(c: Colors, a: ScoredTrial): Text {
 const COMPACT_TRIALS = 8
 
 /**
- * Per-trial breakdown table (`trial | result | what happened | steps | tools | time | cost`),
+ * Per-trial breakdown table (`trial | result | what happened | steps | tools | time | tokens | cost`),
  * grouped by cell when an eval has multiple target cells, with `full: true` on `EvalError`
  * stack frames so `status.ts` can show them to `-v` and agent mode while keeping plain compact.
  */
@@ -731,6 +851,7 @@ export function trialBreakdownEntries(
   cells: CellResult[],
   verbose: boolean,
   indent = 2,
+  interactive = false,
 ): Array<{ text: string; full?: true; compact?: true; capped?: true }> {
   const byKey = new Map(cells.map((cell) => [cell.key, cell]))
   const targetKeys = [...new Set(e.scored.map((a) => a.cell))]
@@ -755,14 +876,30 @@ export function trialBreakdownEntries(
   }
   for (const key of targetKeys) {
     const group = e.scored.filter((a) => a.cell === key)
-    const hasProblem = group.some((a) => a.outcome !== 'pass' || a.failure !== null)
-    if (!verbose && multipleCells && !hasProblem) continue
-    const filtered =
-      !verbose && group.length > COMPACT_TRIALS
-        ? group.filter((a) => a.outcome !== 'pass' || a.failure !== null)
-        : group
-    const hiddenFailed = !verbose ? Math.max(0, filtered.length - COMPACT_TRIALS) : 0
-    const hiddenPassed = group.length - filtered.length
+    const problems = group.filter((a) => a.outcome !== 'pass' || a.failure !== null)
+    const passing = group.filter((a) => a.outcome === 'pass' && a.failure === null)
+    if (!verbose && !interactive && multipleCells && !problems.length) continue
+    const overCap = !verbose && group.length > COMPACT_TRIALS
+    const filtered = overCap
+      ? interactive
+        ? problems.length
+          ? [...problems, ...passing]
+          : group
+        : problems
+      : group
+    const shownCount =
+      overCap && interactive && problems.length
+        ? Math.min(problems.length, COMPACT_TRIALS)
+        : COMPACT_TRIALS
+    const hiddenFailed = !verbose
+      ? Math.max(0, (overCap && interactive ? problems.length : filtered.length) - COMPACT_TRIALS)
+      : 0
+    const hiddenPassed =
+      overCap && interactive
+        ? problems.length
+          ? passing.length
+          : Math.max(0, group.length - COMPACT_TRIALS)
+        : group.length - filtered.length
     if (!filtered.length) continue
     if (multipleCells) {
       out.push({ text: `${' '.repeat(indent)}${c.dim(`trials · ${cellLabel(key)}`)}` })
@@ -774,11 +911,13 @@ export function trialBreakdownEntries(
         indent,
         cells: [
           t('trial', c.dim),
+          t('score', c.dim),
           t('result', c.dim),
           t('what happened', c.dim),
           t('steps', c.dim),
           t('tools', c.dim),
           t('time', c.dim),
+          t('tokens', c.dim),
           t('cost', c.dim),
         ],
       },
@@ -786,7 +925,7 @@ export function trialBreakdownEntries(
     for (let idx = 0; idx < filtered.length; idx++) {
       const a = filtered[idx]!
       const overflow: Pick<TaggedItem, 'full' | 'capped'> =
-        !verbose && idx >= COMPACT_TRIALS ? { full: true, capped: true } : {}
+        !verbose && idx >= shownCount ? { full: true, capped: true } : {}
       const id =
         a.case !== null ? (severalPerCase ? `#${a.case} · #${a.n}` : `#${a.case}`) : `#${a.n}`
       const what = a.outcome === 'pass' ? '' : clip(a.whatHappened, ASSERTION_MAX)
@@ -795,11 +934,15 @@ export function trialBreakdownEntries(
         ...overflow,
         cells: [
           id,
+          a.score !== null ? scorePercent(a.score, e.minScore) : t('–', c.dim),
           trialResultText(c, a),
           what,
           a.steps !== null ? formatCount(a.steps) : t('–', c.dim),
           formatCount(a.toolCalls),
           formatDuration(a.durationMs),
+          a.tokens != null && Number.isFinite(a.tokens)
+            ? formatCompactTokens(a.tokens)
+            : t('–', c.dim),
           a.costUsd !== null ? formatUsd(a.costUsd) : t('–', c.dim),
         ],
       })
@@ -827,13 +970,16 @@ export function trialBreakdownEntries(
     }
     const hiddenParts = [
       hiddenFailed > 0 ? `${hiddenFailed} more failed` : '',
-      hiddenPassed > 0 ? `${hiddenPassed} passed` : '',
+      hiddenPassed > 0
+        ? `${hiddenPassed}${interactive && !problems.length ? ' more' : ''} passed`
+        : '',
     ].filter(Boolean)
+    const compactOverflow = interactive ? hiddenFailed > 0 || hiddenPassed > 0 : hiddenFailed > 0
     if (hiddenParts.length) {
       items.push({
         indent,
-        free: t(`+${hiddenParts.join(' · ')} (-v)`, c.dim),
-        ...(hiddenFailed > 0 ? { compact: true, capped: true } : {}),
+        free: t(`+${hiddenParts.join(' · ')} (${interactive ? '→ to show' : '-v'})`, c.dim),
+        ...(compactOverflow ? { compact: true, capped: true } : {}),
       })
     }
     const rendered = table(items, 0)
@@ -851,7 +997,7 @@ export function trialBreakdownEntries(
 }
 
 /**
- * Per-trial breakdown table (`trial | result | what happened | steps | tools | time | cost`),
+ * Per-trial breakdown table (`trial | result | what happened | steps | tools | time | tokens | cost`),
  * grouped by cell when an eval has multiple target cells. Includes thrown-task details and check
  * locations under failing rows.
  */
@@ -877,22 +1023,25 @@ export function environmentLines(
   verbose: boolean,
   explained: Set<string>,
   indent: number,
+  _includeSingleCell = false,
 ): string[] {
+  void _includeSingleCell
   const shape = layout(e.across, e.family, false)
   const all = e.cells ?? (e.cases ?? []).flatMap((k) => k.cells)
   const cells = [...new Map(all.map((cell) => [cell.key, cell])).values()]
   const o: BodyOptions = {
-    hasAnyPass: e.gates.some((g) => g.kind === 'any-pass'),
     verbose,
     explained,
+    minScore: e.minScore,
+    passK: e.passK,
+    estimator: e.estimator,
+    gates: e.gates,
   }
   if (e.family) return pooledBody(c, e, shape.kind, verbose, indent)
   if (shape.kind === 'measure') return measureBody(c, cells, indent, o)
   if (shape.kind === 'both') return bothBody(c, cells, indent, o)
   if (shape.kind === 'agents') return agentsBody(c, cells, indent, o)
-  if (cells.length === 1 && (e.outcome !== 'pass' || verbose || (cells[0]?.trials ?? 0) >= 2)) {
-    return agentsBody(c, cells, indent, o)
-  }
+  if (cells.length === 1) return agentsBody(c, cells, indent, o)
   return []
 }
 

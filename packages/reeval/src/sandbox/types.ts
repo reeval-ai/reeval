@@ -1,5 +1,5 @@
 import type { HarnessV1NetworkSandboxSession } from '@ai-sdk/harness'
-import { AgentError } from '@reeval/agents'
+import { AgentError, type RunnerInfo } from '@reeval/agents'
 import type { EgressTraffic, NetworkPolicy, Substitution } from '@reeval/sandbox-docker'
 import type { SecretWarning } from '../history/types.ts'
 import type { ModelCall } from '../model-calls.ts'
@@ -59,8 +59,10 @@ export interface Sandbox {
   upstreams?(): Array<{ provider: string; calls: number }>
   /** The same gateway's cost for those requests so far, in US dollars; undefined when it named none. */
   reportedCostUsd?(): number | undefined
-  /** With credential brokering: the agent's model calls so far, in the order they ended. */
+  /** With credential brokering (or a host relay): the agent's model calls so far, in the order they ended. */
   modelCalls?(): ModelCall[]
+  /** Records a model call observed by an in-process harness relay when no egress gateway is present. */
+  recordModelCall?(call: ModelCall): void
   /** With credential brokering: the HTTP status of each brokered request so far, in order. */
   brokeredStatuses?(): number[]
   /** With brokered secrets: each one's placeholder sent where it isn't swapped in, so far. */
@@ -90,7 +92,13 @@ export interface Sandbox {
 }
 
 /** A sandbox that also exposes its harness session, so a real harness drives the same machine. */
-export type NetworkSandbox = Sandbox & { readonly network: HarnessV1NetworkSandboxSession }
+export type NetworkSandbox = Sandbox & {
+  readonly network: HarnessV1NetworkSandboxSession
+  /** True when commands run directly on this host process's network (e.g. `host()`). */
+  readonly local?: boolean
+  /** Known in-process machine info when the sandbox already runs on this host, avoiding `uname`. */
+  readonly runnerInfo?: RunnerInfo
+}
 
 export const hasNetworkSession = (s: Sandbox): s is NetworkSandbox => 'network' in s
 

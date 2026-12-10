@@ -1,13 +1,14 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { availableParallelism, totalmem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { parseDocument } from 'yaml'
 import { boatProviderProblem } from './contract/boat.ts'
 import { configDataProblem } from './contract/config.ts'
 import { daytonaProviderProblem } from './contract/daytona.ts'
 import { GATEWAY_NAMES, gatewayDescriptorSchema } from './contract/gateway.ts'
 import { judgeProblem } from './contract/judge.ts'
-import { closest, oneOf } from './contract/shared.ts'
+import { closest, ORACLE_NAME, oneOf } from './contract/shared.ts'
 import { vercelProviderProblem } from './contract/vercel.ts'
 import { parseDuration } from './duration.ts'
 import { inCI } from './env.ts'
@@ -38,7 +39,7 @@ import {
 } from './harness/agents.ts'
 import type { ExportFormat } from './history/types.ts'
 import { fromCwd } from './ids.ts'
-import { reevalJiti } from './jiti.ts'
+import { canNativeImportFile, reevalJiti, shouldFallbackToJiti } from './jiti.ts'
 import {
   checkModelString,
   judgeCredentials,
@@ -47,12 +48,19 @@ import {
 } from './judge/index.ts'
 import { defaultIncludeGlobs } from './language-runner/adapter.ts'
 import { isObjectLike } from './object.ts'
-import { checkGate, checkHarnesses, checkOptions, checkTrials, mergeSnapshot } from './options.ts'
-import { ORACLE_NAME } from './oracle/define.ts'
+import {
+  checkGate,
+  checkHarnesses,
+  checkOptions,
+  checkTrialsConfig,
+  mergeSnapshot,
+  parseTrialsConfig,
+} from './options.ts'
 import { badCharacterAt } from './redact.ts'
-import { ownFileURL } from './root.ts'
+import { ownFileURL, ownRequire } from './root.ts'
 import { type Credential, isSandboxKind, sandboxKind } from './sandbox/kinds.ts'
 import { docker } from './sandbox.ts'
+import { DEFAULT_PASS_ESTIMATOR, DEFAULT_PASS_K } from './stats.ts'
 import { resolveHistory } from './store/resolve.ts'
 import type {
   Agent,
@@ -244,6 +252,28 @@ export async function loadConfig(
   return resolved
 }
 
+let configImportSeq = 0
+
+async function importConfigModule(path: string): Promise<Record<string, unknown>> {
+  const abs = resolve(path)
+  if (canNativeImportFile(abs)) {
+    // Cache-busting query + CJS eviction keep reload semantics aligned with `{ moduleCache: false }`.
+    delete ownRequire.cache[abs]
+    try {
+      delete ownRequire.cache[realpathSync(abs)]
+    } catch {}
+    const url = pathToFileURL(abs)
+    url.searchParams.set('r', String(++configImportSeq))
+    try {
+      return (await import(url.href)) as Record<string, unknown>
+    } catch (error) {
+      if (!shouldFallbackToJiti(error)) throw error
+    }
+  }
+  const jiti = await reevalJiti(ownFileURL('dist/cli.js').href, { moduleCache: false })
+  return (await jiti.import(path)) as Record<string, unknown>
+}
+
 async function importScriptConfig(
   path: string,
   root: string,
@@ -251,8 +281,7 @@ async function importScriptConfig(
   command: string,
   suite: string | undefined,
 ): Promise<ReevalConfig> {
-  const jiti = await reevalJiti(ownFileURL('dist/cli.js').href, { moduleCache: false })
-  const module = (await jiti.import(path)) as Record<string, unknown>
+  const module = await importConfigModule(path)
   // Without this, a config that forgets `export default` would run the default harness for real.
   if (!module || typeof module !== 'object' || !('default' in module)) {
     const names = module && typeof module === 'object' ? Object.keys(module) : []
@@ -693,7 +722,8 @@ function checkSuite(
     })
   }
 
-  if (s.trials !== undefined) checkTrials(s.trials, `${where}.trials in ${file}`)
+  if (s.trials !== undefined) checkTrialsConfig(s.trials, `${where}.trials in ${file}`)
+  const suiteTrials = parseTrialsConfig(s.trials)
   if (s.maxTrials !== undefined && !(Number.isInteger(s.maxTrials) && s.maxTrials >= 1)) {
     throw new UsageError(
       `${where}.maxTrials in ${file} must be a whole number of at least 1 (got ${JSON.stringify(s.maxTrials)})`,
@@ -760,7 +790,9 @@ function checkSuite(
     ...(s.files ? { files: s.files } : {}),
     tags: s.tags ?? [],
     ...(evals ? { evals } : {}),
-    ...(s.trials !== undefined ? { trials: s.trials } : {}),
+    ...(suiteTrials.count !== undefined ? { trials: suiteTrials.count } : {}),
+    ...(suiteTrials.passK !== undefined ? { passK: suiteTrials.passK } : {}),
+    ...(suiteTrials.estimator !== undefined ? { estimator: suiteTrials.estimator } : {}),
     ...(s.maxTrials !== undefined ? { maxTrials: s.maxTrials } : {}),
     ...(s.compare === false ? { compare: false as const } : {}),
     ...(agents ? { agents } : {}),
@@ -952,7 +984,8 @@ export function resolveConfig(
   if ('defaultProfile' in user) {
     throw new UsageError(`${file}: defaultProfile was removed in favor of defaultSuite.`)
   }
-  checkOptions(user, file, CONFIG_KEYS)
+  checkOptions(user, file, CONFIG_KEYS, { trialsConfig: true })
+  const configTrials = parseTrialsConfig(user.trials)
   const parsedGraders =
     user.graders === undefined
       ? { data: [], planned: [], runtime: [], hasRuntime: false }
@@ -1050,7 +1083,9 @@ export function resolveConfig(
     agents,
     sandbox: user.sandbox ?? docker(),
     environment: user.environment === undefined ? [] : [user.environment].flat(),
-    trials: user.trials,
+    trials: configTrials.count,
+    passK: configTrials.passK ?? DEFAULT_PASS_K,
+    estimator: configTrials.estimator ?? DEFAULT_PASS_ESTIMATOR,
     ...(user.minScore !== undefined ? { minScore: user.minScore } : {}),
     ...(user.gate !== undefined ? { gate: user.gate } : {}),
     env: user.env ?? {},

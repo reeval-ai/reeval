@@ -11,6 +11,35 @@ import { DIST_DIR, reevalCommand } from './root.ts'
 /** Set in the engine's environment, which `reeval run` there takes as being the engine. */
 export const ENGINE_ENV = 'REEVAL_ENGINE'
 
+/** Keeps interactive terminal runs in this process instead of spawning a background engine. */
+export const FOREGROUND_TUI_ENV = 'REEVAL_FOREGROUND_TUI'
+
+/** Whether `reeval run` should spawn a detached background engine process and attach to it. */
+export function useBackgroundEngine(options: {
+  engine: boolean
+  bundled: boolean
+  detach: boolean
+  interactive: boolean
+  dryRun: boolean
+  hasEventsUrl: boolean
+  hasEventsFile: boolean
+  cloud: boolean
+  platform?: NodeJS.Platform
+  env?: NodeJS.ProcessEnv
+}): boolean {
+  if (options.engine || options.bundled) return false
+  if (options.detach) return true
+  if ((options.env ?? process.env)[FOREGROUND_TUI_ENV] === '1') return false
+  return (
+    options.interactive &&
+    !options.dryRun &&
+    !options.hasEventsUrl &&
+    !options.hasEventsFile &&
+    (options.platform ?? process.platform) !== 'win32' &&
+    !options.cloud
+  )
+}
+
 /** What the engine sends once its event stream is open. */
 export type EngineReady = { runId: string; events: string; from: number }
 

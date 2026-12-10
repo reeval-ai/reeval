@@ -439,3 +439,46 @@ test("a turn whose every model call failed is an error, though the CLI's other r
   const unanswered = await run([401], [null])
   assert.equal(unanswered.status, 'error', 'no model call answered: the key check is the story')
 })
+
+test('agent() enables fx in-process relay only when runner.local is true and runner.network is absent', async () => {
+  const inspectSettings = async (withNetwork: boolean) => {
+    const base = local({ cwd: dir })
+    let writtenSettings: string | undefined
+    const runner: Runner = {
+      ...base,
+      local: true,
+      ...(withNetwork ? { network: { addRequestTransformations: async () => {} } } : {}),
+      async writeFile(path, data, o) {
+        if (path.endsWith('.fx/settings.json')) {
+          writtenSettings = typeof data === 'string' ? data : new TextDecoder().decode(data)
+          throw new Error('stop-after-inspect')
+        }
+        return base.writeFile(path, data, o)
+      },
+    }
+    try {
+      await assert.rejects(
+        agent({
+          harness: { kind: 'fx', model: 'gpt-4.1-mini' },
+          runner,
+          session: { ports: [31997] },
+          credentials: { OPENAI_API_KEY: 'sk-test' },
+          install: 'never',
+        }).start(),
+        /stop-after-inspect/,
+      )
+      return JSON.parse(writtenSettings ?? '{}') as {
+        providers?: { openai?: { base_url?: string } }
+      }
+    } finally {
+      await base.close()
+    }
+  }
+
+  const brokered = await inspectSettings(true)
+  assert.equal(brokered.providers?.openai?.base_url, 'http://127.0.0.1:24823/v1')
+
+  const unbrokered = await inspectSettings(false)
+  assert.match(unbrokered.providers?.openai?.base_url ?? '', /^http:\/\/127\.0\.0\.1:\d+\/v1$/)
+  assert.notEqual(unbrokered.providers?.openai?.base_url, 'http://127.0.0.1:24823/v1')
+})

@@ -47,7 +47,7 @@ description: "Options set how evaluations run. Each key is accepted in set place
 
 reeval applies the `reeval.config.ts` file, then the selected profile's `defaults`, then each eval file's `defineEval()` call. A profile `limit` then narrows `trials`, `compare`, and `agents`, except the keys in `pin`.
 
-A later level replaces most keys, `compare` whole. `env` merges by name, `judge` field by field, `capture` shallowly, and `tags` and `pin` keep every value. `--trials` then replaces `trials`. `--tag` filters which evaluations run, and `--concurrency` caps the trials running at once; neither changes an evaluation's options.
+A later level replaces most keys, `compare` whole. `env` merges by name, `judge` field by field, `capture` shallowly, and `tags` and `pin` keep every value. For `trials`, a suite overrides `count`, `passK`, and `estimator` per-field over the config, while groups and evaluations set a plain count only. `--trials` then replaces the trial count (keeping `passK` and `estimator`). `--tag` filters which evaluations run, and `--concurrency` caps the trials running at once; neither changes an evaluation's options.
 
 For more information about overriding an option, see [Group evaluations](/evaluations/task/groups#see-how-options-cascade).
 
@@ -261,7 +261,7 @@ For more information about the token fields, see [`TokenUsage`](/reference/run-r
 - **Claude Code:** each turn's `model` is the model id Claude Code reports. `servedModels` is null, because the API requests name no model.
 - **Antigravity:** each turn's `model` is the model the CLI reports at the start of the turn, or else the last brokered request's model. `servedModels` lists the model id in each brokered path `/v1beta/models/<model>:streamGenerateContent`, which can include a model the CLI calls for a title or a checkpoint.
 - **Codex:** the egress gateway reads the served model and effort from the response body. The turn's `model` and `servedModels` hold `<model>` or `<model>[effort=<value>]`. `servedEffort` is the reasoning effort in that label, and `effort` is the factory value, or `medium` when unset.
-- **OpenCode:** the stream names only the model OpenCode was configured with, so each turn's `model` is the model on the turn's last brokered request. `servedModels` comes from the request URL for a provider whose model path names the model (`amazon-bedrock/` and `ofox/`) and from the response body for every other provider, with `[effort=<value>]` when the response names an effort.
+- **OpenCode:** the stream names only the model OpenCode was configured with, so each turn's `model` is the model on the turn's last brokered request. `servedModels` comes from the request URL for a provider whose model path names the model (`amazon-bedrock/`, `ofox/` and `saygm/`) and from the response body for every other provider, with `[effort=<value>]` when the response names an effort.
 - **Goose:** each turn's `model` is the model id from the last brokered `POST /v1beta/models/<model>:streamGenerateContent` request in the turn (on Anthropic, OpenAI or xAI, the model its last response named), or null when that turn made none. `servedModels` lists every such id.
 - **pi:** each turn's `model` is the model pi names on its first assistant message. `servedModels` comes from the brokered request URL on Google's Gemini API and from the response body on every other provider, with `[effort=<value>]` when OpenAI's Responses API names an effort.
 - **fx:** fx names only its configured model over ACP, so the egress gateway reads the served model from each response, such as the dated snapshot OpenAI answers `gpt-5.5` with. On Vercel AI Gateway, a stream that names no model, such as Gemini's, leaves `servedModels` null and records the model each call asked for in `askedModels`.
@@ -318,7 +318,8 @@ For more information about the automatic hosts, see [Block non-automatic hosts](
 | Alibaba Token Plan (China) | `alibaba-token-plan-cn/…` | `ALIBABA_TOKEN_PLAN_API_KEY` | `Authorization: Bearer` | `token-plan.maas.qianwenaiapi.com` |
 | Amazon Bedrock | `amazon-bedrock/…` | `AWS_BEARER_TOKEN_BEDROCK` | `Authorization: Bearer` | `bedrock-mantle.{AWS_REGION}.api.aws`, `bedrock-runtime.{AWS_REGION}.amazonaws.com` |
 | Ambient | `ambient/…` | `AMBIENT_API_KEY` | `Authorization: Bearer` | `api.ambient.xyz` |
-| AMD Token Lab | `amd-tokenlab/…` | `AMD_TOKENLAB_API_KEY` | `Authorization: Bearer` | `api.tokenlab.amd.com` |
+| AMD Token Factory (China) | `amd/…` | `AMD_API_KEY` | `Authorization: Bearer` | `developer.amd.com.cn` |
+| AMD Token Lab (Global) | `amd-tokenlab/…` | `AMD_TOKENLAB_API_KEY` | `Authorization: Bearer` | `api.tokenlab.amd.com` |
 | AnonRouter | `anonrouter/…` | `ANONROUTER_API_KEY` | `Authorization: Bearer` | `api.anonrouter.ai` |
 | Anthropic | `anthropic/…` | `ANTHROPIC_API_KEY` | `x-api-key` | `api.anthropic.com` |
 | AnyAPI | `anyapi/…` | `ANYAPI_API_KEY` | `Authorization: Bearer` | `api.anyapi.ai` |
@@ -379,6 +380,7 @@ For more information about the automatic hosts, see [Block non-automatic hosts](
 | FrogBot | `frogbot/…` | `FROGBOT_API_KEY` | `Authorization: Bearer` | `app.frogbot.ai` |
 | Gisoo | `gisoo/…` | `GISOO_API_KEY` | `Authorization: Bearer` | `gisoo.pro` |
 | GMI Cloud | `gmicloud/…` | `GMICLOUD_API_KEY` | `Authorization: Bearer` | `api.gmi-serving.com` |
+| Gnani AI | `gnani/…` | `GNANI_API_KEY` | `Authorization: Bearer` | `api.vachana.ai` |
 | Google | `google/…` | `GOOGLE_GENERATIVE_AI_API_KEY` | `x-goog-api-key` | `generativelanguage.googleapis.com` |
 | GraphN | `graphn/…` | `GRAPHN_API_KEY` | `Authorization: Bearer` | `model.graphn.ai` |
 | GreenPT | `greenpt/…` | `GREENPT_API_KEY` | `Authorization: Bearer` | `api.greenpt.ai` |
@@ -511,6 +513,7 @@ For more information about the automatic hosts, see [Block non-automatic hosts](
 | SambaNova | `sambanova/…` | `SAMBANOVA_API_KEY` | `Authorization: Bearer` | `api.sambanova.ai` |
 | SandBase | `sandbase/…` | `SANDBASE_API_KEY` | `Authorization: Bearer` | `api.sandbase.ai` |
 | Sarvam AI | `sarvam/…` | `SARVAM_API_KEY` | `Authorization: Bearer` | `api.sarvam.ai` |
+| SayGM | `saygm/…` | `SAYGM_API_KEY` | `Authorization: Bearer`, `x-api-key`, `x-goog-api-key` | `api.saygm.com` |
 | Scaleway | `scaleway/…` | `SCALEWAY_API_KEY` | `Authorization: Bearer` | `api.scaleway.ai` |
 | SCNet Token Plan | `scnet-token-plan/…` | `SCNET_API_KEY` | `Authorization: Bearer` | `api.scnet.cn` |
 | SCX.ai | `scx-ai/…` | `SCX_API_KEY` | `Authorization: Bearer` | `api.scx.ai` |
@@ -529,6 +532,7 @@ For more information about the automatic hosts, see [Block non-automatic hosts](
 | stepping stone AG | `stepping-stone/…` | `STONEY_API_KEY` | `Authorization: Bearer` | `llm.stoney-cloud.com` |
 | Subconscious | `subconscious/…` | `SUBCONSCIOUS_API_KEY` | `x-api-key` | `api.subconscious.dev` |
 | submodel | `submodel/…` | `SUBMODEL_INSTAGEN_ACCESS_KEY` | `Authorization: Bearer` | `llm.submodel.ai` |
+| SubQ | `subq/…` | `SUBQ_API_KEY` | `Authorization: Bearer` | `api.subq.ai` |
 | superbot | `superbot-gg/…` | `SUPERBOT_API_KEY` | `Authorization: Bearer` | `api.superbot.gg` |
 | Synthetic | `synthetic/…` | `SYNTHETIC_API_KEY` | `Authorization: Bearer` | `api.synthetic.new` |
 | Synthorai | `synthorai/…` | `SYNTHORAI_API_KEY` | `Authorization: Bearer` | `synthorai.io` |
@@ -803,10 +807,12 @@ For more information about environments, see [Define an environment](/configurat
 
 ## `trials`
 
-`trials` is the number of trials in each cell.
+`trials` configures the number of trials in each cell and, at the config or suite level, how `pass^k` and `pass@k` are reported.
 
-<Property name="trials" type="number | { bestOf: number }" optional>
-  A whole number of at least 1, or `{ bestOf: n }` with `n` odd and at least 3, which stops each cell once trials that reach the target's threshold, or those that don't, have a majority of `n` and gates on that majority. `bestOf` is refused on an evaluation with `compare`. `--trials` replaces it after a profile `limit`, pinned or not.
+<Property name="trials" type="number | { count?: number; passK?: number; estimator?: 'unbiased' | 'simple' }" optional>
+  In `defineConfig()`, `reeval.yaml`, and `defineSuite()`, either a whole number of at least 1 or `{ count?, passK?, estimator? }`: `count` is a whole number `>= 1`, `passK` (default `3`) is a whole number `>= 2`, and `estimator` (default `'unbiased'`) is `'unbiased'` or `'simple'`. Suite fields override config fields; groups, `defineEval()`, and the Python SDK accept a plain whole number `>= 1` only. `--trials` and a suite's `maxTrials` replace or cap `count` only, preserving `passK` and `estimator`; `--trials` applies after `maxTrials`, pinned or not.
+
+  Neither `passK` nor `estimator` affects trial execution or cell fingerprints. When `estimator` is `'unbiased'` and planned `count` satisfies `1 < count < passK`, the plan emits a warning; see [Statistics](/reference/statistics).
 
   Unset at every level, an evaluation with `compare` variants runs 4 a cell, the fewest a side a lift verdict needs, and the plan notes `trials 4 (compare default)`. Anything else runs once. That includes an evaluation with two or more `cases` and a `compare`, whose lift pairs cases rather than trials, so more cases add power; the plan notes `trials 1 a case (compare with cases: the lift pairs cases)`.
 </Property>
@@ -816,7 +822,7 @@ For more information about environments, see [Define an environment](/configurat
 `gate` is what passes an evaluation, and whether a miss fails the run.
 
 <Property name="gate" type="GateOption" optional>
-  `allPass()`, `anyPass()`, `passRate(rate)`, `minLift(min)`, a list of them, or `false`. Unset, an evaluation only reports: a miss fails the evaluation, never the run. Under `compare`, the gate applies to the variant cells only.
+  `allPass()`, `anyPass()`, `passRate(rate)`, `minLift(min)`, a list of them, or `false`. Unset, an evaluation only reports: a miss fails the evaluation, never the run. Under `compare`, the gate applies to the variant cells only; `minLift(min)` fails when the lift interval's lower end is below `min` (or on its pooled lift for an evaluation with `cases`).
 </Property>
 
 ## `minScore`
@@ -1043,15 +1049,11 @@ For more information about analysis, see [Explain a run](/results/explain#set-an
   A non-empty list. reeval refuses two variants with one name, or one named like the baseline.
 </Property>
 
-<Property name="compare.minLift" type="number" optional>
-  Lift from -1 to 1. A variant cell fails when its lift interval's lower end is below it. reeval refuses it beside a target that can't fail the run. An evaluation with `cases` is gated on its pooled lift instead, and fails when the pooled interval's lower end is below it.
-</Property>
-
 <Property name="compare.agents" type="Array<string | HarnessDescriptor>" optional>
   The agents to compare on; the others run the baseline only. reeval refuses an id the evaluation does not run.
 </Property>
 
-An evaluation with `cases` reports one `all cases` row that sums each cell's counts, with a lift paired by case. A paired outcome is `insufficient` below six discordant pairs or cases, so six cases with one trial a side can read `helped` only when all six are discordant. Under `regression()`, a case fails on its own assertions, and a failed case fails the evaluation. The [`case_lift`](/reference/query-views#caselift) view lists each evaluation's pooled lift.
+An evaluation with `cases` reports one `all cases` row that sums each cell's counts, with a lift paired by case. A paired outcome is `insufficient` below six discordant pairs or cases, so six cases with one trial a side can read `helped` only when all six are discordant. Under `gate: allPass()`, a case fails on its own assertions, and a failed case fails the evaluation. The [`case_lift`](/reference/query-views#caselift) view lists each evaluation's pooled lift.
 
 For more information about comparisons, see [Measure lift against a baseline](/results/compare/lift).
 
@@ -1071,7 +1073,7 @@ export default defineEval({
 ```
 
 <Property name="cases" type="Case<T>[]" optional>
-  The inputs, each a JSON object with a `key`. `task` takes one as its second argument. The cases pool into one pass rate and, with `compare`, one lift paired by case. reeval refuses `trials: { bestOf }` beside it.
+  The inputs, each a JSON object with a `key`. `task` takes one as its second argument. The cases pool into one pass rate and, with `compare`, one lift paired by case.
 </Property>
 
 <Property name="cases[].key" type="string" required>

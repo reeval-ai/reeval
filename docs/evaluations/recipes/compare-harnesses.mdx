@@ -15,7 +15,7 @@ To measure a change on each agent instead, add `compare` ([the `compare.agents` 
 In the `evals/stream.eval.ts` file, list the agents in `agents` and give each agent four trials with `trials`:
 
 ```ts title="evals/stream.eval.ts"
-import { defineEval, regression } from '{{ pkg }}'
+import { allPass, defineEval } from '{{ pkg }}'
 import { claudeCode, codex, cursor } from '{{ pkg }}/agent'
 import { hasFile } from '{{ pkg }}/graders'
 
@@ -27,7 +27,7 @@ export default defineEval({
     codex({ model: 'gpt-5.6-luna' }),
   ],
   trials: 4,
-  target: regression(),
+  gate: allPass(),
   graders: [
     hasFile('package.json', /"ai"/, { name: 'adds-the-ai-package' }),
     hasFile('src/stream.ts', /streamText\(/, { name: 'uses-streamText' }),
@@ -58,22 +58,23 @@ npx reeval run stream
 The block prints one row per agent. The counts can differ:
 
 ```text
-fail             streams with Vercel AI SDK
-  harness                      pass
-  cursor:composer-2.5          4 of 4
-  claude-code:claude-sonnet-5  4 of 4
-  codex:gpt-5.6-luna           3 of 4
-    adds the ai package        3 of 4
-      expected file package.json to exist
-    +1 more passed
+✗ stream  gate: allPass() failed
+  agent                        pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
+  cursor:composer-2.5          100% (4/4)  100%       100%    100%    –            18.2s       24k           $0.04        PASS
+  claude-code:claude-sonnet-5  100% (4/4)  100%       100%    100%    –            15.4s       21k           $0.05        PASS
+  codex:gpt-5.6-luna           75% (3/4)   88%        25%     100%    –            21.0s       29k           $0.06        FAIL
+  grader               cursor:composer-2.5  claude-code:claude-sonnet-5  codex:gpt-5.6-luna
+  adds-the-ai-package  4 of 4               4 of 4                       3 of 4
+    expected file package.json to exist
+  +1 more passed
 ```
 
-Here `codex:gpt-5.6-luna` failed `adds-the-ai-package` in one trial, and `target: regression()` needs every trial to pass, so it fails the evaluation. For more information about the rows and gating, see [Read the result](/results/compare/lift#read-the-result).
+Here `codex:gpt-5.6-luna` failed `adds-the-ai-package` in one trial, and `gate: allPass()` needs every counted trial to pass, so it fails the evaluation. For more information about the rows and gating, see [Read the result](/results/compare/lift#read-the-result).
 
 </Step>
 <Step title="Read the effort per agent">
 
-Read each agent's tool calls, time, and tokens from the `effort` view, because the block prints none of them for these cells. The view holds each cell's median tool calls, agent seconds, and tokens. Select the last run's rows:
+Read each agent's tool calls, time, and tokens from the `effort` view, which holds each cell's median tool calls, agent seconds, and tokens. Select the last run's rows:
 
 ```bash
 npx reeval query "SELECT harness, tools_median, agent_s_median,

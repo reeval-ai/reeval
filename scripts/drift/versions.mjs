@@ -199,7 +199,7 @@ for (const r of moved) {
   const fix =
     r.kind === 'agent'
       ? `bump its pin in ${r.file}, then run the real-agent contract on it`
-      : `bump the AI SDK family by hand in every package that pins it (AGENTS.md, "Dependabot")`
+      : `bump the AI SDK family by hand in every package that pins it (.agents/skills/bump-harness/SKILL.md)`
   console.log(`::error::${r.name} ${r.latest} is out, pinned ${r.pinned}: ${fix}`)
 }
 process.exit(moved.length ? 1 : 0)

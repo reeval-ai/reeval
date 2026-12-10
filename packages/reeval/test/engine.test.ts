@@ -43,13 +43,14 @@ describe('engine', () => {
     assert.match(r.stdout, /^Done in \S+ · 1 eval · 1 passed$/m)
     assert.match(
       r.stdout,
-      /^Browse it: reeval studio · summary \.reeval\/runs\/\d{8}T\d{6}Z_[0-9a-z]+_[a-z0-9-]+_[0-9a-z]{4}\/summary\.md$/m,
+      /^Summary: \.reeval\/runs\/\d{8}T\d{6}Z_[0-9a-z]+_[a-z0-9-]+_[0-9a-z]{4}\/summary\.md$/m,
     )
+    assert.doesNotMatch(r.stdout, /reeval studio|Browse it:/)
     for (const leak of [/vitest/i, /RUN v/, /testTimeout/]) {
       assert.doesNotMatch(r.stdout + r.stderr, leak)
     }
     const { run } = readRun(p.dir)
-    assert.equal(run.schemaVersion, 4)
+    assert.equal(run.schemaVersion, 6)
     assert.equal(run.status, 'complete')
     assert.deepEqual(run.summary, {
       evals: 1,
@@ -69,6 +70,22 @@ describe('engine', () => {
     assert.ok(!existsSync(join(p.dir, '.reeval/staging', run.runId)), 'staging cleaned up')
   })
 
+  test('REEVAL_PLAYGROUND=1 omits reeval studio from post-run output', async () => {
+    const p = await project('pass-playground', {
+      'reeval.config.ts': fakeConfig(),
+      'evals/math.eval.ts': math(1),
+    })
+    for (const ui of ['plain', 'agent']) {
+      const r = await runCli(p.dir, ['run', '--ui', ui], { env: { REEVAL_PLAYGROUND: '1' } })
+      assert.equal(r.code, 0, r.stderr)
+      assert.match(
+        r.stdout,
+        /^Summary: \.reeval\/runs\/\d{8}T\d{6}Z_[0-9a-z]+_[a-z0-9-]+_[0-9a-z]{4}\/summary\.md$/m,
+      )
+      assert.doesNotMatch(r.stdout, /reeval studio|Browse it:/)
+    }
+  })
+
   test('a failing assertion exits 1', async () => {
     const p = await project('fail', {
       'reeval.config.ts': fakeConfig(),
@@ -78,7 +95,7 @@ describe('engine', () => {
     assert.equal(r.code, 1)
     assert.match(
       r.stdout,
-      /^└─ ✗ math {2}0% \(0\/1\) {2}gate: allPass\(\) failed\n {5}agent +pass rate +steps +tools +time +cost \/ pass\n {5}fake +0% \(0\/1\) +– +\(0\) +\(\S+\) +–\n {5}trial +result +what happened +steps +tools +time +cost\n {5}#1 +Fail +expected 1 to be 2 +– +0 +\S+ +–\n {7}before the first turn$/m,
+      /^└─ ✗ math {2}0% \(0\/1\) {2}gate: allPass\(\) failed\n {5}agent +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +gate \(allPass\)\n {5}fake +0% \(0\/1\) +0% +– +\S+ +– +– +FAIL\n {5}trial +score +result +what happened +steps +tools +time +tokens +cost\n {5}#1 +0% +Fail +expected 1 to be 2 +– +0 +\S+ +– +–\n {7}before the first turn$/m,
     )
     assert.doesNotMatch(r.stdout + r.stderr, /vitest/i)
     const [e] = readRun(p.dir).evals
@@ -599,7 +616,7 @@ export default defineEval({ async task() {} })
       'evals/flaky.eval.ts': flaky,
       'evals/lives.eval.ts': math(1),
     })
-    const r = await runCli(p.dir)
+    const r = await runCli(p.dir, ['run', '--concurrency', '1'])
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.match(r.stdout, /^error: evals\/flaky\.eval\.ts: fixture service unavailable$/m)
     const record = readRun(p.dir)
@@ -610,14 +627,13 @@ export default defineEval({ async task() {} })
         ['lives', 'pass', null],
       ],
     )
-    // On its own, the file is still its failed trial, not "No evals matched".
+    // When files fit within concurrency, the warm collect worker is reused and loads the file once.
     rmSync(join(p.dir, 'loaded-once'))
     const alone = await runCli(p.dir, ['run', 'evals/flaky.eval.ts'])
-    assert.equal(alone.code, 1, alone.stdout + alone.stderr)
-    assert.doesNotMatch(alone.stdout + alone.stderr, /No evals matched/)
+    assert.equal(alone.code, 0, alone.stdout + alone.stderr)
     assert.deepEqual(
       readRun(p.dir).evals.map((e) => [e.id, e.outcome]),
-      [['flaky', 'fail']],
+      [['flaky', 'pass']],
     )
   })
 
@@ -706,6 +722,22 @@ export default first
     assert.deepEqual(
       vitestParts.filter((p) => !p.startsWith('engine/')),
       [],
+    )
+  })
+
+  test('every runtime file in src/engine/ is covered by scripts/coverage.mjs ENGINE', () => {
+    const engineDir = join(pkgRoot, 'src/engine')
+    const coverageScript = readFileSync(join(pkgRoot, '../../scripts/coverage.mjs'), 'utf8')
+    const listMatch = coverageScript.match(/const ENGINE = \[([\s\S]*?)\]\.map/)
+    assert.ok(listMatch, 'scripts/coverage.mjs defines ENGINE')
+    const listed = new Set([...listMatch[1].matchAll(/'([^']+)'/g)].map((m) => `${m[1]}.ts`))
+    const runtimeFiles = readdirSync(engineDir)
+      .filter((f) => f.endsWith('.ts') && f !== 'types.ts')
+      .sort()
+    assert.deepEqual(
+      runtimeFiles.filter((f) => !listed.has(f)),
+      [],
+      'new runtime files in src/engine/ must be added to ENGINE in scripts/coverage.mjs',
     )
   })
 })
@@ -970,16 +1002,18 @@ export default defineEval({
         '',
         'evals/agent.eval.ts',
         '  ✗ agent  0% (0/1)  gate: allPass() failed',
-        '    agent  pass rate  steps  tools  time  cost / pass',
-        '    fake  0% (0/1)  –  (0)  (<t>)  –',
-        '    trial  result  what happened  steps  tools  time  cost',
-        '    #1  Fail  not ok  –  0  <t>  –',
+        '    agent  pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)',
+        '    fake  0% (0/1)  0%  –  <t>  –  –  FAIL',
+        '    trial  score  result  what happened  steps  tools  time  tokens  cost',
+        '    #1  0%  Fail  not ok  –  0  <t>  –  –',
         '      after turn 1',
-        '      at task (evals/agent.eval.ts:8:11)',
+        '      at task (evals/agent.eval.ts:8:9)',
         '    Snapshot: <path>',
         '',
         'evals/passes.eval.ts',
         '  ✓ passes  100% (1/1)  gate: allPass() passed',
+        '    agent  pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)',
+        '    fake  100% (1/1)  100%  –  <t>  –  –  PASS',
         '',
       ],
     )
@@ -987,11 +1021,8 @@ export default defineEval({
       out.at(-2) ?? '',
       /^Done in \d+m?s · 2 evals · 1 passed · 1 failed gate \(allPass\)$/,
     )
-    assert.match(
-      out.at(-1) ?? '',
-      /^Browse it: reeval studio · summary \.reeval\/runs\/[^/]+\/summary\.md$/,
-    )
-    assert.ok(existsSync(join(p.dir, (out.at(-1) ?? '').replace(/^.* · summary /, ''))))
+    assert.match(out.at(-1) ?? '', /^Summary: \.reeval\/runs\/[^/]+\/summary\.md$/)
+    assert.ok(existsSync(join(p.dir, (out.at(-1) ?? '').replace(/^Summary: /, ''))))
     assert.ok(!r.stdout.includes('\x1b['))
   })
 
@@ -1370,17 +1401,17 @@ export default defineEval({
     )
     assert.match(
       r.stdout,
-      /^ {5}variant +pass rate +pass\^2 +pass@2 +steps +tools +time +cost \/ pass +vs baseline\n {5}plain +0% \(0\/2\) +0% +0% +– +\(0\) +\(\S+\) +–\n {7}error {2}score 0\.00 below 1: has-file:ok\.txt scored 0\.00 \(2 trials\)\n {5}skilled +100% \(2\/2\) +100% +100% +– +0 +\S+ +– +\+100 pts · helped$/m,
+      /^ {5}variant +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +gate \(allPass\) +vs baseline\n {5}plain +0% \(0\/2\) +0% +n\/a +n\/a +– +\S+ +– +– +n\/a\n {7}error {2}score 0\.00 below 1: has-file:ok\.txt scored 0\.00 \(2 trials\)\n {5}skilled +100% \(2\/2\) +100% +n\/a +n\/a +– +\S+ +– +– +PASS +\+100 pts · helped$/m,
     )
     assert.match(
       r.stdout,
-      /evals\/repeated\.eval\.ts\n└─ ✗ repeated {2}75% \(3\/4\) {2}gate: allPass\(\) failed\n {5}agent .+\n {5}fake +75% \(3\/4\) .+\n {5}trial .+\n[\s\S]*? {5}#4 +Fail +every fourth fails/,
+      /evals\/repeated\.eval\.ts\n└─ ✗ repeated {2}75% \(3\/4\) {2}gate: allPass\(\) failed\n {5}agent .+\n {5}fake +75% \(3\/4\) .+\n {5}trial .+\n[\s\S]*? {5}#4 +0% +Fail +every fourth fails/,
     )
-    // Report-only reads ·, never ✓ beside 0%.
-    assert.match(r.stdout, /evals\/studied\.eval\.ts\n└─ · studied {2}0% \(0\/2\) {2}report-only$/m)
+    // Ungated evals read ·, never ✓ beside 0%.
+    assert.match(r.stdout, /evals\/studied\.eval\.ts\n└─ · studied {2}0% \(0\/2\)$/m)
     assert.match(
       r.stdout,
-      /studied {2}0% \(0\/2\) {2}report-only\n {5}variant +pass rate +pass\^2 +pass@2 +steps +tools +time +cost \/ pass +vs baseline\n {5}plain +0% \(0\/2\) .*\n {7}error .*\n {5}skilled +0% \(0\/2\) .*same\n {5}trial .*\n {5}#1 +Fail: has-file:nope\.txt +has-file:nope\.txt scored 0%/m,
+      /studied {2}0% \(0\/2\)\n {5}variant +pass rate +avg score +pass\^3 +pass@3 +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +vs baseline\n {5}plain +0% \(0\/2\) .*\n {7}error .*\n {5}skilled +0% \(0\/2\) .*same\n {5}pass\^3 \/ pass@3: n\/a\. .*\n {5}trial .*\n {5}#1 +0% +Fail: has-file:nope\.txt +has-file:nope\.txt scored 0%/m,
     )
   })
 
@@ -1475,7 +1506,7 @@ export default defineEval({
     assert.equal(r.code, 3, r.stdout)
     assert.match(
       r.stdout,
-      /^└─ · agent {2}infra error\n {5}agent +pass rate +steps +tools +time +cost \/ pass\n {5}fake +1 infra error +– +– +– +–\n {5}trial +result +what happened +steps +tools +time +cost\n {5}#1 +Infra error +agent CLI failed to start /m,
+      /^└─ · agent {2}infra error\n {5}agent +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +gate \(allPass\)\n {5}fake +n\/a +n\/a +– +– +– +– +FAIL\n {5}All 1 trials crashed\. See logs\.\n {5}trial +score +result +what happened +steps +tools +time +tokens +cost\n {5}#1 +– +Infra error +agent CLI failed to start /m,
     )
     assert.match(r.stdout, /^Done in \S+ · 1 eval · 1 infra error$/m)
     const [e] = readRun(p.dir).evals
@@ -1523,7 +1554,7 @@ export default defineEval({ async task() {} })
     const out = r.stdout + r.stderr
     assert.equal(r.code, 1, out)
     assert.ok(Date.now() - started < 15_000, `waited ${Date.now() - started}ms for a stuck turn`)
-    assert.match(out, /^ {5}#1 +Fail +The eval timed out /m)
+    assert.match(out, /^ {5}#1 +0% +Fail +The eval timed out /m)
     assert.doesNotMatch(out, /Hook timed out|hookTimeout/)
     const [e] = readRun(p.dir).evals
     const [turn] = e?.trials[0]?.turns ?? []
@@ -1542,7 +1573,7 @@ export default defineEval({ async task() {} })
     const r = await runCli(p.dir)
     assert.equal(r.code, 1)
     assert.ok(Date.now() - started < 20_000, 'did not wait for the agent')
-    assert.match(r.stdout, /^ {5}#1 +Fail +The eval timed out /m)
+    assert.match(r.stdout, /^ {5}#1 +0% +Fail +The eval timed out /m)
     assert.doesNotMatch(r.stdout, /testTimeout/)
     const [e] = readRun(p.dir).evals
     assert.equal(e?.outcome, 'fail')
@@ -1630,7 +1661,7 @@ export default defineEval({ async task() {} })
       assert.equal(evals[0]?.error?.kind, 'aborted')
       assert.match(
         r.stdout,
-        /^└─ ○ agent {2}canceled\n {5}agent +pass rate +steps +tools +time +cost \/ pass\n {5}fake +1 canceled +– +– +– +–\n {5}trial +result +what happened +steps +tools +time +cost\n {5}#1 +Canceled +The run was canceled /m,
+        /^└─ ○ agent {2}canceled\n {5}agent +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +gate \(allPass\)\n {5}fake +1 canceled +– +– +– +– +– +n\/a\n {5}trial +score +result +what happened +steps +tools +time +tokens +cost\n {5}#1 +– +Canceled +The run was canceled /m,
       )
       assert.match(r.stdout, /^Interrupted: trials that hadn’t finished were canceled$/m)
       assert.match(
@@ -2008,5 +2039,132 @@ export default defineEval({ async task(c) { await c.send('go') } })
     })
     assert.equal(plain.code, 0, plain.stdout + plain.stderr)
     assert.deepEqual(readRun(p.dir).evals[0]?.trial.grades ?? [], [])
+  })
+
+  test('REEVAL_IN_PROCESS_WORKER=1 handles passing, failing, dry-run, load error, logs, and multi-file fallback', async () => {
+    const env = { REEVAL_IN_PROCESS_WORKER: '1' }
+
+    // 1. Passing eval with console.log routing and single-file in-process execution.
+    {
+      const p = await project('inproc-pass', {
+        'reeval.config.ts': fakeConfig(),
+        'evals/ok.eval.ts': `import { defineEval } from 'reeval'
+export default defineEval({
+  async task() {
+    console.log('trial-log-line')
+  },
+})
+`,
+      })
+      const dry = await runCli(p.dir, ['run', '--dry-run'], { env })
+      assert.equal(dry.code, 0, dry.stdout + dry.stderr)
+      assert.match(dry.stdout, /ok/)
+
+      const r = await runCli(p.dir, ['run', '--output-logs', 'full'], { env })
+      assert.equal(r.code, 0, r.stdout + r.stderr)
+      const record = readRun(p.dir)
+      assert.deepEqual(
+        record.evals.map((e) => [e.id, e.outcome]),
+        [['ok', 'pass']],
+      )
+      assert.match(r.stdout, /stdout \| trial-log-line/)
+    }
+
+    // 2. Failing assertion exits 1 cleanly.
+    {
+      const p = await project('inproc-fail', {
+        'reeval.config.ts': fakeConfig(),
+        'evals/bad.eval.ts': `import assert from 'node:assert/strict'
+import { defineEval } from 'reeval'
+export default defineEval({
+  async task() {
+    assert.equal(1, 2)
+  },
+})
+`,
+      })
+      const r = await runCli(p.dir, ['run'], { env })
+      assert.equal(r.code, 1, r.stdout + r.stderr)
+      assert.deepEqual(
+        readRun(p.dir).evals.map((e) => [e.id, e.outcome]),
+        [['bad', 'fail']],
+      )
+    }
+
+    // 3. Load error exits 2 cleanly without hanging.
+    {
+      const p = await project('inproc-load-err', {
+        'reeval.config.ts': fakeConfig(),
+        'evals/broken.eval.ts': `throw new Error('broken on import')\n`,
+      })
+      const r = await runCli(p.dir, ['run'], { env })
+      assert.equal(r.code, 2, r.stdout + r.stderr)
+      assert.match(r.stderr + r.stdout, /broken on import/)
+    }
+
+    // 4. Multiple files fall back to forked workers so each file gets its own process.
+    {
+      const pidEval = (name: string) => `import { writeFileSync } from 'node:fs'
+import { defineEval } from 'reeval'
+export default defineEval({
+  async task() {
+    writeFileSync(new URL('../${name}.pid', import.meta.url), String(process.pid))
+  },
+})
+`
+      const p = await project('inproc-multi', {
+        'reeval.config.ts': fakeConfig(),
+        'evals/a.eval.ts': pidEval('a'),
+        'evals/b.eval.ts': pidEval('b'),
+      })
+      const r = await runCli(p.dir, ['run'], { env })
+      assert.equal(r.code, 0, r.stdout + r.stderr)
+      const pidA = readFileSync(join(p.dir, 'a.pid'), 'utf8')
+      const pidB = readFileSync(join(p.dir, 'b.pid'), 'utf8')
+      assert.notEqual(pidA, pidB, 'multi-file runs stay isolated in separate workers')
+    }
+
+    // 5. Unhandled rejection inside an in-process eval is recorded as a run failure (exit 1),
+    //    not a CLI crash (exit 3).
+    {
+      const p = await project('inproc-unhandled', {
+        'reeval.config.ts': fakeConfig(),
+        'evals/rej.eval.ts': `import { defineEval } from 'reeval'
+export default defineEval({
+  async task() {
+    void Promise.reject(new Error('stray eval rejection'))
+    await new Promise((r) => setTimeout(r, 30))
+  },
+})
+`,
+      })
+      const r = await runCli(p.dir, ['run'], { env })
+      assert.equal(r.code, 1, r.stdout + r.stderr)
+      assert.match(r.stdout + r.stderr, /stray eval rejection/)
+      assert.equal(readRun(p.dir).evals.length, 1)
+    }
+
+    // 6. Running from a subdirectory falls back to a forked worker with cwd = project root.
+    {
+      const p = await project('inproc-subdir', {
+        'reeval.config.ts': fakeConfig(),
+        'marker.txt': 'at-root',
+        'evals/cwd.eval.ts': `import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { defineEval } from 'reeval'
+export default defineEval({
+  async task() {
+    assert.equal(readFileSync('marker.txt', 'utf8'), 'at-root')
+  },
+})
+`,
+      })
+      const r = await runCli(join(p.dir, 'evals'), ['run'], { env })
+      assert.equal(r.code, 0, r.stdout + r.stderr)
+      assert.deepEqual(
+        readRun(p.dir).evals.map((e) => [e.id, e.outcome]),
+        [['cwd', 'pass']],
+      )
+    }
   })
 })

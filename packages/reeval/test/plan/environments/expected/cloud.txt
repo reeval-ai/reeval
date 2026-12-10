@@ -1,4 +1,5 @@
 no suite · 5 evals · 5 cells · 6 trials
+warning: pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
 cloud-in-an-image        fake/python/cloud:python:3.12+393c1c97  baseline  ungated  ×1
 cloud-medium             fake/medium/cloud:medium                baseline  ungated  ×1  egress "allow-all"
 cloud-on-a-real-harness  cursor:composer-2.5/small/cloud         baseline  ungated  ×1  effort: cursor:composer-2.5 not checked against Cursor's model catalog (CURSOR_API_KEY isn't set) · egress "allow-all"

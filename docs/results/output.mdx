@@ -9,18 +9,21 @@ description: "Read the outcomes, the tally, and the remarks that reeval run and 
 
 ```text
 with-reeval-mcp.eval.ts
-└─ ✗ with-reeval-mcp  mean 67% · 0/1 trial at 100%  regression(1)
-     #1  67%  succeeded:node --test 0%
+└─ ✗ with-reeval-mcp  0% (0/1)  gate: allPass() failed
+     agent          pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
+     claude-code:…  0% (0/1)   0%         –            1.8s        24k           –            FAIL
+     trial  score  result                       what happened                    steps  tools  time  tokens  cost
+     #1     0%     Fail: succeeded:node --test  succeeded:node --test scored 0%  –      4      1.8s  24k     –
 
-Done in 2s · 1 eval · 1 below
-Browse it: reeval studio · summary .reeval/runs/…/summary.md
+Done in 2s · 1 eval · 0 passed · 1 failed gate (allPass)
+Summary: .reeval/runs/…/summary.md
 ```
 
-Each line is an icon, the evaluation's name, its mean score, the number it's judged on and its [`target`](/reference/options#gate): `✓` on target and `✗` below it for a target that blocks, `·` for one that only reports (the default, `capability()`) or an infra error, `–` skipped or todo, and `○` canceled. A miss, a throw, a comparison, or remarks add lines under it: a row per run or [case](/evaluations/task/cases) that cost points, with the graders and failed [assertions](/reference/glossary#assertion) behind it, and a table of the environments.
+Each line shows an icon, name, pass summary, and [`gate`](/reference/options#gate) when gated: `✓` passed, `✗` failed, `·` ungated (default) or infra error, `–` skipped or todo, and `○` canceled. A miss, throw, comparison, or remark expands the cell rollup table (`pass^k` and `pass@k` when any cell plans >1 trial, all-trial medians, and `gate` when gated), failing trials or [cases](/evaluations/task/cases), graders, and failed [assertions](/reference/glossary#assertion).
 
 `-v` prints them under every evaluation, with each full message, file excerpt, snapshot, interval and remark. `--ui agent` always adds the rest of each failure's message and its snapshot.
 
-`Done in` gives the run's time, then the tally, which omits zeros, as in `3 evals · 1 on target · 1 below · 1 report only`. A failure outside any evaluation prints first, as `error:`, and counts as a `run error`. `Browse it:` names the studio and the run's `summary.md` file. For more information about the trace of a failed assertion, see [Debug a failing trial](/results/inspection/debugging).
+`Done in` gives the run's time, tally (omitting zeros except `0 passed` when a gate failed), as in `3 evals · 1 passed · 1 failed gate (allPass)`, plus tokens and `Total $…` cost. A failure outside any evaluation prints first as `error:` (`run error`). `Summary:` names the run's `summary.md` file. See [Debug a failing trial](/results/inspection/debugging).
 
 On a terminal outside CI, unless `--ui` names a mode, the list draws while the run goes and stays up once it ends: ↑ and ↓ move, → opens an evaluation and, on an open one (`→ more`), shows what `-v` adds, enter opens or closes it, ← steps back, escape folds it, and `q` quits, leaving the list in your scrollback.
 
@@ -35,11 +38,11 @@ Under an evaluation, `Worth knowing:` names concerns about it, such as a flaky a
 A remark looks like this:
 
 ```text
-└─ ✓ with-rules-ab  mean 100% · 1/1 trial at 100%  regression(1)
-     environment      pass
-     short-rules      0 of 1
-     detailed-rules   1 of 1  helped
-     check            short-rules  detailed-rules
+└─ ✓ with-rules-ab  100% (1/1)  gate: allPass() passed
+     variant         pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)  vs baseline
+     short-rules     0% (0/1)    50%        –            14.2s       18k           –            n/a
+     detailed-rules  100% (1/1)  100%       –            12.1s       15k           $0.03        PASS            +100 pts · helped
+     grader           short-rules  detailed-rules
      changelog entry  0 of 1       1 of 1
        expected CHANGELOG.md to match /## Unreleased\s+- feat: /
      +1 more passed
@@ -54,13 +57,13 @@ The baseline isn't gated, so its failed check doesn't fail the evaluation. With 
 
 ## Show one run
 
-`reeval show` prints the most recent run as result blocks, with each environment's pass counts and a table of assertions per cell:
+`reeval show` prints the most recent run as result blocks, with each ran evaluation's cell rollup table and assertion counts:
 
 ```bash
 npx reeval show
 ```
 
-Pass a run id for one run, `--md` for its `summary.md` file, or `--json` for the record:
+Pass a run id for one run, `--md` for its `summary.md` file (cell rollup, multi-trial summary, and per-trial check tables), or `--json` for the record:
 
 ```bash
 npx reeval show <run-id>

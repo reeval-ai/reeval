@@ -1,6 +1,6 @@
 {
   "name": "reeval",
-  "version": "0.32.0",
+  "version": "0.35.1",
   "description": "Evaluation harness for SDKs, CLIs, MCP servers, and docs.",
   "keywords": [
     "evals",
@@ -27,7 +27,7 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=22.16"
+    "node": ">=24"
   },
   "bin": {
     "reeval": "./dist/cli.js",
@@ -154,16 +154,16 @@
     "test:replay": "node --test --experimental-strip-types --no-warnings test/replay.test.ts"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "4.0.113",
+    "@ai-sdk/anthropic": "4.0.115",
     "@ai-sdk/gateway": "4.0.161",
-    "@ai-sdk/google": "4.0.130",
+    "@ai-sdk/google": "4.0.133",
     "@ai-sdk/google-vertex": "5.0.152",
     "@ai-sdk/harness": "1.0.200",
     "@ai-sdk/harness-acp": "1.0.140",
-    "@ai-sdk/openai": "4.0.128",
+    "@ai-sdk/openai": "4.0.130",
     "@ai-sdk/provider": "4.0.40",
-    "@ai-sdk/provider-utils": "5.0.87",
-    "@ai-sdk/typesafe-ai": "3.0.46",
+    "@ai-sdk/provider-utils": "5.0.88",
+    "@ai-sdk/typesafe-ai": "3.0.47",
     "@balena/dockerignore": "1.0.2",
     "@bradenmacdonald/s3-lite-client": "1.0.1",
     "@clack/prompts": "^1.9.0",
@@ -185,11 +185,11 @@
     "@opentelemetry/sdk-trace": "3.1.1",
     "@vitest/utils": "5.1.0",
     "ai": "7.0.188",
-    "commander": "15.0.0",
+    "commander": "15.1.0",
     "diff": "9.0.0",
     "get-tsconfig": "4.14.3",
-    "google-auth-library": "11.3.1",
-    "hono": "4.13.17",
+    "google-auth-library": "11.3.4",
+    "hono": "4.13.23",
     "ink": "8.0.0",
     "jiti": "2.7.0",
     "p-queue": "10.0.0",
@@ -201,13 +201,13 @@
     "string-width": "8.3.0",
     "tarn": "3.1.2",
     "tinyglobby": "0.2.17",
-    "ws": "8.22.1",
+    "ws": "8.23.1",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   },
   "peerDependencies": {
     "@boatdev/sdk": "^1.13.2",
-    "@daytona/sdk": ">=0.231.0 <1",
+    "@daytona/sdk": "^2.0.0",
     "@vercel/sandbox": "^5.1.0"
   },
   "peerDependenciesMeta": {
@@ -224,16 +224,16 @@
   "devDependencies": {
     "@ai-sdk/harness-claude-code": "1.0.204",
     "@boatdev/sdk": "1.13.2",
-    "@daytona/sdk": "0.231.0",
+    "@daytona/sdk": "2.8.0",
     "@modelcontextprotocol/client": "2.4.0",
     "@reeval/agents": "workspace:*",
-    "@reeval/harness-antigravity": "workspace:0.1.18",
+    "@reeval/harness-antigravity": "workspace:0.1.20",
     "@reeval/harness-codex": "workspace:0.1.15",
     "@reeval/harness-cursor-sdk": "workspace:0.1.10",
-    "@reeval/harness-fx": "workspace:0.1.14",
-    "@reeval/harness-goose": "workspace:0.1.18",
-    "@reeval/harness-grok-build": "workspace:0.1.13",
-    "@reeval/harness-opencode": "workspace:0.2.17",
+    "@reeval/harness-fx": "workspace:0.1.17",
+    "@reeval/harness-goose": "workspace:0.1.19",
+    "@reeval/harness-grok-build": "workspace:0.1.15",
+    "@reeval/harness-opencode": "workspace:0.2.18",
     "@reeval/harness-pi": "workspace:0.2.11",
     "@reeval/sandbox-docker": "workspace:*",
     "@reeval/vm-api": "workspace:*",

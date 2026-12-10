@@ -1,5 +1,5 @@
 {
-  "reportVersion": 6,
+  "reportVersion": 7,
   "runId": "20261202T171228Z_aea9fcf_cursor-agent_jppe",
   "single": false,
   "header": {
@@ -305,8 +305,10 @@
               }
             },
             "passHatK": {
-              "value": 1,
-              "text": "100%"
+              "1": {
+                "value": 1,
+                "text": "100%"
+              }
             },
             "steps": {
               "value": null,
@@ -445,15 +447,13 @@
               "1": {
                 "value": 0.667,
                 "text": "67%"
-              },
-              "3": {
-                "value": 1,
-                "text": "100%"
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0.667,
+                "text": "67%"
+              }
             },
             "steps": {
               "value": null,
@@ -595,8 +595,10 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -717,8 +719,10 @@
               }
             },
             "passHatK": {
-              "value": 1,
-              "text": "100%"
+              "1": {
+                "value": 1,
+                "text": "100%"
+              }
             },
             "steps": {
               "value": null,
@@ -860,8 +864,10 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -982,8 +988,10 @@
               }
             },
             "passHatK": {
-              "value": 1,
-              "text": "100%"
+              "1": {
+                "value": 1,
+                "text": "100%"
+              }
             },
             "steps": {
               "value": null,

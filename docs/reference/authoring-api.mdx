@@ -57,7 +57,7 @@ export default defineEval({
 ```
 
 <Property name="cases" type="readonly Case<T>[]" required>
-  The inputs, each a JSON object with a `key`; `Case<T>` is `{ key: string } & T`. The cases pool into one pass rate and, under `compare`, one lift paired by case and gated by `compare.minLift`. Each case's data is part of its fingerprint, recorded as a sha256 of its JSON with secrets in its strings masked, so a rotated secret leaves the case the same evaluation. A secret held as a number, or a value under 8 characters in a secret-named variable that no `secret()` reads, is hashed as written: anyone who reads the history could confirm a guess at it.
+  The inputs, each a JSON object with a `key`; `Case<T>` is `{ key: string } & T`. The cases pool into one pass rate and, under `compare`, one lift paired by case and gated by `minLift()`. Each case's data is part of its fingerprint, recorded as a sha256 of its JSON with secrets in its strings masked, so a rotated secret leaves the case the same evaluation. A secret held as a number, or a value under 8 characters in a secret-named variable that no `secret()` reads, is hashed as written: anyone who reads the history could confirm a guess at it.
 </Property>
 
 <Property name="cases[].key" type="string" required>
@@ -72,17 +72,17 @@ export default defineEval({
   The body, `(c: TrialContext, item: Case<T>) => Promise<void>`, called once per trial with its case.
 </Property>
 
-Results print the evaluation's id as a heading and a row per case key. reeval refuses, with exit code 2, a `cases` value that is not a non-empty list, a case that is not an object with a valid `key`, two cases with one key, including two whose keys differ only in a masked secret, `where` without `cases`, and `trials: { bestOf }` beside `cases`. `cases` and `where` are options of `defineEval()` only, not of the config.
+Results print the evaluation's id as a heading and a row per case key. reeval refuses, with exit code 2, a `cases` value that is not a non-empty list, a case that is not an object with a valid `key`, two cases with one key, including two whose keys differ only in a masked secret, and `where` without `cases`. `cases` and `where` are options of `defineEval()` only, not of the config.
 
 For more information about the `all cases` row, see [`compare`](/reference/options#compare).
 
 ## `allPass()`
 
-`allPass()` passes a cell when every counted trial passes (pass^k); a miss fails the run.
+`allPass()` passes a cell when every counted trial (`n`) passes; a miss fails the run.
 
 ## `anyPass()`
 
-`anyPass()` passes a cell when at least one counted trial passes (pass@k); a miss fails the run.
+`anyPass()` passes a cell when at least one counted trial (`n`) passes; a miss fails the run.
 
 ## `passRate()`
 

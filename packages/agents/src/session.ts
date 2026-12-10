@@ -24,7 +24,7 @@ import type { Runner, RunnerInfo } from './runner.ts'
 import type { RunnerSessionOptions } from './runner-session.ts'
 import { type InstallMode, installHarness } from './setup.ts'
 import type { PlacedPlugin, ResolvedMcpServer } from './spec.ts'
-import type { TrajectoryEvent } from './types.ts'
+import type { ObservedModelCall, TrajectoryEvent } from './types.ts'
 import { AGENTS_VERSION } from './version.ts'
 
 /** A skill the session places for the agent: `SKILL.md` and its other files. */
@@ -102,6 +102,8 @@ export type AgentOptions = {
   session?: RunnerSessionOptions
   /** Where the runner's network saw the agent's model calls, which say a turn was refused. */
   traffic?: ModelTraffic
+  /** Receives each model call observed by an in-process relay on a local unbrokered runner. */
+  onModelCall?: (call: ObservedModelCall) => void
   /** Paths under it in the trajectory are made relative to the workspace. */
   workspace?: RegExp
   /** Keep every stream part on each turn's result, as `raw`; `out`'s `raw` does too. */
@@ -415,6 +417,10 @@ export function agent(options: AgentOptions): Agent {
             env,
             ...(options.describeModel ? { describeModel: options.describeModel } : {}),
             ...(options.fetch ? { fetch: options.fetch } : {}),
+            ...(box.local && !box.network ? { local: true } : {}),
+            ...(box.local && !box.network && options.onModelCall
+              ? { onModelCall: options.onModelCall }
+              : {}),
           })
       doc.adapter = { name: adapter.harnessId }
       const installed = await starting(() =>

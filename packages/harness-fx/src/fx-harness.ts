@@ -1,20 +1,37 @@
+import { randomUUID } from 'node:crypto'
+import { readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, posix } from 'node:path'
 import type { HarnessV1, HarnessV1AuthenticationEnvironment } from '@ai-sdk/harness'
 import {
   createCredentialRequestTransformation,
+  harnessStateDirectoryPath,
   isHarnessAuthenticationEnvironment,
+  resolveSandboxHomeDir,
+  shellQuote,
 } from '@ai-sdk/harness/utils'
 import { createACP } from '@ai-sdk/harness-acp'
+import type { Experimental_SandboxSession } from '@ai-sdk/provider-utils'
+import {
+  FX_RELAY_PORT,
+  FX_RELAY_SCRIPT,
+  FX_RELAY_USAGE_FILE,
+  type FxRelayModelCall,
+  startFxRelay,
+} from './fx-relay.ts'
 import { FxStreamTranslator, fxCallsSplit, withUsageSplit } from './fx-stream.ts'
 import { FX_BUILTIN_TOOLS, type FxBuiltinTools } from './fx-tools.ts'
 
+export { FX_RELAY_PORT, FX_RELAY_USAGE_FILE }
+
 export const FX_HARNESS_ID = 'fx'
 /** The fx release the bootstrap installs, checked against its published sha256s. */
-export const FX_CLI_VERSION = '0.0.16'
+export const FX_CLI_VERSION = '0.0.19'
 /** Linux's build for each arch, and macOS's for Apple Silicon (a Tart VM). */
 export const FX_CLI_SHA256 = {
-  x86_64: 'f0fb822c7be546c80bcc89d50521bc1454435e0c6f586e8420c4e2b84fa80599',
-  aarch64: 'ca9441b104357e2105039dbfd4c2eaf0d6ee65a84085f23f51e880c95cbf46af',
-  'darwin-aarch64': '2158a8d42e77457a774400d225d9802bb6c0e60a0bb0674a1116bc31252490d6',
+  x86_64: 'dd581d9b359150843351428a43fb69bd7837fc94598059c3b4878a638a264cc6',
+  aarch64: '0781ca3ff5e343daa8a19d0f4e608dccdb16f34bd107444ecb06ae22284981d7',
+  'darwin-aarch64': '851a53a0c1a9028bb63a4ecd15ba96c5e97bda91e239e3a7995a33a7f112fcb0',
 } as const
 
 /**
@@ -47,141 +64,17 @@ export const FX_QUIET_ENV = {
 } as const
 
 /**
- * fx's HTTP client ignores `HTTPS_PROXY`, so it can't reach the sandbox's egress gateway itself.
- * It talks plain HTTP to this relay on localhost (fx allows `http://` there), which forwards each
- * request with Node's `fetch`, which honors the proxy (`NODE_USE_ENV_PROXY`) and the gateway's CA.
- *
- * On a Chat Completions call it also adds `FX_RELAY_EFFORT` as `reasoning_effort`, which fx sends
- * a configured provider none of. It makes every Chat Completions stream one fx reads, going by what
- * the stream holds: a tool call's thought signature (`extra_content.google`), which the model
- * needs back on the next call and fx drops, is kept by call id and put back, with the placeholder
- * for a call it never saw once the stream has sent one; a tool call with no `index` gets one, and
- * a finish with tool calls the `tool_calls` reason fx needs; and tokens `total_tokens` counts past
- * `prompt_tokens` and `completion_tokens` (thinking, which fx would refuse) join
- * `completion_tokens` as its `reasoning_tokens`. A chunk none of that changes passes as it came.
- *
- * With `FX_RELAY_USAGE` set, it appends each Chat Completions call's last `usage` object, as fx
- * reads it, to that file as one JSON line, before fx sees the stream end. fx keeps only
- * `prompt_tokens` and `completion_tokens` from it, so this is where the turn's cache reads and
- * reasoning tokens come from (see {@link FxUsageLedger}).
+ * `fx-acp`: starts the relay to the model's provider (`FX_RELAY_UPSTREAM`), waits for it, then
+ * becomes `fx acp`. With `FX_RELAY_SKIP=1` (e.g. when the relay runs in-process on `host()`),
+ * it `exec`s `fx acp` directly without spawning `fx-relay.mjs`.
  */
-export const FX_RELAY_PORT = 24823
-/** Where the relay logs each Chat Completions call's usage in the sandbox. */
-export const FX_RELAY_USAGE_FILE = '/tmp/reeval-fx-usage.ndjson'
-const FX_RELAY = `import { createServer } from 'node:http'
-import { Readable, Transform } from 'node:stream'
-import { StringDecoder } from 'node:string_decoder'
-import { appendFileSync, writeFileSync } from 'node:fs'
-const [port, upstream, ready] = process.argv.slice(2)
-const effort = process.env.FX_RELAY_EFFORT
-const usageLog = process.env.FX_RELAY_USAGE
-const signatures = new Map()
-const drop = new Set(['host', 'connection', 'content-length', 'transfer-encoding', 'keep-alive'])
-const chat = (req) => req.method === 'POST' && /\\/chat\\/completions(\\?|$)/.test(req.url)
-async function request(req) {
-  let text = ''
-  req.setEncoding('utf8')
-  for await (const piece of req) text += piece
-  const body = JSON.parse(text)
-  if (effort) body.reasoning_effort = effort
-  if (signatures.size) {
-    for (const message of body.messages ?? []) {
-      for (const call of message.tool_calls ?? []) {
-        call.extra_content ??= { google: { thought_signature: signatures.get(call.id) ?? 'skip_thought_signature_validator' } }
-      }
-    }
-  }
-  return JSON.stringify(body)
-}
-function chunk(data, state) {
-  const json = JSON.parse(data)
-  let changed = false
-  for (const choice of json.choices ?? []) {
-    for (const call of choice.delta?.tool_calls ?? []) {
-      const signature = call.extra_content?.google?.thought_signature
-      if (signature && call.id) signatures.set(call.id, signature)
-      const id = call.id ?? state.last
-      if (!state.calls.has(id)) state.calls.set(id, state.calls.size)
-      state.last = id
-      if (call.index === undefined) {
-        call.index = state.calls.get(id)
-        changed = true
-      }
-    }
-    if (choice.finish_reason === 'stop' && state.calls.size) {
-      choice.finish_reason = 'tool_calls'
-      changed = true
-    }
-  }
-  const usage = json.usage
-  const thoughts = usage ? usage.total_tokens - usage.prompt_tokens - usage.completion_tokens : 0
-  if (thoughts > 0) {
-    usage.completion_tokens += thoughts
-    usage.completion_tokens_details = { ...usage.completion_tokens_details, reasoning_tokens: thoughts }
-    changed = true
-  }
-  if (usage) state.usage = usage
-  return changed ? JSON.stringify(json) : data
-}
-function logUsage(state) {
-  if (!usageLog || !state.usage || state.logged) return
-  state.logged = true
-  try { appendFileSync(usageLog, JSON.stringify(state.usage) + '\\n') } catch {}
-}
-function stream() {
-  const state = { calls: new Map(), last: undefined, usage: undefined, logged: false }
-  const decoder = new StringDecoder('utf8')
-  let rest = ''
-  const line = (text) => {
-    if (text.startsWith('data: [DONE]')) logUsage(state)
-    if (!text.startsWith('data: {')) return text
-    try { return 'data: ' + chunk(text.slice(6), state) } catch { return text }
-  }
-  return new Transform({
-    transform(data, _, done) {
-      const lines = (rest + decoder.write(data)).split('\\n')
-      rest = lines.pop()
-      done(null, lines.map((each) => line(each) + '\\n').join(''))
-    },
-    flush(done) {
-      rest += decoder.end()
-      const last = rest ? line(rest) : ''
-      logUsage(state)
-      done(null, last)
-    },
-  })
-}
-const server = createServer(async (req, res) => {
-  try {
-    const headers = Object.entries(req.headers).filter(([k]) => !drop.has(k))
-    const rewrite = chat(req) && (effort || signatures.size)
-    const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : rewrite ? await request(req) : Readable.toWeb(req)
-    const r = await fetch(upstream + req.url, { method: req.method, headers, body, duplex: 'half' })
-    const out = {}
-    r.headers.forEach((v, k) => { if (k !== 'content-encoding' && k !== 'content-length') out[k] = v })
-    res.writeHead(r.status, out)
-    const events = chat(req) && /event-stream/.test(r.headers.get('content-type') ?? '')
-    if (r.body) (events ? Readable.fromWeb(r.body).pipe(stream()) : Readable.fromWeb(r.body)).pipe(res)
-    else res.end()
-  } catch (error) {
-    res.writeHead(502, { 'content-type': 'text/plain' })
-    res.end(String(error))
-  }
-})
-server.on('error', (error) => {
-  if (error.code !== 'EADDRINUSE') throw error
-  writeFileSync(ready, '')
-  process.exit(0)
-})
-server.listen(Number(port), '127.0.0.1', () => writeFileSync(ready, String(server.address().port)))
-`
-
-/** `fx-acp`: starts the relay to the model's provider (`FX_RELAY_UPSTREAM`), waits for it, then becomes `fx acp`. */
 const FX_LAUNCH = `#!/bin/bash
 bin="$(dirname "$0")"
-ready="$(mktemp -u)"
-node "$bin/fx-relay.mjs" ${FX_RELAY_PORT} "$FX_RELAY_UPSTREAM" "$ready" >/dev/null 2>&1 &
-for _ in $(seq 100); do [ -e "$ready" ] && break; sleep 0.05; done
+if [ "\${FX_RELAY_SKIP:-}" != "1" ]; then
+  ready="$(mktemp -u)"
+  node "$bin/fx-relay.mjs" ${FX_RELAY_PORT} "$FX_RELAY_UPSTREAM" "$ready" >/dev/null 2>&1 &
+  for _ in $(seq 100); do [ -e "$ready" ] && break; sleep 0.05; done
+fi
 exec "$bin/fx" acp
 `
 
@@ -202,13 +95,13 @@ mkdir -p "$HOME/.local/bin"
 tar -xzf fx.tar.gz -C "$HOME/.local/bin" fx
 rm fx.tar.gz
 cat > "$HOME/.local/bin/fx-relay.mjs" <<'FX_RELAY'
-${FX_RELAY}FX_RELAY
+${FX_RELAY_SCRIPT}FX_RELAY
 cat > "$HOME/.local/bin/fx-acp" <<'FX_LAUNCH'
 ${FX_LAUNCH}FX_LAUNCH
 chmod +x "$HOME/.local/bin/fx-acp"`
 
 const relayUrl = `http://127.0.0.1:${FX_RELAY_PORT}`
-/** AI Gateway's language-model path, where fx 0.0.16 sends each model call. */
+/** AI Gateway's language-model path, where fx sends each model call. */
 export const FX_GATEWAY_CHAT_PATH = '/v4/ai/language-model'
 
 export type FxHarnessSettings = {
@@ -241,6 +134,18 @@ export type FxHarnessSettings = {
   readonly mcpServers?: Record<string, Record<string, unknown>>
   /** Refuse a sandbox that can't broker the key, rather than forwarding the real one. */
   readonly requireCredentialBrokering?: boolean
+  /**
+   * Run the HTTP relay in-process on an ephemeral `127.0.0.1` port with a per-trial usage log
+   * instead of spawning `fx-relay.mjs` inside `fx-acp`. Defaults to `true` on `host()` sandboxes
+   * and `false` on isolated sandboxes (containers/VMs).
+   */
+  readonly inProcessRelay?: boolean
+  /**
+   * Receives each model call forwarded by the in-process relay on unbrokered sandboxes (such as
+   * `host()`). Ignored when the sandbox brokers requests via an egress gateway so calls are never
+   * double-counted.
+   */
+  readonly onModelCall?: (call: FxRelayModelCall) => void
 }
 
 export type FxVertex = { readonly project: string; readonly location: string }
@@ -253,10 +158,17 @@ const vertexHost = (location: string) =>
   location === 'global' ? 'aiplatform.googleapis.com' : `${location}-aiplatform.googleapis.com`
 
 /** Where fx sends Vertex AI's calls: the relay's copy of `…/endpoints/openapi`, which fx appends `/chat/completions` to. */
-export const fxVertexBaseUrl = ({ project, location }: FxVertex) =>
-  `${relayUrl}/v1/projects/${project}/locations/${location}/endpoints/openapi`
+export const fxVertexBaseUrl = ({ project, location }: FxVertex, base = relayUrl) =>
+  `${base}/v1/projects/${project}/locations/${location}/endpoints/openapi`
 
-type FxRoute = Pick<FxHarnessSettings, 'provider' | 'vertex' | 'effort' | 'gatewayUrl'>
+type FxRoute = Pick<FxHarnessSettings, 'provider' | 'vertex' | 'effort' | 'gatewayUrl'> & {
+  /** Override the relay's base URL (e.g. an in-process ephemeral `http://127.0.0.1:<port>`). */
+  readonly relayUrl?: string
+  /** Override the usage log path; defaults to {@link FX_RELAY_USAGE_FILE}. */
+  readonly usageFile?: string
+  /** Tell `fx-acp` not to spawn `fx-relay.mjs` because the relay is already running in-process. */
+  readonly skipRelay?: boolean
+}
 
 /** Where `provider`'s calls go: `gatewayUrl` stands in for AI Gateway's own. */
 const providerUrl = (provider: FxProvider, gatewayUrl: string | undefined) =>
@@ -268,7 +180,15 @@ const providerUrl = (provider: FxProvider, gatewayUrl: string | undefined) =>
  */
 export function fxEnv(
   model: string,
-  { provider: asked, vertex, effort, gatewayUrl }: FxRoute = {},
+  {
+    provider: asked,
+    vertex,
+    effort,
+    gatewayUrl,
+    relayUrl: base = relayUrl,
+    usageFile = FX_RELAY_USAGE_FILE,
+    skipRelay,
+  }: FxRoute = {},
 ) {
   const configured = asked ?? fxProviderOf(model)
   const provider = vertex ? FX_VERTEX_PROVIDER : configured
@@ -276,14 +196,15 @@ export function fxEnv(
     ...FX_QUIET_ENV,
     FX_PROVIDER: provider,
     FX_MODEL: model,
-    FX_GATEWAY_BASE_URL: relayUrl,
+    FX_GATEWAY_BASE_URL: base,
     // The model calls' own URL: unset, fx sends them to AI Gateway directly, past the relay.
-    FX_GATEWAY_CHAT_URL: `${relayUrl}${FX_GATEWAY_CHAT_PATH}`,
+    FX_GATEWAY_CHAT_URL: `${base}${FX_GATEWAY_CHAT_PATH}`,
     FX_RELAY_UPSTREAM: vertex
       ? `https://${vertexHost(vertex.location)}`
       : providerUrl(configured, gatewayUrl),
     FX_RELAY_EFFORT: effort ?? '',
-    FX_RELAY_USAGE: FX_RELAY_USAGE_FILE,
+    FX_RELAY_USAGE: usageFile,
+    FX_RELAY_SKIP: skipRelay ? '1' : '',
   }
 }
 
@@ -295,13 +216,13 @@ export function fxEnv(
  */
 export function fxSettings(
   model: string,
-  { provider = fxProviderOf(model), vertex }: FxRoute = {},
+  { provider = fxProviderOf(model), vertex, relayUrl: base = relayUrl }: FxRoute = {},
 ) {
   const providers = vertex
     ? {
         [FX_VERTEX_PROVIDER]: {
           protocol: 'openai-chat-completions',
-          base_url: fxVertexBaseUrl(vertex),
+          base_url: fxVertexBaseUrl(vertex, base),
           auth: { type: 'none' },
         },
       }
@@ -309,13 +230,24 @@ export function fxSettings(
       ? {
           [provider]: {
             protocol: 'openai-chat-completions',
-            base_url: `${relayUrl}${FX_PROVIDERS[provider].path}`,
+            base_url: `${base}${FX_PROVIDERS[provider].path}`,
             auth: { type: 'bearer', env: FX_PROVIDERS[provider].credential },
           },
         }
       : undefined
   const settings = { session_titles: false, ...(providers && { providers }) }
   return [{ path: '.fx/settings.json', content: `${JSON.stringify(settings, null, 2)}\n` }]
+}
+
+/**
+ * True when `sandbox` is an unbrokered host-native sandbox session sharing this process's loopback
+ * network. Brokered sandboxes (those exposing `addRequestTransformations`) never auto-enable the
+ * in-process relay, since their model traffic must stay inside the sandbox's egress gateway.
+ */
+const isHostSandboxSession = (sandbox: unknown): boolean => {
+  const s = sandbox as { id?: unknown; addRequestTransformations?: unknown } | undefined
+  if (typeof s?.addRequestTransformations === 'function') return false
+  return typeof s?.id === 'string' && s.id.startsWith('host-')
 }
 
 /**
@@ -336,13 +268,13 @@ export function createFx(settings: FxHarnessSettings): HarnessV1<FxBuiltinTools>
       `fx auth must be an environment object with ${provider?.credential ?? 'no key'} for ${settings.model}`,
     )
   }
-  const route = {
+  const route: FxRoute = {
     ...(vertex ? { vertex } : { provider: providerName }),
     ...(settings.gatewayUrl ? { gatewayUrl: settings.gatewayUrl } : {}),
     ...(settings.effort ? { effort: settings.effort } : {}),
   }
   const mcpServers = Object.keys(settings.mcpServers ?? {})
-  const acpWith = (servers: FxHarnessSettings['mcpServers']) =>
+  const acpWith = (servers: FxHarnessSettings['mcpServers'], activeRoute: FxRoute = route) =>
     createACP({
       version: 'v1',
       harnessId: FX_HARNESS_ID,
@@ -354,7 +286,7 @@ export function createFx(settings: FxHarnessSettings): HarnessV1<FxBuiltinTools>
       executable: 'fx-acp',
       args: [],
       auth: settings.auth,
-      env: fxEnv(settings.model, route),
+      env: fxEnv(settings.model, activeRoute),
       credentialEnv: Object.values(FX_PROVIDERS).map((each) => each.credential),
       credentialBrokering: ({ env, sandboxEnv, headers }) => {
         if (!provider) return []
@@ -378,8 +310,11 @@ export function createFx(settings: FxHarnessSettings): HarnessV1<FxBuiltinTools>
         'allow-all': { type: 'session-mode', modeId: 'full-access' },
       },
       skillsDirectory: FX_HOME_SKILLS_DIR,
-      // Not authentication: the hook that writes into fx's private home before it starts.
-      authenticationFiles: () => fxSettings(settings.model, route),
+      // Write into fx's private home in `prepareSandbox` instead of `authenticationFiles`:
+      // `@ai-sdk/harness-acp` runs `chmod 600 -- <path>` for `authenticationFiles`, which BSD
+      // chmod on macOS rejects by treating `--` after the mode as a filename.
+      prepareSandbox: async ({ sandbox, abortSignal }) =>
+        writeFxSettings(sandbox, fxSettings(settings.model, activeRoute), abortSignal),
     })
   const acp = acpWith(settings.mcpServers)
   return {
@@ -397,20 +332,92 @@ export function createFx(settings: FxHarnessSettings): HarnessV1<FxBuiltinTools>
       }
       const servers = settings.mcpServers
       const stdio = servers && Object.values(servers).some((s) => typeof s.command === 'string')
-      const started = stdio
-        ? acpWith(
-            withSandboxEnv(
-              servers,
-              await sandboxEnv(
-                options.sandboxSession as unknown as EnvSandbox,
-                options.abortSignal,
-              ),
-            ),
+      const resolvedServers = stdio
+        ? withSandboxEnv(
+            servers,
+            await sandboxEnv(options.sandboxSession as unknown as EnvSandbox, options.abortSignal),
           )
-        : acp
-      const ledger = await FxUsageLedger.open(options.sandboxSession as unknown as LedgerSandbox)
-      return fxSession(await started.doStart(options), mcpServers, ledger)
+        : servers
+      const useInProcessRelay =
+        settings.inProcessRelay ?? isHostSandboxSession(options.sandboxSession)
+      if (!useInProcessRelay) {
+        const started = stdio ? acpWith(resolvedServers) : acp
+        const ledger = await FxUsageLedger.open(options.sandboxSession as unknown as LedgerSandbox)
+        return fxSession(await started.doStart(options), mcpServers, ledger)
+      }
+      const usageFile = join(tmpdir(), `reeval-fx-usage-${randomUUID()}.ndjson`)
+      const upstream = vertex
+        ? `https://${vertexHost(vertex.location)}`
+        : providerUrl(providerName, settings.gatewayUrl)
+      const relay = await startFxRelay({
+        upstream,
+        ...(settings.effort ? { effort: settings.effort } : {}),
+        usageLog: usageFile,
+        ...(settings.onModelCall && typeof sandbox.addRequestTransformations !== 'function'
+          ? { onModelCall: settings.onModelCall }
+          : {}),
+      })
+      const cleanup = async () => {
+        await relay.close()
+        await rm(usageFile, { force: true }).catch(() => {})
+      }
+      try {
+        const activeRoute: FxRoute = {
+          ...route,
+          relayUrl: relay.url,
+          usageFile,
+          skipRelay: true,
+        }
+        const started = acpWith(resolvedServers, activeRoute)
+        const ledger = await FxUsageLedger.open(
+          { readTextFile: ({ path }) => readFile(path, 'utf8').catch(() => null) },
+          usageFile,
+        )
+        return fxSession(await started.doStart(options), mcpServers, ledger, cleanup)
+      } catch (error) {
+        await cleanup()
+        throw error
+      }
     },
+  }
+}
+
+/** Writes fx's settings into its private home with POSIX/BSD-portable `chmod 600`. */
+async function writeFxSettings(
+  sandbox: Experimental_SandboxSession,
+  files: ReadonlyArray<{ path: string; content: string }>,
+  abortSignal?: AbortSignal,
+) {
+  if (files.length === 0) return
+  const sandboxHomeDir = await resolveSandboxHomeDir({
+    sandbox,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  const homePath = posix.join(
+    harnessStateDirectoryPath({ sandboxHomeDir }),
+    '.harness-bootstrap',
+    FX_HARNESS_ID,
+    'home',
+  )
+  const paths: string[] = []
+  for (const file of files) {
+    const path = posix.join(homePath, file.path)
+    await sandbox.writeTextFile({
+      path,
+      content: file.content,
+      ...(abortSignal ? { abortSignal } : {}),
+    })
+    paths.push(path)
+  }
+  const quoted = paths.map((p) => shellQuote(p.startsWith('-') ? `./${p}` : p)).join(' ')
+  const chmod = await sandbox.run({
+    command: `chmod 600 ${quoted}`,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  if (chmod.exitCode !== 0) {
+    throw new Error(
+      `Failed to secure fx settings files (exit ${chmod.exitCode})${chmod.stderr ? `: ${chmod.stderr}` : ''}`,
+    )
   }
 }
 
@@ -500,24 +507,29 @@ type LedgerSandbox = {
  */
 export class FxUsageLedger {
   private readonly read: NonNullable<LedgerSandbox['readTextFile']>
+  private readonly file: string
   private seen = 0
 
-  private constructor(read: NonNullable<LedgerSandbox['readTextFile']>) {
+  private constructor(read: NonNullable<LedgerSandbox['readTextFile']>, file: string) {
     this.read = read
+    this.file = file
   }
 
   /** Starts after whatever an earlier session in the sandbox logged; none without a file reader. */
-  static async open(sandbox: LedgerSandbox): Promise<FxUsageLedger | undefined> {
+  static async open(
+    sandbox: LedgerSandbox,
+    file = FX_RELAY_USAGE_FILE,
+  ): Promise<FxUsageLedger | undefined> {
     const { readTextFile } = sandbox
     if (typeof readTextFile !== 'function') return undefined
-    const ledger = new FxUsageLedger(readTextFile.bind(sandbox))
+    const ledger = new FxUsageLedger(readTextFile.bind(sandbox), file)
     ledger.seen = (await ledger.lines()).length
     return ledger
   }
 
   private async lines() {
     try {
-      const text = await this.read({ path: FX_RELAY_USAGE_FILE })
+      const text = await this.read({ path: this.file })
       return (text ?? '').split('\n').filter(Boolean)
     } catch {
       return []
@@ -541,13 +553,15 @@ export class FxUsageLedger {
 }
 
 /**
- * The session, with each turn's parts through a fresh {@link FxStreamTranslator}, and with a
- * ledger, its `finish` part held until the ledger has split its usage.
+ * The session, with each turn's parts through a fresh {@link FxStreamTranslator}, with a ledger
+ * holding its `finish` part until it has split its usage, and with `onClose` running after
+ * `doStop` / `doDestroy`.
  */
 export function fxSession(
   session: Session,
   mcpServers: readonly string[],
   ledger?: FxUsageLedger,
+  onClose?: () => Promise<void>,
 ): Session {
   const turn = (run: (options: never) => unknown) => async (options: { emit: Emit }) => {
     const translator = new FxStreamTranslator({ mcpServers })
@@ -577,8 +591,17 @@ export function fxSession(
   return new Proxy(session, {
     get(target, key, receiver) {
       const value = Reflect.get(target, key, receiver)
-      if (key !== 'doPromptTurn' && key !== 'doContinueTurn') return value
-      return turn(value.bind(target))
+      if (key === 'doPromptTurn' || key === 'doContinueTurn') return turn(value.bind(target))
+      if (onClose && (key === 'doDestroy' || key === 'doStop')) {
+        return async (...args: unknown[]) => {
+          try {
+            return await (value as (...a: unknown[]) => Promise<unknown>).apply(target, args)
+          } finally {
+            await onClose()
+          }
+        }
+      }
+      return value
     },
   })
 }

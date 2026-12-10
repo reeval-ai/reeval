@@ -4,10 +4,6 @@ base = define_environment("base", {"env": {"MODE": "base"}})
 skilled = base.extend("skilled", {"env": {"MODE": "skilled"}})
 
 
-@evaluate("best of", {"trials": {"best_of": 3}, "gate": {"kind": "all-pass"}, "min_score": 0.8})
-async def best_of(c): ...
-
-
 @evaluate("capability reports", {"trials": 3, "min_score": 0.5})
 async def capability_reports(c): ...
 

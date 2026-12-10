@@ -3,13 +3,16 @@
 // every eval file under it, loudly. jiti itself never reads it, so the check's reads are reeval's
 // own, not the load's inputs.
 import { readFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import module from 'node:module'
+import { dirname, extname, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import { DecodedMap, getOriginalPosition } from '@vitest/utils/source-map'
 import { getTsconfig } from 'get-tsconfig'
 import { relativeFile } from '../ids.ts'
-import { reevalJiti } from '../jiti.ts'
+import { canNativeImportFile, reevalJiti, shouldFallbackToJiti } from '../jiti.ts'
 import { asOwnReads } from '../own-reads.ts'
+import { registerOriginalStack, registerOriginalText } from '../source-lookup.ts'
 import { codeFrame } from './errors.ts'
 
 export class TsconfigError extends Error {
@@ -23,13 +26,31 @@ export class TsconfigError extends Error {
 type Transformed = { map: DecodedMap; shift: number; source: string; code: string }
 const transformed = new Map<string, Transformed>()
 
+/** Raw source (and lazily stripped JS) of each file loaded via Node's native TypeScript import. */
+type NativeSource = { source: string; code?: string }
+const nativeSources = new Map<string, NativeSource>()
+
+const NATIVE_EXTS = new Set(['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'])
+const TS_EXTS = new Set(['.ts', '.mts', '.cts'])
+const RELATIVE_SPECIFIER =
+  /\b(?:import|export)\s+(?:type\s+)?(?:[^'"`;]*?\sfrom\s*)?['"](\.\.?\/[^'"]+)['"]|\bimport\s*\(\s*['"](\.\.?\/[^'"]+)['"]\s*\)/g
+
 const INLINE_MAP =
   /\/\/# sourceMappingURL=data:application\/json;(?:charset=utf-8;)?base64,([A-Za-z0-9+/=]+)\s*$/
 
 /** Imports `file` and whatever it imports. */
 export async function loadEvalFile(file: string, root: string): Promise<unknown> {
   asOwnReads(() => checkTsconfig(dirname(file), root))
-  const options = { moduleCache: true, fsCache: false, sourceMaps: true }
+  if (canNativeImportFile(file) && !nativeSources.has(file)) {
+    try {
+      const loaded = await import(pathToFileURL(file).href)
+      recordNativeSources(file)
+      return loaded
+    } catch (error) {
+      if (!shouldFallbackToJiti(error)) throw error
+    }
+  }
+  const options = { moduleCache: false, fsCache: false, sourceMaps: true }
   const base = await reevalJiti(file, options)
   const jiti = await reevalJiti(file, {
     ...options,
@@ -88,15 +109,26 @@ export function syntaxError(error: unknown, root: string): SyntaxError | undefin
   )
 }
 
+function fromFileUrl(file: string): string {
+  if (!file.startsWith('file://')) return file
+  try {
+    return fileURLToPath(file)
+  } catch {
+    return file
+  }
+}
+
 /** `stack` with positions in transformed files mapped back to their sources. */
 export function originalStack(stack: string): string {
   return stack.replace(
-    /^(\s+at (?:.*\()?)(.+?):(\d+):(\d+)(\)?)$/gm,
-    (whole, before: string, file: string, line: string, column: string, after: string) => {
+    /^(\s+at (?:async )?(?:.*\()?)(.+?):(\d+):(\d+)(\)?)$/gm,
+    (whole, before: string, rawFile: string, line: string, column: string, after: string) => {
+      const file = fromFileUrl(rawFile)
       const loaded = transformed.get(file)
       const at0 = Number(column) - 1 - (line === '1' ? (loaded?.shift ?? 0) : 0)
       // Not a transformed file, or a frame in jiti's own wrapper.
-      if (!loaded || at0 < 0) return whole
+      if (!loaded || at0 < 0)
+        return file === rawFile ? whole : `${before}${file}:${line}:${column}${after}`
       const at = getOriginalPosition(loaded.map, { line: Number(line), column: at0 })
       if (!at) return whole
       const original = at.line as number
@@ -108,8 +140,9 @@ export function originalStack(stack: string): string {
 /**
  * A function's text as its file has it, from its `toString`, which is the transformed code: there
  * Babel names each import's binding after the imports around it (`_helpers` is `_helpers2` once
- * another `helpers` module is imported first). Looks in `file` first, then in every other
- * transformed file; undefined when none holds the text.
+ * another `helpers` module is imported first), and Node's type stripping replaces erased types with
+ * spaces. Looks in `file` first, then in every other loaded file; undefined when none holds the
+ * text.
  */
 export function originalText(text: string, file?: string): string | undefined {
   const preferred = file === undefined ? [] : [transformed.get(file)]
@@ -124,7 +157,61 @@ export function originalText(text: string, file?: string): string | undefined {
     while (tokenStart > at && originalOffset(loaded, tokenStart - 1) === end) tokenStart--
     return loaded.source.slice(originalOffset(loaded, at), end + last - tokenStart + 1)
   }
+  const preferredNative: Array<[string, NativeSource | undefined]> =
+    file === undefined ? [] : [[file, nativeSources.get(file)]]
+  for (const [path, entry] of [...preferredNative, ...nativeSources.entries()]) {
+    if (!entry) continue
+    const at = nativeCode(path, entry).indexOf(text)
+    if (at >= 0) return entry.source.slice(at, at + text.length)
+  }
   return undefined
+}
+
+registerOriginalStack(originalStack)
+registerOriginalText(originalText)
+
+/** Records `file` and any local relative modules it imports so `originalText` covers helpers too. */
+function recordNativeSources(file: string): void {
+  asOwnReads(() => {
+    const visit = (path: string) => {
+      if (nativeSources.has(path) || !NATIVE_EXTS.has(extname(path).toLowerCase())) return
+      let source: string
+      try {
+        source = readFileSync(path, 'utf8')
+      } catch {
+        return
+      }
+      nativeSources.set(path, { source })
+      for (const match of source.matchAll(RELATIVE_SPECIFIER)) {
+        visit(resolve(dirname(path), (match[1] ?? match[2]) as string))
+      }
+    }
+    visit(file)
+  })
+}
+
+/** Strips TypeScript syntax identically to Node's native loader without printing its notice. */
+function stripTypeScriptQuiet(source: string): string {
+  const emit = process.emitWarning
+  /* c8 ignore start -- Node only emits the ExperimentalWarning once per process */
+  process.emitWarning = ((warning: string | Error, ...rest: unknown[]) => {
+    const text = typeof warning === 'string' ? warning : warning.message
+    if (/stripTypeScriptTypes/.test(text)) return
+    return (emit as (...args: unknown[]) => void).call(process, warning, ...rest)
+  }) as typeof process.emitWarning
+  /* c8 ignore stop */
+  try {
+    return module.stripTypeScriptTypes(source)
+  } finally {
+    process.emitWarning = emit
+  }
+}
+
+function nativeCode(path: string, entry: NativeSource): string {
+  entry.code ??= TS_EXTS.has(extname(path).toLowerCase())
+    ? stripTypeScriptQuiet(entry.source)
+    : entry.source
+  return entry.code
 }
 
 /** The offset in the file's source of the token that the code at `index` belongs to. */

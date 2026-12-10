@@ -1,0 +1,254 @@
+name: reeval
+description: >
+  Runs `reeval run`, diffs the run against its nearest recorded ancestor with `reeval diff`, writes
+  the diff to the job summary and a sticky PR comment, and uploads the run. Keeps the run history in
+  the Actions cache and skips PRs from forks. By default it also checks out the repository, sets
+  up Node and installs the project with the package manager its lockfile names. The caller passes
+  the harness keys as `env:` on this step.
+inputs:
+  setup:
+    description: >
+      Check out with full history, set up Node and install the project. `false` when the job already
+      did, for submodules, LFS or another toolchain
+    required: false
+    default: 'true'
+  node-version:
+    description: The Node version setup installs
+    required: false
+    default: '24'
+  working-directory:
+    description: The project folder, holding its lockfile and reeval config, relative to the workspace
+    required: false
+    default: .
+  config:
+    description: The reeval config to run (default, the nearest reeval.config.ts)
+    required: false
+    default: ''
+  suite:
+    description: The suite to run, from the config
+    required: false
+    default: ''
+  args:
+    description: More arguments for `reeval run`, split on whitespace
+    required: false
+    default: ''
+  command:
+    description: How to start reeval; the default runs the version the project installed
+    required: false
+    default: npx --no-install reeval
+  fail-on-regression:
+    description: Fail the step when `reeval diff` finds a regression
+    required: false
+    default: 'true'
+  comment-on-pr:
+    description: On a pull_request event, post the diff as a comment, edited in place on later runs
+    required: false
+    default: 'true'
+  fail-on-gate:
+    description: >
+      Fail the job when the run fails its gate, after the diff, comment and upload: `true`, `false`,
+      or `auto`, which is on except on pull_request, where only a regression should fail. A run off a
+      PR is its own next baseline, so without it a gate that stays failing passes.
+    required: false
+    default: auto
+  history:
+    description: >
+      `cache` keeps the run history in the Actions cache, restored before each run and saved after
+      runs on the default branch. `none` leaves it to you, for a `history.store` or a committed folder.
+    required: false
+    default: cache
+  history-path:
+    description: >
+      The history folder: `.history` in the folder the config's `include` patterns share, relative
+      to `working-directory`
+    required: false
+    default: evals/.history
+runs:
+  using: composite
+  steps:
+    # A fork's PR gets no secrets, so it can't run real agents.
+    # A fork's PR gets no secrets, so it can't run real agents. A deleted fork has no head repo.
+    # The history cache key hashes what it belongs to: a readable `<suite>-` prefix would also match
+    # a longer suite's keys (`a-` matches `a-b-…`).
+    - id: gate
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        REPO: ${{ github.repository }}
+        OWNER: ${{ github.workflow }}|${{ github.job }}|${{ inputs.working-directory }}|${{ inputs.history-path }}|${{ inputs.suite }}
+      run: |
+        if [ "$EVENT" = pull_request ] && [ "$HEAD_REPO" != "$REPO" ]; then
+          echo "::notice::reeval skipped: a pull request from a fork gets no secrets"
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+        fi
+        echo "history-key=reeval-history-$(printf '%s' "$OWNER" | shasum -a 256 | cut -c1-16)-" >> "$GITHUB_OUTPUT"
+    # reeval diff looks for its base among HEAD's ancestors, so it needs the full history; eval code
+    # runs on the host beside the keys, so the job keeps no git token.
+    - if: ${{ inputs.setup == 'true' && steps.gate.outputs.skip != 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - id: pm
+      if: ${{ inputs.setup == 'true' && steps.gate.outputs.skip != 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        if [ -f pnpm-lock.yaml ]; then
+          grep -q '"packageManager"' package.json || {
+            echo '::error::pnpm needs "packageManager": "pnpm@<version>" in package.json, or set setup: false'
+            exit 1
+          }
+          echo "pm=pnpm" >> "$GITHUB_OUTPUT"
+        elif [ -f yarn.lock ]; then echo "pm=yarn" >> "$GITHUB_OUTPUT"
+        elif [ -f package-lock.json ]; then echo "pm=npm" >> "$GITHUB_OUTPUT"
+        else echo "::error::No lockfile in ${PWD}: commit one, or set setup: false"; exit 1
+        fi
+    - if: ${{ steps.pm.outputs.pm == 'pnpm' }}
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        package_json_file: ${{ inputs.working-directory }}/package.json
+    - if: ${{ steps.pm.outputs.pm != '' }}
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: ${{ steps.pm.outputs.pm != 'yarn' && steps.pm.outputs.pm || '' }}
+        cache-dependency-path: ${{ inputs.working-directory }}/${{ steps.pm.outputs.pm == 'pnpm' && 'pnpm-lock.yaml' || 'package-lock.json' }}
+    # Node 25 stopped shipping Corepack, and Yarn 1 ignores --immutable and rewrites the lockfile.
+    - if: ${{ steps.pm.outputs.pm != '' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PM: ${{ steps.pm.outputs.pm }}
+      run: |
+        set -euo pipefail
+        case "$PM" in
+          pnpm) pnpm install --frozen-lockfile ;;
+          yarn)
+            command -v corepack >/dev/null || npm install --global corepack
+            corepack enable
+            case "$(yarn --version)" in
+              1.*) yarn install --frozen-lockfile ;;
+              *) yarn install --immutable ;;
+            esac
+            ;;
+          npm) npm ci ;;
+        esac
+    - if: ${{ inputs.history == 'cache' && steps.gate.outputs.skip != 'true' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.working-directory }}/${{ inputs.history-path }}
+        key: ${{ steps.gate.outputs.history-key }}${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ${{ steps.gate.outputs.history-key }}
+    # Exit 1 is a failed eval, which the diff step judges against the base; 2 and up stop the job
+    # before the diff. The diff step's summary includes the run's, so the run writes none.
+    - id: run
+      if: ${{ steps.gate.outputs.skip != 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        COMMAND: ${{ inputs.command }}
+        CONFIG: ${{ inputs.config }}
+        SUITE: ${{ inputs.suite }}
+        ARGS: ${{ inputs.args }}
+      run: |
+        set -uo pipefail
+        read -ra cmd <<< "$COMMAND"
+        read -r -d '' -a extra <<< "$ARGS" || true
+        cmd+=(run)
+        [ -z "$CONFIG" ] || cmd+=(--config "$CONFIG")
+        [ -z "$SUITE" ] || cmd+=(--suite "$SUITE")
+        status=0
+        GITHUB_STEP_SUMMARY=/dev/null "${cmd[@]}" "${extra[@]}" || status=$?
+        echo "status=$status" >> "$GITHUB_OUTPUT"
+        [ "$status" -le 1 ] || exit "$status"
+    # --cloud, --detach and a --resume with nothing left exit without a run id; an empty id would
+    # match every recorded run.
+    - id: diff
+      if: ${{ !cancelled() && steps.run.outcome == 'success' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        COMMAND: ${{ inputs.command }}
+        CONFIG: ${{ inputs.config }}
+        SUITE: ${{ inputs.suite }}
+        RUN_ID: ${{ steps.run.outputs.run-id }}
+        FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
+        DIFF: ${{ runner.temp }}/reeval-diff.md
+      run: |
+        set -uo pipefail
+        if [ -z "$RUN_ID" ]; then
+          echo "::notice::reeval run left no run on this machine, so there is nothing to diff"
+          exit 0
+        fi
+        read -ra cmd <<< "$COMMAND"
+        cmd+=(diff --md)
+        [ -z "$CONFIG" ] || cmd+=(--config "$CONFIG")
+        [ -z "$SUITE" ] || cmd+=(--suite "$SUITE")
+        [ "$FAIL_ON_REGRESSION" != true ] || cmd+=(--fail-on-regression)
+        "${cmd[@]}" "$RUN_ID" | tee "$DIFF"
+        status=${PIPESTATUS[0]}
+        cat "$DIFF" >> "$GITHUB_STEP_SUMMARY"
+        exit "$status"
+    # One comment per workflow, job and project, found by its marker so other bots' comments are
+    # never edited. A run that stops before the diff replaces it, so an earlier green one can't linger.
+    - if: ${{ !cancelled() && github.event_name == 'pull_request' && inputs.comment-on-pr == 'true' && steps.run.outputs.status != '' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR: ${{ github.event.pull_request.number }}
+        STATUS: ${{ steps.run.outputs.status }}
+        DIFF: ${{ runner.temp }}/reeval-diff.md
+        KEY: ${{ github.workflow }}/${{ github.job }}/${{ inputs.working-directory }}/${{ inputs.config }}/${{ inputs.suite }}
+        LOG: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        set -uo pipefail
+        if [ "$STATUS" -le 1 ] && [ ! -s "$DIFF" ]; then exit 0; fi
+        marker="<!-- reeval-comment:$(printf '%s' "$KEY" | shasum -a 256 | cut -c1-16) -->"
+        body=$RUNNER_TEMP/reeval-comment.md
+        { echo "$marker"
+          if [ "$STATUS" -gt 1 ]; then
+            printf '# reeval\n\n`reeval run` stopped with exit %s before the diff. See [the job log](%s).\n' \
+              "$STATUS" "$LOG"
+          else
+            cat "$DIFF"
+          fi
+        } > "$body"
+        # The comment is a convenience: a missing permission warns instead of failing a passing run.
+        id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
+          --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n1) &&
+        if [ -n "$id" ]; then
+          gh api -X PATCH "repos/$REPO/issues/comments/$id" -F "body=@$body" >/dev/null
+        else
+          gh api -X POST "repos/$REPO/issues/$PR/comments" -F "body=@$body" >/dev/null
+        fi || echo "::warning::reeval could not comment on the PR: give the job pull-requests: write"
+    # The recorded copy has passed reeval's secret scan; the scratch run in .reeval/runs hasn't.
+    - if: ${{ !cancelled() && steps.run.outcome == 'success' && steps.run.outputs.run-id != '' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: reeval-run-${{ steps.run.outputs.run-id }}
+        path: |
+          ${{ inputs.working-directory }}/${{ inputs.history-path }}/${{ steps.run.outputs.run-id }}.json
+          ${{ inputs.working-directory }}/${{ inputs.history-path }}/${{ steps.run.outputs.run-id }}/
+        include-hidden-files: true
+        if-no-files-found: warn
+        retention-days: 14
+    # PRs only read the cache: a PR's run must not become the base of another PR. Only a run that
+    # finished (exit 0 or 1) is saved: an infra error would leave its evals without a base.
+    - if: >-
+        ${{ !cancelled() && inputs.history == 'cache' && steps.run.outcome == 'success'
+        && github.event_name != 'pull_request'
+        && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.working-directory }}/${{ inputs.history-path }}
+        key: ${{ steps.gate.outputs.history-key }}${{ github.run_id }}-${{ github.run_attempt }}
+    - if: >-
+        ${{ !cancelled() && steps.run.outputs.status == '1' && (inputs.fail-on-gate == 'true'
+        || (inputs.fail-on-gate == 'auto' && github.event_name != 'pull_request')) }}
+      shell: bash
+      run: |
+        echo '::error::reeval run failed its gate'
+        exit 1

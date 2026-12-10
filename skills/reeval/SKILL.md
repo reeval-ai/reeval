@@ -57,12 +57,12 @@ npx reeval run
 
 1. Install: `npm init -y` if there's no `package.json`, then `npm i -D reeval`
    (or a tarball: `npm i -D /path/to/reeval.tgz`). Pre-release: pin the version.
-   Node 22.16 or later; npm, pnpm or Yarn.
+   Node 24 or later; npm, pnpm or Yarn.
 2. `npx reeval init --agent <cursor|claude-code|antigravity|opencode|goose|pi|codex|fx|grok-build>`
    (it only asks in a terminal) writes `reeval.config.ts` (the agent, `explain.model:
    'google/gemini-3.8-flash'` for `reeval explain`, and `pr` and `nightly` suites), `evals/environments.ts` (one `defineEnvironment`), `evals/greet.eval.ts` (an eval
    in that environment), the `.gitignore` entries (`.reeval/`, `.env*`), an `eval` script and a
-   `tsconfig.json` that allows the evals' `.ts` imports, then says whether Docker is running.
+   `tsconfig.json` that allows the evals' `.ts` imports, then installs dependencies (skip with `--no-install`).
    `--bare` writes only the config, `.gitignore` and `package.json`. Where a config exists it
    exits 2 before asking; `--force` replaces only `reeval.config.ts`. Otherwise it only adds:
    it merges into `package.json` and `.gitignore` and skips any other file that exists. Or write
@@ -140,10 +140,13 @@ export default defineConfig({
   from suite overrides (not `graders` or `gate`). Options are plain objects, never functions. Unknown
   keys are errors with a hint (`repeat` → "Did you mean trials?"), and type errors in a
   `defineConfig` object.
-- `trials: { bestOf: 5 }` (odd, 3 or more) stops each cell once trials that reach `minScore`,
-  or those that don't, have a majority (3 to 5 trials) and gates on it. Use it to settle a flaky pass/fail for less than a
-  fixed count; not on an eval with `compare` (refused: lift needs equal trials), and a cell
-  only reaches `flaky_cells`' 6-trial `flaky` in one run from `bestOf: 7`.
+- `defineConfig` / `reeval.yaml` and `defineSuite` also accept
+  `trials: { count?, passK?, estimator? }` (`count >= 1`, `passK >= 2` default `3`, `estimator`
+  `'unbiased'` default or `'simple'`). Suite fields override config; evals take a plain integer
+  `trials: n`, and `--trials` / `maxTrials` change `count` only. Under `'unbiased'`, `pass^k` and
+  `pass@k` need `n >= k` valid trials (`1 < count < passK` warns before the run and prints `n/a`);
+  under `'simple'`, headers append `(simple)` and rows need `n > 1`. Both columns hide only when
+  every cell plans 1 trial.
 - An eval's fingerprint reads its own body, options, case and `revision`, not
   helpers, constants outside the body or fixtures. After changing one of those in a way that
   changes what the eval measures, bump `revision` (`{ revision: 2 }` on the eval)
@@ -331,13 +334,13 @@ reeval explain           reeval studio          reeval image build      reeval d
 | 3 | An infra error, such as a sandbox that failed to start, a harness key the API rejected or a turn the provider stopped |
 
 `reeval run` ends with a status list: each eval file, a line per eval under it with its icon, the
-number it's judged on and its gate (`✓`/`✗` only when gated, `·` for report-only), and for a miss, a throw, a compare or an eval with remarks, the lines under it (a row
+number it's judged on and its gate (`✓`/`✗` only when gated, `·` for ungated), and for a miss, a throw, a compare or an eval with remarks, the lines under it (a row
 per run or case that cost points, with the graders and failed checks that cost it, an
 `EvalError`'s reason, meta and turn, each check's message and line, a variant's effect as `helped`,
 `made it worse` or `same`; for an agent, also the rest of each message, the snapshot and each
 remark's whole sentence); `-v` expands every eval. Then the tally
-(`Done in 12s · 3 evals · 1 passed · 1 failed gate (allPass) · 1 report-only`; an `error:` outside any eval, such as a stray rejection in an eval file, is
-`1 run error` and fails the run; an eval with no `gate` is `report-only`, never `passed` or
+(`Done in 12s · 3 evals · 1 passed · 1 failed gate (allPass)`; an `error:` outside any eval, such as a stray rejection in an eval file, is
+`1 run error` and fails the run; an eval with no `gate` is ungated, never `passed` or
 `failed gate`, so read its per-cell table and rows for how it went). `Worth knowing:` under an eval names what about it needs work
 (a flaky check, too few trials, a slow MCP server), with the line to fix, from fixed rules with no
 model; they never change a verdict or the exit code, and go in `remarks.json` beside the run. The

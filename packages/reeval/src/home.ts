@@ -5,6 +5,7 @@ import { COMMANDS, TAGLINE } from './cli-spec.ts'
 import { linkedProject, projectDirFor } from './cloud-project.ts'
 import { cloudUrl } from './cloud-run.ts'
 import { configPathFor } from './config.ts'
+import { inPlayground } from './env.ts'
 import { CLOUD_TOKEN_VAR, storedUser } from './login/credentials.ts'
 import { type ColorDepth, colors } from './ui/colors.ts'
 
@@ -64,6 +65,7 @@ export function homeScreen(
   status: HomeStatus,
   term: HomeTerminal,
   shown: (command: string) => boolean = listed,
+  env: NodeJS.ProcessEnv = process.env,
 ): string {
   const c = colors(term.color, term.depth)
   const doctor: [string, string] = ['reeval doctor', 'Check your environment setup']
@@ -71,7 +73,9 @@ export function homeScreen(
     ? [
         ['reeval run', 'Run the evals'],
         ['reeval show', "The latest run's results"],
-        ['reeval studio', 'Browse your runs in the studio'],
+        ...(shown('studio') && !inPlayground(env)
+          ? [['reeval studio', 'Browse your runs in the studio'] as [string, string]]
+          : []),
         doctor,
       ]
     : [

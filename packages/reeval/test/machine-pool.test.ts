@@ -579,6 +579,40 @@ describe('machine pool', () => {
     await assert.rejects(p.acquire(), /machine pool is closed/)
   })
 
+  test('close calls provider.close after removing machines and tolerates errors or undefined', async () => {
+    const events: string[] = []
+    const base = fakeProvider()
+    const remove = base.remove
+    base.remove = async (id) => {
+      await remove(id)
+      events.push(`remove:${id}`)
+    }
+    base.close = async () => {
+      events.push('close')
+    }
+    const p = pool(base)
+    const a = await p.acquire()
+    await p.close()
+    assert.deepEqual(events, [`remove:${a.machine}`, 'close'])
+    a.release()
+
+    for (const close of [
+      () => Promise.reject(new Error('async boom')),
+      () => {
+        throw new Error('sync boom')
+      },
+      () => undefined as unknown as Promise<void>,
+    ]) {
+      const provider = fakeProvider()
+      provider.close = close
+      const p2 = pool(provider)
+      const b = await p2.acquire()
+      await p2.close()
+      assert.deepEqual(provider.live(), [])
+      b.release()
+    }
+  })
+
   test('an aborted acquire stops waiting', async () => {
     const provider = fakeProvider()
     const p = pool(provider, { limits: { machines: 1 } })

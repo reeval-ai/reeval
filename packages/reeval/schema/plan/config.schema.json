@@ -2970,7 +2970,7 @@
           "$ref": "#/$defs/Duration"
         },
         "trials": {
-          "description": "Trials per cell: a number, or `{ bestOf: n }` (odd, 3 or more); unset, a compare with variants runs 4 a side and anything else once.",
+          "description": "Trials per cell and `pass^k`/`pass@k` reporting defaults: a count, or `{ count?, passK?, estimator? }`; unset, a compare with variants runs 4 a side and anything else once.",
           "anyOf": [
             {
               "type": "integer",
@@ -2980,13 +2980,24 @@
             {
               "type": "object",
               "properties": {
-                "bestOf": {
+                "count": {
+                  "description": "Default trials per cell when an eval sets none.",
                   "type": "integer",
-                  "minimum": 3,
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "estimator": {
+                  "description": "Estimator for `pass^k` and `pass@k` reporting (default `'unbiased'`).",
+                  "type": "string",
+                  "enum": ["unbiased", "simple"]
+                },
+                "passK": {
+                  "description": "Window `k` for `pass^k` and `pass@k` reporting (default `3`).",
+                  "type": "integer",
+                  "minimum": 2,
                   "maximum": 9007199254740991
                 }
               },
-              "required": ["bestOf"],
               "additionalProperties": false
             }
           ]
@@ -3491,7 +3502,7 @@
           }
         },
         "trials": {
-          "description": "Default trials per cell when an eval sets none.",
+          "description": "Default trials per cell and `pass^k`/`pass@k` reporting settings when an eval sets none.",
           "anyOf": [
             {
               "type": "integer",
@@ -3501,13 +3512,24 @@
             {
               "type": "object",
               "properties": {
-                "bestOf": {
+                "count": {
+                  "description": "Default trials per cell when an eval sets none.",
                   "type": "integer",
-                  "minimum": 3,
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "estimator": {
+                  "description": "Estimator for `pass^k` and `pass@k` reporting (default `'unbiased'`).",
+                  "type": "string",
+                  "enum": ["unbiased", "simple"]
+                },
+                "passK": {
+                  "description": "Window `k` for `pass^k` and `pass@k` reporting (default `3`).",
+                  "type": "integer",
+                  "minimum": 2,
                   "maximum": 9007199254740991
                 }
               },
-              "required": ["bestOf"],
               "additionalProperties": false
             }
           ]

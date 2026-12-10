@@ -20,6 +20,7 @@ import type {
   McpStartup,
   Observation,
   Outcome,
+  PassEstimator,
   PhaseTimings,
   QuestionAnswer,
   ResolvedJudgeStateOptions,
@@ -55,7 +56,7 @@ export type ChangedFile = FileChange & {
 }
 
 /** Bumped only for a change that can't be additive, with a migration in `MIGRATIONS` (src/view/record.ts). */
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 6
 
 export type ArtifactLevel = 'all' | 'evidence' | 'failures' | 'none'
 export type RecordMode = 'manual' | 'ci' | 'always'
@@ -305,12 +306,6 @@ export type TrialRecord = {
   case?: string
   /** Run number within the cell, from 1. */
   n: number
-  /**
-   * In a `trials: { bestOf }` cell: `added` when it ran past the majority's first trials (the
-   * earlier ones split, or an infra error left them short), `skipped` when it didn't run because
-   * the earlier ones already had a majority. Unset on the trials that always run.
-   */
-  bestOf?: 'added' | 'skipped'
   /** Start order across the run, from 1; null for trials that never started. */
   seq: number | null
   startedAt: string | null
@@ -627,7 +622,7 @@ export type TrialRecord = {
   /**
    * In [0, 1]: the scored grades' mean, weighted by `weight`; 0 when the task threw, an older
    * reeval's `expect` failed or a required grader scored under 1; 1 when the task returned and nothing scored.
-   * `outcome` is `pass` when it reaches the eval's target's threshold (1 without one). Unset on a
+   * `outcome` is `pass` when it reaches `minScore` (1 without one). Unset on a
    * timeout, a cancel or an infra error. Records from before it read 1 for a pass, 0 for a fail.
    */
   score?: number
@@ -636,17 +631,13 @@ export type TrialRecord = {
 }
 
 /**
- * How a cell's or an eval's counted trials scored, each null when none counted. With `cases`,
- * a cell's are the means of its cases', and an eval's are the means of its target's cells' (the
+ * How a cell's or an eval's counted trials scored, null when none counted. With `cases`,
+ * a cell's is the mean of its cases', and an eval's is the mean of its gated cells' (the
  * variants on a compare, else every cell).
  */
 export type ScoreSummary = {
   /** The trials' mean score. */
   meanScore: number | null
-  /** pass@k: 1 when a trial passed, else 0. */
-  passAtK: number | null
-  /** pass^k: 1 when every trial passed, else 0. */
-  passHatK: number | null
 }
 
 export type EvalEntry = {
@@ -938,8 +929,7 @@ export type FingerprintParts = {
    */
   gate?: string
   /**
-   * The score each trial passes at under a `regression()` or `capability()` target; unset at 1
-   * and under an older record's `metric`, whose threshold is its gate's.
+   * The score each trial passes at (`minScore`); unset at 1.
    */
   threshold?: string
 }
@@ -958,10 +948,12 @@ export type CellAgent = {
 export type CellMetrics = {
   /** pass / (pass + fail); null when nothing counted. */
   passRate: number | null
-  /** Unbiased pass@k for standard k values (`1`, `3`, `5`, `10`) where `k <= counted`. */
+  /** Mean trial score across counted trials; null when nothing counted. */
+  meanScore: number | null
+  /** pass@k for standard k values (`1`, `3`, `5`, `10`), configured `passK`, and `n`. */
   passAtK: Record<string, number>
-  /** pass^k: 1 when every counted trial passed, 0 when any failed, null when nothing counted. */
-  passHatK: number | null
+  /** pass^k for standard k values (`1`, `3`, `5`, `10`), configured `passK`, and `n`. */
+  passHatK: Record<string, number>
   /** Median model calls across counted trials; null when unreported or nothing counted. */
   steps: number | null
   /** Median model calls across passing trials; null when no trial passed or unreported. */
@@ -1007,11 +999,6 @@ export type CellRecord = Cell & {
   oracle?: OracleCellMeta
   /** Environment keys the variant replaced on the baseline's (or a child on its parent's). */
   overrides: string[]
-  /**
-   * Set by `trials: { bestOf }`: the cell stopped once a majority of this many trials agreed, and
-   * gates on that majority. `trials` still counts every planned trial, the skipped ones included.
-   */
-  bestOf?: number
   /** The cell's trials' agent and judge costs added up; unset where none has one. */
   cost?: { agent?: CostTotal; judge?: CostTotal }
   trials: number
@@ -1192,12 +1179,13 @@ export type RunRecord = {
     sandbox: string
     environment: string | null
     /**
-     * The config's `trials` (with `bestOf`, the most a cell runs); 1 when it sets none, though a
-     * compare's cells then run 4 each.
+     * The config's `trials` count; 1 when it sets none, though a compare's cells then run 4 each.
      */
     trials: number
-    /** Set by the config's `trials: { bestOf }`. */
-    bestOf?: number
+    /** Effective window `k` for `pass^k` and `pass@k` reporting (suite override over config, default `3`). */
+    passK: number
+    /** Effective estimator for `pass^k` and `pass@k` reporting (suite override over config, default `'unbiased'`). */
+    estimator: PassEstimator
     judgeModel: string | null
     threshold: number
     timeoutMs: number
@@ -1283,7 +1271,7 @@ export type RegradedTrial = {
   grades: GradeRecord[]
   score: number
   outcome: 'pass' | 'fail'
-  /** Why it fails now: its score under the run's target; null when it passes. */
+  /** Why it fails now: its score under the run's `minScore`; null when it passes. */
   error: TrialError | null
   /** What happened to each grader on it. */
   actions: RegradeAction[]
@@ -1410,7 +1398,6 @@ export type HistoryCell = Pick<
   | 'metrics'
   | 'scores'
   | 'outcome'
-  | 'bestOf'
   | 'oracle'
 > & {
   lift?: { vs: string; points: number; lo: number; hi: number; withinNoise: boolean }
@@ -1450,7 +1437,7 @@ export type RunScope = {
   subset: boolean
   /**
    * The hex `sha256` of the suite name, the invocation's `trials`, `filters`, `tags` and `traits`,
-   * the config's `environment`, `trials`, `bestOf`, `judgeModel`, `threshold` and `timeoutMs`, and
+   * the config's `environment`, `trials`, `judgeModel`, `threshold` and `timeoutMs`, and
    * `stack.fingerprintScope`, as canonical JSON with a version, `v: 2`, which any change to these
    * inputs or their canonicalization bumps, so a newer reeval's keys never silently match an older
    * one's.

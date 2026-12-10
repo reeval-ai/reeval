@@ -1,6 +1,6 @@
 {
   "kind": "reeval-run",
-  "schemaVersion": 4,
+  "schemaVersion": 5,
   "runId": "20261202T171231Z_aea9fcf_cursor-agent_skq2",
   "status": "complete",
   "startedAt": "2026-12-02T17:12:31.908Z",
@@ -232,7 +232,9 @@
             "passAtK": {
               "1": 0
             },
-            "passHatK": 0,
+            "passHatK": {
+              "1": 0
+            },
             "steps": null,
             "passingSteps": null,
             "toolCalls": 0,
@@ -244,9 +246,7 @@
           },
           "outcome": "fail",
           "scores": {
-            "meanScore": 0,
-            "passAtK": 0,
-            "passHatK": 0
+            "meanScore": 0
           },
           "prompts": [
             {
@@ -428,9 +428,7 @@
         }
       ],
       "scores": {
-        "meanScore": 0,
-        "passAtK": 0,
-        "passHatK": 0
+        "meanScore": 0
       }
     },
     {
@@ -495,24 +493,23 @@
           "metrics": {
             "passRate": 1,
             "passAtK": {
-              "1": 1,
-              "3": 1
+              "1": 1
             },
-            "passHatK": 1,
+            "passHatK": {
+              "1": 1
+            },
             "steps": null,
             "passingSteps": null,
             "toolCalls": 0,
             "passingToolCalls": 0,
-            "durationMs": 166.33333333333334,
-            "passingDurationMs": 166.33333333333334,
+            "durationMs": 165,
+            "passingDurationMs": 165,
             "costUsd": null,
             "costPerSuccess": null
           },
           "outcome": "pass",
           "scores": {
-            "meanScore": 1,
-            "passAtK": 1,
-            "passHatK": 1
+            "meanScore": 1
           },
           "prompts": [
             {
@@ -1076,9 +1073,7 @@
         }
       ],
       "scores": {
-        "meanScore": 1,
-        "passAtK": 1,
-        "passHatK": 1
+        "meanScore": 1
       },
       "source": {
         "body": "875868f77535207d7848ad56fe624e9cc4c26de3e1ba3cc6dae57b2e7e9b4d3b",
@@ -1129,7 +1124,9 @@
                 "passAtK": {
                   "1": 1
                 },
-                "passHatK": 1,
+                "passHatK": {
+                  "1": 1
+                },
                 "steps": null,
                 "passingSteps": null,
                 "toolCalls": 0,
@@ -1141,9 +1138,7 @@
               },
               "outcome": "pass",
               "scores": {
-                "meanScore": 1,
-                "passAtK": 1,
-                "passHatK": 1
+                "meanScore": 1
               },
               "prompts": [
                 {
@@ -1197,7 +1192,9 @@
                 "passAtK": {
                   "1": 1
                 },
-                "passHatK": 1,
+                "passHatK": {
+                  "1": 1
+                },
                 "steps": null,
                 "passingSteps": null,
                 "toolCalls": 0,
@@ -1209,9 +1206,7 @@
               },
               "outcome": "pass",
               "scores": {
-                "meanScore": 1,
-                "passAtK": 1,
-                "passHatK": 1
+                "meanScore": 1
               },
               "prompts": [
                 {
@@ -1265,7 +1260,9 @@
                 "passAtK": {
                   "1": 1
                 },
-                "passHatK": 1,
+                "passHatK": {
+                  "1": 1
+                },
                 "steps": null,
                 "passingSteps": null,
                 "toolCalls": 0,
@@ -1277,9 +1274,7 @@
               },
               "outcome": "pass",
               "scores": {
-                "meanScore": 1,
-                "passAtK": 1,
-                "passHatK": 1
+                "meanScore": 1
               },
               "prompts": [
                 {
@@ -1360,7 +1355,9 @@
             "passAtK": {
               "1": 0
             },
-            "passHatK": 0,
+            "passHatK": {
+              "1": 0
+            },
             "steps": null,
             "passingSteps": null,
             "toolCalls": 0,
@@ -1372,9 +1369,7 @@
           },
           "outcome": "fail",
           "scores": {
-            "meanScore": 0,
-            "passAtK": 0,
-            "passHatK": 0
+            "meanScore": 0
           },
           "prompts": [
             {
@@ -1583,9 +1578,7 @@
         }
       ],
       "scores": {
-        "meanScore": 0,
-        "passAtK": 0,
-        "passHatK": 0
+        "meanScore": 0
       }
     },
     {
@@ -1656,7 +1649,9 @@
             "passAtK": {
               "1": 0
             },
-            "passHatK": 0,
+            "passHatK": {
+              "1": 0
+            },
             "steps": null,
             "passingSteps": null,
             "toolCalls": 0,
@@ -1668,9 +1663,7 @@
           },
           "outcome": "fail",
           "scores": {
-            "meanScore": 0,
-            "passAtK": 0,
-            "passHatK": 0
+            "meanScore": 0
           },
           "prompts": [
             {
@@ -1889,9 +1882,7 @@
         }
       ],
       "scores": {
-        "meanScore": 0,
-        "passAtK": 0,
-        "passHatK": 0
+        "meanScore": 0
       }
     },
     {
@@ -1962,7 +1953,9 @@
             "passAtK": {
               "1": 0
             },
-            "passHatK": 0,
+            "passHatK": {
+              "1": 0
+            },
             "steps": null,
             "passingSteps": null,
             "toolCalls": 0,
@@ -1974,9 +1967,7 @@
           },
           "outcome": "fail",
           "scores": {
-            "meanScore": 0,
-            "passAtK": 0,
-            "passHatK": 0
+            "meanScore": 0
           },
           "prompts": [
             {
@@ -2158,9 +2149,7 @@
         }
       ],
       "scores": {
-        "meanScore": 0,
-        "passAtK": 0,
-        "passHatK": 0
+        "meanScore": 0
       }
     },
     {
@@ -2231,7 +2220,9 @@
             "passAtK": {
               "1": 1
             },
-            "passHatK": 1,
+            "passHatK": {
+              "1": 1
+            },
             "steps": null,
             "passingSteps": null,
             "toolCalls": 0,
@@ -2243,9 +2234,7 @@
           },
           "outcome": "pass",
           "scores": {
-            "meanScore": 1,
-            "passAtK": 1,
-            "passHatK": 1
+            "meanScore": 1
           },
           "prompts": [
             {
@@ -2408,9 +2397,7 @@
         }
       ],
       "scores": {
-        "meanScore": 1,
-        "passAtK": 1,
-        "passHatK": 1
+        "meanScore": 1
       }
     }
   ]

@@ -1,11 +1,13 @@
-// The engine's main process: finds the eval files, collects each in a fresh worker for the plan,
-// then runs each in a fresh worker again, at most `concurrency` at once, handing out the
+// The engine's main process: finds the eval files, collects each in a worker for the plan,
+// then runs each (reusing warm collect workers when concurrency allows and the run context is
+// unchanged, else spawning a fresh worker), at most `concurrency` at once, handing out the
 // scheduler's leases over IPC and turning what workers report into reeval's events and results.
 import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { UsageError } from '../errors.ts'
 import { fileEvalId, isOneEvalFile } from '../eval-id.ts'
 import { evalId, relativeFile, trialKey } from '../ids.ts'
+import { adapterForFile } from '../language-runner/adapter.ts'
 import { redactSecrets } from '../redact.ts'
 import { ownVersion, PACKAGE_DIR, WORKER_PACKAGE_NAMES } from '../root.ts'
 import { Scheduler } from '../scheduler/core.ts'
@@ -21,9 +23,13 @@ import {
 } from './files.ts'
 import {
   describeExit,
+  type Exit,
   eachLimited,
   forkWorker,
   handshake,
+  inProcessWorker,
+  isOwnWorkerEntry,
+  isSamePath,
   type Spawn,
   type WorkerProcess,
   workerEntry,
@@ -63,6 +69,14 @@ type Collected = {
   traits: string[]
 }
 
+type WarmWorker = {
+  worker: WorkerProcess
+  readonly exited: Exit | undefined
+  buffered: FromWorker[]
+  output: Array<['stdout' | 'stderr', string]>
+  handOff: () => void
+}
+
 /**
  * Two eval files whose ids differ only in case are refused: they'd share one history on a
  * case-insensitive file system, and across machines.
@@ -84,10 +98,7 @@ function refuseSharedIds(root: string, include: readonly string[], files: string
   }
 }
 
-export async function runEngine(
-  options: EngineOptions,
-  spawn: Spawn = forkWorker,
-): Promise<EngineRun> {
+export async function runEngine(options: EngineOptions, spawn?: Spawn): Promise<EngineRun> {
   const { config, concurrency } = options.run
   const root = config.root
   const files = await findEvalFiles(root, config.include, [
@@ -110,6 +121,15 @@ export async function runEngine(
   // flight need that many workers.
   const workers = Math.max(1, Math.min(concurrency, specs.length))
   const entry = workerEntry(root, WORKER_PACKAGE_NAMES)
+  const start: Spawn =
+    spawn ??
+    (process.env.REEVAL_IN_PROCESS_WORKER === '1' &&
+    specs.length === 1 &&
+    !adapterForFile(specs[0] as string).remote &&
+    isOwnWorkerEntry(entry) &&
+    isSamePath(process.cwd(), root)
+      ? inProcessWorker
+      : forkWorker)
   const hide = [...reevalFrames(PACKAGE_DIR), ...reevalFrames(join(entry, '..', '..'))]
   const cells = options.cells ?? []
   const matchesFilters = (e: Named) =>
@@ -120,67 +140,168 @@ export async function runEngine(
 
   // Collect: each file in a worker of its own, for the plan. Path parts collect only the files
   // they name; with none, every file is collected, and any of them failing to load fails the
-  // run, as it may hold evals an id part picks.
+  // run, as it may hold evals an id part picks. When every collected file fits within the
+  // concurrency cap, its worker stays warm for the run phase instead of reloading the file.
   const collected: Collected[] = []
   const failed = new Map<string, string[]>()
+  const keepWarm = specs.length <= workers
+  const warm = new Map<string, WarmWorker>()
+  const inFlight = new Set<WorkerProcess>()
+  let closing = false
+  const closeWarm = async (w: WarmWorker) => {
+    w.handOff()
+    w.worker.send({ t: 'close' })
+    await w.worker.exited
+  }
+  const closeAllWarm = async () => {
+    const entries = [...warm.values()]
+    warm.clear()
+    await Promise.all(entries.map(closeWarm))
+  }
   let usage: string | undefined
-  await eachLimited(specs, workers, async (file) => {
-    const rel = relativeFile(root, file)
-    const worker = spawn(entry, root)
-    let tests: WireTest[] | undefined
-    let harnesses: string[] = []
-    let traits: string[] = []
-    let error: SerializedError | undefined
-    worker.onMessage((m) => {
-      if (m.t === 'collected') ({ tests, harnesses, traits } = m)
-      else if (m.t === 'load-error') error = m.error
-    })
-    await handshake(worker, entry)
-    worker.send({ t: 'init', run, file, select: null })
-    const exit = await worker.exited
-    if (tests) collected.push({ file, rel, tests, harnesses, traits })
-    else if (error?.name === 'OnlyInCiError') usage = onlyInCi(rel)
-    else if (error?.name === 'UsageError' || error?.name === 'DefinitionError')
-      usage = `${rel}: ${error.message}`
-    else {
-      const message = error
-        ? stripVTControlCharacters(String(error.message)).trim()
-        : `the worker exited while loading it (${describeExit(exit)})`
-      failed.set(message, [...(failed.get(message) ?? []), rel])
-    }
-  })
-  if (usage) throw new UsageError(usage)
-  // A file that fails to load registers none of its evals: running the rest would drop them.
-  if (failed.size) {
-    const lines = [...failed]
-      .map(([message, rels]) => `${rels.sort().join(', ')}: ${message}`)
-      .sort()
-    const count = [...failed.values()].flat().length
-    throw new UsageError(
-      `${count === 1 ? 'An eval file' : `${count} eval files`} failed to load:\n${lines.join('\n')}`,
+  try {
+    await eachLimited(
+      specs,
+      workers,
+      async (file) => {
+        const rel = relativeFile(root, file)
+        const worker = start(entry, root)
+        inFlight.add(worker)
+        let tests: WireTest[] | undefined
+        let harnesses: string[] = []
+        let traits: string[] = []
+        let error: SerializedError | undefined
+        let handedOff = false
+        let exited: Exit | undefined
+        const buffered: FromWorker[] = []
+        const output: Array<['stdout' | 'stderr', string]> = []
+        let settleCollect!: () => void
+        const collectDone = new Promise<void>((resolve) => {
+          settleCollect = resolve
+        })
+        worker.onOutput((stream, text) => {
+          if (!handedOff) output.push([stream, text])
+        })
+        worker.onMessage((m) => {
+          if (handedOff) return
+          if (m.t === 'collected') {
+            ;({ tests, harnesses, traits } = m)
+            settleCollect()
+          } else if (m.t === 'load-error') {
+            error = m.error
+            settleCollect()
+          } else if (m.t === 'log' || m.t === 'unhandled') {
+            buffered.push(m)
+          }
+        })
+        void worker.exited.then((e) => {
+          inFlight.delete(worker)
+          exited = e
+          settleCollect()
+        })
+        await handshake(worker, entry)
+        worker.send({ t: 'init', run, file, select: null })
+        await collectDone
+        if (closing) return
+        if (tests) {
+          collected.push({ file, rel, tests, harnesses, traits })
+          if (keepWarm) {
+            warm.set(file, {
+              worker,
+              get exited() {
+                return exited
+              },
+              buffered,
+              output,
+              handOff: () => {
+                handedOff = true
+              },
+            })
+          } else {
+            handedOff = true
+            worker.send({ t: 'close' })
+            await worker.exited
+          }
+        } else {
+          handedOff = true
+          const exit = await worker.exited
+          if (error?.name === 'OnlyInCiError') usage = onlyInCi(rel)
+          else if (error?.name === 'UsageError' || error?.name === 'DefinitionError')
+            usage = `${rel}: ${error.message}`
+          else {
+            const message = error
+              ? stripVTControlCharacters(String(error.message)).trim()
+              : `the worker exited while loading it (${describeExit(exit)})`
+            failed.set(message, [...(failed.get(message) ?? []), rel])
+          }
+        }
+      },
+      () => !closing,
     )
-  }
-  collected.sort((a, b) => Number(a.file > b.file) - Number(a.file < b.file))
-  const matchesName = withBaselines(collected, matchesFilters)
+    if (usage) throw new UsageError(usage)
+    // A file that fails to load registers none of its evals: running the rest would drop them.
+    if (failed.size) {
+      const lines = [...failed]
+        .map(([message, rels]) => `${rels.sort().join(', ')}: ${message}`)
+        .sort()
+      const count = [...failed.values()].flat().length
+      throw new UsageError(
+        `${count === 1 ? 'An eval file' : `${count} eval files`} failed to load:\n${lines.join('\n')}`,
+      )
+    }
+    collected.sort((a, b) => Number(a.file > b.file) - Number(a.file < b.file))
+    const matchesName = withBaselines(collected, matchesFilters)
+    const beforePlan = warm.size ? JSON.stringify(run) : undefined
 
-  if (options.onPlan) {
-    const plan = collectPlan(collected, matchesName, nameFilters, specs.length < files.length)
-    // When no part matched anything, the run's own "no evals matched" says so.
-    if (plan.unmatched.length === options.filters.length) plan.unmatched = []
-    if (!(await options.onPlan(plan)))
-      return { evals: [], unhandledErrors: [], canceled: false, noFiles: false, stopped: true }
-  }
+    if (options.onPlan) {
+      const plan = collectPlan(collected, matchesName, nameFilters, specs.length < files.length)
+      // When no part matched anything, the run's own "no evals matched" says so.
+      if (plan.unmatched.length === options.filters.length) plan.unmatched = []
+      if (!(await options.onPlan(plan)))
+        return { evals: [], unhandledErrors: [], canceled: false, noFiles: false, stopped: true }
+    }
 
-  // A file a path part names runs unless a name part narrows it; any other only if it has an
-  // eval the filters pick.
-  const picked = collected.filter(
-    ({ rel, tests }) =>
-      (named.has(rel) && nameFilters.length === 0) ||
-      tests.some((t) => matchesName(identify(rel, t))),
-  )
-  if (picked.length === 0)
-    return { evals: [], unhandledErrors: [], canceled: false, noFiles: true, stopped: false }
-  return runFiles({ ...options, spawn, entry, hide, workers, collected: picked, matchesName })
+    // A file a path part names runs unless a name part narrows it; any other only if it has an
+    // eval the filters pick.
+    const picked = collected.filter(
+      ({ rel, tests }) =>
+        (named.has(rel) && nameFilters.length === 0) ||
+        tests.some((t) => matchesName(identify(rel, t))),
+    )
+    if (picked.length === 0)
+      return { evals: [], unhandledErrors: [], canceled: false, noFiles: true, stopped: false }
+
+    if (warm.size && JSON.stringify(run) !== beforePlan) {
+      await closeAllWarm()
+    } else if (warm.size) {
+      const pickedFiles = new Set(picked.map((c) => c.file))
+      const unused: Promise<void>[] = []
+      for (const [file, w] of warm) {
+        if (!pickedFiles.has(file)) {
+          warm.delete(file)
+          unused.push(closeWarm(w))
+        }
+      }
+      await Promise.all(unused)
+    }
+    return await runFiles({
+      ...options,
+      spawn: start,
+      entry,
+      hide,
+      workers,
+      collected: picked,
+      matchesName,
+      warm,
+    })
+  } finally {
+    closing = true
+    await closeAllWarm()
+    const stray = [...inFlight]
+    inFlight.clear()
+    for (const worker of stray) worker.kill()
+    await Promise.all(stray.map((w) => w.exited))
+  }
 }
 
 /** Who a collected test is: its eval id, trial key, groups and name. */
@@ -278,6 +399,7 @@ type RunInput = EngineOptions & {
   workers: number
   collected: Collected[]
   matchesName: (e: Named) => boolean
+  warm: Map<string, WarmWorker>
 }
 
 type FileRun = {
@@ -286,7 +408,7 @@ type FileRun = {
   results: Map<number, EngineEval>
 }
 
-/** Runs every file in a fresh worker, at most `workers` at once, and gathers the results. */
+/** Runs every file (reusing warm collect workers when available), at most `workers` at once. */
 async function runFiles(input: RunInput): Promise<EngineRun> {
   const { run, entry, hide, workers, collected, matchesName } = input
   const specs = collected.map((c) => c.file)
@@ -354,11 +476,14 @@ async function runFiles(input: RunInput): Promise<EngineRun> {
     workers,
     async ({ file, rel, tests: planned }) => {
       const id = String(++owner)
-      const worker = input.spawn(entry, root)
+      const candidate = input.warm.get(file)
+      input.warm.delete(file)
+      const reused = candidate && candidate.exited === undefined ? candidate : undefined
+      const worker = reused ? reused.worker : input.spawn(entry, root)
       live.add(worker)
       owners.set(id, worker)
-      // Until the worker collects again, the file's tests are the plan's, so a file that fails to
-      // load this time still fails its trials instead of dropping them. The plan was collected
+      // Until a fresh worker collects again, the file's tests are the plan's, so a file that fails
+      // to load this time still fails its trials instead of dropping them. The plan was collected
       // before a resume knew which trials were done, so those are skipped, as the worker would.
       const tests = planned.map(
         (t): WireTest => (completed.has(identify(rel, t).key) ? { ...t, mode: 'skip' } : t),
@@ -399,10 +524,10 @@ async function runFiles(input: RunInput): Promise<EngineRun> {
           : identify(rel, state.tests[index]).key
       // What an eval writes to process.stdout or stderr directly, as under Vitest, only shows
       // with REEVAL_DEBUG; console output reaches its trial.
-      worker.onOutput((_stream, text) => {
+      const onOutput = (_stream: 'stdout' | 'stderr', text: string) => {
         if (process.env.REEVAL_DEBUG) process.stderr.write(text)
-      })
-      worker.onMessage((m: FromWorker) => {
+      }
+      const onMessage = (m: FromWorker) => {
         switch (m.t) {
           case 'collected': {
             state.tests = m.tests
@@ -482,16 +607,26 @@ async function runFiles(input: RunInput): Promise<EngineRun> {
             done = true
             break
         }
-      })
-      try {
-        await handshake(worker, entry)
-      } catch (error) {
-        live.delete(worker)
-        markReady()
-        throw error
       }
+      worker.onOutput(onOutput)
+      worker.onMessage(onMessage)
       const select = planned.filter((t) => matchesName(identify(rel, t))).map((t) => t.index)
-      worker.send({ t: 'init', run, file, select })
+      if (reused) {
+        reused.handOff()
+        for (const [stream, text] of reused.output) onOutput(stream, text)
+        for (const m of reused.buffered) onMessage(m)
+        report(state.tests)
+        worker.send({ t: 'run', select })
+      } else {
+        try {
+          await handshake(worker, entry)
+        } catch (error) {
+          live.delete(worker)
+          markReady()
+          throw error
+        }
+        worker.send({ t: 'init', run, file, select })
+      }
       if (canceled) worker.send({ t: 'cancel' })
       const exit = await worker.exited
       live.delete(worker)

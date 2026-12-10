@@ -7,7 +7,7 @@ import type {
   ScoreSummary,
   TrialRecord,
 } from '../history/types.ts'
-import { median, passAtKMap } from '../stats.ts'
+import { meanPassMap, median, type PassKMapOptions, passAtKMap, passHatKMap } from '../stats.ts'
 import type { GateResult, Outcome, ResolvedGate } from '../types.ts'
 
 /** The gate's part of a fingerprint: omitted for a single eval-level `allPass()`. */
@@ -27,22 +27,17 @@ export function worstOutcome(outcomes: Outcome[]): Outcome {
 /** How the counted trials scored; a trial without a score counts 1 for a pass, 0 for a fail. */
 export function scoresOf(trials: ReadonlyArray<Pick<TrialRecord, 'outcome' | 'score'>>) {
   const counted = trials.filter((a) => a.outcome === 'pass' || a.outcome === 'fail')
-  if (!counted.length) return { meanScore: null, passAtK: null, passHatK: null }
+  if (!counted.length) return { meanScore: null } satisfies ScoreSummary
   const sum = counted.reduce((s, a) => s + (a.score ?? (a.outcome === 'pass' ? 1 : 0)), 0)
   return {
     meanScore: sum / counted.length,
-    passAtK: counted.some((a) => a.outcome === 'pass') ? 1 : 0,
-    passHatK: counted.every((a) => a.outcome === 'pass') ? 1 : 0,
   } satisfies ScoreSummary
 }
 
 /** Each measure's mean over the summaries that have it; null where none does. */
 export function meanScores(summaries: ReadonlyArray<ScoreSummary | undefined>): ScoreSummary {
-  const mean = (key: keyof ScoreSummary) => {
-    const xs = summaries.flatMap((s) => (s?.[key] == null ? [] : [s[key] as number]))
-    return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null
-  }
-  return { meanScore: mean('meanScore'), passAtK: mean('passAtK'), passHatK: mean('passHatK') }
+  const xs = summaries.flatMap((s) => (s?.meanScore == null ? [] : [s.meanScore]))
+  return { meanScore: xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null }
 }
 
 /** The cells an eval's pass gates apply to: the variants on a compare, else every cell. */
@@ -78,14 +73,18 @@ export function trialCostUsd(t: TrialRecord): number | null {
   return agent + judge
 }
 
-/** Per-cell pass, unbiased pass@k, pass^k, and passing/all-trial effort & cost metrics. */
+const countedTrials = (trials: readonly TrialRecord[]) =>
+  trials.filter(
+    (t) => (t.outcome === 'pass' || t.outcome === 'fail') && t.error?.kind !== 'aborted',
+  )
+
+/** Per-cell pass, score, pass@k, pass^k, and passing/all-trial effort & cost metrics. */
 export function cellMetrics(
   trials: readonly TrialRecord[],
   cellCost?: CellRecord['cost'],
+  passOpts?: PassKMapOptions,
 ): CellMetrics {
-  const counted = trials.filter(
-    (t) => (t.outcome === 'pass' || t.outcome === 'fail') && t.error?.kind !== 'aborted',
-  )
+  const counted = countedTrials(trials)
   const passing = counted.filter((t) => t.outcome === 'pass')
   const n = counted.length
   const c = passing.length
@@ -113,8 +112,9 @@ export function cellMetrics(
 
   return {
     passRate: n ? c / n : null,
-    passAtK: passAtKMap(n, c),
-    passHatK: n ? (c === n ? 1 : 0) : null,
+    meanScore: scoresOf(counted).meanScore,
+    passAtK: passAtKMap(n, c, passOpts),
+    passHatK: passHatKMap(n, c, passOpts),
     steps: stepsOf(counted),
     passingSteps: stepsOf(passing),
     toolCalls: median(counted.map((t) => t.activity.tools)),
@@ -126,19 +126,46 @@ export function cellMetrics(
   }
 }
 
+/**
+ * Resolved cell metrics for an eval cell: uses stored `cell.metrics` unless aborted trials need
+ * excluding or `cell.metrics` is absent, and averages per-case `passAtK` / `passHatK` maps on
+ * multi-case evals instead of pooling heterogeneous cases.
+ */
+export function evalCellMetrics(
+  e: { cases?: ReadonlyArray<{ key: string; cells?: ReadonlyArray<{ key: string }> }> },
+  cell: Pick<CellRecord, 'metrics' | 'cost'> & { key?: string },
+  ran: readonly TrialRecord[],
+  passOpts?: PassKMapOptions,
+): CellMetrics {
+  if (!ran.some((a) => a.error?.kind === 'aborted') && cell.metrics) return cell.metrics
+  const base = cellMetrics(ran, cell.cost, passOpts)
+  if (!e.cases || e.cases.length <= 1) return base
+  const participating = e.cases.filter(
+    (k) => !k.cells || !cell.key || k.cells.some((c) => c.key === cell.key),
+  )
+  const perCase = participating.map((k) => {
+    const mine = ran.filter((a) => a.case === k.key)
+    return { metrics: cellMetrics(mine, undefined, passOpts), weight: countedTrials(mine).length }
+  })
+  return {
+    ...base,
+    passAtK: meanPassMap(perCase.map((p) => ({ map: p.metrics.passAtK, weight: p.weight }))),
+    passHatK: meanPassMap(perCase.map((p) => ({ map: p.metrics.passHatK, weight: p.weight }))),
+  }
+}
+
 /** Whether a single pass gate passes for a cell. */
 export function cellPassesGate(
-  cell: Pick<CellRecord, 'pass' | 'fail' | 'passRate' | 'scores' | 'rate' | 'bestOf'>,
+  cell: Pick<CellRecord, 'pass' | 'fail' | 'passRate' | 'rate'>,
   gate: Exclude<ResolvedGate, { kind: 'min-lift' }>,
 ): boolean {
   const counted = cell.pass + cell.fail
   if (counted === 0) return false
   if (gate.kind === 'all-pass') {
-    return cell.bestOf !== undefined ? cell.pass > cell.fail : cell.fail === 0
+    return cell.fail === 0
   }
   if (gate.kind === 'any-pass') {
-    const passAtK = cell.scores?.passAtK
-    return passAtK !== undefined && passAtK !== null ? passAtK >= 1 : cell.pass > 0
+    return cell.pass > 0
   }
   const rate = cell.rate?.rate ?? cell.passRate
   return rate !== null && rate >= gate.rate
@@ -157,7 +184,6 @@ export function cellOutcome(
   options: {
     role?: CellRecord['role']
     hasVariants?: boolean
-    bestOf?: number
     rate?: number
     liftLo?: number
   } = {},
@@ -175,7 +201,6 @@ export function cellOutcome(
     fail,
     passRate: rate,
     rate: options.rate !== undefined ? ({ rate: options.rate } as CellRecord['rate']) : undefined,
-    bestOf: options.bestOf,
   }
 
   for (const g of gates) {
@@ -188,10 +213,8 @@ export function cellOutcome(
   return 'pass'
 }
 
-type GateEvalCell = Pick<
-  CellRecord,
-  'role' | 'pass' | 'fail' | 'passRate' | 'outcome' | 'bestOf'
-> & {
+type GateEvalCell = Pick<CellRecord, 'role' | 'pass' | 'fail' | 'passRate' | 'outcome'> & {
+  key?: string
   scores?: CellRecord['scores']
   rate?: CellRecord['rate']
   lift?: { interval?: { lo: number }; lo?: number }
@@ -205,39 +228,60 @@ export function evaluateGates(
   gates: readonly ResolvedGate[],
   cells: readonly GateEvalCell[],
   lifts?: readonly { interval: { lo: number } }[],
-  opts?: { pooled?: boolean },
+  opts?: {
+    pooled?: boolean
+    /** Per-cell case cells for folded multi-case evals, so `any-pass` requires every counted case to pass. */
+    caseCells?: ReadonlyMap<string, ReadonlyArray<Pick<CellRecord, 'pass' | 'fail'>>>
+  },
 ): { gated: boolean; results: GateResult[]; outcome: Outcome } {
   const hasVariants = cells.some((c) => c.role === 'variant')
   const targets = targetCells(cells)
   const countedTargets = targets.filter((c) => c.pass + c.fail > 0)
+  const anyTargetCrashed = targets.some((c) => c.pass + c.fail === 0 && c.outcome === 'infra_error')
   const liftLoOf = (c: GateEvalCell): number | undefined => c.lift?.interval?.lo ?? c.lift?.lo
+  const anyPassRate = (c: GateEvalCell): number => {
+    const perCase = c.key ? opts?.caseCells?.get(c.key) : undefined
+    if (perCase?.length) {
+      const countedCases = perCase.filter((k) => k.pass + k.fail > 0)
+      if (!countedCases.length) return 0
+      return countedCases.filter((k) => k.pass > 0).length / countedCases.length
+    }
+    return c.pass > 0 ? 1 : 0
+  }
   const results: GateResult[] = gates.map((g) => {
     if (g.kind === 'min-lift') {
-      if (opts?.pooled && !lifts?.length) return { ...g, outcome: 'skipped', actual: null }
+      if (opts?.pooled && !lifts?.length) {
+        return { ...g, outcome: anyTargetCrashed ? 'fail' : 'skipped', actual: null }
+      }
       const los = lifts?.length
         ? lifts.map((l) => l.interval.lo)
         : countedTargets.flatMap((c) => {
             const lo = liftLoOf(c)
             return lo !== undefined ? [lo] : []
           })
-      if (los.length === 0) return { ...g, outcome: 'skipped', actual: null }
+      if (los.length === 0) {
+        return { ...g, outcome: anyTargetCrashed ? 'fail' : 'skipped', actual: null }
+      }
       const actual = Math.min(...los)
       const allHaveLift = lifts?.length
         ? true
         : countedTargets.every((c) => liftLoOf(c) !== undefined)
-      const passed = allHaveLift && los.every((lo) => liftPassesMin(lo, g.min))
+      const passed = !anyTargetCrashed && allHaveLift && los.every((lo) => liftPassesMin(lo, g.min))
       return { ...g, outcome: passed ? 'pass' : 'fail', actual }
     }
-    if (countedTargets.length === 0) return { ...g, outcome: 'skipped', actual: null }
+    if (countedTargets.length === 0) {
+      return { ...g, outcome: anyTargetCrashed ? 'fail' : 'skipped', actual: null }
+    }
     const rates = countedTargets.flatMap((c) => {
-      const r =
-        g.kind === 'any-pass'
-          ? (c.scores?.passAtK ?? (c.pass > 0 ? 1 : 0))
-          : (c.rate?.rate ?? c.passRate)
+      const r = g.kind === 'any-pass' ? anyPassRate(c) : (c.rate?.rate ?? c.passRate)
       return r !== null ? [r] : []
     })
     const actual = rates.length ? Math.min(...rates) : null
-    const passed = countedTargets.every((c) => cellPassesGate(c, g))
+    const passed =
+      !anyTargetCrashed &&
+      countedTargets.every((c) =>
+        g.kind === 'any-pass' ? anyPassRate(c) >= 1 : cellPassesGate(c, g),
+      )
     return { ...g, outcome: passed ? 'pass' : 'fail', actual }
   })
 

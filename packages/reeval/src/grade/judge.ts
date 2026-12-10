@@ -19,7 +19,6 @@ import {
 } from '../judge/artifacts.ts'
 import { draftState } from '../judge/draft.ts'
 import { checkModelString, isFakeJudge, type JudgeAnswer, judgeModelName } from '../judge/index.ts'
-import { isOutage } from '../judge/retry.ts'
 import { stateOf } from '../judge/state.ts'
 import { resolveStateOptions } from '../judge/state-options.ts'
 import { isObjectLike } from '../object.ts'
@@ -489,13 +488,16 @@ export async function runJudgeGrader(
       (inputs.judge as GradeJudge).ask(run.question, run.answers, state, model, signal),
     ),
   )
-  const down = settled.findIndex((s) => s.status === 'rejected' && isOutage(s.reason))
-  if (down >= 0) {
-    const { reason } = settled[down] as PromiseRejectedResult
-    throw new InfraError(
-      `The judge's provider failed ${who} on ${names[down]}: ${clip(redactSecrets(reason.message), 2000)}`,
-      { transient: true },
-    )
+  if (settled.some((s) => s.status === 'rejected')) {
+    const { isOutage } = await import('../judge/outage.ts')
+    const down = settled.findIndex((s) => s.status === 'rejected' && isOutage(s.reason))
+    if (down >= 0) {
+      const { reason } = settled[down] as PromiseRejectedResult
+      throw new InfraError(
+        `The judge's provider failed ${who} on ${names[down]}: ${clip(redactSecrets(reason.message), 2000)}`,
+        { transient: true },
+      )
+    }
   }
   const calls: JudgeGradeCall[] = []
   let failure: string | undefined

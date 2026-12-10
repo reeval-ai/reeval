@@ -127,7 +127,14 @@ const inner = createServer((req, res) => {
     (req.socket as TLSSocket & { reevalHost?: string }).reevalHost ?? req.headers.host ?? ''
   answer(host.split(':')[0] ?? host, req, res)
 })
-const proxy = createServer((req, res) => answer(new URL(req.url ?? '').hostname, req, res))
+const proxy = createServer((req, res) => {
+  // Ignore direct non-proxy requests (such as local port probes) to the listener.
+  if (!/^https?:\/\//.test(req.url ?? '')) {
+    res.writeHead(400).end()
+    return
+  }
+  answer(new URL(req.url ?? '').hostname, req, res)
+})
 proxy.on('connect', (req: IncomingMessage, socket: Socket, head: Buffer) => {
   const host = (req.url ?? '').split(':')[0] ?? ''
   socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')

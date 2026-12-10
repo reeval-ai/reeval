@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { cloudUrl } from '../cloud-run.ts'
+import { inPlayground } from '../env.ts'
 import { UsageError } from '../errors.ts'
 import { scratchDir } from '../history/files.ts'
 import { fromCwd } from '../ids.ts'
@@ -22,6 +23,15 @@ type Args = {
   run: string | undefined
   /** How long to wait for the hosted page to pair before printing the summary's path. */
   handshakeMs?: number
+  env?: NodeJS.ProcessEnv
+}
+
+/** What `reeval studio` prints when running inside a browser playground. */
+export function playgroundStudioLines(): string[] {
+  return [
+    "Local reeval studio isn't available in the browser playground.",
+    'Use the Report tab to inspect runs, or read the files under .reeval/runs/ (including summary.md).',
+  ]
 }
 
 type TimeoutRun = { runId: string; report: string | null; recorded: boolean }
@@ -57,7 +67,18 @@ export function handshakeTimeoutLines(server: string, run: TimeoutRun | null): s
   ]
 }
 
-export async function studioCommand({ config, flags, version, run, handshakeMs = 8000 }: Args) {
+export async function studioCommand({
+  config,
+  flags,
+  version,
+  run,
+  handshakeMs = 8000,
+  env = process.env,
+}: Args) {
+  if (inPlayground(env)) {
+    for (const line of playgroundStudioLines()) console.log(line)
+    return 0
+  }
   const port = flags.port === undefined ? 4984 : Number(flags.port)
   if (!(Number.isInteger(port) && port > 0 && port < 65536)) {
     throw new UsageError(`--port must be a port number (got ${flags.port})`)

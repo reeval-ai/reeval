@@ -107,6 +107,19 @@ describe('runnerOf on a harness session', () => {
     await assert.rejects(runnerOf(fakeSession('Plan9\nmips\n').sandbox).runner.info(), /Plan9/)
   })
 
+  test('info uses sandbox.runnerInfo directly without spawning uname when provided', async () => {
+    const { sandbox, spawns } = fakeSession('Plan9\nmips\n')
+    const preset = {
+      platform: 'linux-x64' as const,
+      home: '/home/host',
+      cwd: '/host',
+      shell: '/bin/sh',
+    }
+    const { runner } = runnerOf({ ...sandbox, runnerInfo: preset })
+    assert.deepEqual(await runner.info(), preset)
+    assert.equal(spawns.length, 0)
+  })
+
   test('a spawn passes its command, cwd, env, signal and stdin to the session', async () => {
     const { sandbox, spawns, stdin } = fakeSession()
     const { runner } = runnerOf(sandbox)
@@ -189,6 +202,32 @@ describe('runnerOf on a harness session', () => {
     assert.equal(await over.readTextFile({ path: '/box/w/b.txt' }), 'b')
     assert.equal('addRequestTransformations' in over, true)
     assert.equal('setRequestTransformations' in over, false)
+  })
+
+  test('omits runner.network when the sandbox session has no network controls', () => {
+    const { sandbox } = fakeSession()
+    delete (sandbox.network as Partial<typeof sandbox.network>).setNetworkPolicy
+    delete (sandbox.network as Partial<typeof sandbox.network>).addRequestTransformations
+    const { runner } = runnerOf(sandbox)
+    assert.equal(runner.network, undefined)
+  })
+
+  test('sets runner.local only for explicit unbrokered local sandboxes, never from id prefix alone', () => {
+    // A brokered sandbox whose id happens to start with host- must not become local.
+    const brokeredHostId = fakeSession().sandbox
+    ;(brokeredHostId.network as { id: string }).id = 'host-brokered-1'
+    assert.equal(runnerOf(brokeredHostId).runner.local, undefined)
+
+    // Even sandbox.local: true is suppressed when network controls/brokering are attached.
+    const brokeredLocal = { ...fakeSession().sandbox, local: true }
+    assert.equal(runnerOf(brokeredLocal).runner.local, undefined)
+
+    // An unbrokered sandbox with explicit local: true sets runner.local = true.
+    const unbrokeredLocal = { ...fakeSession().sandbox, local: true }
+    delete (unbrokeredLocal.network as Partial<typeof unbrokeredLocal.network>).setNetworkPolicy
+    delete (unbrokeredLocal.network as Partial<typeof unbrokeredLocal.network>)
+      .addRequestTransformations
+    assert.equal(runnerOf(unbrokeredLocal).runner.local, true)
   })
 })
 

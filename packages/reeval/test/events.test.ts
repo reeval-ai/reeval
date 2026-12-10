@@ -27,6 +27,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type WebSocket from 'ws'
 import { WebSocketServer } from 'ws'
 import { attach, viewerEvent, viewerPath } from '../src/attach.ts'
+import { FOREGROUND_TUI_ENV, useBackgroundEngine } from '../src/background.ts'
 import { beatWith, EventStreamError, openEventStream } from '../src/events.ts'
 import { stripAnsi } from '../src/ui/colors.ts'
 import type { ReevalEvent, RunHeader } from '../src/ui/events.ts'
@@ -169,7 +170,7 @@ describe('the stream', () => {
       { ...first, pid: 0 },
       {
         type: 'header',
-        schemaVersion: 4,
+        schemaVersion: 6,
         pid: 0,
         host: hostname(),
         ...header(),
@@ -552,7 +553,7 @@ describe('attach', () => {
     const file = join(tempDir('events'), 'a.ndjson')
     writeFileSync(
       file,
-      `${JSON.stringify({ type: 'header', schemaVersion: 5, runId: 'run-9', reeval: '9.0.0' })}\n`,
+      `${JSON.stringify({ type: 'header', schemaVersion: 7, runId: 'run-9', reeval: '9.0.0' })}\n`,
     )
     await assert.rejects(
       attach({ source: file, out: capture(), output: () => output }),
@@ -576,7 +577,6 @@ describe('attach', () => {
       skipped: 0,
       cells: 1,
       trials: 1,
-      fewest: 1,
       budget: {},
       estimateMs: 0,
       concurrency: 1,
@@ -630,7 +630,7 @@ describe('attach', () => {
       const path = viewerPath(
         {
           type: 'header',
-          schemaVersion: 4,
+          schemaVersion: 6,
           pid: 1,
           host: 'runner',
           ...header(),
@@ -649,7 +649,7 @@ describe('attach', () => {
     }
     const recorded = (run: ReturnType<typeof printed>, cwd: string) => {
       const path = viewerPath(
-        { type: 'header', schemaVersion: 4, pid: 1, host: 'h', ...header(), cwd },
+        { type: 'header', schemaVersion: 6, pid: 1, host: 'h', ...header(), cwd },
         undefined,
       )
       const end = viewerEvent(run.events[2] as ReevalEvent, path, run.config)
@@ -840,7 +840,7 @@ describe('attach', () => {
     }
   }
   const frame = (seq: number, line: object) => JSON.stringify({ seq, line })
-  const headerLine = { type: 'header', schemaVersion: 4, ...header(), pid: 1, host: 'elsewhere' }
+  const headerLine = { type: 'header', schemaVersion: 6, ...header(), pid: 1, host: 'elsewhere' }
 
   test('a refusing close code fails at once, naming why', async () => {
     for (const [code, message] of [
@@ -1124,7 +1124,7 @@ describe('heartbeats', () => {
   const remote = (file: string, ...lines: object[]) =>
     appendFileSync(
       file,
-      [{ type: 'header', schemaVersion: 4, ...header(), pid: 1, host: 'build-7' }, ...lines]
+      [{ type: 'header', schemaVersion: 6, ...header(), pid: 1, host: 'build-7' }, ...lines]
         .map((l) => `${JSON.stringify(l)}\n`)
         .join(''),
     )
@@ -1135,7 +1135,7 @@ describe('heartbeats', () => {
       [
         {
           type: 'header',
-          schemaVersion: 4,
+          schemaVersion: 6,
           ...header(),
           pid: 1,
           host: 'build-7',
@@ -1376,7 +1376,10 @@ import assert from 'node:assert/strict'
 import { defineEval } from 'reeval'
 export default defineEval({
   async task(c) {
-    while (!existsSync(new URL('../go', import.meta.url))) await new Promise((r) => setTimeout(r, 50))
+    while (!existsSync(new URL('../go', import.meta.url))) {
+      c.signal.throwIfAborted()
+      await new Promise((r) => setTimeout(r, 50))
+    }
     assert.equal(c.trial.n, 1)
   },
 })
@@ -1440,13 +1443,13 @@ export default defineEval({
     assert.equal(ran.code, 0, ran.stderr)
     assert.match(ran.stdout, /Config: +\.\.\/reeval\.config\.ts/)
     assert.match(ran.stdout, /Record: +\.\.\/\.reeval\/runs\//)
-    assert.match(ran.stdout, /summary \.\.\/\.reeval\/runs\/\S+\/summary\.md/)
+    assert.match(ran.stdout, /Summary: \.\.\/\.reeval\/runs\/\S+\/summary\.md/)
     assert.equal((readLines(stream)[0] as RunEventsHeader).cwd, 'evals')
     // Outside any project, the paths are the project's, as a run in its root prints them.
     const viewed = await runCli(away, ['attach', stream])
     assert.equal(viewed.code, 0, viewed.stderr)
     assert.match(viewed.stdout, /Record: +\.reeval\/runs\//)
-    assert.match(viewed.stdout, /summary \.reeval\/runs\/\S+\/summary\.md/)
+    assert.match(viewed.stdout, /Summary: \.reeval\/runs\/\S+\/summary\.md/)
     assert.doesNotMatch(viewed.stdout, /Config:|\.\.\//)
     // In the project, from a directory below its root, they're from there.
     mkdirSync(join(p.dir, 'evals', 'deeper'))
@@ -1458,7 +1461,7 @@ export default defineEval({
     ])
     assert.equal(below.code, 0, below.stderr)
     assert.match(below.stdout, /Config: +\.\.\/\.\.\/reeval\.config\.ts/)
-    assert.match(below.stdout, /summary \.\.\/\.\.\/\.reeval\/runs\/\S+\/summary\.md/)
+    assert.match(below.stdout, /Summary: \.\.\/\.\.\/\.reeval\/runs\/\S+\/summary\.md/)
   })
 
   test('a trial reports its sandbox up before its setup steps run, and ready after', async () => {
@@ -1592,7 +1595,7 @@ export default defineEval({
     assert.ok(existsSync(join(evals, end.recorded.files as string, 'summary.md')))
     assert.ok(existsSync(join(evals, end.recorded.archive as string)))
     // The record line still follows the run's summary.
-    const summary = ran.stdout.search(/summary \.\.\/\.reeval\/runs\//)
+    const summary = ran.stdout.search(/Summary: \.\.\/\.reeval\/runs\//)
     assert.ok(summary >= 0 && summary < ran.stdout.search(/recorded \.history\//), ran.stdout)
 
     const unrecorded = join(p.dir, 'unrecorded.ndjson')
@@ -1813,6 +1816,262 @@ export default defineEval({
     }
   })
 
+  test('useBackgroundEngine honors REEVAL_FOREGROUND_TUI=1 unless --detach is passed', () => {
+    const base = {
+      engine: false,
+      bundled: false,
+      detach: false,
+      interactive: true,
+      dryRun: false,
+      hasEventsUrl: false,
+      hasEventsFile: false,
+      cloud: false,
+      platform: 'linux' as NodeJS.Platform,
+      env: {} as NodeJS.ProcessEnv,
+    }
+    assert.equal(useBackgroundEngine(base), true)
+    assert.equal(useBackgroundEngine({ ...base, env: { [FOREGROUND_TUI_ENV]: '1' } }), false)
+    assert.equal(
+      useBackgroundEngine({ ...base, detach: true, env: { [FOREGROUND_TUI_ENV]: '1' } }),
+      true,
+    )
+    assert.equal(useBackgroundEngine({ ...base, interactive: false }), false)
+    assert.equal(useBackgroundEngine({ ...base, interactive: false, detach: true }), true)
+    assert.equal(useBackgroundEngine({ ...base, engine: true, detach: true }), false)
+    assert.equal(useBackgroundEngine({ ...base, bundled: true, detach: true }), false)
+    assert.equal(useBackgroundEngine({ ...base, dryRun: true }), false)
+    assert.equal(useBackgroundEngine({ ...base, platform: 'win32' }), false)
+    assert.equal(useBackgroundEngine({ ...base, cloud: true }), false)
+    assert.equal(useBackgroundEngine({ ...base, hasEventsFile: true }), false)
+    assert.equal(useBackgroundEngine({ ...base, hasEventsUrl: true }), false)
+  })
+
+  test('with REEVAL_FOREGROUND_TUI=1 on a terminal, reeval run renders the interactive list in-process', {
+    skip: pty || noSignals,
+  }, async () => {
+    const p = await project('events-foreground-tui', {
+      'reeval.config.ts': config,
+      'evals/waits.eval.ts': gated,
+    })
+    const { REEVAL_UI: _, ...env } = baseEnv
+    const viewer = spawn(
+      'script',
+      ['-qec', `'${process.execPath}' '${join(pkgRoot, 'dist/cli.js')}' run`, '/dev/null'],
+      {
+        cwd: p.dir,
+        env: { ...env, TERM: 'xterm-256color', REEVAL_FOREGROUND_TUI: '1' },
+      },
+    )
+    let shown = ''
+    viewer.stdout.on('data', (d) => (shown += d))
+    let code: number | null | undefined
+    viewer.on('close', (c) => (code = c))
+    const waits = async (what: string, ready: () => boolean) => {
+      for (let i = 0; i < 400 && !ready(); i++) await sleep(25)
+      assert.ok(
+        ready(),
+        `timed out waiting until ${what}; the terminal showed:\n${stripAnsi(shown)}`,
+      )
+    }
+    try {
+      await waits('the foreground interactive list renders', () => {
+        const text = stripAnsi(shown)
+        return text.includes('q cancel') && !text.includes('ctrl-d detach') && readsKeys(viewer.pid)
+      })
+      writeFileSync(join(p.dir, 'go'), '')
+      await waits('the run finishes', () => stripAnsi(shown).includes('q quit'))
+      viewer.stdin.write('q')
+      await waits('the viewer exits', () => code !== undefined)
+      assert.equal(code, 0, stripAnsi(shown))
+      assert.match(stripAnsi(shown), /✓ waits/)
+      const eventsDir = join(p.dir, '.reeval', 'events')
+      const logs = existsSync(eventsDir)
+        ? readdirSync(eventsDir).filter((f) => f.endsWith('.log'))
+        : []
+      assert.deepEqual(logs, [], 'no background engine log is written')
+    } finally {
+      viewer.kill()
+      writeFileSync(join(p.dir, 'go'), '')
+    }
+  })
+
+  test('with REEVAL_FOREGROUND_TUI=1 and REEVAL_IN_PROCESS_WORKER=1, trial console.log goes to events ndjson and not raw TUI stdout', {
+    skip: pty || noSignals,
+  }, async () => {
+    const marker = 'inproc-tui-trial-log-marker'
+    const p = await project('events-foreground-inproc', {
+      'reeval.config.ts': config,
+      'evals/waits.eval.ts': `import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { defineEval } from 'reeval'
+export default defineEval({
+  async task() {
+    while (!existsSync(join(process.cwd(), 'go'))) await new Promise((r) => setTimeout(r, 25))
+    console.log(${JSON.stringify(marker)})
+  },
+})
+`,
+    })
+    const { REEVAL_UI: _, ...env } = baseEnv
+    const viewer = spawn(
+      'script',
+      ['-qec', `'${process.execPath}' '${join(pkgRoot, 'dist/cli.js')}' run`, '/dev/null'],
+      {
+        cwd: p.dir,
+        env: {
+          ...env,
+          TERM: 'xterm-256color',
+          REEVAL_FOREGROUND_TUI: '1',
+          REEVAL_IN_PROCESS_WORKER: '1',
+        },
+      },
+    )
+    let shown = ''
+    viewer.stdout.on('data', (d) => (shown += d))
+    let code: number | null | undefined
+    viewer.on('close', (c) => (code = c))
+    const waits = async (what: string, ready: () => boolean) => {
+      for (let i = 0; i < 400 && !ready(); i++) await sleep(25)
+      assert.ok(
+        ready(),
+        `timed out waiting until ${what}; the terminal showed:\n${stripAnsi(shown)}`,
+      )
+    }
+    try {
+      await waits('the foreground interactive list renders', () => {
+        const text = stripAnsi(shown)
+        return text.includes('q cancel') && !text.includes('ctrl-d detach') && readsKeys(viewer.pid)
+      })
+      writeFileSync(join(p.dir, 'go'), '')
+      await waits('the run finishes', () => stripAnsi(shown).includes('q quit'))
+      viewer.stdin.write('q')
+      await waits('the viewer exits', () => code !== undefined)
+      const plain = stripAnsi(shown)
+      assert.equal(code, 0, plain)
+      assert.match(plain, /✓ waits/)
+      assert.doesNotMatch(
+        plain,
+        new RegExp(`^${marker}$`, 'm'),
+        `trial console.log leaked raw into TUI stdout:\n${plain}`,
+      )
+      const eventsDir = join(p.dir, '.reeval', 'events')
+      const files = existsSync(eventsDir) ? readdirSync(eventsDir) : []
+      assert.deepEqual(
+        files.filter((f) => f.endsWith('.log')),
+        [],
+        'no background engine log is written',
+      )
+      const ndjson = files.filter((f) => f.endsWith('.ndjson'))
+      assert.equal(ndjson.length, 1, `expected one events ndjson, got ${ndjson.join(', ')}`)
+      const lines = readFileSync(join(eventsDir, ndjson[0] as string), 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { type?: string; text?: string })
+      assert.ok(
+        lines.some((e) => e.type === 'log' && e.text?.includes(marker)),
+        'trial console.log landed in .reeval/events/*.ndjson',
+      )
+    } finally {
+      viewer.kill()
+      writeFileSync(join(p.dir, 'go'), '')
+    }
+  })
+
+  test('interactive TUI auto-opens the first running eval and lets you open a finished report-only eval', {
+    skip: pty || noSignals,
+  }, async () => {
+    const reportOnly = `import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { defineEval } from 'reeval'
+export default defineEval({
+  gate: false,
+  async task(c) {
+    while (!existsSync(join(process.cwd(), 'go'))) await new Promise((r) => setTimeout(r, 25))
+    await c.send('add 1 + 1')
+  },
+})
+`
+    for (const foreground of [false, true]) {
+      const p = await project(`events-tui-open-finished-${foreground ? 'fg' : 'bg'}`, {
+        'reeval.config.ts': config,
+        'evals/add.eval.ts': reportOnly,
+      })
+      const { REEVAL_UI: _, ...env } = baseEnv
+      const viewer = spawn(
+        'script',
+        ['-qec', `'${process.execPath}' '${join(pkgRoot, 'dist/cli.js')}' run`, '/dev/null'],
+        {
+          cwd: p.dir,
+          env: {
+            ...env,
+            TERM: 'xterm-256color',
+            ...(foreground ? { REEVAL_FOREGROUND_TUI: '1' } : {}),
+          },
+        },
+      )
+      let shown = ''
+      viewer.stdout.on('data', (d) => (shown += d))
+      let code: number | null | undefined
+      viewer.on('close', (c) => (code = c))
+      const waits = async (what: string, ready: () => boolean) => {
+        for (let i = 0; i < 400 && !ready(); i++) await sleep(25)
+        assert.ok(
+          ready(),
+          `timed out waiting until ${what}; the terminal showed:\n${stripAnsi(shown)}`,
+        )
+      }
+      const lastFrameSince = (from: number, footer: string) => {
+        const chunk = stripAnsi(shown.slice(from))
+        const frames = chunk.split('evals/add.eval.ts').slice(1)
+        for (let i = frames.length - 1; i >= 0; i--) {
+          if (frames[i]?.includes(footer)) return frames[i]
+        }
+        return undefined
+      }
+      try {
+        // First running eval opens by default while running.
+        await waits('the first running eval auto-opens', () => {
+          const text = stripAnsi(shown)
+          return text.includes('fake #1') && readsKeys(viewer.pid)
+        })
+        // Close it back to the list view while running and wait for the collapsed frame before letting the run finish.
+        const beforeCloseRunning = shown.length
+        viewer.stdin.write('\u001B[D')
+        await waits('the running eval closes back to the list', () => {
+          const frame = lastFrameSince(beforeCloseRunning, 'q cancel')
+          return frame !== undefined && !frame.includes('fake #1')
+        })
+        writeFileSync(join(p.dir, 'go'), '')
+        await waits('the run finishes', () => {
+          const text = stripAnsi(shown)
+          return (
+            text.includes('Finished.') && text.includes('100% (1/1)') && text.includes('q quit')
+          )
+        })
+        // Open the finished report-only eval with → and verify its trial detail renders.
+        const beforeOpen = shown.length
+        viewer.stdin.write('\u001B[C')
+        await waits('the finished eval opens its detail', () => {
+          const frame = lastFrameSince(beforeOpen, 'q quit')
+          return frame !== undefined && frame.includes('trial') && frame.includes('Pass')
+        })
+        // Close with ← and wait for the collapsed finished frame before quitting with q.
+        const beforeCloseFinished = shown.length
+        viewer.stdin.write('\u001B[D')
+        await waits('the finished eval closes back to the list', () => {
+          const frame = lastFrameSince(beforeCloseFinished, 'q quit')
+          return frame !== undefined && !frame.includes('Pass')
+        })
+        viewer.stdin.write('q')
+        await waits('the viewer exits', () => code !== undefined)
+        assert.equal(code, 0, stripAnsi(shown))
+      } finally {
+        viewer.kill()
+        writeFileSync(join(p.dir, 'go'), '')
+      }
+    }
+  })
+
   test('reeval run -d starts the run in the background, and attach exits with its code', async () => {
     const p = await project('events-detach', {
       'reeval.config.ts': config,
@@ -1909,7 +2168,7 @@ export default defineEval({
     assert.match(overwrite.stderr, /waits\.eval\.ts isn't a reeval event stream/)
     assert.equal(readFileSync(evalFile, 'utf8'), gated)
     mkdirSync(join(p.dir, 'out'))
-    writeFileSync(join(p.dir, 'out', 'newer.ndjson'), '{"type":"header","schemaVersion":5}\n')
+    writeFileSync(join(p.dir, 'out', 'newer.ndjson'), '{"type":"header","schemaVersion":7}\n')
     const newer = await runCli(p.dir, ['attach', 'out/newer.ndjson'])
     assert.equal(newer.code, 2)
     assert.match(newer.stderr, /Upgrade reeval to read it/)

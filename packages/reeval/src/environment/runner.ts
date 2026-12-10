@@ -86,8 +86,22 @@ export function runnerOf(sandbox: NetworkSandbox): {
   session: RunnerSessionOptions
 } {
   const { network } = sandbox
-  let info: Promise<RunnerInfo> | undefined
+  let info: Promise<RunnerInfo> | undefined = sandbox.runnerInfo
+    ? Promise.resolve(sandbox.runnerInfo)
+    : undefined
+  const net = {
+    ...(network.setNetworkPolicy && {
+      setNetworkPolicy: network.setNetworkPolicy.bind(network),
+    }),
+    ...(network.addRequestTransformations && {
+      addRequestTransformations: network.addRequestTransformations.bind(network),
+    }),
+    ...(network.setRequestTransformations && {
+      setRequestTransformations: network.setRequestTransformations.bind(network),
+    }),
+  }
   const runner: Runner = {
+    ...(sandbox.local && Object.keys(net).length === 0 && { local: true }),
     info: () => {
       info ??= probe(network, sandbox.home)
       return info
@@ -129,17 +143,7 @@ export function runnerOf(sandbox: NetworkSandbox): {
       return { host: hostname, port: Number(hostPort), close: async () => {} }
     },
     close: async () => {},
-    network: {
-      ...(network.setNetworkPolicy && {
-        setNetworkPolicy: network.setNetworkPolicy.bind(network),
-      }),
-      ...(network.addRequestTransformations && {
-        addRequestTransformations: network.addRequestTransformations.bind(network),
-      }),
-      ...(network.setRequestTransformations && {
-        setRequestTransformations: network.setRequestTransformations.bind(network),
-      }),
-    },
+    ...(Object.keys(net).length > 0 && { network: net }),
   }
   return {
     runner,

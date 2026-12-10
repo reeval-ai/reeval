@@ -18,6 +18,12 @@ import { checkModelString, gatewaySettings, RECOMMENDED_JUDGE_MODEL } from '../j
 import { isTransient } from '../judge/retry.ts'
 import { stateOf } from '../judge/state.ts'
 import { resolveStateOptions } from '../judge/state-options.ts'
+import {
+  type DirectDecisionQuestionType,
+  decisionModelCapabilityProblem,
+  directModelCapabilities,
+  stateHasImage,
+} from '../model-capabilities.ts'
 import { isObjectLike } from '../object.ts'
 import { redactSecrets, redactValue } from '../redact.ts'
 import { InfraError } from '../sandbox/types.ts'
@@ -43,6 +49,20 @@ import type { Trial } from './state.ts'
 const isDecisionModel = (model: unknown): model is Exclude<DecideModel, string> =>
   isObjectLike(model) &&
   (typeof model.doDecide === 'function' || typeof model.doEvaluate === 'function')
+
+const QUESTION_TYPES = new Set<DirectDecisionQuestionType>(['boolean', 'choice', 'score', 'box'])
+
+function questionTypesOf(questions: unknown): DirectDecisionQuestionType[] {
+  if (!isObjectLike(questions)) return []
+  const types = new Set<DirectDecisionQuestionType>()
+  for (const question of Object.values(questions)) {
+    const type = isObjectLike(question) ? question.type : undefined
+    if (typeof type === 'string' && QUESTION_TYPES.has(type as DirectDecisionQuestionType)) {
+      types.add(type as DirectDecisionQuestionType)
+    }
+  }
+  return [...types]
+}
 
 const noDecideModel = (configFile: string) =>
   `c.decide() has no model. Set decide: { model: '${RECOMMENDED_JUDGE_MODEL}' } in ${configFile}, ` +
@@ -198,6 +218,17 @@ export function decider(a: Trial): TrialContext['decide'] {
     const { fallbacks, vertex } = gatewaySettings(entry || gateway)
     const missing = missingCriteria(call.questions)
     if (missing) throw new UsageError(missing)
+    const isDirect = typeof model === 'string' && (gateway ?? 'direct') === 'direct'
+    const caps = isDirect ? await directModelCapabilities(model) : undefined
+    if (isDirect) {
+      const problem = decisionModelCapabilityProblem(
+        model,
+        caps,
+        { questionTypes: questionTypesOf(call.questions) },
+        'c.decide() model',
+      )
+      if (problem) throw new UsageError(problem)
+    }
     const { resolveModel } = await import('../judge/model.ts')
     // A model the run can't reach is the eval's setup, so it fails the trial even when caught.
     const resolved = await resolveModel(model, gateway, fallbacks, vertex, 'decide model').catch(
@@ -211,6 +242,15 @@ export function decider(a: Trial): TrialContext['decide'] {
       },
     )
     const state = maskState(await call.state)
+    if (isDirect) {
+      const imageProblem = decisionModelCapabilityProblem(
+        model,
+        caps,
+        { hasImage: stateHasImage(state) },
+        'c.decide() model',
+      )
+      if (imageProblem) throw new UsageError(imageProblem)
+    }
     const questions = redactValue(call.questions)
     const decision: DecisionRecord = {
       model: name,

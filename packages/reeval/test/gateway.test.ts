@@ -730,6 +730,16 @@ describe('Vercel AI Gateway routes', () => {
     assert.equal(on('GET', 'ai-gateway.vercel.sh', '/v1/messages'), false)
     assert.equal(on('GET', 'ai-gateway.vercel.sh', '/v1/models'), false)
     assert.equal(on('POST', 'api.anthropic.com', '/v1/messages'), false)
+    assert.equal(
+      onEndpoint(brokering?.modelCalls ?? [], {
+        method: 'POST',
+        host: 'ai-gateway.vercel.sh',
+        path: '/v1/messages',
+        headers: {},
+      }),
+      true,
+    )
+    assert.equal(brokering?.servedModel, undefined)
     const codexBrokering = brokeringFor({ ...codex, gateway: 'vercel' } as HarnessDescriptor)
     const onCodex = (host: string, path: string) =>
       onEndpoint(codexBrokering?.endpoints ?? [], { method: 'POST', host, path, headers: {} })
@@ -835,6 +845,12 @@ describe('OpenRouter routes', () => {
         ['openrouter.ai', ['POST'], { exact: '/api/v1/messages' }],
         ['openrouter.ai', ['POST'], { exact: '/api/v1/messages/count_tokens' }],
       ],
+    )
+    const brokering = brokeringFor({ ...claude, gateway: 'openrouter' } as HarnessDescriptor)
+    assert.deepEqual(
+      brokering?.modelCalls?.map((e) => e.host),
+      ['openrouter.ai'],
+      'OpenRouter Claude Code does not inherit api.anthropic.com from direct WIRE',
     )
     assert.equal(agent.modelId?.('claude-haiku-4-5'), 'anthropic/claude-haiku-4.5')
     assert.equal(anthropicOnOpenRouter('claude-opus-4-5'), 'anthropic/claude-opus-4.5')

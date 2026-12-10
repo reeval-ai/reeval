@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { attach } from '../src/attach.ts'
+import { inPlayground, PLAYGROUND_ENV } from '../src/env.ts'
 import { EventStreamError, openEventStream, TRIALS_HEARTBEAT_RANGE } from '../src/events.ts'
 import type { RunRecord } from '../src/history/types.ts'
 import { writeLiveProgress } from '../src/live.ts'
@@ -17,6 +18,7 @@ import { failureReason, phaseOf, progressLine } from '../src/ui/format.ts'
 import { createRenderer } from '../src/ui/index.ts'
 import { type OutputOptions, parseHeartbeat, resolveOutput } from '../src/ui/mode.ts'
 import { PlainRenderer } from '../src/ui/plain.ts'
+import { pointerLine } from '../src/ui/status.ts'
 import { Tagger } from '../src/ui/tags.ts'
 import { InteractiveRenderer, type ListStore } from '../src/ui/tty.ts'
 import { readableRecord } from '../src/view/record.ts'
@@ -50,7 +52,16 @@ const trial = (name: string, group: string[]): TrialMeta => ({
   agent: { harness: 'cursor', model: 'composer-2.5' },
   sandbox: { kind: 'docker' },
   gate: 'all',
-  plan: { agents: 1, variants: null, trials: 1, totalTrials: 1, notes: [], warnings: [] },
+  plan: {
+    agents: 1,
+    variants: null,
+    trials: 1,
+    passK: 3,
+    estimator: 'unbiased',
+    totalTrials: 1,
+    notes: [],
+    warnings: [],
+  },
 })
 
 const progress = (id: string, at: number, p: Omit<Progress, 'at'>): ReevalEvent =>
@@ -278,42 +289,48 @@ function render(
 const lines = (...l: string[]) => `${l.join('\n')}\n`
 
 const LIST = [
-  ['✓ writes-greet-js              100% (1/1)                   gate: allPass() passed'],
+  [
+    '✓ writes-greet-js              100% (1/1)                   gate: allPass() passed',
+    'agent            pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)',
+    'fake             100% (1/1)  100%       –            88ms        –             –            PASS',
+  ],
   [
     '✗ greets-in-french             0% (0/1)                     gate: allPass() failed',
-    'agent            pass rate  steps  tools  time     cost / pass',
-    'fake             0% (0/1)   –      (1)    (133ms)  –',
-    'trial  result  what happened                    steps  tools  time   cost',
-    '#1     Fail    greet.js has no French greeting  –      1      133ms  –',
+    'agent            pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)',
+    'fake             0% (0/1)   0%         –            133ms       –             –            FAIL',
+    'trial  score  result  what happened                    steps  tools  time   tokens  cost',
+    '#1     0%     Fail    greet.js has no French greeting  –      1      133ms  –       –',
     '  file: greet.js',
     '  exitCode: 1',
     '  after turn 1',
   ],
   [
     '✗ explains-why-greet-js-fails  mean 67% · 1/2 trials ≥ 80%  gate: passRate(0.8) failed',
-    'agent            pass rate  pass^2  pass@2  steps  tools  time   cost / pass',
-    'fake             50% (1/2)  0%      100%    –      1      140ms  –',
-    'trial  result                             what happened  steps  tools  time   cost',
-    '#1     Pass                                              –      1      140ms  –',
-    '#2     Fail: judge:How clearly does the…  partly         –      1      106ms  –',
+    'agent            pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  gate (>= 80%)',
+    'fake             50% (1/2)  67%        n/a     n/a     –            123ms       –             –            FAIL',
+    'pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.',
+    'trial  score  result                             what happened  steps  tools  time   tokens  cost',
+    '#1     83%    Pass                                              –      1      140ms  –       –',
+    '#2     50%    Fail: judge:How clearly does the…  partly         –      1      106ms  –       –',
     'Observed:',
     '  answer  the name is null 1 · Docker is down 1',
   ],
   [
-    '· reads-the-fixture-repo       0% (0/1)                     report-only',
-    'agent            pass rate  steps  tools  time     cost / pass',
-    'fake             0% (0/1)   –      (1)    (113ms)  –',
-    'trial  result  what happened                steps  tools  time   cost',
-    '#1     Fail    the fixture repo is missing  –      1      113ms  –',
+    '· reads-the-fixture-repo       0% (0/1)',
+    'agent            pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass',
+    'fake             0% (0/1)   0%         –            113ms       –             –',
+    'trial  score  result  what happened                steps  tools  time   tokens  cost',
+    '#1     0%     Fail    the fixture repo is missing  –      1      113ms  –       –',
     '  after turn 1',
     '  at task (evals/reads-the-fixture-repo.eval.ts:9:13)',
   ],
   [
     '· starts-its-sandbox           infra error',
-    'agent            pass rate      steps  tools  time  cost / pass',
-    'broken           1 infra error  –      –      –     –',
-    'trial  result       what happened               steps  tools  time  cost',
-    '#1     Infra error  the fake sandbox fell over  –      0      66ms  –',
+    'agent            pass rate  avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)',
+    'broken           n/a        n/a        –            –           –             –            FAIL',
+    'All 1 trials crashed. See logs.',
+    'trial  score  result       what happened               steps  tools  time  tokens  cost',
+    '#1     –      Infra error  the fake sandbox fell over  –      0      66ms  –       –',
   ],
   ['– greets-in-welsh              skipped'],
   ['– greets-in-klingon            skipped'],
@@ -330,8 +347,8 @@ const result = (glyphs: boolean) => [
     return [`${branch}${row}`, ...detail.map((line) => `${indent}${line}`)]
   }),
   '',
-  'Done in 6m 05s · 7 evals · 1 passed · 2 failed gates (allPass, passRate) · 1 report-only · 1 infra error · 2 skipped',
-  'Browse it: reeval studio · summary .reeval/runs/run-1/summary.md',
+  'Done in 6m 05s · 7 evals · 1 passed · 2 failed gates (allPass, passRate) · 1 infra error · 2 skipped',
+  'Summary: .reeval/runs/run-1/summary.md',
 ]
 
 const RESULT = result(true)
@@ -408,8 +425,10 @@ describe('plain renderer', () => {
     const events = interleaved.map((e) => (e.type === 'run-end' ? { ...e, record: served } : e))
     const out = render(events, options()).split('\n')
     const row = out.findIndex((l) => l.startsWith('├─ ✓ writes-greet-js'))
-    assert.deepEqual(out.slice(row, row + 2), [
+    assert.deepEqual(out.slice(row, row + 4), [
       '├─ ✓ writes-greet-js              100% (1/1)                   gate: allPass() passed',
+      '│    agent            pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)',
+      '│    fake             100% (1/1)  100%       –            88ms        –             –            PASS',
       '│    Worth knowing: served by Anthropic 2 · Amazon Bedrock 1; judge served by Google 1',
     ])
   })
@@ -800,7 +819,6 @@ const header: RunHeader = {
   skipped: 0,
   cells: 4,
   trials: 4,
-  fewest: 4,
   budget: { trials: 15 },
   estimateMs: 910_000,
   concurrency: 8,
@@ -926,7 +944,6 @@ describe('run header', () => {
       sandboxes: ['docker', 'fake'],
       judges: ['typesafe-ai/jev-1.14.0'],
       skipped: 1,
-      fewest: 3,
       trials: 20,
       budget: { trials: 15, duration: '30m' },
     }
@@ -1182,6 +1199,179 @@ describe('interactive renderer', () => {
     assert.ok(text().includes(suggestion), 'a suggestion prints only under -v')
     assert.match(text(), /^ {2}◆ {2}Finished\.\n\nevals\/results\.eval\.ts/)
     assert.equal(list(text()), list(piped))
+  })
+
+  test('finished TUI rows keep per-trial detail for passing/report-only evals while scrollback shows the summary table only', async () => {
+    let store: ListStore | undefined
+    let text = ''
+    const out = {
+      isTTY: true,
+      write: (chunk: string) => {
+        text += chunk
+        return true
+      },
+    }
+    const renderer = new InteractiveRenderer({
+      out,
+      stdout: out as never,
+      stdin: {} as never,
+      colors: colors(false),
+      output: options({ statusLine: true, interactive: true, outputLogs: 'none' }),
+      harness: 'cursor',
+      now: () => T0,
+      timers: false,
+      load: async () => ({
+        mountList: (o) => {
+          store = o.store
+          return { waitUntilExit: async () => {}, unmount: () => {} }
+        },
+      }),
+    })
+    for (const e of interleaved) renderer.onEvent(e)
+    renderer.close()
+    await renderer.wait()
+    const rows = store?.get().files.flatMap((f) => f.rows) ?? []
+    const passing = rows.find((r) => r.icon === 'pass')
+    assert.ok(passing, 'passing eval row exists in finished store')
+    assert.ok(passing.detail.length > 0, 'passing eval has inspectable detail in the finished TUI')
+    assert.ok(
+      passing.detail.some((l) => l.text.includes('Pass')),
+      `expected trial Pass detail, got: ${JSON.stringify(passing.detail.map((l) => l.text))}`,
+    )
+    // Scrollback printed after quitting includes the per-cell summary table, without per-trial rows.
+    assert.equal(text, lines('  ◆  Finished.', ...RESULT))
+  })
+
+  test('clean passing single-cell runs show the summary table across plain, agent, and interactive scrollback without blank lines for skipped or zero-ran canceled rows', async () => {
+    const passingEval = record.evals.find((e) => e.name === 'writes-greet-js')
+    const skippedEval = record.evals.find((e) => e.name === 'greets-in-welsh')
+    assert.ok(passingEval && skippedEval)
+    const ungatedPassing = {
+      ...passingEval,
+      id: 'report-only-pass',
+      key: 'report-only-pass',
+      name: 'report-only-pass',
+      gated: false,
+      gates: [],
+    }
+    const canceledWithTrial = {
+      ...passingEval,
+      id: 'canceled-mid-run',
+      key: 'canceled-mid-run',
+      name: 'canceled-mid-run',
+      outcome: 'fail' as const,
+      cells: passingEval.cells.map((c) => ({
+        ...c,
+        pass: 0,
+        fail: 1,
+        passRate: null,
+        outcome: 'fail' as const,
+      })),
+      trials: passingEval.trials.map((a) => ({
+        ...a,
+        outcome: 'fail' as const,
+        error: { kind: 'aborted' as const, message: 'The run was canceled' },
+      })),
+    }
+    const notRunEval = {
+      ...passingEval,
+      id: 'canceled-not-started',
+      key: 'canceled-not-started',
+      name: 'canceled-not-started',
+      outcome: 'skipped' as const,
+      cells: passingEval.cells.map((c) => ({
+        ...c,
+        pass: 0,
+        fail: 0,
+        skipped: 1,
+        passRate: null,
+        outcome: 'skipped' as const,
+      })),
+      trials: passingEval.trials.map((a) => ({
+        ...a,
+        outcome: 'skipped' as const,
+      })),
+    }
+    const cleanSingleRecord: RunRecord = {
+      ...record,
+      status: 'complete',
+      evals: [passingEval],
+    }
+    const mixedRecord: RunRecord = {
+      ...record,
+      status: 'interrupted',
+      evals: [passingEval, ungatedPassing, skippedEval, canceledWithTrial, notRunEval],
+    }
+    const singleEvents = interleaved.map((e) =>
+      e.type === 'run-end' ? { ...e, record: cleanSingleRecord } : e,
+    )
+    const mixedEvents = interleaved.map((e) =>
+      e.type === 'run-end' ? { ...e, record: mixedRecord } : e,
+    )
+
+    const expectedSinglePlain = [
+      'evals/results.eval.ts',
+      '└─ ✓ writes-greet-js  100% (1/1)  gate: allPass() passed',
+      '     agent            pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)',
+      '     fake             100% (1/1)  100%       –            88ms        –             –            PASS',
+      '',
+      'Done in 6m 05s · 1 eval · 1 passed',
+      'Summary: .reeval/runs/run-1/summary.md',
+    ]
+
+    const plainOut = render(singleEvents, options({ outputLogs: 'none', heartbeatMs: 0 }))
+    assert.equal(plainOut, lines('  ◆  Running...', '', ...expectedSinglePlain))
+    assert.doesNotMatch(plainOut, /\btrial +score +result\b/, 'no per-trial rows without -v')
+
+    let agentOut = ''
+    const agent = new AgentRenderer({
+      out: { write: (chunk: string) => (agentOut += chunk) },
+      output: options({ mode: 'agent', outputLogs: 'none', heartbeatMs: 0 }),
+    })
+    for (const e of singleEvents) agent.onEvent(e)
+    agent.close()
+    assert.equal(
+      agentOut,
+      lines(
+        '  ◆  Running...',
+        '',
+        'evals/results.eval.ts',
+        '  ✓ writes-greet-js  100% (1/1)  gate: allPass() passed',
+        '    agent            pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)',
+        '    fake             100% (1/1)  100%       –            88ms        –             –            PASS',
+        '',
+        'Done in 6m 05s · 1 eval · 1 passed',
+        'Summary: .reeval/runs/run-1/summary.md',
+      ),
+    )
+
+    const { renderer, text } = interactive(
+      async () =>
+        ({
+          mountList: () => ({ waitUntilExit: async () => {}, unmount: () => {} }),
+        }) as never,
+    )
+    for (const e of singleEvents) renderer.onEvent(e)
+    renderer.close()
+    await renderer.wait()
+    assert.equal(text(), lines('  ◆  Finished.', '', ...expectedSinglePlain))
+
+    // Verbose (-v) adds the per-trial breakdown once without duplicating the summary table.
+    const verboseOut = render(
+      singleEvents,
+      options({ outputLogs: 'none', heartbeatMs: 0 }),
+      false,
+      1,
+    )
+    assert.equal(verboseOut.match(/agent +pass rate/g)?.length, 1)
+    assert.match(verboseOut, /^ {5}trial +score +result/m)
+
+    // Ungated passing shows its table without a gate column; skipped/not-run emit no blank lines.
+    const mixedOut = render(mixedEvents, options({ outputLogs: 'none', heartbeatMs: 0 }))
+    assert.match(
+      mixedOut,
+      /^├─ · report-only-pass +100% \(1\/1\)\n│ {4}agent +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass\n│ {4}fake +100% \(1\/1\) +100% +– +88ms +– +–\n├─ – greets-in-welsh +skipped\n├─ ○ canceled-mid-run +canceled\n│ {4}agent +pass rate +avg score +steps \(med\) +time \(med\) +tokens \(med\) +cost \/ pass +gate \(allPass\)\n│ {4}fake +1 canceled +– +– +– +– +– +n\/a\n│ {4}trial +score +result +what happened +steps +tools +time +tokens +cost\n│ {4}#1 +– +Canceled +The run was canceled +– +1 +88ms +– +–\n└─ – canceled-not-started +not run\n\nInterrupted:/m,
+    )
   })
 
   test("if Ink can't load, the run prints as a pipe's does, and wait resolves", async () => {
@@ -2020,10 +2210,7 @@ describe('reeval attach', () => {
     await until(() => shows('q quit'))
     await press('q')
     assert.equal(await run, 1)
-    assert.match(
-      text,
-      /^Browse it: reeval studio · summary \.reeval\/runs\/run-1\/summary\.md \(on build-7\)$/m,
-    )
+    assert.match(text, /^Summary: \.reeval\/runs\/run-1\/summary\.md \(on build-7\)$/m)
     assert.notEqual(hostname(), 'build-7')
   })
 
@@ -2098,5 +2285,121 @@ describe('preparing VM images', () => {
     assert.ok(at('boat · fake ready, from saved image reeval-img-aaaaaaaaaaaa') >= 0, out)
     assert.ok(at('daytona · fake ready, built image reeval-img-bbbbbbbbbbbb') >= 0, out)
     assert.ok(at('images: 2 ready (1 built in 1m 48s)') > at('daytona · fake ready'), out)
+  })
+})
+
+describe('REEVAL_PLAYGROUND', () => {
+  test('inPlayground and pointerLine honor REEVAL_PLAYGROUND', () => {
+    assert.equal(inPlayground({}), false)
+    assert.equal(inPlayground({ [PLAYGROUND_ENV]: '' }), false)
+    assert.equal(inPlayground({ [PLAYGROUND_ENV]: '0' }), false)
+    assert.equal(inPlayground({ [PLAYGROUND_ENV]: 'false' }), false)
+    assert.equal(inPlayground({ [PLAYGROUND_ENV]: '1' }), true)
+    assert.equal(inPlayground({ [PLAYGROUND_ENV]: 'true' }), true)
+
+    assert.equal(
+      pointerLine('.reeval/runs/run-1/summary.md', undefined, {}),
+      'Summary: .reeval/runs/run-1/summary.md',
+    )
+    assert.equal(
+      pointerLine('.reeval/runs/run-1/summary.md', undefined, { [PLAYGROUND_ENV]: '0' }),
+      'Summary: .reeval/runs/run-1/summary.md',
+    )
+    assert.equal(
+      pointerLine('.reeval/runs/run-1/summary.md', undefined, { [PLAYGROUND_ENV]: '1' }),
+      'Summary: .reeval/runs/run-1/summary.md',
+    )
+    assert.equal(
+      pointerLine('.reeval/runs/run-1/summary.md', 'build-7', { [PLAYGROUND_ENV]: 'true' }),
+      'Summary: .reeval/runs/run-1/summary.md (on build-7)',
+    )
+  })
+
+  test('prefixes the final run cost with Total on the Done line', () => {
+    const costedEvents = interleaved.map((e) =>
+      e.type === 'run-end'
+        ? {
+            ...e,
+            record: {
+              ...e.record,
+              cost: {
+                ...e.record.cost,
+                agentUsd: { usd: 0.42, basis: 'reported' as const, source: 'fake' },
+              },
+            },
+          }
+        : e,
+    )
+    const plainOut = render(costedEvents, options({ outputLogs: 'none', heartbeatMs: 0 }))
+    assert.match(plainOut, /^Done in 6m 05s · .* · Total \$0\.42$/m)
+
+    const estimatedEvents = interleaved.map((e) =>
+      e.type === 'run-end'
+        ? {
+            ...e,
+            record: {
+              ...e.record,
+              cost: {
+                ...e.record.cost,
+                agentUsd: {
+                  usd: 0.2574,
+                  basis: 'estimated' as const,
+                  source: 'fake',
+                  unpriced: 1,
+                },
+              },
+            },
+          }
+        : e,
+    )
+    const estimatedOut = render(estimatedEvents, options({ outputLogs: 'none', heartbeatMs: 0 }))
+    assert.match(estimatedOut, /^Done in 6m 05s · .* · Total \$0\.26 \(est\., 1 unpriced\)$/m)
+  })
+
+  test('omits reeval studio from post-run footer in plain, agent, and interactive renderers', async () => {
+    const prev = process.env[PLAYGROUND_ENV]
+    try {
+      process.env[PLAYGROUND_ENV] = '1'
+
+      const plainOut = render(interleaved, options())
+      assert.match(plainOut, /^Summary: \.reeval\/runs\/run-1\/summary\.md$/m)
+      assert.doesNotMatch(plainOut, /reeval studio|Browse it:/)
+
+      let agentOut = ''
+      const agent = new AgentRenderer({
+        out: { write: (chunk: string) => (agentOut += chunk) },
+        output: options({ mode: 'agent', color: false, statusLine: false }),
+      })
+      for (const e of interleaved) agent.onEvent(e)
+      agent.close()
+      assert.match(agentOut, /^Summary: \.reeval\/runs\/run-1\/summary\.md$/m)
+      assert.doesNotMatch(agentOut, /reeval studio|Browse it:/)
+
+      let store: ListStore | undefined
+      let ttyOut = ''
+      const interactive = new InteractiveRenderer({
+        out: { write: (chunk: string) => (ttyOut += chunk) },
+        stdout: {} as never,
+        stdin: {} as never,
+        colors: colors(false),
+        output: options({ interactive: true, color: false, statusLine: false }),
+        harness: 'cursor',
+        load: async () => ({
+          mountList: (o) => {
+            store = o.store
+            return { waitUntilExit: async () => {}, unmount: () => {} }
+          },
+        }),
+      })
+      for (const e of interleaved) interactive.onEvent(e)
+      interactive.close()
+      await interactive.wait()
+      assert.equal(store?.get().finished?.pointer, 'Summary: .reeval/runs/run-1/summary.md')
+      assert.match(ttyOut, /^Summary: \.reeval\/runs\/run-1\/summary\.md$/m)
+      assert.doesNotMatch(ttyOut, /reeval studio|Browse it:/)
+    } finally {
+      if (prev === undefined) delete process.env[PLAYGROUND_ENV]
+      else process.env[PLAYGROUND_ENV] = prev
+    }
   })
 })

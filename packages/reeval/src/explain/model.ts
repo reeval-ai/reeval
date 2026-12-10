@@ -21,6 +21,7 @@ import {
   vertexSettingsIn,
 } from '../gateway/vertex.ts'
 import { hostCall, isFakeJudge, judgeRoute } from '../judge/index.ts'
+import { checkDirectLanguageModel } from '../model-capabilities.ts'
 import type { FakeExplainModel, GatewayName, JudgeModel, ResolvedConfig } from '../types.ts'
 import type { Digest } from './digest.ts'
 import { type AnalysisOutput, analysisSchema, SYSTEM_PROMPT } from './schema.ts'
@@ -282,6 +283,14 @@ export async function callAnalysisModel(
   maxOutputTokens: number,
   file: string,
 ): Promise<ModelAnswer> {
+  if (model.route === 'direct') {
+    const problem = await checkDirectLanguageModel(
+      model.name,
+      { objectGeneration: true },
+      'The explain model',
+    )
+    if (problem) throw new UsageError(problem)
+  }
   const started = Date.now()
   let result: Awaited<ReturnType<typeof generateText>>
   try {

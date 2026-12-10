@@ -155,7 +155,7 @@ describe('reeval image on daytona()', () => {
       files('daytona()', "import { daytona } from 'reeval/provider/daytona'"),
     )
     const cacheHome = hostCache()
-    const env = { DAYTONA_API_URL: api.url, DAYTONA_API_KEY: api.key, XDG_CACHE_HOME: cacheHome }
+    const env = { DAYTONA_V0_API_URL: api.url, DAYTONA_API_KEY: api.key, XDG_CACHE_HOME: cacheHome }
     const cli = (args: string[]) => runCli(p.dir, args, { env, timeoutMs: 90_000 })
     const names = () =>
       api

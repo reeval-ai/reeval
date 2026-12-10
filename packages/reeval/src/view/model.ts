@@ -107,8 +107,8 @@ export function activityLabel(
 
 /**
  * A run's outcome, which `reeval run`'s exit code is read from: an error outside any trial, a
- * failed eval whose target blocks or a budget stop fails the run, while a compare's baselines and
- * an eval whose target doesn't block (`capability()`, the default) don't. An interrupted run is `skipped`, whatever ran; a resume its filters left
+ * failed gated eval, or a budget stop fails the run, while a compare's baselines and report-only
+ * evals (no `gate`) don't. An interrupted run is `skipped`, whatever ran; a resume its filters left
  * `interrupted` exits on its outcome as if it were complete.
  */
 export function runOutcome(run: {
@@ -309,7 +309,7 @@ export type CellRow = {
   overrides: string[]
   /** The reasoning effort the harness factory asked for; null when it left it unset. */
   reasoningEffort: string | null
-  /** Trials the cell planned; with `bestOf`, the most it runs. */
+  /** Trials the cell planned. */
   trialCount: number
   pass: number
   fail: number

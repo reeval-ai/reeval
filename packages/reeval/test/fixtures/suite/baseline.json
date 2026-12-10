@@ -15,6 +15,8 @@
       "skipped": 2,
       "failedGates": ["minLift"]
     },
+    "passK": 3,
+    "estimator": "unbiased",
     "files": [
       {
         "path": "evals/cases.eval.ts",
@@ -60,6 +62,8 @@
                     "gated": false,
                     "outcome": "fail",
                     "trials": 1,
+                    "planned": 1,
+                    "sampleN": 1,
                     "passed": 0,
                     "failed": 1,
                     "infraError": 0,
@@ -69,7 +73,9 @@
                       "passAtK": {
                         "1": 0
                       },
-                      "passHatK": 0,
+                      "passHatK": {
+                        "1": 0
+                      },
                       "steps": null,
                       "passingSteps": null,
                       "toolCalls": 1,
@@ -77,8 +83,10 @@
                       "durationMs": 3537,
                       "passingDurationMs": null,
                       "costUsd": null,
-                      "costPerSuccess": null
+                      "costPerSuccess": null,
+                      "meanScore": 0
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -90,6 +98,7 @@
                         "steps": null,
                         "toolCalls": 1,
                         "durationMs": 3537,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -134,6 +143,8 @@
                     "gated": true,
                     "outcome": "pass",
                     "trials": 1,
+                    "planned": 1,
+                    "sampleN": 1,
                     "passed": 1,
                     "failed": 0,
                     "infraError": 0,
@@ -143,7 +154,9 @@
                       "passAtK": {
                         "1": 1
                       },
-                      "passHatK": 1,
+                      "passHatK": {
+                        "1": 1
+                      },
                       "steps": null,
                       "passingSteps": null,
                       "toolCalls": 1,
@@ -151,8 +164,10 @@
                       "durationMs": 3187,
                       "passingDurationMs": 3187,
                       "costUsd": null,
-                      "costPerSuccess": null
+                      "costPerSuccess": null,
+                      "meanScore": 1
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -164,6 +179,7 @@
                         "steps": null,
                         "toolCalls": 1,
                         "durationMs": 3187,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -268,6 +284,8 @@
                     "gated": false,
                     "outcome": "fail",
                     "trials": 1,
+                    "planned": 1,
+                    "sampleN": 1,
                     "passed": 0,
                     "failed": 1,
                     "infraError": 0,
@@ -277,7 +295,9 @@
                       "passAtK": {
                         "1": 0
                       },
-                      "passHatK": 0,
+                      "passHatK": {
+                        "1": 0
+                      },
                       "steps": null,
                       "passingSteps": null,
                       "toolCalls": 1,
@@ -285,8 +305,10 @@
                       "durationMs": 3545,
                       "passingDurationMs": null,
                       "costUsd": null,
-                      "costPerSuccess": null
+                      "costPerSuccess": null,
+                      "meanScore": 0
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -298,6 +320,7 @@
                         "steps": null,
                         "toolCalls": 1,
                         "durationMs": 3545,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -342,6 +365,8 @@
                     "gated": true,
                     "outcome": "pass",
                     "trials": 1,
+                    "planned": 1,
+                    "sampleN": 1,
                     "passed": 1,
                     "failed": 0,
                     "infraError": 0,
@@ -351,7 +376,9 @@
                       "passAtK": {
                         "1": 1
                       },
-                      "passHatK": 1,
+                      "passHatK": {
+                        "1": 1
+                      },
                       "steps": null,
                       "passingSteps": null,
                       "toolCalls": 1,
@@ -359,8 +386,10 @@
                       "durationMs": 3215,
                       "passingDurationMs": 3215,
                       "costUsd": null,
-                      "costPerSuccess": null
+                      "costPerSuccess": null,
+                      "meanScore": 1
                     },
+                    "tokens": null,
                     "trialRows": [
                       {
                         "case": null,
@@ -372,6 +401,7 @@
                         "steps": null,
                         "toolCalls": 1,
                         "durationMs": 3215,
+                        "tokens": null,
                         "costUsd": null,
                         "failure": null,
                         "failedChecks": []
@@ -522,6 +552,12 @@
             "rates": [],
             "questions": [],
             "observations": [],
+            "passK": 3,
+            "estimator": "unbiased",
+            "cellOutcomes": {
+              "fake/plain/docker": "fail",
+              "fake/with-house-greeting/docker": "fail"
+            },
             "minScore": 1,
             "gates": [
               {
@@ -556,6 +592,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 3187,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -573,6 +610,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 3215,
+                "tokens": null,
                 "costUsd": null
               }
             ]
@@ -613,6 +651,8 @@
                 "gated": false,
                 "outcome": "fail",
                 "trials": 1,
+                "planned": 1,
+                "sampleN": 1,
                 "passed": 0,
                 "failed": 1,
                 "infraError": 0,
@@ -622,7 +662,9 @@
                   "passAtK": {
                     "1": 0
                   },
-                  "passHatK": 0,
+                  "passHatK": {
+                    "1": 0
+                  },
                   "steps": null,
                   "passingSteps": null,
                   "toolCalls": 1,
@@ -630,8 +672,10 @@
                   "durationMs": 159,
                   "passingDurationMs": null,
                   "costUsd": null,
-                  "costPerSuccess": null
+                  "costPerSuccess": null,
+                  "meanScore": 0.5
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -643,6 +687,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 159,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -675,6 +720,8 @@
             "rates": null,
             "questions": [],
             "observations": [],
+            "passK": 3,
+            "estimator": "unbiased",
             "minScore": 1,
             "gates": [],
             "gated": false,
@@ -706,6 +753,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 159,
+                "tokens": null,
                 "costUsd": null
               }
             ]
@@ -746,6 +794,8 @@
                 "gated": false,
                 "outcome": "skipped",
                 "trials": 1,
+                "planned": 1,
+                "sampleN": 0,
                 "passed": 0,
                 "failed": 0,
                 "infraError": 0,
@@ -753,7 +803,7 @@
                 "metrics": {
                   "passRate": null,
                   "passAtK": {},
-                  "passHatK": null,
+                  "passHatK": {},
                   "steps": null,
                   "passingSteps": null,
                   "toolCalls": null,
@@ -761,8 +811,10 @@
                   "durationMs": null,
                   "passingDurationMs": null,
                   "costUsd": null,
-                  "costPerSuccess": null
+                  "costPerSuccess": null,
+                  "meanScore": null
                 },
+                "tokens": null,
                 "trialRows": [],
                 "fingerprint": "8d05b92241666a0c9a34dc41d1017cdc781bfbb1cb235a9b3cbb6d8011f6c037",
                 "context": [],
@@ -782,6 +834,8 @@
             "rates": null,
             "questions": [],
             "observations": [],
+            "passK": 3,
+            "estimator": "unbiased",
             "minScore": 1,
             "gates": [],
             "gated": false,
@@ -824,6 +878,8 @@
                 "gated": false,
                 "outcome": "skipped",
                 "trials": 1,
+                "planned": 1,
+                "sampleN": 0,
                 "passed": 0,
                 "failed": 0,
                 "infraError": 0,
@@ -831,7 +887,7 @@
                 "metrics": {
                   "passRate": null,
                   "passAtK": {},
-                  "passHatK": null,
+                  "passHatK": {},
                   "steps": null,
                   "passingSteps": null,
                   "toolCalls": null,
@@ -839,8 +895,10 @@
                   "durationMs": null,
                   "passingDurationMs": null,
                   "costUsd": null,
-                  "costPerSuccess": null
+                  "costPerSuccess": null,
+                  "meanScore": null
                 },
+                "tokens": null,
                 "trialRows": [],
                 "fingerprint": "51f0e8796c251c735a969575f491516c512433c947f060b0824a4342ba1a7a50",
                 "context": [],
@@ -860,6 +918,8 @@
             "rates": null,
             "questions": [],
             "observations": [],
+            "passK": 3,
+            "estimator": "unbiased",
             "minScore": 1,
             "gates": [],
             "gated": false,
@@ -902,6 +962,8 @@
                 "gated": false,
                 "outcome": "infra_error",
                 "trials": 1,
+                "planned": 1,
+                "sampleN": 0,
                 "passed": 0,
                 "failed": 0,
                 "infraError": 1,
@@ -909,7 +971,7 @@
                 "metrics": {
                   "passRate": null,
                   "passAtK": {},
-                  "passHatK": null,
+                  "passHatK": {},
                   "steps": null,
                   "passingSteps": null,
                   "toolCalls": null,
@@ -917,8 +979,10 @@
                   "durationMs": null,
                   "passingDurationMs": null,
                   "costUsd": null,
-                  "costPerSuccess": null
+                  "costPerSuccess": null,
+                  "meanScore": null
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -930,6 +994,7 @@
                     "steps": null,
                     "toolCalls": 0,
                     "durationMs": 77,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -962,6 +1027,8 @@
             "rates": null,
             "questions": [],
             "observations": [],
+            "passK": 3,
+            "estimator": "unbiased",
             "minScore": 1,
             "gates": [],
             "gated": false,
@@ -985,6 +1052,7 @@
                 "steps": null,
                 "toolCalls": 0,
                 "durationMs": 77,
+                "tokens": null,
                 "costUsd": null
               }
             ]
@@ -1025,6 +1093,8 @@
                 "gated": false,
                 "outcome": "pass",
                 "trials": 4,
+                "planned": 4,
+                "sampleN": 4,
                 "passed": 4,
                 "failed": 0,
                 "infraError": 0,
@@ -1036,7 +1106,11 @@
                     "3": 1,
                     "4": 1
                   },
-                  "passHatK": 1,
+                  "passHatK": {
+                    "1": 1,
+                    "3": 1,
+                    "4": 1
+                  },
                   "steps": null,
                   "passingSteps": null,
                   "toolCalls": 1,
@@ -1044,8 +1118,10 @@
                   "durationMs": 3036.5,
                   "passingDurationMs": 3036.5,
                   "costUsd": null,
-                  "costPerSuccess": null
+                  "costPerSuccess": null,
+                  "meanScore": 1
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -1057,6 +1133,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 3142,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -1071,6 +1148,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 3222,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -1085,6 +1163,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 2773,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -1099,6 +1178,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 2931,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -1139,6 +1219,8 @@
                 "gated": false,
                 "outcome": "pass",
                 "trials": 4,
+                "planned": 4,
+                "sampleN": 4,
                 "passed": 4,
                 "failed": 0,
                 "infraError": 0,
@@ -1150,7 +1232,11 @@
                     "3": 1,
                     "4": 1
                   },
-                  "passHatK": 1,
+                  "passHatK": {
+                    "1": 1,
+                    "3": 1,
+                    "4": 1
+                  },
                   "steps": null,
                   "passingSteps": null,
                   "toolCalls": 1,
@@ -1158,8 +1244,10 @@
                   "durationMs": 2917,
                   "passingDurationMs": 2917,
                   "costUsd": null,
-                  "costPerSuccess": null
+                  "costPerSuccess": null,
+                  "meanScore": 1
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -1171,6 +1259,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 3086,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -1185,6 +1274,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 3048,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -1199,6 +1289,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 2786,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -1213,6 +1304,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 2769,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -1508,6 +1600,8 @@
                 "others": 0
               }
             ],
+            "passK": 3,
+            "estimator": "unbiased",
             "minScore": 1,
             "gates": [],
             "gated": false,
@@ -1528,6 +1622,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 3086,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -1545,6 +1640,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 3048,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -1562,6 +1658,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 2786,
+                "tokens": null,
                 "costUsd": null
               },
               {
@@ -1579,6 +1676,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 2769,
+                "tokens": null,
                 "costUsd": null
               }
             ]
@@ -1619,6 +1717,8 @@
                 "gated": false,
                 "outcome": "pass",
                 "trials": 1,
+                "planned": 1,
+                "sampleN": 1,
                 "passed": 1,
                 "failed": 0,
                 "infraError": 0,
@@ -1628,7 +1728,9 @@
                   "passAtK": {
                     "1": 1
                   },
-                  "passHatK": 1,
+                  "passHatK": {
+                    "1": 1
+                  },
                   "steps": null,
                   "passingSteps": null,
                   "toolCalls": 1,
@@ -1636,8 +1738,10 @@
                   "durationMs": 128,
                   "passingDurationMs": 128,
                   "costUsd": null,
-                  "costPerSuccess": null
+                  "costPerSuccess": null,
+                  "meanScore": 1
                 },
+                "tokens": null,
                 "trialRows": [
                   {
                     "case": null,
@@ -1649,6 +1753,7 @@
                     "steps": null,
                     "toolCalls": 1,
                     "durationMs": 128,
+                    "tokens": null,
                     "costUsd": null,
                     "failure": null,
                     "failedChecks": []
@@ -1672,6 +1777,8 @@
             "rates": null,
             "questions": [],
             "observations": [],
+            "passK": 3,
+            "estimator": "unbiased",
             "minScore": 1,
             "gates": [],
             "gated": false,
@@ -1692,6 +1799,7 @@
                 "steps": null,
                 "toolCalls": 1,
                 "durationMs": 128,
+                "tokens": null,
                 "costUsd": null
               }
             ]

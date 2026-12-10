@@ -4,6 +4,7 @@
 // with no price gets no cost, never $0, and a sum counts what it left out in `unpriced`.
 import { type Pricer, pricerOf, tieredUsd } from '../cost.ts'
 import { loadPrices, type Prices } from '../prices.ts'
+import { meanPassMap } from '../stats.ts'
 import type { CostTotal, CostUsd, TokenUsage } from '../types.ts'
 import { totalTokens } from '../usage.ts'
 import { sumCosts } from '../view/cost.ts'
@@ -105,13 +106,49 @@ export function priceRecord(record: RunRecord, pricer: Pricer | null): RunRecord
       trials.push(out)
       return out
     })
+    const passOpts = { passK: record.config?.passK, estimator: record.config?.estimator }
+    const cases = e.cases?.map((k) => ({
+      ...k,
+      cells: k.cells.map((c) => {
+        const mine = priced.filter((a) => a.case === k.key && a.cell === c.key)
+        const cost = totals(mine)
+        const metrics = cellMetrics(mine, cost, passOpts)
+        return { ...c, ...(cost ? { cost } : {}), metrics }
+      }),
+    }))
     const cells = e.cells.map((c) => {
       const mine = priced.filter((a) => a.cell === c.key)
       const cost = totals(mine)
-      const metrics = cellMetrics(mine, cost)
+      const base = cellMetrics(mine, cost, passOpts)
+      const caseEntries = cases?.flatMap((k) =>
+        k.cells
+          .filter((kc) => kc.key === c.key)
+          .map((kc) => {
+            const caseMine = mine.filter((a) => a.case === k.key)
+            const weight = caseMine.length
+              ? caseMine.filter(
+                  (a) =>
+                    (a.outcome === 'pass' || a.outcome === 'fail') && a.error?.kind !== 'aborted',
+                ).length
+              : kc.pass + kc.fail
+            return { metrics: kc.metrics, weight }
+          }),
+      )
+      const metrics =
+        caseEntries && caseEntries.length > 1
+          ? {
+              ...base,
+              passAtK: meanPassMap(
+                caseEntries.map((kc) => ({ map: kc.metrics?.passAtK, weight: kc.weight })),
+              ),
+              passHatK: meanPassMap(
+                caseEntries.map((kc) => ({ map: kc.metrics?.passHatK, weight: kc.weight })),
+              ),
+            }
+          : base
       return { ...c, ...(cost ? { cost } : {}), metrics }
     })
-    return { ...e, trials: priced, cells }
+    return { ...e, trials: priced, cells, ...(cases ? { cases } : {}) }
   })
   const run = totals(trials)
   return {

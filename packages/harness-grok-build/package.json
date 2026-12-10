@@ -1,6 +1,6 @@
 {
   "name": "@reeval/harness-grok-build",
-  "version": "0.1.13",
+  "version": "0.1.15",
   "private": true,
   "description": "An AI SDK harness adapter for xAI's Grok Build on an xAI API key, over its ACP server (grok agent stdio)",
   "license": "Apache-2.0",
@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./version": {
+      "types": "./dist/version.d.ts",
+      "default": "./dist/version.js"
     },
     "./package.json": "./package.json"
   },

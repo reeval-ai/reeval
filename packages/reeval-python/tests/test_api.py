@@ -144,10 +144,6 @@ def test_cases_must_be_a_list(cases: Any) -> None:
         ),
         ({"cases": [{"key": "a#b"}]}, r"has the key 'a#b': a case key is 1–80 characters"),
         ({"cases": [{"key": " a"}]}, r"has the key ' a': a case key is 1–80 characters"),
-        (
-            {"cases": [{"key": "a"}, {"key": "b"}], "trials": {"best_of": 3}},
-            r"evaluate\('e'\) has cases, so it can't take trials",
-        ),
     ],
 )
 def test_bad_cases_are_refused_where_they_are_declared(opts: Any, message: str) -> None:

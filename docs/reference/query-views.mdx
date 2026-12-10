@@ -210,7 +210,7 @@ With no placed skill, `skill` is null.
 `eval_trend` lists one row per evaluation per run. An evaluation with `cases` is one row, with its case count in `cases`; each case's own outcome is in the `cases` table.
 
 ```bash title="Query"
-reeval query "SELECT eval_key, outcome, pass_at_1 FROM eval_trend"
+reeval query "SELECT eval_key, outcome, pass_rate FROM eval_trend"
 ```
 
 ## `verdict_flips`
@@ -259,6 +259,8 @@ In `tool_calls`, `ok` is 1 or 0, or null for a call whose result the harness nev
 
 In `evals`, `declared` is `skip` for an evaluation declared with `skip`, `todo` for a recorded placeholder, and null otherwise. In a run whose `status` isn't `complete`, a `skipped` eval with a null `declared` hasn't run yet.
 
+In `runs`, `pass_k` and `estimator` store the run's resolved `passK` and `estimator` (`'unbiased'` or `'simple'`). In `cells`, `mean_score` is the mean trial score across counted trials (null when none counted), and `pass_at_k` and `pass_hat_k` are JSON maps keyed by `k` (`1`, `3`, `5`, `10`, configured `passK`, and `n`; filtered to `k <= n` under `'unbiased'`).
+
 [//]: # (generated:query-tables)
 
 | Name | Columns |
@@ -269,7 +271,7 @@ In `evals`, `declared` is `skip` for an evaluation declared with `skip`, `todo` 
 | `case_rates` | `run_id`, `eval_key`, `cell_key`, `case_key`, `case_index`, `pass`, `counted`, `pass_rate`, `outcome` |
 | `cases` | `run_id`, `eval_key`, `case_key`, `case_index`, `name`, `outcome`, `verdict`, `pass_rate`, `fingerprint`, `excluded` |
 | `cell_checks` | `run_id`, `eval_key`, `cell_key`, `label`, `pass`, `fail`, `error`, `not_run`, `not_applicable`, `baseline_pass`, `baseline_fail`, `baseline_error`, `baseline_not_run`, `baseline_not_applicable`, `verdict` |
-| `cells` | `run_id`, `eval_key`, `key`, `role`, `variant`, `agent_id`, `agent_harness`, `agent_model`, `reasoning_effort`, `environment`, `environment_digest`, `sandbox`, `fingerprint`, `fp_sources`, `fp_harness`, `fp_environment`, `fp_image`, `fp_agent_cli`, `fp_judge`, `fp_context`, `fp_gateway`, `fp_gate`, `fp_threshold`, `trials`, `pass`, `fail`, `infra_error`, `skipped`, `pass_rate`, `outcome`, `lift_vs`, `lift_points`, `lift_lo`, `lift_hi`, `within_noise`, `min_lift`, `comparable`, `cases`, `rate_lo`, `rate_hi`, `rate_method`, `pass_at_k`, `pass_hat_k`, `steps`, `passing_steps`, `tool_calls`, `passing_tool_calls`, `duration_ms`, `passing_duration_ms`, `cost_usd`, `cost_per_success` |
+| `cells` | `run_id`, `eval_key`, `key`, `role`, `variant`, `agent_id`, `agent_harness`, `agent_model`, `reasoning_effort`, `environment`, `environment_digest`, `sandbox`, `fingerprint`, `fp_sources`, `fp_harness`, `fp_environment`, `fp_image`, `fp_agent_cli`, `fp_judge`, `fp_context`, `fp_gateway`, `fp_gate`, `fp_threshold`, `trials`, `pass`, `fail`, `infra_error`, `skipped`, `pass_rate`, `outcome`, `lift_vs`, `lift_points`, `lift_lo`, `lift_hi`, `within_noise`, `min_lift`, `comparable`, `cases`, `rate_lo`, `rate_hi`, `rate_method`, `mean_score`, `pass_at_k`, `pass_hat_k`, `steps`, `passing_steps`, `tool_calls`, `passing_tool_calls`, `duration_ms`, `passing_duration_ms`, `cost_usd`, `cost_per_success` |
 | `context_reads` | `run_id`, `trial_key`, `line`, `path` |
 | `env_skills` | `run_id`, `environment`, `digest`, `name`, `source`, `commit_sha`, `sha256`, `placement` |
 | `environments` | `run_id`, `name`, `digest`, `parent`, `overrides` |
@@ -281,7 +283,7 @@ In `evals`, `declared` is `skip` for an evaluation declared with `skip`, `todo` 
 | `mcp_startup` | `run_id`, `trial_key`, `turn`, `server`, `ms` |
 | `pairwise_results_m` | `run_id`, `eval_key`, `question`, `agent_id`, `baseline`, `variant`, `baseline_trial_id`, `variant_trial_id`, `verdict`, `reasoning`, `ab_pick`, `ba_pick` |
 | `question_pairs_m` | `run_id`, `eval_key`, `question`, `agent_id`, `baseline`, `variant`, `wins`, `losses`, `ties`, `inconsistent`, `total` |
-| `runs` | `run_id`, `recorded`, `status`, `started_at`, `ended_at`, `duration_ms`, `author`, `git_sha`, `branch`, `dirty`, `runner`, `ci_provider`, `ci_url`, `pr_number`, `pr_base`, `reeval`, `judge_model`, `judge_version`, `suite`, `evals`, `trials`, `pass`, `fail`, `not_gated`, `infra_error`, `skipped`, `oracle` |
+| `runs` | `run_id`, `recorded`, `status`, `started_at`, `ended_at`, `duration_ms`, `author`, `git_sha`, `branch`, `dirty`, `runner`, `ci_provider`, `ci_url`, `pr_number`, `pr_base`, `reeval`, `judge_model`, `judge_version`, `suite`, `evals`, `trials`, `pass`, `fail`, `not_gated`, `infra_error`, `skipped`, `oracle`, `pass_k`, `estimator` |
 | `skill_uses` | `run_id`, `trial_key`, `line`, `skill`, `source` |
 | `subagents` | `run_id`, `trial_key`, `n`, `id`, `turn`, `parent`, `agent`, `model`, `status`, `duration_ms`, `background`, `events`, `tool_calls`, `file_edits`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens` |
 | `tool_calls` | `run_id`, `trial_key`, `line`, `turn`, `tool`, `target`, `ok`, `duration_ms`, `class`, `subagent` |

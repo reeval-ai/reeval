@@ -5,13 +5,13 @@
 // data it reads are the author's to mark by bumping `revision`. Packages are covered by the recorded lockfiles.
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { originalText } from './engine/loader.ts'
 import { isEnvironment } from './environment.ts'
 import { UsageError } from './errors.ts'
 import { relativeFile, sha256 } from './ids.ts'
 import { isObjectLike } from './object.ts'
 import { harnessId, sandboxId } from './options.ts'
 import { redactJsonText } from './redact.ts'
+import { lookupOriginalText } from './source-lookup.ts'
 import type { Agent, EvalOptions, EvalSource, Revision, SandboxDescriptor } from './types.ts'
 
 /**
@@ -44,7 +44,7 @@ export function bodyHash(fn: (...args: never[]) => unknown, where: string, file?
       `${where}'s body is a bound or built-in function, whose source reeval can't read to fingerprint the eval. Pass the function itself, e.g. async (c) => { … }, not fn.bind(…).`,
     )
   }
-  return sha256(originalText(text, file) ?? text)
+  return sha256(lookupOriginalText(text, file) ?? text)
 }
 
 /**
@@ -166,7 +166,7 @@ export function canonicalJson(value: unknown, how: Canonical = {}): string {
 function canonical(value: unknown, path: Set<object>, how: Canonical): unknown {
   if (typeof value === 'function') {
     const text = Function.prototype.toString.call(value)
-    return originalText(text, how.file) ?? text
+    return lookupOriginalText(text, how.file) ?? text
   }
   if (typeof value === 'bigint') return value.toString()
   if (typeof value === 'symbol' || value === undefined) return undefined

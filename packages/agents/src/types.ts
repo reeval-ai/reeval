@@ -187,6 +187,18 @@ export type ModelCallEvent = {
   role?: 'main' | 'side'
 }
 
+/** One model call observed directly by an in-process harness relay (without a network proxy). */
+export type ObservedModelCall = {
+  readonly startedAt: number
+  readonly durationMs: number
+  readonly firstByteMs: number | null
+  readonly request: string
+  readonly status: number | null
+  readonly usage: TokenUsage | null
+  readonly model: string | null
+  readonly tools: number | null
+}
+
 /** The trajectory events a harness may be unable to report. */
 export type WebEventType = 'web-search' | 'web-fetch'
 

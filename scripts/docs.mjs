@@ -120,7 +120,10 @@ const INTERNAL_VARIABLES = [
   'REEVAL_DEV_CLI',
   'REEVAL_ENGINE',
   'REEVAL_FAKE_EXEC',
+  'REEVAL_FOREGROUND_TUI',
+  'REEVAL_IN_PROCESS_WORKER',
   'REEVAL_NO_KEYCHAIN',
+  'REEVAL_PLAYGROUND',
   'REEVAL_PROJECT_ROOT',
   'REEVAL_PYTHON',
   'REEVAL_PYTHON_SDK',
@@ -128,6 +131,7 @@ const INTERNAL_VARIABLES = [
   'REEVAL_RUNNER_TOKEN',
   'REEVAL_RUNNER_PROTOCOL',
   'REEVAL_SECRETS_FILE',
+  'REEVAL_SKIP_WORKSPACE_ARCHIVE',
   'REEVAL_TOKEN',
   'REEVAL_VM_URL',
   'REEVAL_VM_TOKEN',
@@ -302,6 +306,8 @@ const RECORD_TYPES = [
   'Cost',
   'EvalEntry',
   'CellRecord',
+  'CellMetrics',
+  'ScoreSummary',
   'Lift',
   'FamilyRecord',
   'FamilyRate',
@@ -1462,6 +1468,33 @@ for (const file of mdxFiles()) {
     problems.push(
       `${path} has ${words} words of prose: a task page stays at ${TASK_PAGE_WORDS}, so cut it to the tutorial and link the alternatives`,
     )
+  }
+}
+
+// ---- Public CLI name and internal-subpath boundary ---------------------------------------------
+
+// Docs, consumer skills, README and examples always write `reeval` (`npx re` fetches an unrelated
+// npm package), and internal VM subpaths (`reeval/internal/vm`, `cloud()`) stay out of user docs.
+const walkFiles = (dir) =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.reeval')
+      return []
+    const full = join(dir, entry.name)
+    return entry.isDirectory() ? walkFiles(full) : [full]
+  })
+for (const file of [
+  ...mdxFiles(),
+  ...walkFiles(join(root, 'skills')),
+  join(root, 'README.md'),
+  ...walkFiles(join(root, 'examples')).filter((f) => /\.(md|ts|json)$/.test(f)),
+]) {
+  const rel = relative(root, file).split('\\').join('/')
+  const text = read(file)
+  if (/\bnpx\s+re\b/.test(text)) {
+    problems.push(`${rel} uses \`npx re\`: always write \`npx reeval\``)
+  }
+  if (/reeval\/internal\/vm\b/.test(text) || /\bcloud\(/.test(text)) {
+    problems.push(`${rel} names internal \`reeval/internal/vm\` or \`cloud()\``)
   }
 }
 

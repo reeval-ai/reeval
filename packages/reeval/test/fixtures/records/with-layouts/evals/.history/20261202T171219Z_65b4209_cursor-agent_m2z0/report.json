@@ -1,5 +1,5 @@
 {
-  "reportVersion": 6,
+  "reportVersion": 7,
   "runId": "20261202T171219Z_65b4209_cursor-agent_m2z0",
   "single": false,
   "header": {
@@ -671,7 +671,7 @@
           "task"
         ],
         "design": "1 coding harness, 1 trial",
-        "primary": "infra error (infra error)",
+        "primary": "infra error",
         "medianTokens": {
           "value": null,
           "text": "not reported"
@@ -828,15 +828,13 @@
               "1": {
                 "value": 0.667,
                 "text": "67%"
-              },
-              "3": {
-                "value": 1,
-                "text": "100%"
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0.667,
+                "text": "67%"
+              }
             },
             "steps": {
               "value": null,
@@ -855,7 +853,7 @@
               "text": "1"
             },
             "durationMs": {
-              "value": 149.66666666666666,
+              "value": 150,
               "text": "150ms"
             },
             "passingDurationMs": {
@@ -981,22 +979,20 @@
                 "value": 0.667,
                 "text": "67%"
               },
-              "3": {
-                "value": 1,
-                "text": "100%"
-              },
-              "5": {
-                "value": 1,
-                "text": "100%"
-              },
-              "6": {
-                "value": 1,
-                "text": "100%"
+              "2": {
+                "value": 0.667,
+                "text": "67%"
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0.667,
+                "text": "67%"
+              },
+              "2": {
+                "value": 0.667,
+                "text": "67%"
+              }
             },
             "steps": {
               "value": null,
@@ -1015,12 +1011,12 @@
               "text": "0"
             },
             "durationMs": {
-              "value": 92.33333333333333,
+              "value": 92,
               "text": "92ms"
             },
             "passingDurationMs": {
-              "value": 89.25,
-              "text": "89ms"
+              "value": 88,
+              "text": "88ms"
             },
             "costUsd": {
               "value": null,
@@ -1142,8 +1138,14 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0.5,
+                "text": "50%"
+              },
+              "2": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -1285,8 +1287,10 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -1383,10 +1387,7 @@
               "text": "n/a"
             },
             "passAtK": {},
-            "passHatK": {
-              "value": null,
-              "text": "n/a"
-            },
+            "passHatK": {},
             "steps": {
               "value": null,
               "text": "not reported"
@@ -2223,19 +2224,13 @@
               "1": {
                 "value": 0,
                 "text": "0%"
-              },
-              "3": {
-                "value": 0,
-                "text": "0%"
-              },
-              "4": {
-                "value": 0,
-                "text": "0%"
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -2254,7 +2249,7 @@
               "text": "not reported"
             },
             "durationMs": {
-              "value": 176.75,
+              "value": 176.5,
               "text": "177ms"
             },
             "passingDurationMs": {
@@ -2298,19 +2293,13 @@
               "1": {
                 "value": 1,
                 "text": "100%"
-              },
-              "3": {
-                "value": 1,
-                "text": "100%"
-              },
-              "4": {
-                "value": 1,
-                "text": "100%"
               }
             },
             "passHatK": {
-              "value": 1,
-              "text": "100%"
+              "1": {
+                "value": 1,
+                "text": "100%"
+              }
             },
             "steps": {
               "value": null,
@@ -2329,12 +2318,12 @@
               "text": "1"
             },
             "durationMs": {
-              "value": 189.75,
-              "text": "190ms"
+              "value": 195.5,
+              "text": "196ms"
             },
             "passingDurationMs": {
-              "value": 189.75,
-              "text": "190ms"
+              "value": 195.5,
+              "text": "196ms"
             },
             "costUsd": {
               "value": null,
@@ -2452,8 +2441,10 @@
               }
             },
             "passHatK": {
-              "value": 1,
-              "text": "100%"
+              "1": {
+                "value": 1,
+                "text": "100%"
+              }
             },
             "steps": {
               "value": null,
@@ -2519,8 +2510,10 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -3824,8 +3817,18 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              },
+              "3": {
+                "value": 0,
+                "text": "0%"
+              },
+              "4": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -3844,8 +3847,8 @@
               "text": "not reported"
             },
             "durationMs": {
-              "value": 186.5,
-              "text": "187ms"
+              "value": 187.5,
+              "text": "188ms"
             },
             "passingDurationMs": {
               "value": null,
@@ -3899,8 +3902,18 @@
               }
             },
             "passHatK": {
-              "value": 1,
-              "text": "100%"
+              "1": {
+                "value": 1,
+                "text": "100%"
+              },
+              "3": {
+                "value": 1,
+                "text": "100%"
+              },
+              "4": {
+                "value": 1,
+                "text": "100%"
+              }
             },
             "steps": {
               "value": null,
@@ -3919,12 +3932,12 @@
               "text": "1"
             },
             "durationMs": {
-              "value": 187.75,
-              "text": "188ms"
+              "value": 175,
+              "text": "175ms"
             },
             "passingDurationMs": {
-              "value": 187.75,
-              "text": "188ms"
+              "value": 175,
+              "text": "175ms"
             },
             "costUsd": {
               "value": null,
@@ -3974,8 +3987,18 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              },
+              "3": {
+                "value": 0,
+                "text": "0%"
+              },
+              "4": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -3994,8 +4017,8 @@
               "text": "not reported"
             },
             "durationMs": {
-              "value": 174,
-              "text": "174ms"
+              "value": 157.5,
+              "text": "158ms"
             },
             "passingDurationMs": {
               "value": null,
@@ -4072,10 +4095,7 @@
               "text": "n/a"
             },
             "passAtK": {},
-            "passHatK": {
-              "value": null,
-              "text": "n/a"
-            },
+            "passHatK": {},
             "steps": {
               "value": null,
               "text": "not reported"
@@ -4917,8 +4937,18 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              },
+              "3": {
+                "value": 0,
+                "text": "0%"
+              },
+              "4": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -4937,8 +4967,8 @@
               "text": "not reported"
             },
             "durationMs": {
-              "value": 158.25,
-              "text": "158ms"
+              "value": 155,
+              "text": "155ms"
             },
             "passingDurationMs": {
               "value": null,
@@ -4992,8 +5022,18 @@
               }
             },
             "passHatK": {
-              "value": 1,
-              "text": "100%"
+              "1": {
+                "value": 1,
+                "text": "100%"
+              },
+              "3": {
+                "value": 1,
+                "text": "100%"
+              },
+              "4": {
+                "value": 1,
+                "text": "100%"
+              }
             },
             "steps": {
               "value": null,
@@ -5012,12 +5052,12 @@
               "text": "1"
             },
             "durationMs": {
-              "value": 160.75,
-              "text": "161ms"
+              "value": 158.5,
+              "text": "159ms"
             },
             "passingDurationMs": {
-              "value": 160.75,
-              "text": "161ms"
+              "value": 158.5,
+              "text": "159ms"
             },
             "costUsd": {
               "value": null,
@@ -5845,8 +5885,18 @@
               }
             },
             "passHatK": {
-              "value": 1,
-              "text": "100%"
+              "1": {
+                "value": 1,
+                "text": "100%"
+              },
+              "3": {
+                "value": 1,
+                "text": "100%"
+              },
+              "4": {
+                "value": 1,
+                "text": "100%"
+              }
             },
             "steps": {
               "value": null,
@@ -5865,12 +5915,12 @@
               "text": "1"
             },
             "durationMs": {
-              "value": 134.75,
-              "text": "135ms"
+              "value": 134,
+              "text": "134ms"
             },
             "passingDurationMs": {
-              "value": 134.75,
-              "text": "135ms"
+              "value": 134,
+              "text": "134ms"
             },
             "costUsd": {
               "value": null,
@@ -5920,8 +5970,18 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              },
+              "3": {
+                "value": 0,
+                "text": "0%"
+              },
+              "4": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -5940,8 +6000,8 @@
               "text": "not reported"
             },
             "durationMs": {
-              "value": 148.5,
-              "text": "149ms"
+              "value": 158,
+              "text": "158ms"
             },
             "passingDurationMs": {
               "value": null,
@@ -7110,8 +7170,18 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              },
+              "3": {
+                "value": 0,
+                "text": "0%"
+              },
+              "4": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -7130,8 +7200,8 @@
               "text": "not reported"
             },
             "durationMs": {
-              "value": 152.75,
-              "text": "153ms"
+              "value": 157.5,
+              "text": "158ms"
             },
             "passingDurationMs": {
               "value": null,
@@ -7185,8 +7255,18 @@
               }
             },
             "passHatK": {
-              "value": 1,
-              "text": "100%"
+              "1": {
+                "value": 1,
+                "text": "100%"
+              },
+              "3": {
+                "value": 1,
+                "text": "100%"
+              },
+              "4": {
+                "value": 1,
+                "text": "100%"
+              }
             },
             "steps": {
               "value": null,
@@ -7205,12 +7285,12 @@
               "text": "0"
             },
             "durationMs": {
-              "value": 160.5,
-              "text": "161ms"
+              "value": 162,
+              "text": "162ms"
             },
             "passingDurationMs": {
-              "value": 160.5,
-              "text": "161ms"
+              "value": 162,
+              "text": "162ms"
             },
             "costUsd": {
               "value": null,
@@ -7260,8 +7340,18 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              },
+              "3": {
+                "value": 0,
+                "text": "0%"
+              },
+              "4": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -7280,8 +7370,8 @@
               "text": "not reported"
             },
             "durationMs": {
-              "value": 136.25,
-              "text": "136ms"
+              "value": 138.5,
+              "text": "139ms"
             },
             "passingDurationMs": {
               "value": null,
@@ -7335,8 +7425,18 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              },
+              "3": {
+                "value": 0,
+                "text": "0%"
+              },
+              "4": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -7355,8 +7455,8 @@
               "text": "not reported"
             },
             "durationMs": {
-              "value": 133.5,
-              "text": "134ms"
+              "value": 131.5,
+              "text": "132ms"
             },
             "passingDurationMs": {
               "value": null,
@@ -7460,8 +7560,10 @@
               }
             },
             "passHatK": {
-              "value": 0,
-              "text": "0%"
+              "1": {
+                "value": 0,
+                "text": "0%"
+              }
             },
             "steps": {
               "value": null,
@@ -7597,10 +7699,7 @@
               "text": "n/a"
             },
             "passAtK": {},
-            "passHatK": {
-              "value": null,
-              "text": "n/a"
-            },
+            "passHatK": {},
             "steps": {
               "value": null,
               "text": "not reported"
@@ -7720,8 +7819,10 @@
               }
             },
             "passHatK": {
-              "value": 1,
-              "text": "100%"
+              "1": {
+                "value": 1,
+                "text": "100%"
+              }
             },
             "steps": {
               "value": null,

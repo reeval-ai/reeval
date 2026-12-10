@@ -1,7 +1,6 @@
 // One interface for every eval language: discovery, collection and trial bodies.
 import { existsSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
-import { loadEvalFile } from '../engine/loader.ts'
 import { ownFile } from '../root.ts'
 import { PYTHON_RUNNER_HINT, resolvePythonRunnerCommand } from './python-runner.ts'
 import type { RunnerCommand } from './transport.ts'
@@ -31,7 +30,7 @@ export const TYPESCRIPT_ADAPTER: InProcessAdapter = {
   extensions: ['.eval.ts', '.eval.mts', '.eval.cts', '.eval.js', '.eval.mjs', '.eval.cjs'],
   includeGlobs: ['evals/**/*.eval.ts'],
   remote: false,
-  load: (file, root) => loadEvalFile(file, root),
+  load: (file, root) => import('../engine/loader.ts').then((m) => m.loadEvalFile(file, root)),
 }
 
 const repoPythonSdk = (): string | undefined => {

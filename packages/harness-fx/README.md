@@ -22,16 +22,18 @@ const agent = new HarnessAgent({
 
 ## How it works
 
-- **Bootstrap.** Downloads the fx 0.0.16 release for x86_64 or aarch64 Linux, checks its sha256,
+- **Bootstrap.** Downloads the fx 0.0.19 release for x86_64 or aarch64 Linux, checks its sha256,
   and puts `fx` in a private home under the bootstrap directory.
 - **Model.** A gateway id (`anthropic/claude-sonnet-5`) runs on fx's `gateway` provider with
   `AI_GATEWAY_API_KEY`. A bare OpenAI id (`gpt-5.5`) runs on an fx configured provider,
   `openai`, over OpenAI's Chat Completions API with `OPENAI_API_KEY`. fx sends that provider no
   `reasoning_effort` and no `max_tokens`, so that route needs a model that accepts function tools
   without `reasoning_effort`: OpenAI refuses them from `gpt-5.6` on unless it is `none`.
-- **Relay.** fx's HTTP client ignores `HTTPS_PROXY`, so `fx-acp` starts a small Node relay on
-  `127.0.0.1:24823` and points fx at it (`FX_GATEWAY_BASE_URL`, or the configured provider's
-  `base_url`). The relay forwards each request with Node's `fetch`, which honors the sandbox's
+- **Relay.** fx's HTTP client ignores `HTTPS_PROXY`, so in containers `fx-acp` starts a small Node
+  relay on `127.0.0.1:24823` and points fx at it (`FX_GATEWAY_BASE_URL`, or the configured
+  provider's `base_url`). On `host()` sandboxes, `createFx()` runs the same relay in-process on an
+  ephemeral `127.0.0.1` port with a per-trial usage log and sets `FX_RELAY_SKIP=1` so `fx-acp`
+  execs `fx acp` directly. The relay forwards each request with Node's `fetch`, which honors the
   proxy (`NODE_USE_ENV_PROXY`) and its CA, so model calls still pass the egress gateway.
 - **Quiet.** `FX_QUIET_ENV`: no self-upgrade, no sounds and no color.
 - **Permissions.** `allow-all` is fx's `full-access` session mode: its `auto` mode would run a
@@ -42,5 +44,6 @@ const agent = new HarnessAgent({
   `glob_files`, `grep_files`, `web_search` and `web_fetch` get the AI SDK's common names, and MCP
   calls are renamed from `mcp_<server>_<tool>` to `mcp__<server>__<tool>`. A command's result is
   rebuilt from its streamed output and exit code (fx's `completed` update carries a clipped JSON
-  summary), and a `skill` call's input gains the skill's `name` from its `location`.
+  summary), and skill-opening `toolbox` calls are rewritten to `skill` with the skill's `name`
+  added to their input.
 - **Usage.** fx's ACP `PromptResponse.usage` is the turn's summed input and output tokens.

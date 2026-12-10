@@ -192,7 +192,7 @@ export class BlindedPairQuerySource implements EvalQuerySource {
         role: 'standalone',
         passRate: t.outcome === 'pass' ? 1 : t.outcome === 'fail' ? 0 : null,
         passAtK: {},
-        passHatK: t.outcome === 'pass' ? 1 : t.outcome === 'fail' ? 0 : null,
+        passHatK: {},
         steps: t.steps,
         passingSteps: t.outcome === 'pass' ? t.steps : null,
         toolCalls: t.toolCalls,

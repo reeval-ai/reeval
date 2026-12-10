@@ -24,7 +24,7 @@ Run `20261202T171219Z_65b4209_cursor-agent_m2z0` by cursor-agent, 2026-12-02, re
 
 | Evaluation | Shape / environments | Primary result | Effort |
 | --- | --- | --- | --- |
-| [adds-a-button-that-builds](#adds-a-button-that-builds) | task; 3 prompts, 1 coding harness, 3 trials | 67% (2/3) (report-only) | not reported |
+| [adds-a-button-that-builds](#adds-a-button-that-builds) | task; 3 prompts, 1 coding harness, 3 trials | 67% (2/3) | not reported |
 | [choose](#choose) | task; 3 prompts, 1 coding harness, 6 trials | mean 83% · 4/6 trials ≥ 80% (gate: passRate(0.6) passed) | not reported |
 | [explains-why-greet-js-fails](#explains-why-greet-js-fails) | task; 1 coding harness, 2 trials | mean 67% · 1/2 trials ≥ 80% (gate: passRate(0.8) failed) | not reported |
 | [greets-in-french](#greets-in-french) | task; 1 coding harness, 1 trial | 0% (0/1) (gate: allPass() failed) | not reported |
@@ -36,7 +36,7 @@ Run `20261202T171219Z_65b4209_cursor-agent_m2z0` by cursor-agent, 2026-12-02, re
 | [greets-once](#greets-once) | ab; 1 coding harness, 2 environments, 8 trials | with-skill vs plain: +100 pts pass rate (100% vs 0%) | not reported |
 | [keeps-the-plain-greeting](#keeps-the-plain-greeting) | ab; 1 coding harness, 2 environments, 8 trials | with-skill vs plain: -100 pts pass rate (0% vs 100%) | not reported |
 | [learns-the-house-style-from-the-skill](#learns-the-house-style-from-the-skill) | ab; 2 coding harnesses, 2 environments, 16 trials | with-skill vs plain: +50 pts pass rate (50% vs 0%) | not reported |
-| [reads-the-fixture-repo](#reads-the-fixture-repo) | task; 1 coding harness, 1 trial | 0% (0/1) (report-only) | not reported |
+| [reads-the-fixture-repo](#reads-the-fixture-repo) | task; 1 coding harness, 1 trial | 0% (0/1) | not reported |
 | [starts-its-sandbox](#starts-its-sandbox) | task; 1 coding harness, 1 trial | infra error | not reported |
 | [writes-greet-js](#writes-greet-js) | task; 1 coding harness, 1 trial | 100% (1/1) (gate: allPass() passed) | not reported |
 
@@ -55,17 +55,39 @@ Run `20261202T171219Z_65b4209_cursor-agent_m2z0` by cursor-agent, 2026-12-02, re
 
 `evals/adds-a-button-that-builds.eval.ts`. Task. 3 prompts, 1 coding harness, 3 trials.
 
-**67% (2/3)** (report-only)
+**67% (2/3)**
 
-Report only: ungated, never fails the run. 3 counted trials over 3 cases, 1 coding harness.
+Ungated, never fails the run. 3 counted trials over 3 cases, 1 coding harness.
 
 ### Cell metrics
 
-Gates: report-only.
+| Agent | Pass Rate | Avg Score | Steps (med) | Time (med) | Cost / Pass |
+| --- | --- | --- | --- | --- | --- |
+| fake | 67% (2/3) | 67% | n/a | 150ms | n/a |
 
-| Agent | Pass rate | pass^3 | pass@3 | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| fake | 67% (2/3) | 0% | 100% | n/a | 1 | 150ms | n/a |
+### Trials
+
+#### Trial 1 (reset)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 148ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| has-file:greet.js | Pass | 1 | Passed |
+
+#### Trial 1 (double)
+
+Verdict: FAIL, Score: 0%, Steps: n/a, Time: 150ms, Cost: n/a.
+
+the build fails
+
+#### Trial 1 (clear)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 151ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| has-file:greet.js | Pass | 1 | Passed |
 
 ### Failures and caveats
 
@@ -85,9 +107,83 @@ All gates passed. 6 counted trials over 3 cases, 1 coding harness.
 
 Gates: passRate(0.6) passed.
 
-| Agent | Pass rate | pass^6 | pass@3 | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| advisor | 67% (4/6) | 0% | 100% | n/a | 0 | 89ms | n/a |
+| Agent | Pass Rate | Avg Score | pass^3 | pass@3 | Steps (med) | Time (med) | Cost / Pass | Gate (>= 60%) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| advisor | 67% (4/6) | 83% | n/a | n/a | n/a | 92ms | n/a | PASS |
+
+pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
+
+### Summary
+
+| Trial | Score | Verdict | Steps | Time | Cost |
+| --- | --- | --- | --- | --- | --- |
+| #1 (a chat app) | 100% (2/2) | PASS | n/a | 87ms | n/a |
+| #1 (a RAG pipeline) | 100% (2/2) | PASS | n/a | 79ms | n/a |
+| #1 (a Python agent) | 50% (1/2) | FAIL | n/a | 102ms | n/a |
+| #2 (a chat app) | 100% (2/2) | PASS | n/a | 102ms | n/a |
+| #2 (a RAG pipeline) | 100% (2/2) | PASS | n/a | 89ms | n/a |
+| #2 (a Python agent) | 50% (1/2) | FAIL | n/a | 95ms | n/a |
+
+| Check | Pass Rate |
+| --- | --- |
+| names-genkit | 100% (6/6) |
+| names-no-other-framework | 67% (4/6) |
+
+### Trials
+
+#### Trial 1 (a chat app)
+
+Verdict: PASS, Score: 100% (2/2), Steps: n/a, Time: 87ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| names-genkit | Pass | 1 | Passed |
+| names-no-other-framework | Pass | 1 | Passed |
+
+#### Trial 1 (a RAG pipeline)
+
+Verdict: PASS, Score: 100% (2/2), Steps: n/a, Time: 79ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| names-genkit | Pass | 1 | Passed |
+| names-no-other-framework | Pass | 1 | Passed |
+
+#### Trial 1 (a Python agent)
+
+Verdict: FAIL, Score: 50% (1/2), Steps: n/a, Time: 102ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| names-genkit | Pass | 1 | Passed |
+| names-no-other-framework | Fail | 1 | Scored 0% |
+
+#### Trial 2 (a chat app)
+
+Verdict: PASS, Score: 100% (2/2), Steps: n/a, Time: 102ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| names-genkit | Pass | 1 | Passed |
+| names-no-other-framework | Pass | 1 | Passed |
+
+#### Trial 2 (a RAG pipeline)
+
+Verdict: PASS, Score: 100% (2/2), Steps: n/a, Time: 89ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| names-genkit | Pass | 1 | Passed |
+| names-no-other-framework | Pass | 1 | Passed |
+
+#### Trial 2 (a Python agent)
+
+Verdict: FAIL, Score: 50% (1/2), Steps: n/a, Time: 95ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| names-genkit | Pass | 1 | Passed |
+| names-no-other-framework | Fail | 1 | Scored 0% |
 
 ### Failures and caveats
 
@@ -107,9 +203,46 @@ Failed gate. 2 counted trials, 1 coding harness.
 
 Gates: passRate(0.8) failed.
 
-| Agent | Pass rate | pass^2 | pass@2 | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| fake | 50% (1/2) | 0% | 100% | n/a | 1 | 140ms | n/a |
+| Agent | Pass Rate | Avg Score | pass^3 | pass@3 | Steps (med) | Time (med) | Cost / Pass | Gate (>= 80%) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| fake | 50% (1/2) | 67% | n/a | n/a | n/a | 123ms | n/a | FAIL |
+
+pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
+
+### Summary
+
+| Trial | Score | Verdict | Steps | Time | Cost |
+| --- | --- | --- | --- | --- | --- |
+| #1 | 83% | PASS | n/a | 140ms | n/a |
+| #2 | 50% | FAIL | n/a | 106ms | n/a |
+
+| Check | Pass Rate |
+| --- | --- |
+| has-file:greet.js | 100% (2/2) |
+| names-the-root-cause | 50% (1/2) |
+| judge:How clearly does the answer name the root cause? | 0% (0/2) |
+
+### Trials
+
+#### Trial 1
+
+Verdict: PASS, Score: 83%, Steps: n/a, Time: 140ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| has-file:greet.js | Pass | 1 | Passed |
+| names-the-root-cause | Pass | 1 | Passed |
+| judge:How clearly does the answer name the root cause? | Fail | 1 | partly |
+
+#### Trial 2
+
+Verdict: FAIL, Score: 50%, Steps: n/a, Time: 106ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| has-file:greet.js | Pass | 1 | Passed |
+| names-the-root-cause | Fail | 1 | Scored 0% |
+| judge:How clearly does the answer name the root cause? | Fail | 1 | partly |
 
 ### Failures and caveats
 
@@ -129,9 +262,17 @@ Failed gate. 1 counted trial, 1 coding harness.
 
 Gates: allPass() failed.
 
-| Agent | Pass rate | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- |
-| fake | 0% (0/1) | n/a | (1) | (133ms) | n/a |
+| Agent | Pass Rate | Avg Score | Steps (med) | Time (med) | Cost / Pass | Gate (allPass) |
+| --- | --- | --- | --- | --- | --- | --- |
+| fake | 0% (0/1) | 0% | n/a | 133ms | n/a | FAIL |
+
+### Trials
+
+#### Trial 1
+
+Verdict: FAIL, Score: 0%, Steps: n/a, Time: 133ms, Cost: n/a.
+
+greet.js has no French greeting
 
 ### Failures and caveats
 
@@ -149,9 +290,7 @@ Not run.
 
 ### Cell metrics
 
-Gates: report-only.
-
-| Agent | Pass rate | Steps | Tools | Time | Cost / pass |
+| Agent | Pass Rate | Avg Score | Steps (med) | Time (med) | Cost / Pass |
 | --- | --- | --- | --- | --- | --- |
 | fake | n/a | n/a | n/a | n/a | n/a |
 
@@ -167,12 +306,76 @@ n = 4 vs 4 counted trials. 95% CI +31 pts to +100 pts.
 
 ### Cell metrics
 
-Gates: report-only.
+| Variant | Pass Rate | Avg Score | Steps (med) | Time (med) | Cost / Pass |
+| --- | --- | --- | --- | --- | --- |
+| plain | 0% (0/4) | 0% | n/a | 177ms | n/a |
+| with-skill | 100% (4/4) | 100% | n/a | 196ms | n/a |
 
-| Variant | Pass rate | pass^4 | pass@3 | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| plain | 0% (0/4) | 0% | 0% | n/a | (1) | (177ms) | n/a |
-| with-skill | 100% (4/4) | 100% | 100% | n/a | 1 | 190ms | n/a |
+### Trials
+
+#### Trial 1 (plain / Ada)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 220ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 1 (with-skill / Ada)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 231ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Pass | 1 | Passed |
+
+#### Trial 1 (plain / Grace)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 197ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 1 (with-skill / Grace)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 237ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Pass | 1 | Passed |
+
+#### Trial 1 (plain / Linus)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 156ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 1 (with-skill / Linus)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 160ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Pass | 1 | Passed |
+
+#### Trial 1 (plain / Edsger)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 134ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 1 (with-skill / Edsger)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 131ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Pass | 1 | Passed |
 
 ### Baseline vs. variants
 
@@ -209,10 +412,32 @@ Failed gate. 2 counted trials, 2 coding harnesses.
 
 Gates: allPass() failed.
 
-| Agent | Pass rate | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- |
-| skilled | 100% (1/1) | n/a | 0 | 193ms | n/a |
-| terse | 0% (0/1) | n/a | (0) | (202ms) | n/a |
+| Agent | Pass Rate | Avg Score | Steps (med) | Time (med) | Cost / Pass | Gate (allPass) |
+| --- | --- | --- | --- | --- | --- | --- |
+| skilled | 100% (1/1) | 100% | n/a | 193ms | n/a | PASS |
+| terse | 0% (0/1) | 0% | n/a | 202ms | n/a | FAIL |
+
+### Trials
+
+#### Trial 1 (skilled)
+
+Verdict: PASS, Score: 100% (3/3), Steps: n/a, Time: 193ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| writes-greet-js | Pass | 1 | Passed |
+| succeeded:house greeting | Pass | 1 | Passed |
+| succeeded:exclaims | Pass | 1 | Passed |
+
+#### Trial 1 (terse)
+
+Verdict: FAIL, Score: 0% (2/3), Steps: n/a, Time: 202ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| writes-greet-js | Pass | 1 | Passed |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+| succeeded:exclaims | Pass | 1 | Passed |
 
 ### Failures and caveats
 
@@ -234,11 +459,156 @@ n = 4 vs 4 counted trials. 95% CI +31 pts to +100 pts.
 
 Gates: allPass() failed.
 
-| Variant | Pass rate | pass^4 | pass@3 | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| plain | 0% (0/4) | 0% | 0% | n/a | (1) | (187ms) | n/a |
-| with-skill | 100% (4/4) | 100% | 100% | n/a | 1 | 188ms | n/a |
-| with-doc | 0% (0/4) | 0% | 0% | n/a | (1) | (174ms) | n/a |
+| Variant | Pass Rate | Avg Score | pass^3 | pass@3 | Steps (med) | Time (med) | Cost / Pass | Gate (allPass) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| plain | 0% (0/4) | 0% | 0% | 0% | n/a | 188ms | n/a | n/a |
+| with-skill | 100% (4/4) | 100% | 100% | 100% | n/a | 175ms | n/a | PASS |
+| with-doc | 0% (0/4) | 0% | 0% | 0% | n/a | 158ms | n/a | FAIL |
+
+### Summary
+
+| Trial | Score | Verdict | Steps | Time | Cost |
+| --- | --- | --- | --- | --- | --- |
+| #1 (plain) | 0% (1/3) | FAIL | n/a | 259ms | n/a |
+| #1 (with-skill) | 100% (3/3) | PASS | n/a | 289ms | n/a |
+| #1 (with-doc) | 0% (1/3) | FAIL | n/a | 285ms | n/a |
+| #2 (plain) | 0% (1/3) | FAIL | n/a | 259ms | n/a |
+| #2 (with-skill) | 100% (3/3) | PASS | n/a | 214ms | n/a |
+| #2 (with-doc) | 0% (1/3) | FAIL | n/a | 191ms | n/a |
+| #3 (plain) | 0% (1/3) | FAIL | n/a | 116ms | n/a |
+| #3 (with-skill) | 100% (3/3) | PASS | n/a | 136ms | n/a |
+| #3 (with-doc) | 0% (1/3) | FAIL | n/a | 124ms | n/a |
+| #4 (plain) | 0% (1/3) | FAIL | n/a | 112ms | n/a |
+| #4 (with-skill) | 100% (3/3) | PASS | n/a | 112ms | n/a |
+| #4 (with-doc) | 0% (1/3) | FAIL | n/a | 96ms | n/a |
+
+| Check | Pass Rate |
+| --- | --- |
+| writes-greet-js | 100% (12/12) |
+| succeeded:house greeting | 33% (4/12) |
+| succeeded:exclaims | 33% (4/12) |
+
+### Trials
+
+#### Trial 1 (plain)
+
+Verdict: FAIL, Score: 0% (1/3), Steps: n/a, Time: 259ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| writes-greet-js | Pass | 1 | Passed |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+| succeeded:exclaims | Fail | 1 | the task ran no c.exec labeled or running "exclaims" (it ran "house greeting") |
+
+#### Trial 1 (with-skill)
+
+Verdict: PASS, Score: 100% (3/3), Steps: n/a, Time: 289ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| writes-greet-js | Pass | 1 | Passed |
+| succeeded:house greeting | Pass | 1 | Passed |
+| succeeded:exclaims | Pass | 1 | Passed |
+
+#### Trial 1 (with-doc)
+
+Verdict: FAIL, Score: 0% (1/3), Steps: n/a, Time: 285ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| writes-greet-js | Pass | 1 | Passed |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+| succeeded:exclaims | Fail | 1 | the task ran no c.exec labeled or running "exclaims" (it ran "house greeting") |
+
+#### Trial 2 (plain)
+
+Verdict: FAIL, Score: 0% (1/3), Steps: n/a, Time: 259ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| writes-greet-js | Pass | 1 | Passed |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+| succeeded:exclaims | Fail | 1 | the task ran no c.exec labeled or running "exclaims" (it ran "house greeting") |
+
+#### Trial 2 (with-skill)
+
+Verdict: PASS, Score: 100% (3/3), Steps: n/a, Time: 214ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| writes-greet-js | Pass | 1 | Passed |
+| succeeded:house greeting | Pass | 1 | Passed |
+| succeeded:exclaims | Pass | 1 | Passed |
+
+#### Trial 2 (with-doc)
+
+Verdict: FAIL, Score: 0% (1/3), Steps: n/a, Time: 191ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| writes-greet-js | Pass | 1 | Passed |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+| succeeded:exclaims | Fail | 1 | the task ran no c.exec labeled or running "exclaims" (it ran "house greeting") |
+
+#### Trial 3 (plain)
+
+Verdict: FAIL, Score: 0% (1/3), Steps: n/a, Time: 116ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| writes-greet-js | Pass | 1 | Passed |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+| succeeded:exclaims | Fail | 1 | the task ran no c.exec labeled or running "exclaims" (it ran "house greeting") |
+
+#### Trial 3 (with-skill)
+
+Verdict: PASS, Score: 100% (3/3), Steps: n/a, Time: 136ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| writes-greet-js | Pass | 1 | Passed |
+| succeeded:house greeting | Pass | 1 | Passed |
+| succeeded:exclaims | Pass | 1 | Passed |
+
+#### Trial 3 (with-doc)
+
+Verdict: FAIL, Score: 0% (1/3), Steps: n/a, Time: 124ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| writes-greet-js | Pass | 1 | Passed |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+| succeeded:exclaims | Fail | 1 | the task ran no c.exec labeled or running "exclaims" (it ran "house greeting") |
+
+#### Trial 4 (plain)
+
+Verdict: FAIL, Score: 0% (1/3), Steps: n/a, Time: 112ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| writes-greet-js | Pass | 1 | Passed |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+| succeeded:exclaims | Fail | 1 | the task ran no c.exec labeled or running "exclaims" (it ran "house greeting") |
+
+#### Trial 4 (with-skill)
+
+Verdict: PASS, Score: 100% (3/3), Steps: n/a, Time: 112ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| writes-greet-js | Pass | 1 | Passed |
+| succeeded:house greeting | Pass | 1 | Passed |
+| succeeded:exclaims | Pass | 1 | Passed |
+
+#### Trial 4 (with-doc)
+
+Verdict: FAIL, Score: 0% (1/3), Steps: n/a, Time: 96ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| writes-greet-js | Pass | 1 | Passed |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+| succeeded:exclaims | Fail | 1 | the task ran no c.exec labeled or running "exclaims" (it ran "house greeting") |
 
 ### Baseline vs. variants
 
@@ -284,9 +654,7 @@ Not run.
 
 ### Cell metrics
 
-Gates: report-only.
-
-| Agent | Pass rate | Steps | Tools | Time | Cost / pass |
+| Agent | Pass Rate | Avg Score | Steps (med) | Time (med) | Cost / Pass |
 | --- | --- | --- | --- | --- | --- |
 | fake | n/a | n/a | n/a | n/a | n/a |
 
@@ -302,12 +670,93 @@ n = 4 vs 4 counted trials. 95% CI +31 pts to +100 pts.
 
 ### Cell metrics
 
-Gates: report-only.
-
-| Variant | Pass rate | pass^4 | pass@3 | Steps | Tools | Time | Cost / pass |
+| Variant | Pass Rate | Avg Score | pass^3 | pass@3 | Steps (med) | Time (med) | Cost / Pass |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| plain | 0% (0/4) | 0% | 0% | n/a | (1) | (158ms) | n/a |
-| with-skill | 100% (4/4) | 100% | 100% | n/a | 1 | 161ms | n/a |
+| plain | 0% (0/4) | 0% | 0% | 0% | n/a | 155ms | n/a |
+| with-skill | 100% (4/4) | 100% | 100% | 100% | n/a | 159ms | n/a |
+
+### Summary
+
+| Trial | Score | Verdict | Steps | Time | Cost |
+| --- | --- | --- | --- | --- | --- |
+| #1 (plain) | 0% (0/1) | FAIL | n/a | 250ms | n/a |
+| #1 (with-skill) | 100% (1/1) | PASS | n/a | 263ms | n/a |
+| #2 (plain) | 0% (0/1) | FAIL | n/a | 235ms | n/a |
+| #2 (with-skill) | 100% (1/1) | PASS | n/a | 231ms | n/a |
+| #3 (plain) | 0% (0/1) | FAIL | n/a | 75ms | n/a |
+| #3 (with-skill) | 100% (1/1) | PASS | n/a | 63ms | n/a |
+| #4 (plain) | 0% (0/1) | FAIL | n/a | 73ms | n/a |
+| #4 (with-skill) | 100% (1/1) | PASS | n/a | 86ms | n/a |
+
+| Check | Pass Rate |
+| --- | --- |
+| succeeded:house greeting | 50% (4/8) |
+
+### Trials
+
+#### Trial 1 (plain)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 250ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 1 (with-skill)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 263ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Pass | 1 | Passed |
+
+#### Trial 2 (plain)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 235ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 2 (with-skill)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 231ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Pass | 1 | Passed |
+
+#### Trial 3 (plain)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 75ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 3 (with-skill)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 63ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Pass | 1 | Passed |
+
+#### Trial 4 (plain)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 73ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 4 (with-skill)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 86ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Pass | 1 | Passed |
 
 ### Baseline vs. variants
 
@@ -346,10 +795,93 @@ n = 4 vs 4 counted trials. 95% CI -100 pts to -31 pts.
 
 Gates: allPass() failed.
 
-| Variant | Pass rate | pass^4 | pass@3 | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| plain | 100% (4/4) | 100% | 100% | n/a | 1 | 135ms | n/a |
-| with-skill | 0% (0/4) | 0% | 0% | n/a | (1) | (149ms) | n/a |
+| Variant | Pass Rate | Avg Score | pass^3 | pass@3 | Steps (med) | Time (med) | Cost / Pass | Gate (allPass) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| plain | 100% (4/4) | 100% | 100% | 100% | n/a | 134ms | n/a | n/a |
+| with-skill | 0% (0/4) | 0% | 0% | 0% | n/a | 158ms | n/a | FAIL |
+
+### Summary
+
+| Trial | Score | Verdict | Steps | Time | Cost |
+| --- | --- | --- | --- | --- | --- |
+| #1 (plain) | 100% (1/1) | PASS | n/a | 181ms | n/a |
+| #1 (with-skill) | 0% (0/1) | FAIL | n/a | 187ms | n/a |
+| #2 (plain) | 100% (1/1) | PASS | n/a | 160ms | n/a |
+| #2 (with-skill) | 0% (0/1) | FAIL | n/a | 180ms | n/a |
+| #3 (plain) | 100% (1/1) | PASS | n/a | 90ms | n/a |
+| #3 (with-skill) | 0% (0/1) | FAIL | n/a | 91ms | n/a |
+| #4 (plain) | 100% (1/1) | PASS | n/a | 108ms | n/a |
+| #4 (with-skill) | 0% (0/1) | FAIL | n/a | 136ms | n/a |
+
+| Check | Pass Rate |
+| --- | --- |
+| succeeded:says hello | 50% (4/8) |
+
+### Trials
+
+#### Trial 1 (plain)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 181ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:says hello | Pass | 1 | Passed |
+
+#### Trial 1 (with-skill)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 187ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:says hello | Fail | 1 | Scored 0% |
+
+#### Trial 2 (plain)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 160ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:says hello | Pass | 1 | Passed |
+
+#### Trial 2 (with-skill)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 180ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:says hello | Fail | 1 | Scored 0% |
+
+#### Trial 3 (plain)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 90ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:says hello | Pass | 1 | Passed |
+
+#### Trial 3 (with-skill)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 91ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:says hello | Fail | 1 | Scored 0% |
+
+#### Trial 4 (plain)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 108ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:says hello | Pass | 1 | Passed |
+
+#### Trial 4 (with-skill)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 136ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:says hello | Fail | 1 | Scored 0% |
 
 ### Baseline vs. variants
 
@@ -386,14 +918,167 @@ n = 8 vs 8 counted trials. 95% CI +7 pts to +78 pts.
 
 ### Cell metrics
 
-Gates: report-only.
-
-| Variant | Pass rate | pass^4 | pass@3 | Steps | Tools | Time | Cost / pass |
+| Variant | Pass Rate | Avg Score | pass^3 | pass@3 | Steps (med) | Time (med) | Cost / Pass |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| learner / plain | 0% (0/4) | 0% | 0% | n/a | (0) | (153ms) | n/a |
-| learner / with-skill | 100% (4/4) | 100% | 100% | n/a | 0 | 161ms | n/a |
-| terse / plain | 0% (0/4) | 0% | 0% | n/a | (0) | (136ms) | n/a |
-| terse / with-skill | 0% (0/4) | 0% | 0% | n/a | (0) | (134ms) | n/a |
+| learner / plain | 0% (0/4) | 0% | 0% | 0% | n/a | 158ms | n/a |
+| learner / with-skill | 100% (4/4) | 100% | 100% | 100% | n/a | 162ms | n/a |
+| terse / plain | 0% (0/4) | 0% | 0% | 0% | n/a | 139ms | n/a |
+| terse / with-skill | 0% (0/4) | 0% | 0% | 0% | n/a | 132ms | n/a |
+
+### Summary
+
+| Trial | Score | Verdict | Steps | Time | Cost |
+| --- | --- | --- | --- | --- | --- |
+| #1 (learner / plain) | 0% (0/1) | FAIL | n/a | 170ms | n/a |
+| #1 (learner / with-skill) | 100% (1/1) | PASS | n/a | 196ms | n/a |
+| #1 (terse / plain) | 0% (0/1) | FAIL | n/a | 169ms | n/a |
+| #1 (terse / with-skill) | 0% (0/1) | FAIL | n/a | 181ms | n/a |
+| #2 (learner / plain) | 0% (0/1) | FAIL | n/a | 145ms | n/a |
+| #2 (learner / with-skill) | 100% (1/1) | PASS | n/a | 134ms | n/a |
+| #2 (terse / plain) | 0% (0/1) | FAIL | n/a | 109ms | n/a |
+| #2 (terse / with-skill) | 0% (0/1) | FAIL | n/a | 115ms | n/a |
+| #3 (learner / plain) | 0% (0/1) | FAIL | n/a | 119ms | n/a |
+| #3 (learner / with-skill) | 100% (1/1) | PASS | n/a | 122ms | n/a |
+| #3 (terse / plain) | 0% (0/1) | FAIL | n/a | 99ms | n/a |
+| #3 (terse / with-skill) | 0% (0/1) | FAIL | n/a | 90ms | n/a |
+| #4 (learner / plain) | 0% (0/1) | FAIL | n/a | 177ms | n/a |
+| #4 (learner / with-skill) | 100% (1/1) | PASS | n/a | 190ms | n/a |
+| #4 (terse / plain) | 0% (0/1) | FAIL | n/a | 168ms | n/a |
+| #4 (terse / with-skill) | 0% (0/1) | FAIL | n/a | 148ms | n/a |
+
+| Check | Pass Rate |
+| --- | --- |
+| succeeded:house greeting | 25% (4/16) |
+
+### Trials
+
+#### Trial 1 (learner / plain)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 170ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 1 (learner / with-skill)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 196ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Pass | 1 | Passed |
+
+#### Trial 1 (terse / plain)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 169ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 1 (terse / with-skill)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 181ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 2 (learner / plain)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 145ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 2 (learner / with-skill)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 134ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Pass | 1 | Passed |
+
+#### Trial 2 (terse / plain)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 109ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 2 (terse / with-skill)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 115ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 3 (learner / plain)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 119ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 3 (learner / with-skill)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 122ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Pass | 1 | Passed |
+
+#### Trial 3 (terse / plain)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 99ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 3 (terse / with-skill)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 90ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 4 (learner / plain)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 177ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 4 (learner / with-skill)
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 190ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Pass | 1 | Passed |
+
+#### Trial 4 (terse / plain)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 168ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
+
+#### Trial 4 (terse / with-skill)
+
+Verdict: FAIL, Score: 0% (0/1), Steps: n/a, Time: 148ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| succeeded:house greeting | Fail | 1 | Scored 0% |
 
 ### Baseline vs. variants
 
@@ -424,17 +1109,23 @@ Gates: report-only.
 
 `evals/reads-the-fixture-repo.eval.ts`. Task. 1 coding harness, 1 trial.
 
-**0% (0/1)** (report-only)
+**0% (0/1)**
 
-Report only: ungated, never fails the run. 1 counted trial, 1 coding harness.
+Ungated, never fails the run. 1 counted trial, 1 coding harness.
 
 ### Cell metrics
 
-Gates: report-only.
-
-| Agent | Pass rate | Steps | Tools | Time | Cost / pass |
+| Agent | Pass Rate | Avg Score | Steps (med) | Time (med) | Cost / Pass |
 | --- | --- | --- | --- | --- | --- |
-| fake | 0% (0/1) | n/a | (1) | (113ms) | n/a |
+| fake | 0% (0/1) | 0% | n/a | 113ms | n/a |
+
+### Trials
+
+#### Trial 1
+
+Verdict: FAIL, Score: 0%, Steps: n/a, Time: 113ms, Cost: n/a.
+
+the fixture repo is missing
 
 ### Failures and caveats
 
@@ -452,11 +1143,21 @@ No trial counted: each ended in an infra error.
 
 ### Cell metrics
 
-Gates: allPass() skipped.
+Gates: allPass() failed.
 
-| Agent | Pass rate | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- |
-| broken | n/a | n/a | n/a | n/a | n/a |
+| Agent | Pass Rate | Avg Score | Steps (med) | Time (med) | Cost / Pass | Gate (allPass) |
+| --- | --- | --- | --- | --- | --- | --- |
+| broken | n/a | n/a | n/a | n/a | n/a | FAIL |
+
+All 1 trials crashed. See logs.
+
+### Trials
+
+#### Trial 1
+
+Verdict: ERROR, Score: n/a, Steps: n/a, Time: 66ms, Cost: n/a.
+
+the fake sandbox fell over
 
 ### Failures and caveats
 
@@ -476,9 +1177,19 @@ All gates passed. 1 counted trial, 1 coding harness.
 
 Gates: allPass() passed.
 
-| Agent | Pass rate | Steps | Tools | Time | Cost / pass |
-| --- | --- | --- | --- | --- | --- |
-| fake | 100% (1/1) | n/a | 1 | 88ms | n/a |
+| Agent | Pass Rate | Avg Score | Steps (med) | Time (med) | Cost / Pass | Gate (allPass) |
+| --- | --- | --- | --- | --- | --- | --- |
+| fake | 100% (1/1) | 100% | n/a | 88ms | n/a | PASS |
+
+### Trials
+
+#### Trial 1
+
+Verdict: PASS, Score: 100% (1/1), Steps: n/a, Time: 88ms, Cost: n/a.
+
+| Check | Result | Weight | What happened |
+| --- | --- | --- | --- |
+| has-file:greet.js | Pass | 1 | Passed |
 
 ## State
 

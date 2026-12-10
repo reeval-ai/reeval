@@ -1,3 +1,4 @@
+import { posix } from 'node:path'
 import type { HarnessV1, HarnessV1AuthenticationEnvironment } from '@ai-sdk/harness'
 import {
   createCredentialRequestTransformation,
@@ -20,12 +21,12 @@ import { GooseLedger } from './goose-usage.ts'
 
 export const GOOSE_HARNESS_ID = 'goose'
 /** The Goose release the bootstrap installs, checked against its published sha256s. */
-export const GOOSE_CLI_VERSION = '1.61.1'
+export const GOOSE_CLI_VERSION = '1.62.0'
 /** Linux's build for each arch, and macOS's for Apple Silicon (a Tart VM). */
 export const GOOSE_CLI_SHA256 = {
-  x86_64: 'f578c76447adf07f561201f1984318accc8f907f53e8bc07c350fe31b9c4264b',
-  aarch64: 'f1ce19c3358df0b0270c844908bb08f5ca246f64692c5b95aeecbaa783dd925f',
-  'darwin-aarch64': 'e9e697504fbf0df389ebff883fd12cc675da654239b1d2d9825addcfa373f6c8',
+  x86_64: '816785d30921e8aa116e4492461f53af9d4e5719e769ffeb6e031c8bb78148e2',
+  aarch64: '8e6a7b25c2ab982db8d6fde91f31f1e2d76ae80fb43ce3cb98f4ee9ecd8fbcd0',
+  'darwin-aarch64': 'cf716ea1590822f5cd8481703d759d14867d7f78a91e23e2afe139b28b9ad79c',
 } as const
 export const GEMINI_API_URL = 'https://generativelanguage.googleapis.com'
 /** The header Goose's `google` provider sends the key in. */
@@ -287,8 +288,15 @@ export function createGoose(settings: GooseHarnessSettings): HarnessV1<GooseBuil
     // Its global hints, which go in the system prompt: in a user prompt's guidance block, a model
     // can pass over them (Gemini 3.8 Flash does).
     instructionMapping: { type: 'filesystem', path: GOOSE_INSTRUCTIONS_FILE },
-    // Not authentication: the hook that writes into Goose's private home before it starts.
-    authenticationFiles: () => (mcpServers.length ? [gooseConfig(settings.mcpServers ?? {})] : []),
+    // Write into Goose's private home in `prepareSandbox` instead of `authenticationFiles`:
+    // `@ai-sdk/harness-acp` runs `chmod 600 -- <path>` for `authenticationFiles`, which BSD
+    // chmod on macOS rejects by treating `--` after the mode as a filename.
+    ...(mcpServers.length
+      ? {
+          prepareSandbox: async ({ sandbox, abortSignal }) =>
+            writeGooseConfig(sandbox, gooseConfig(settings.mcpServers ?? {}), abortSignal),
+        }
+      : {}),
   })
   return {
     ...acp,
@@ -331,6 +339,33 @@ async function writeLauncher(
   await sandbox.writeTextFile({ path, content: GOOSE_LAUNCHER, abortSignal })
   const chmod = await sandbox.run({ command: `chmod 755 ${shellQuote(path)}`, abortSignal })
   if (chmod.exitCode !== 0) throw new Error(`Goose's launcher isn't executable: ${path}`)
+}
+
+/** Writes Goose's `config.yaml` into its private home with POSIX/BSD-portable `chmod 600`. */
+async function writeGooseConfig(
+  sandbox: Experimental_SandboxSession,
+  file: { path: string; content: string },
+  abortSignal?: AbortSignal,
+) {
+  const home = await resolveSandboxHomeDir({
+    sandbox,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  const path = posix.join(home, GOOSE_HOME, file.path)
+  await sandbox.writeTextFile({
+    path,
+    content: file.content,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  const chmod = await sandbox.run({
+    command: `chmod 600 ${shellQuote(path.startsWith('-') ? `./${path}` : path)}`,
+    ...(abortSignal ? { abortSignal } : {}),
+  })
+  if (chmod.exitCode !== 0) {
+    throw new Error(
+      `Failed to secure Goose config file (exit ${chmod.exitCode})${chmod.stderr ? `: ${chmod.stderr}` : ''}`,
+    )
+  }
 }
 
 /** Goose's `config.yaml` (as JSON, which YAML reads) with each MCP server an enabled extension. */

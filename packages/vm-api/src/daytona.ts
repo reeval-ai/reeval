@@ -1,7 +1,8 @@
-// Daytona through its SDK, `@daytona/sdk`. The caller builds the SDK's `Daytona` client, so this
-// module only imports its types and never loads the SDK itself. A sandbox logs in over Daytona's
-// SSH gateway with a token as the user.
-import type { Daytona, Sandbox } from '@daytona/sdk'
+// Daytona through its SDK, `@daytona/sdk` (`daytona.v0`). The caller builds the SDK's
+// `DaytonaV0Client`, so this module only imports its types and never loads the SDK itself. A
+// sandbox logs in over Daytona's SSH gateway with a token as the user.
+import type { DaytonaV0Client } from '@daytona/sdk'
+import type { Sandbox } from '@daytona/sdk/v0'
 import { retryAtOf, VmApiError } from './errors.ts'
 import { kindOfStatus, networkError, shapeError } from './http.ts'
 import type { CreateVm, SshAccess, VmApi, VmCapabilities, VmInfo, VmState } from './types.ts'
@@ -164,11 +165,12 @@ function abortable<T>(work: Promise<T>, signal: AbortSignal | undefined, late: (
 }
 
 /**
- * Daytona's API through `client`, the SDK's `Daytona`. Its create waits until the sandbox has
- * started (or `startTimeoutSeconds` passes), so a created machine is already `ready`.
+ * Daytona's API through `client`, the SDK's `DaytonaV0Client` (`new Daytona({ apiKey }).v0`). Its
+ * create waits until the sandbox has started (or `startTimeoutSeconds` passes), so a created
+ * machine is already `ready`.
  */
 export function daytonaApi(
-  client: Daytona,
+  client: DaytonaV0Client,
   o: { startTimeoutSeconds?: number } = {},
 ): DaytonaVmApi {
   const sandboxes = new Map<string, Sandbox>()

@@ -65,6 +65,7 @@ export const FLAGS = {
   save: { type: 'boolean' },
   context: { type: 'boolean' },
   'no-cache': { type: 'boolean' },
+  'no-install': { type: 'boolean' },
   yes: { type: 'boolean', short: 'y' },
   agent: { type: 'string', short: 'a', multiple: true },
   plain: { type: 'boolean' },
@@ -113,6 +114,7 @@ export const FLAGS = {
   from: { type: 'string' },
   to: { type: 'string' },
   remove: { type: 'boolean' },
+  dir: { type: 'string' },
 } as const satisfies Record<string, FlagSpec>
 
 export type FlagName = keyof typeof FLAGS
@@ -217,7 +219,7 @@ const KEY_TARGET: OptionHelp[] = [
 
 export const COMMANDS: Record<string, CommandSpec> = {
   init: {
-    flags: ['agent', 'yes', 'bare', 'force', 'dry-run'],
+    flags: ['agent', 'yes', 'bare', 'force', 'dry-run', 'no-install'],
     positionals: 1,
     group: 'Get started',
     usage: 'init [dir]',
@@ -232,6 +234,37 @@ export const COMMANDS: Record<string, CommandSpec> = {
       { flags: '--bare', help: 'Write only reeval.config.ts, .gitignore and package.json' },
       { flags: '--force', help: 'Overwrite an existing reeval.config.ts' },
       { flags: '--dry-run', help: 'Show what would be written' },
+      { flags: '--no-install', help: 'Skip installing dependencies' },
+    ],
+    sub: {
+      'hello-world': {
+        flags: ['agent', 'force', 'dry-run', 'no-install'],
+        positionals: 1,
+        usage: 'init hello-world [dir]',
+        summary: 'Create a minimal hello-world starter',
+        description: 'Create a minimal hello-world starter in dir (default: .)',
+        options: [
+          {
+            flags: '--agent <name>',
+            help: 'Agent: cursor, claude-code, antigravity, opencode, goose, pi,\ncodex, fx or grok-build (default: claude-code)',
+          },
+          { flags: '--force', help: 'Overwrite an existing reeval.config.ts' },
+          { flags: '--dry-run', help: 'Show what would be written' },
+          { flags: '--no-install', help: 'Skip installing dependencies' },
+        ],
+      },
+    },
+  },
+  try: {
+    flags: ['dir', 'force'],
+    positionals: 1,
+    group: 'Get started',
+    usage: 'try <id|url>',
+    summary: 'Pull a shared playground eval locally',
+    description: 'Pull a shared playground eval and its files into a directory without running it',
+    options: [
+      { flags: '--dir <path>', help: 'Target directory (default: project root or .)' },
+      { flags: '--force', help: 'Overwrite existing files' },
     ],
   },
   doctor: {
@@ -698,7 +731,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   mcp: {
     flags: ['http', 'port', 'host', 'token', 'suite', 'offline', 'all-branches'],
     positionals: 0,
-    group: 'Studio and agents',
+    group: 'Agents',
     usage: 'mcp',
     summary: 'Serve run history over MCP',
     description: 'Serve run history over MCP (stdio)',
@@ -711,10 +744,11 @@ export const COMMANDS: Record<string, CommandSpec> = {
     ],
   },
   studio: {
+    hidden: true,
     flags: ['port', 'no-open', 'no-scratch', 'suite'],
     positionals: 1,
     runRef: true,
-    group: 'Studio and agents',
+    group: 'Agents',
     usage: 'studio [run]',
     summary: 'Open runs in the studio',
     description: 'Open local runs in the studio (default: newest)',
@@ -772,7 +806,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
       'verbose',
     ],
     positionals: 0,
-    group: 'Studio and agents',
+    group: 'Agents',
     usage: 'sessions',
     summary: 'Passive telemetry for interactive Claude Code and Cursor sessions',
     description:

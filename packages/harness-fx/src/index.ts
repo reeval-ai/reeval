@@ -20,6 +20,13 @@ export {
   fxSettings,
   fxVertexBaseUrl,
 } from './fx-harness.ts'
+export {
+  type FxRelay,
+  type FxRelayModelCall,
+  type FxRelayOptions,
+  type FxRelayTokenUsage,
+  startFxRelay,
+} from './fx-relay.ts'
 export { FxStreamTranslator, fxMcpSegment } from './fx-stream.ts'
 export { FX_BUILTIN_TOOLS, type FxBuiltinTools } from './fx-tools.ts'
 export { VERSION } from './version.ts'

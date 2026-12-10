@@ -1,4 +1,5 @@
 no suite · 4 evals · 10 cells · 24 trials
+warning: pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
 questions-trials/across-agents     a/-/docker        baseline         ungated  ×1
                                    b/-/docker        baseline         ungated  ×1
                                    question: How did the agents differ in how they explained their changes? · no language model

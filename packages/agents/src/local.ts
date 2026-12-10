@@ -31,10 +31,15 @@ function platformOf(): RunnerInfo['platform'] {
   return `${os}-${arch}`
 }
 
+let cachedLibc: RunnerInfo['libc'] | null = null
+
 function libcOf(): RunnerInfo['libc'] {
   if (process.platform !== 'linux') return undefined
-  const report = process.report.getReport() as { header?: { glibcVersionRuntime?: string } }
-  return report.header?.glibcVersionRuntime ? 'glibc' : 'musl'
+  if (cachedLibc === null) {
+    const report = process.report.getReport() as { header?: { glibcVersionRuntime?: string } }
+    cachedLibc = report.header?.glibcVersionRuntime ? 'glibc' : 'musl'
+  }
+  return cachedLibc
 }
 
 /** Signals a process group, which is gone once its last process has exited. */
@@ -55,6 +60,33 @@ function groupAlive(pid: number): boolean {
   }
 }
 
+function waitableGroupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const CLOSE_WAIT_MS = 5_000
+const CLOSE_POLL_MS = 10
+
+/**
+ * Waits for every killed process group to exit (or `timeoutMs` to elapse) so descendants that
+ * outlive their shell leader finish releasing listening sockets and open files before `close()`
+ * resolves.
+ */
+async function waitForGroupsExit(pids: readonly number[], timeoutMs = CLOSE_WAIT_MS) {
+  let remaining = pids.filter(waitableGroupAlive)
+  if (remaining.length === 0) return
+  const deadline = Date.now() + timeoutMs
+  while (remaining.length > 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, CLOSE_POLL_MS))
+    remaining = remaining.filter(waitableGroupAlive)
+  }
+}
+
 /**
  * Runs commands on this machine, as this user, with this user's permissions: an agent run on it
  * can read and change anything you can. Each command leads its own process group, so a kill
@@ -72,13 +104,16 @@ export function local(options: LocalOptions): Runner {
   const groups = new Set<number>()
   const running = new Set<Promise<ProcExit>>()
   let closed = false
+  let closing: Promise<void> | undefined
   const at = (path: string) => resolve(cwd, path)
 
   return {
+    local: true,
     async info() {
+      const libc = libcOf()
       return {
         platform: platformOf(),
-        ...(libcOf() && { libc: libcOf() }),
+        ...(libc && { libc }),
         home,
         cwd,
         user: userInfo().username,
@@ -173,11 +208,27 @@ export function local(options: LocalOptions): Runner {
       return { host: '127.0.0.1', port, close: async () => {} }
     },
 
-    async close() {
+    close() {
       closed = true
-      for (const pid of groups) signalGroup(pid, 'SIGKILL')
-      groups.clear()
-      await Promise.all(running)
+      closing ??= (async () => {
+        const killed = [...groups]
+        groups.clear()
+        const signaled: number[] = []
+        let failure: unknown
+        for (const pid of killed) {
+          try {
+            process.kill(-pid, 'SIGKILL')
+            signaled.push(pid)
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code
+            if (code !== 'ESRCH' && code !== 'EPERM' && failure === undefined) failure = error
+          }
+        }
+        await Promise.all(running)
+        await waitForGroupsExit(signaled)
+        if (failure !== undefined) throw failure
+      })()
+      return closing
     },
   }
 }

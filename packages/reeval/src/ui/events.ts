@@ -128,9 +128,8 @@ export type RunHeader = {
   /** Evals planned but skipped. */
   skipped: number
   cells: number
-  /** The most trials the plan may start, and the fewest it starts (below with best-of). */
+  /** The trials the plan will start. */
   trials: number
-  fewest: number
   budget: { trials?: number; duration?: string }
   /** Serial: every trial one after another. */
   estimateMs: number

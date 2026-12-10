@@ -1,16 +1,15 @@
-no suite · 7 evals · 18 cells · 50–52 trials
+no suite · 6 evals · 16 cells · 46 trials
+warning: pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
 hint: 1 compare runs 2 times per cell; below 4 trials a side its lift shows only a direction and its effort can't be tested (trials: 4)
-best-of             a/-/docker        baseline         gated    best of 3  gate allPass() · minScore 0.8
-                    b/-/docker        baseline         gated    best of 3
-capability-reports  a/-/docker        baseline         ungated  ×3         minScore 0.5
+capability-reports  a/-/docker        baseline         ungated  ×3  minScore 0.5
                     b/-/docker        baseline         ungated  ×3
-capability          a/-/docker        baseline         gated    ×3         gate anyPass()
+capability          a/-/docker        baseline         gated    ×3  gate anyPass()
                     b/-/docker        baseline         gated    ×3
-cases-regression    a/-/docker        baseline         gated    ×2         gate allPass() · minScore 0.8 · 2 cases
+cases-regression    a/-/docker        baseline         gated    ×2  gate allPass() · minScore 0.8 · 2 cases
                     b/-/docker        baseline         gated    ×2
                     case chat         a/-/docker ×1, b/-/docker ×1
                     case rag          a/-/docker ×1, b/-/docker ×1
-compare-regression  a/base/docker     baseline         ungated  ×2         gate allPass() · minScore 0.8
+compare-regression  a/base/docker     baseline         ungated  ×2  gate allPass() · minScore 0.8
                     a/skilled/docker  variant skilled  gated    ×2
                     b/base/docker     baseline         ungated  ×2
                     b/skilled/docker  variant skilled  gated    ×2
@@ -21,5 +20,5 @@ compare-reports     a/base/docker     baseline         ungated  ×4
 reports             a/-/docker        baseline         ungated  ×3
                     b/-/docker        baseline         ungated  ×3
 excluded: —
-image docker · cursor · 7 evals
+image docker · cursor · 6 evals
   base  reeval-sandbox:cursor-0.1.10  (reeval's image: pulled or built when missing or when its key changed)

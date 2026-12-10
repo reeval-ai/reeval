@@ -3,6 +3,8 @@
 // per-cell rollup table, per-trial breakdown, questions (report-only), observations, and remarks.
 
 import stringWidth from 'string-width'
+import { COMMANDS } from '../cli-spec.ts'
+import { inPlayground } from '../env.ts'
 import type { RunRecord } from '../history/types.ts'
 import { clip, formatDuration, plural } from '../text.ts'
 import type { ErrorKind } from '../types.ts'
@@ -80,19 +82,11 @@ export type StatusRow = {
   icon: StatusIcon
   /** `86% ≥ 80%`, `4/5 trials at 100%, worst 70%`, `2 of 4 trials done`, `skipped`. */
   summary: string
-  /** `regression(1)`, the target the summary is judged against, painted dim after it. */
+  /** `allPass`, the gate the summary is judged against, painted dim after it. */
   target?: string
-  /** Its cases cost it its target or a task threw, so a list printed once shows its detail. */
-  missed?: boolean
   detail: DetailLine[]
-  /** It has remarks, under `Worth knowing:`, which a list printed once shows even on a pass. */
+  /** It has remarks, under `Worth knowing:`, which the interactive list opens on finish when nothing failed. */
   remarks: number
-  /** A compare, whose detail (the baseline and its variants) a list printed once always shows. */
-  compare: boolean
-  /** An eval whose target doesn't block, with answers (questions, `c.observe`), which a list printed once shows. */
-  answers?: boolean
-  /** An oracle-mode eval row: shows per-oracle pass/fail details even when all oracles pass. */
-  oracle?: boolean
 }
 
 export type StatusFile = { path: string; rows: StatusRow[] }
@@ -101,7 +95,7 @@ export type StatusList = {
   files: StatusFile[]
   /** Errors outside any eval: an eval file that didn't load, a stray rejection. */
   errors: string[]
-  /** `Done in 1m 05s · 3 evals · 2 passed · 1 failed gate (allPass) · 232k in · 3,026 out`. */
+  /** `Done in 1m 05s · 3 evals · 2 passed · 1 failed gate (allPass) · 232k in · 3,026 out · Total $0.42`. */
   done: string
   /** Incomplete, budget and interrupted notes, then where the results are. */
   notes: string[]
@@ -155,8 +149,13 @@ export function columns(rows: string[][]): string[] {
  * A compare's environments as `reeval show` prints them, each listing the errors of its cells not in
  * `explained`.
  */
-const compareLines = (e: EvalResult, verbose: boolean, explained: Set<string>): DetailLine[] =>
-  environmentLines(colors(false), e, verbose, explained, 2).map((text) => ({
+const compareLines = (
+  e: EvalResult,
+  verbose: boolean,
+  explained: Set<string>,
+  interactive = false,
+): DetailLine[] =>
+  environmentLines(colors(false), e, verbose, explained, 2, interactive).map((text) => ({
     depth: 0,
     text: text.slice(2),
   }))
@@ -209,8 +208,13 @@ function errorLines(cells: CellResult[], failedEval: boolean): DetailLine[] {
  * Per-trial breakdown as `reeval show` prints it (`layout.ts`'s `trialBreakdownLines`),
  * converted to `DetailLine[]`.
  */
-const trialDetail = (e: EvalResult, cells: CellResult[], verbose: boolean): DetailLine[] =>
-  trialBreakdownEntries(colors(false), e, cells, verbose, 2).map((entry) => ({
+const trialDetail = (
+  e: EvalResult,
+  cells: CellResult[],
+  verbose: boolean,
+  interactive = false,
+): DetailLine[] =>
+  trialBreakdownEntries(colors(false), e, cells, verbose, 2, interactive).map((entry) => ({
     depth: 0,
     text: entry.text.slice(2),
     ...(entry.full ? { only: 'full' as const } : entry.compact ? { only: 'compact' as const } : {}),
@@ -331,6 +335,7 @@ export function evalRow(
   remarks: Remark[],
   verbose = false,
   host?: string,
+  interactive = false,
 ): StatusRow {
   const cells = cellsOf(e)
   const decide = deciding(cells)
@@ -339,14 +344,17 @@ export function evalRow(
   const isOracleRow = Boolean(record.oracle) || oracleCells.length > 0
   if (isOracleRow) {
     if (!oracleCells.length && !e.todo && !e.notRun && e.outcome === 'skipped') {
+      const detail = remarkLines(remarks, [])
+      if (interactive && !detail.length) {
+        detail.push({ depth: 0, text: 'No oracle — skipped.', tone: 'dim' })
+      }
       return {
         id: e.id,
         name: nameOf(e),
         icon: 'skipped',
         summary: 'no oracle',
-        detail: remarkLines(remarks, []),
+        detail,
         remarks: remarks.length,
-        compare: false,
       }
     }
     const oracleWarnings = [
@@ -374,6 +382,13 @@ export function evalRow(
           ...remarkLines(remarks, notes),
         ]
       : remarkLines(remarks, [])
+    if (interactive && !detail.length) {
+      detail.push({
+        depth: 0,
+        text: e.todo ? 'Todo — no trials ran.' : e.notRun ? 'Not run.' : 'Skipped — no trials ran.',
+        tone: 'dim',
+      })
+    }
     return {
       id: e.id,
       name: nameOf(e),
@@ -381,17 +396,13 @@ export function evalRow(
       summary: oracleCells.length
         ? `${passedCount}/${plural(oracleCells.length, 'oracle')} as expected`
         : gateSummary(e),
-      ...(failedOracleCells.length ? { missed: true } : {}),
       detail,
       remarks: remarks.length + notes.length,
-      compare: false,
-      oracle: oracleCells.length > 0,
     }
   }
   const compare = cells.some((c) => c.baseline)
-  const multiCell = new Set(cells.map((c) => c.key)).size > 1
   const failedEval = iconOf(e) === 'fail'
-  const rowsShown = expands(e, verbose) || notRunCases(e).length > 0
+  const rowsShown = interactive || expands(e, verbose) || notRunCases(e).length > 0
   const target = cells.filter((c) => e.scored.some((a) => a.cell === c.key))
   const explained = new Set(rowsShown ? target.map((c) => c.key) : [])
   const notes = ran
@@ -408,16 +419,24 @@ export function evalRow(
       compare ? environmentOf(c) : harnessLabel(record, c),
     ),
   ]
-  const detail = ran
+  const hasTrials = ran > 0 || (interactive && (e.scored.length > 0 || notRunCases(e).length > 0))
+  const detail = hasTrials
     ? [
-        ...compareLines(e, verbose, explained),
-        ...(rowsShown ? trialDetail(e, cells, verbose) : []),
+        ...compareLines(e, verbose, explained, interactive),
+        ...(rowsShown ? trialDetail(e, cells, verbose, interactive) : []),
         ...(rowsShown ? errorLines(compare ? target : decide, failedEval) : []),
         ...(failedEval ? snapshotLines(cells, host) : []),
         ...answers,
         ...remarkLines(remarks, notes),
       ]
     : remarkLines(remarks, [])
+  if (interactive && !detail.length) {
+    detail.push({
+      depth: 0,
+      text: e.todo ? 'Todo — no trials ran.' : e.notRun ? 'Not run.' : 'Skipped — no trials ran.',
+      tone: 'dim',
+    })
+  }
   const summary = gateSummary(e)
   const gateLine = gateStatusLine(e)
   const judged =
@@ -425,6 +444,7 @@ export function evalRow(
     !e.notRun &&
     e.outcome !== 'skipped' &&
     e.outcome !== 'canceled' &&
+    Boolean(gateLine) &&
     gateLine !== summary
   return {
     id: e.id,
@@ -432,11 +452,8 @@ export function evalRow(
     icon: iconOf(e),
     summary,
     ...(judged ? { target: gateLine } : {}),
-    ...(!compare && expands(e, false) ? { missed: true } : {}),
     detail,
     remarks: remarks.length + notes.length,
-    compare: compare || multiCell,
-    ...(ran && answers.length && !e.gated ? { answers: true } : {}),
   }
 }
 
@@ -449,11 +466,11 @@ const aligned = (
   return rows.map(([label, text]) => ({ depth, text: `${label.padEnd(w)}  ${text}` }))
 }
 
-/** Each eval-level question answer (report-only). */
+/** Each eval-level question answer. */
 function questionLines(questions: QuestionResult[]): DetailLine[] {
   if (!questions.length) return []
   return [
-    { depth: 0, text: 'Questions (report-only):', tone: 'heading' },
+    { depth: 0, text: 'Questions:', tone: 'heading' },
     ...questions.flatMap((q): DetailLine[] => {
       if (q.mode === 'freeform') {
         const head = {
@@ -556,6 +573,8 @@ export type ListInput = {
   suite: SuiteResult
   remarks: RunRemarks | null
   verbose: boolean
+  /** Populate every row's detail so an interactive TUI can open passing/report-only evals too. */
+  interactive?: boolean
   /** Trials the run planned that this resume's filters left out. */
   notRun?: number
   /** The host the run is on, when it isn't this one: the paths the list names are there. */
@@ -592,16 +611,18 @@ export function statusList(input: ListInput): StatusList {
         shown.filter((r) => r.evalId === e.path),
         input.verbose,
         input.host,
+        input.interactive ?? false,
       ),
     ),
   }))
   const tokens = formatUsage(record.cost.usage)
+  const cost = formatCost(runCost(record.cost))
   const oracleSummary = record.oracle ? oracleTallyText(suite) : ''
   const done = [
     `Done in ${formatDuration(record.durationMs)}`,
     oracleSummary || tallyText(suite) || 'nothing ran',
     tokens,
-    formatCost(runCost(record.cost)),
+    cost && `Total ${cost}`,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -621,9 +642,15 @@ export function statusList(input: ListInput): StatusList {
   return { files, errors: suite.errors, done, notes, hiddenRemarks: hidden }
 }
 
-/** The pointers under the closing line: the studio and the run's summary.md. */
-export const pointerLine = (summaryPath: string, host?: string) =>
-  `Browse it: reeval studio · summary ${onHost(summaryPath, host)}`
+/** The pointers under the closing line: the studio (when shown and outside a playground) and the run's summary.md. */
+export const pointerLine = (
+  summaryPath: string,
+  host?: string,
+  env: NodeJS.ProcessEnv = process.env,
+) =>
+  !COMMANDS.studio?.hidden && !inPlayground(env)
+    ? `Browse it: reeval studio · summary ${onHost(summaryPath, host)}`
+    : `Summary: ${onHost(summaryPath, host)}`
 
 /** A path the run printed, marked with the run's host when it's another one's. */
 export const onHost = (path: string, host?: string) => (host ? `${path} (on ${host})` : path)

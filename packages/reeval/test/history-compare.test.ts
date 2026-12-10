@@ -357,9 +357,13 @@ export default defineEval({
       ['reports', 'same'],
     ])
     const md = (await runCli(p.dir, ['diff', '--md'])).stdout
-    assert.match(md, /^\| reports \| outcome .* \| -100 pts \| Report only \|/m)
+    assert.match(md, /^\| reports \| outcome .* \| -100 pts \| — \| ungated \|/m)
     assert.match(md, /^\| demoted \| outcome .* \| Worse \|/m)
-    assert.doesNotMatch(md, /Unchanged/, "--md doesn't call a report-only flip unchanged")
+    assert.doesNotMatch(
+      md,
+      /Unchanged|Report only/,
+      "--md doesn't call an ungated flip unchanged or report-only",
+    )
 
     await writeFile(join(p.dir, 'evals/added.eval.ts'), flip('false'))
     assert.equal((await runCli(p.dir, ['run'], { env: { REEVAL_TEST_BREAK: '1' } })).code, 1)
@@ -548,8 +552,8 @@ export default defineEval({
       changes: ['gate changed'],
       gate: { base: 'anyPass()', head: 'allPass()', rescored: 'fail' },
       scores: {
-        base: { meanScore: 0.5, passAtK: 1, passHatK: 0 },
-        head: { meanScore: 0.5, passAtK: 1, passHatK: 0 },
+        base: { meanScore: 0.5 },
+        head: { meanScore: 0.5 },
       },
     })
 
@@ -635,6 +639,43 @@ export default defineEval({
     const [family] = await rows()
     assert.equal(family?.status, 'regressed')
     assert.equal((await runCli(p.dir, ['diff', '--fail-on-regression'])).code, 1)
+  })
+
+  test('multi-case allPass() → anyPass() rescores per case so a 0/2 failing case is not marked regressed', async () => {
+    const evalFile = (gate: string) => `import { ${gate}, defineEval } from 'reeval'
+export default defineEval({
+  trials: 2,
+  gate: ${gate}(),
+  cases: [{ key: 'passing' }, { key: 'failing' }],
+  async task(c) {
+    await c.send('go')
+    if (c.case.key === 'failing') throw new Error('always fails')
+  },
+})
+`
+    const p = await gitProject('compare-cases-any-pass', {
+      'reeval.config.ts': fakeConfig(),
+      'evals/mixed.eval.ts': evalFile('allPass'),
+    })
+    assert.equal((await runCli(p.dir, ['run', '--record'])).code, 1)
+    await writeFile(join(p.dir, 'evals/mixed.eval.ts'), evalFile('anyPass'))
+    assert.equal((await runCli(p.dir)).code, 1)
+
+    const diffJson = await runCli(p.dir, ['diff', '--json'])
+    assert.equal(diffJson.code, 0, diffJson.stderr)
+    const [row] = JSON.parse(diffJson.stdout).rows as Array<{
+      id: string
+      status: string
+      base: string
+      head: string
+      gate?: { base: string; head: string; rescored: string }
+    }>
+    assert.equal(row?.id, 'mixed')
+    assert.equal(row?.base, 'fail')
+    assert.equal(row?.head, 'fail')
+    assert.deepEqual(row?.gate, { base: 'allPass()', head: 'anyPass()', rescored: 'fail' })
+    assert.equal(row?.status, 'same', 'identical failing case must not be marked regressed')
+    assert.equal((await runCli(p.dir, ['diff', '--fail-on-regression'])).code, 0)
   })
 
   test('reeval compare has one row for an eval with cases without a gate, its cases inside it', async () => {
@@ -1086,10 +1127,10 @@ describe('records from a newer reeval', () => {
   test('a newer schemaVersion: reeval show says to upgrade reeval, and the other readers skip it with a warning', async () => {
     const p = await fixture(OLD)
     await future(p.dir, (r) => {
-      r.schemaVersion = 5
+      r.schemaVersion = 7
     })
     const upgrade =
-      /written by a newer reeval \(schemaVersion 5; this reeval reads up to 4\)\. Upgrade reeval to read it\./
+      /written by a newer reeval \(schemaVersion 7; this reeval reads up to 6\)\. Upgrade reeval to read it\./
     const shown = await runCli(p.dir, ['show', newRun])
     assert.notEqual(shown.code, 0, shown.stdout + shown.stderr)
     assert.match(shown.stderr, upgrade)

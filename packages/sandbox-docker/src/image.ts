@@ -49,15 +49,15 @@ export const HARNESS_PACKAGES: Record<
   },
   antigravity: {
     name: '@reeval/harness-antigravity',
-    version: '0.1.18',
+    version: '0.1.20',
   },
   opencode: {
     name: '@reeval/harness-opencode',
-    version: '0.2.17',
+    version: '0.2.18',
   },
   goose: {
     name: '@reeval/harness-goose',
-    version: '0.1.18',
+    version: '0.1.19',
   },
   pi: {
     name: '@reeval/harness-pi',
@@ -69,11 +69,11 @@ export const HARNESS_PACKAGES: Record<
   },
   fx: {
     name: '@reeval/harness-fx',
-    version: '0.1.14',
+    version: '0.1.17',
   },
   'grok-build': {
     name: '@reeval/harness-grok-build',
-    version: '0.1.13',
+    version: '0.1.15',
   },
 }
 

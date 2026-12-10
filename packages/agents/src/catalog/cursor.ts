@@ -15,7 +15,7 @@ export const cursor = {
   // The bootstrap installs `@cursor/sdk` with npm, which picks its build for the platform.
   platforms: ['linux', 'darwin'],
   reasoning: 'streamed',
-  reasoningTokens: false,
+  reasoningTokens: true,
   credential: 'CURSOR_API_KEY',
   // Web search and fetch: CURSOR_SDK_RECOVERED_TOOLS.
   unreported: cursorUnreported,
