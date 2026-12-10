@@ -2942,6 +2942,12 @@ export const inventory: InventoryFeature[] = [
     unit: ['reeval/test/sessions-insights.test.ts'],
   },
   {
+    id: 'sessions.oneShot',
+    area: 'CLI and runner',
+    name: '`reeval sessions` one-shot rate of edit turns, overall, by model and by task type classified from metadata only',
+    unit: ['reeval/test/sessions-one-shot.test.ts'],
+  },
+  {
     id: 'sessions.dashboard',
     area: 'CLI and runner',
     name: '`reeval sessions` TUI dashboard: summary boxes that open into full lists, and a per-project switcher',

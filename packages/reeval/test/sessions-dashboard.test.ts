@@ -131,7 +131,7 @@ describe('dashboard boxes', () => {
     const boxes = buildDashboardBoxes(snap.report)
     assert.deepEqual(
       boxes.map((b) => b.id),
-      ['sessions', 'friction', 'thrash', 'longTurns', 'tokens', 'context'],
+      ['sessions', 'friction', 'thrash', 'oneShot', 'longTurns', 'tokens', 'context'],
     )
     const byId = Object.fromEntries(boxes.map((b) => [b.id, b]))
 
@@ -179,7 +179,7 @@ describe('dashboard rendering', () => {
         assert.ok(stripAnsi(l.text).length <= width, `too wide: ${l.text}`)
       }
       const perBox = DASHBOARD_BOX_ROWS + 4
-      const rowsOfBoxes = width >= 110 ? 3 : 6
+      const rowsOfBoxes = width >= 110 ? 4 : 7
       assert.equal(lines.length, perBox * rowsOfBoxes)
       assert.ok(lines[0]?.text.includes('1 Session log'))
       // Colors on: same visible layout.
@@ -229,12 +229,13 @@ describe('reduceDashboardKey', () => {
     s = step(s, { input: '', rightArrow: true, columns: 140 })
     assert.equal(s.box, 'friction', 'no wrap past the right edge')
     s = step(s, { input: '', downArrow: true, columns: 140 })
-    assert.equal(s.box, 'longTurns')
+    assert.equal(s.box, 'oneShot')
     s = step(s, { input: '', leftArrow: true, columns: 140 })
     assert.equal(s.box, 'thrash')
     s = step(s, { input: '', downArrow: true, columns: 140 })
     s = step(s, { input: '', downArrow: true, columns: 140 })
-    assert.equal(s.box, 'tokens', 'stops at the last row')
+    s = step(s, { input: '', downArrow: true, columns: 140 })
+    assert.equal(s.box, 'context', 'stops at the last row')
     s = step(s, { input: '2', columns: 140 })
     assert.equal(s.box, 'friction')
   })
@@ -384,7 +385,7 @@ describe('dashboard review fixes', () => {
   test('the selection and expanded rows follow their items when rows reorder', () => {
     const snap = loadTuiSnapshot({ cwd: recordedRepo() })
     let st = createInitialTuiState(snap)
-    st = press(st, { input: '5' }, { input: '', return: true }, { input: '', downArrow: true })
+    st = press(st, { input: '6' }, { input: '', return: true }, { input: '', downArrow: true })
     const selected = st.dashboard.row
     st = press(st, { input: '', rightArrow: true })
     assert.ok(selected && st.dashboard.expanded.has(selected))

@@ -1864,7 +1864,7 @@ export function renderTuiFrame(
     body = renderDashboardLines(state.dashboard, buildDashboardBoxes(r), width, c)
     footerHint =
       state.dashboard.open === null
-        ? '↑↓←→ move  ·  Enter open  ·  1-6 box  ·  t/T period  ·  c compare  ·  p project  ·  Tab threads  ·  r refresh  ·  q quit'
+        ? '↑↓←→ move  ·  Enter open  ·  1-7 box  ·  t/T period  ·  c compare  ·  p project  ·  Tab threads  ·  r refresh  ·  q quit'
         : '↑↓ move  ·  → details  ·  Enter open session  ·  ← back  ·  t/T period  ·  p project  ·  q quit'
   } else if (state.tab === 'overview') {
     body = renderOverviewLines(state, width, c)
@@ -1903,7 +1903,7 @@ const HINT_SEP = '  ·  '
 
 /** Key hints a narrow footer drops, in this order, so the ones left (and `q quit`) aren't cut. */
 const OPTIONAL_HINTS = [
-  '1-6 box',
+  '1-7 box',
   '1-4 section',
   'g/G top/end',
   'r refresh',
