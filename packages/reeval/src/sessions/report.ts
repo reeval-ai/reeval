@@ -12,7 +12,7 @@ import {
   readLatestSnapshotHash,
   readSnapshotFiles,
 } from './db.ts'
-import { drainPendingSpools } from './hook.ts'
+import { drainPendingSpools, recomputeStaleSessionTimes } from './hook.ts'
 import {
   computeSessionsInsights,
   MIN_TURNS_FOR_RELATIVE,
@@ -95,6 +95,7 @@ export type SlowToolCallStat = {
   tool: string
   /** Program name for `shell_exec`, normalized path for file tools, or tool name; never raw args. */
   label: string
+  /** The call's active time, not any time it waited on a permission prompt. */
   durationMs: number
   ok: boolean | null
 }
@@ -111,6 +112,7 @@ export type OutlierSessionStat = {
   harness: SessionHarness
   model: string | null
   turns: number
+  /** Active time: waits on the user and idle gaps left out (see `reeval sessions`); null when unknown. */
   durationMs: number | null
   lazyTokensRead: number
   toolErrors: number
@@ -141,6 +143,7 @@ export type SessionReportItem = {
   worktreePath?: string
   startedAt: string
   endedAt: string | null
+  /** Active time: waits on the user and idle gaps left out (see `reeval sessions`); null when unknown. */
   durationMs: number | null
   gitBranch: string | null
   gitSha: string | null
@@ -179,6 +182,7 @@ export type SessionsReport = {
   harnessSplit: Record<SessionHarness, { count: number; pct: number }>
   models: Array<{ model: string; sessions: number; pct: number }>
   medianTurns: number
+  /** The median of the sessions' active times, over those whose time is known. */
   medianDurationMs: number | null
   totalToolCalls: number
   totalToolErrors: number
@@ -226,6 +230,13 @@ function pct(part: number, total: number): number {
   return Math.round((part / total) * 1000) / 10
 }
 
+/**
+ * An active time as shown: `12m 4s active`. Unknown when it wasn't measured, or when a session
+ * an older reeval recorded has no transcript left to measure it from.
+ */
+const activeTime = (ms: number | null) =>
+  ms !== null ? `${formatDuration(ms)} active` : 'active time unknown'
+
 /** One subagent on a line: type, label, duration, tools, tokens and okf reads, then its state. */
 function formatAgentLine(a: Omit<SessionAgentRecord, 'sessionId'>): string {
   const tokens =
@@ -237,7 +248,7 @@ function formatAgentLine(a: Omit<SessionAgentRecord, 'sessionId'>): string {
         ]
   const parts = [
     `${a.agentType ?? 'agent'}${a.description ? `: ${a.description}` : ''}`,
-    a.durationMs !== null ? formatDuration(a.durationMs) : 'active',
+    activeTime(a.durationMs),
     `${plural(a.toolCalls, 'tool')}${a.toolErrors > 0 ? ` (${a.toolErrors} err)` : ''}`,
     ...tokens,
     `lazy ~${formatNum(a.lazyTokensRead)}`,
@@ -510,6 +521,7 @@ export function buildSessionsReport(options: {
 
   // Flush any pending/active Cursor spools before querying SQLite.
   drainPendingSpools(repoRoot, dbPath)
+  recomputeStaleSessionTimes(repoRoot, dbPath, options.env)
 
   if (!existsSync(dbPath)) {
     return emptyReport(
@@ -966,7 +978,7 @@ function detectOutliers(
     const reasons: string[] = []
     if (s.turns >= turnCutoff) reasons.push(`high turns (${s.turns})`)
     if (s.durationMs !== null && s.durationMs >= durationCutoff) {
-      reasons.push(`long duration (${formatDuration(s.durationMs)})`)
+      reasons.push(`long active time (${formatDuration(s.durationMs)})`)
     }
     if (s.lazyTokensRead >= lazyCutoff) {
       reasons.push(`heavy lazy context (~${formatNum(s.lazyTokensRead)} tok)`)
@@ -1616,7 +1628,7 @@ export function formatSessionsReport(r: SessionsReport, options?: { verbose?: bo
         s.model || 'unknown-model',
         s.gitBranch || '(no branch)',
         formatClockHHMM(s.startedAt),
-        s.durationMs !== null ? formatDuration(s.durationMs) : 'active',
+        activeTime(s.durationMs),
         `${s.turns}t`,
         `${plural(s.toolCalls, 'tool')}${s.toolErrors > 0 ? ` (${s.toolErrors} err)` : ''}`,
         `eager ~${formatNum(s.eagerTokens)}`,
@@ -1894,7 +1906,7 @@ export function formatSessionsMarkdown(r: SessionsReport, options?: { verbose?: 
         s.model || 'unknown-model',
         s.gitBranch || '(no branch)',
         formatClockHHMM(s.startedAt),
-        s.durationMs !== null ? formatDuration(s.durationMs) : 'active',
+        activeTime(s.durationMs),
         `${s.turns}t`,
         `${plural(s.toolCalls, 'tool')}${s.toolErrors > 0 ? ` (${s.toolErrors} err)` : ''}`,
         `eager ~${formatNum(s.eagerTokens)}`,

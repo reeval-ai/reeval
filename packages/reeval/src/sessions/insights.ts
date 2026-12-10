@@ -64,8 +64,8 @@ export type LongTurnItem = {
   startedAt: string | null
   activeMs: number
   /**
-   * Wall time the main agent spent in tool calls, overlapping calls counted once. A subagent's
-   * time counts as its spawning call's.
+   * Time the main agent spent in tool calls, from each call's active `durationMs`, overlapping
+   * calls counted once. A subagent's time counts as its spawning call's.
    */
   toolMs: number
   /** `activeMs - toolMs`: time the model spent generating between tool calls. */
@@ -573,7 +573,9 @@ function computeLongTurns(input: InsightsInput): {
         toolCalls++
         if (isFailed(e)) toolErrors++
         const d = e.durationMs ?? 0
-        const start = Date.parse(e.ts)
+        // Claude Code times a call from its call row; Cursor's hooks fire as it finishes.
+        const ts = Date.parse(e.ts)
+        const start = s.harness === 'cursor' ? ts - d : ts
         if (d > 0 && Number.isFinite(start)) intervals.push([start, start + d])
         if (d > 0 && (!slowest || d > slowest.durationMs)) {
           slowest = { label: callLabel(e), durationMs: d }

@@ -75,7 +75,7 @@ function recordSession(repo: string, id: string, day: string): void {
             type: 'tool_use',
             id: `${id}-a`,
             name: 'Bash',
-            input: { command: `gh pr view ${id.length} --repo acme/thing` },
+            input: { command: `gh pr view ${id.length} --repo acme/thing`, timeout: 300_000 },
           },
         ],
       },
@@ -140,6 +140,7 @@ describe('dashboard boxes', () => {
       ['2026-12-02', '2026-12-01'],
     )
     assert.equal(byId.sessions?.rows[0]?.sessionId, 'sess-bbbb')
+    assert.match(byId.sessions?.summary ?? '', /median 3m 10s active/)
 
     const friction = byId.friction?.rows[0]
     assert.equal(friction?.cells[2], 'gh pr view <arg> --repo <arg>')

@@ -9,10 +9,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import {
   deleteSessions,
+  getSession,
   listRepoRoots,
   listSessionEvents,
   listTurnsForSessions,
   openSessionsDb,
+  SESSION_TIME_RULES,
   upsertSessionWithEvents,
 } from '../src/sessions/db.ts'
 import { ingestHookPayload } from '../src/sessions/hook.ts'
@@ -408,6 +410,254 @@ describe('transcript per-turn capture and error signatures', () => {
     const serialized = JSON.stringify(parsed.events)
     assert.equal(serialized.includes('secret-file.txt'), false)
     assert.equal(serialized.includes('/home/me'), false)
+  })
+
+  test('leaves idle gaps inside a turn out of its active time', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reeval-insights-t-'))
+    dirs.push(dir)
+    const toolUse = (timestamp: string, id: string, name: string, input: unknown) => ({
+      type: 'assistant',
+      timestamp,
+      message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
+    })
+    const toolResult = (timestamp: string, id: string) => ({
+      type: 'user',
+      timestamp,
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] },
+    })
+    const text = (timestamp: string) => ({
+      type: 'assistant',
+      timestamp,
+      message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+    })
+    const path = writeJsonl(join(dir, 't.jsonl'), [
+      {
+        type: 'user',
+        timestamp: '2026-12-07T16:00:00Z',
+        message: { role: 'user', content: 'fix it' },
+      },
+      toolUse('2026-12-07T16:00:05Z', 'b1', 'Bash', { command: 'pnpm test' }),
+      toolResult('2026-12-07T16:00:35Z', 'b1'),
+      // 90 minutes waiting on the user's answer.
+      toolUse('2026-12-07T16:00:40Z', 'q1', 'AskUserQuestion', { questions: [] }),
+      toolResult('2026-12-07T17:30:00Z', 'q1'),
+      text('2026-12-07T17:30:10Z'),
+      // Overnight with no row: a permission prompt nobody answered until morning.
+      toolUse('2026-12-07T17:30:20Z', 'b2', 'Bash', { command: 'git push' }),
+      toolResult('2026-12-08T09:00:00Z', 'b2'),
+      text('2026-12-08T09:00:20Z'),
+      {
+        type: 'user',
+        timestamp: '2026-12-08T09:00:21Z',
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }],
+        },
+      },
+      // Compaction replays the conversation under the first prompt's older timestamp.
+      {
+        type: 'user',
+        isCompactSummary: true,
+        isVisibleInTranscriptOnly: true,
+        timestamp: '2026-12-07T15:00:00Z',
+        message: { role: 'user', content: 'This session is being continued from a previous one' },
+      },
+      text('2026-12-08T09:00:30Z'),
+      // A foreground subagent works for 20 minutes with no row in this transcript.
+      {
+        type: 'user',
+        timestamp: '2026-12-08T10:00:00Z',
+        message: { role: 'user', content: 'review it' },
+      },
+      toolUse('2026-12-08T10:00:05Z', 'a1', 'Agent', { prompt: 'review' }),
+      toolResult('2026-12-08T10:20:05Z', 'a1'),
+    ])
+    const parsed = parseTranscriptJsonl(path, dir)
+    assert.equal(parsed.turns, 2, 'neither the interrupt marker nor the summary starts a turn')
+    assert.deepEqual(
+      parsed.turnStats.map((t) => [t.turn, t.startedAt, t.activeMs]),
+      [
+        [1, '2026-12-07T16:00:00Z', 90_000],
+        [2, '2026-12-08T10:00:00Z', 1_205_000],
+      ],
+    )
+    assert.equal(parsed.activeDurationMs, 1_295_000)
+    const durations = Object.fromEntries(
+      parsed.events
+        .filter((e) => e.tool)
+        .map((e) => [e.type === 'shell_exec' ? e.command : e.tool, e.durationMs]),
+    )
+    assert.equal(durations['pnpm test'], 30_000)
+    assert.equal(durations['git push'], 0, 'the overnight prompt is not tool time')
+    assert.equal(durations.AskUserQuestion, undefined, 'the user’s wait is not a tool duration')
+    assert.equal(durations.Agent, 1_200_000)
+  })
+
+  test('leaves a call’s idle wait out of a long turn’s tool time and slowest call', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reeval-insights-t-'))
+    dirs.push(dir)
+    const bash = (timestamp: string, id: string, command: string) => ({
+      type: 'assistant',
+      timestamp,
+      message: {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }],
+      },
+    })
+    const result = (timestamp: string, id: string) => ({
+      type: 'user',
+      timestamp,
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id }] },
+    })
+    const path = writeJsonl(join(dir, 't.jsonl'), [
+      { type: 'user', timestamp: '2026-12-01T10:00:00Z', message: { role: 'user', content: 'go' } },
+      bash('2026-12-01T10:03:00Z', 'b1', 'pnpm test'),
+      result('2026-12-01T10:04:00Z', 'b1'),
+      // Two hours on a permission prompt before the push ran.
+      bash('2026-12-01T10:04:10Z', 'b2', 'git push'),
+      result('2026-12-01T12:04:10Z', 'b2'),
+      {
+        type: 'assistant',
+        timestamp: '2026-12-01T12:04:20Z',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+      },
+    ])
+    const parsed = parseTranscriptJsonl(path, dir)
+    const { longTurns } = computeSessionsInsights({
+      sessions: [session({ sessionId: 's1' })],
+      eventsBySession: new Map([['s1', parsed.events]]),
+      turnsBySession: new Map([['s1', parsed.turnStats]]),
+    })
+    const [turn] = longTurns
+    assert.equal(turn?.activeMs, 260_000)
+    assert.deepEqual(turn?.slowest, { label: 'pnpm test', durationMs: 60_000 })
+    assert.equal(turn?.toolMs, 60_000)
+    assert.equal(turn?.modelMs, 200_000)
+  })
+
+  test('counts what a call shows it ran, and none of a wait it shows it had', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reeval-insights-t-'))
+    dirs.push(dir)
+    const call = (timestamp: string, id: string, name: string, input: unknown) => ({
+      type: 'assistant',
+      timestamp,
+      message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
+    })
+    const result = (timestamp: string, id: string, content: string, isError = false) => ({
+      type: 'user',
+      timestamp,
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }],
+      },
+    })
+    const path = writeJsonl(join(dir, 't.jsonl'), [
+      { type: 'user', timestamp: '2026-12-01T10:00:00Z', message: { role: 'user', content: 'go' } },
+      // Runs into its 10-minute timeout: the full 10 minutes count, past the idle cutoff.
+      call('2026-12-01T10:00:00Z', 'b1', 'Bash', { command: 'pnpm e2e', timeout: 600_000 }),
+      result('2026-12-01T10:10:02Z', 'b1', 'Exit code 143\nCommand timed out after 10m 0s', true),
+      // 13 minutes on a permission prompt, then 120s running before Claude Code backgrounded it.
+      call('2026-12-01T10:10:02Z', 'b2', 'Bash', { command: 'gh pr checks --watch' }),
+      result(
+        '2026-12-01T10:25:02Z',
+        'b2',
+        'Command did not complete within its 120s timeout and was moved to the background (ID: b1)',
+      ),
+      // Rejected after four minutes on its prompt: it never ran.
+      call('2026-12-01T10:25:02Z', 'b3', 'Bash', { command: 'rm -rf build' }),
+      result(
+        '2026-12-01T10:29:02Z',
+        'b3',
+        "The user doesn't want to proceed with this tool use. The tool use was rejected.",
+        true,
+      ),
+      // Five minutes for a call that can run for two: it waited, for an unknown part of it.
+      call('2026-12-01T10:29:02Z', 'b4', 'Bash', { command: 'git push' }),
+      result('2026-12-01T10:34:02Z', 'b4', 'ok'),
+      // Nine minutes inside a nine-and-a-half-minute timeout: it could have run all of it.
+      call('2026-12-01T10:34:02Z', 'b5', 'Bash', { command: 'pnpm build', timeout: 570_000 }),
+      result('2026-12-01T10:43:02Z', 'b5', 'ok'),
+      // A subagent that worked 20 of the 2 hours its call was open.
+      call('2026-12-01T10:43:02Z', 'a1', 'Agent', { prompt: 'review' }),
+      result('2026-12-01T12:43:02Z', 'a1', 'done'),
+    ])
+    const parsed = parseTranscriptJsonl(path, dir, {
+      subagentActiveMs: new Map([['a1', 1_200_000]]),
+    })
+    const durations = Object.fromEntries(
+      parsed.events
+        .filter((e) => e.tool)
+        .map((e) => [e.type === 'shell_exec' ? e.command : e.tool, e.durationMs]),
+    )
+    assert.deepEqual(durations, {
+      'pnpm e2e': 600_000,
+      'gh pr checks --watch': 120_000,
+      'rm -rf build': 0,
+      'git push': 0,
+      'pnpm build': 540_000,
+      Agent: 1_200_000,
+    })
+    assert.equal(parsed.activeDurationMs, 600_000 + 120_000 + 540_000 + 1_200_000)
+  })
+
+  test('times each tool call, so a long turn has a slowest call and a model share', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reeval-insights-t-'))
+    dirs.push(dir)
+    const path = writeJsonl(join(dir, 't.jsonl'), [
+      { type: 'user', timestamp: '2026-12-01T10:00:00Z', message: { role: 'user', content: 'go' } },
+      {
+        type: 'assistant',
+        timestamp: '2026-12-01T10:00:10Z',
+        message: {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool_use',
+              id: 't1',
+              name: 'Bash',
+              input: { command: 'pnpm test', timeout: 300_000 },
+            },
+          ],
+        },
+      },
+      {
+        type: 'user',
+        timestamp: '2026-12-01T10:02:40Z',
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1' }] },
+      },
+      {
+        type: 'assistant',
+        timestamp: '2026-12-01T10:02:50Z',
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'tool_use', id: 't2', name: 'Read', input: { file_path: join(dir, 'a.ts') } },
+          ],
+        },
+      },
+      {
+        type: 'user',
+        timestamp: '2026-12-01T10:02:51Z',
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't2' }] },
+      },
+      {
+        type: 'assistant',
+        timestamp: '2026-12-01T10:03:20Z',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+      },
+    ])
+    const parsed = parseTranscriptJsonl(path, dir)
+    const { longTurns } = computeSessionsInsights({
+      sessions: [session({ sessionId: 's1' })],
+      eventsBySession: new Map([['s1', parsed.events]]),
+      turnsBySession: new Map([['s1', parsed.turnStats]]),
+    })
+    assert.equal(longTurns.length, 1)
+    const [turn] = longTurns
+    assert.equal(turn?.activeMs, 200_000)
+    assert.deepEqual(turn?.slowest, { label: 'pnpm test', durationMs: 150_000 })
+    assert.equal(turn?.toolMs, 151_000)
+    assert.equal(turn?.modelMs, 49_000)
   })
 
   test('folds subagent tokens into the turn that spawned them', () => {
@@ -865,6 +1115,197 @@ describe('Cursor per-turn stats', () => {
       db.close()
     }
   })
+
+  test('leave out question waits and long gaps no call or subagent ran in', () => {
+    const repo = makeRepo()
+    const id = 'cursor-waits'
+    const send = (event: string, ts: string, extra: Record<string, unknown> = {}) =>
+      ingestHookPayload('cursor', { session_id: id, cwd: repo, timestamp: ts, ...extra }, event)
+    const tool = (ts: string, tool_name: string, extra: Record<string, unknown> = {}) =>
+      send('postToolUse', ts, { tool_name, tool_input: {}, ...extra })
+    send('sessionStart', '2026-12-01T10:00:00Z')
+    send('beforeSubmitPrompt', '2026-12-01T10:00:00Z')
+    // 10s of thinking, then 19m 50s waiting on the answer.
+    tool('2026-12-01T10:20:00Z', 'AskQuestion', { duration: 1_190_000 })
+    tool('2026-12-01T10:20:30Z', 'run_terminal_cmd', { tool_input: { command: 'pnpm test' } })
+    // A 15-minute run Cursor timed.
+    tool('2026-12-01T10:35:30Z', 'run_terminal_cmd', {
+      tool_input: { command: 'pnpm e2e' },
+      duration: 900_000,
+    })
+    // 20 minutes with nothing running.
+    tool('2026-12-01T10:55:30Z', 'read_file', { tool_input: { target_file: 'a.ts' } })
+    send('subagentStart', '2026-12-01T10:56:00Z', { subagent_id: 'task-1' })
+    send('subagentStop', '2026-12-01T11:10:00Z', {
+      subagent_id: 'task-1',
+      child_conversation_id: 'child-1',
+    })
+    tool('2026-12-01T11:10:05Z', 'Task')
+    send('stop', '2026-12-01T11:10:15Z')
+    send('sessionEnd', '2026-12-01T11:11:00Z')
+
+    const db = openSessionsDb()
+    try {
+      const turns = listTurnsForSessions(db, [id]).get(id) ?? []
+      const expected = 10_000 + 30_000 + 900_000 + 0 + 840_000 + 10_000
+      assert.deepEqual(
+        turns.map((t) => [t.turn, t.activeMs]),
+        [[1, expected]],
+      )
+      assert.equal(getSession(db, id)?.durationMs, expected)
+      assert.deepEqual(
+        listSessionEvents(db, id)
+          .filter((e) => e.durationMs !== undefined)
+          .map((e) => [e.tool, e.durationMs]),
+        [['run_terminal_cmd', 900_000]],
+        'the question’s wait is not a call’s duration',
+      )
+    } finally {
+      db.close()
+    }
+    const longTurn = buildSessionsReport({ cwd: repo }).insights.longTurns[0]
+    assert.equal(longTurn?.toolMs, 900_000)
+    assert.equal(longTurn?.slowest?.durationMs, 900_000)
+  })
+})
+
+describe('sessions an older reeval measured', () => {
+  /** Puts back the times an older reeval stored, start to end, and marks them measured by it. */
+  const ageTimes = (id: string, ms: number, turns?: number) => {
+    const db = new DatabaseSync(process.env.REEVAL_SESSIONS_DB as string)
+    db.prepare(
+      'UPDATE sessions SET time_rules = NULL, duration_ms = ?, turns = COALESCE(?, turns) WHERE session_id = ?',
+    ).run(ms, turns ?? null, id)
+    db.close()
+  }
+  const claudeHome = () => {
+    const home = mkdtempSync(join(tmpdir(), 'reeval-claude-home-'))
+    dirs.push(home)
+    mkdirSync(join(home, 'projects', 'repo'), { recursive: true })
+    return home
+  }
+  const recordClaude = (repo: string, transcript: string, id: string) => {
+    writeJsonl(transcript, [
+      { type: 'user', timestamp: '2026-12-01T10:00:00Z', message: { role: 'user', content: 'go' } },
+      {
+        type: 'assistant',
+        requestId: 'r1',
+        timestamp: '2026-12-01T10:00:05Z',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 'q', name: 'AskUserQuestion', input: {} }],
+        },
+      },
+      {
+        type: 'user',
+        timestamp: '2026-12-01T10:30:00Z',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: 'q', content: 'a' }],
+        },
+      },
+      {
+        type: 'assistant',
+        requestId: 'r2',
+        timestamp: '2026-12-01T10:30:10Z',
+        message: { role: 'assistant', content: [] },
+      },
+    ])
+    ingestHookPayload(
+      'claude-code',
+      { session_id: id, cwd: repo, transcript_path: transcript, timestamp: '2026-12-01T10:31:00Z' },
+      'SessionEnd',
+    )
+  }
+
+  test('are measured again from the Claude Code transcript, or cleared without it', () => {
+    const repo = makeRepo()
+    const home = claudeHome()
+    recordClaude(repo, join(home, 'projects', 'repo', 'kept.jsonl'), 'kept')
+    recordClaude(repo, join(repo, 'gone.jsonl'), 'gone')
+    rmSync(join(repo, 'gone.jsonl'))
+    const db0 = openSessionsDb()
+    const fresh = getSession(db0, 'kept')
+    const freshTurns = listTurnsForSessions(db0, ['kept']).get('kept')
+    db0.close()
+    assert.equal(fresh?.durationMs, 15_000, 'the 30-minute answer wait is left out')
+    ageTimes('kept', 1_860_000, 4)
+    ageTimes('gone', 1_860_000, 4)
+
+    const report = buildSessionsReport({
+      cwd: repo,
+      verbose: true,
+      env: { ...process.env, CLAUDE_CONFIG_DIR: home },
+    })
+    for (const text of [
+      formatSessionsReport(report, { verbose: true }),
+      formatSessionsMarkdown(report, { verbose: true }),
+    ]) {
+      assert.match(text, /15s active/)
+      assert.match(text, /active time unknown/)
+    }
+    const db = openSessionsDb()
+    try {
+      const kept = getSession(db, 'kept')
+      assert.equal(kept?.durationMs, 15_000)
+      assert.equal(kept?.turns, 1, 'the turn count is the transcript’s, not the larger stored one')
+      assert.deepEqual(listTurnsForSessions(db, ['kept']).get('kept'), freshTurns)
+      const gone = getSession(db, 'gone')
+      assert.equal(gone?.durationMs, null, 'no transcript: the time is unknown, not the old one')
+      assert.equal(gone?.turns, 4)
+      assert.deepEqual(
+        listTurnsForSessions(db, ['gone'])
+          .get('gone')
+          ?.map((t) => t.activeMs),
+        [null],
+      )
+      assert.ok(listSessionEvents(db, 'gone').every((e) => e.durationMs === undefined))
+      const rules = db.prepare('SELECT DISTINCT time_rules AS v FROM sessions').all()
+      assert.deepEqual(
+        rules.map((r) => r.v),
+        [SESSION_TIME_RULES],
+      )
+    } finally {
+      db.close()
+    }
+  })
+
+  test('a Cursor session is measured again from the events and turns it stored', () => {
+    const repo = makeRepo()
+    const id = 'cursor-old'
+    const send = (event: string, ts: string, extra: Record<string, unknown> = {}) =>
+      ingestHookPayload('cursor', { session_id: id, cwd: repo, timestamp: ts, ...extra }, event)
+    send('sessionStart', '2026-12-01T10:00:00Z')
+    send('beforeSubmitPrompt', '2026-12-01T10:00:00Z')
+    send('postToolUse', '2026-12-01T10:20:00Z', { tool_name: 'AskQuestion', duration: 1_190_000 })
+    send('stop', '2026-12-01T10:20:10Z')
+    send('sessionEnd', '2026-12-01T10:21:00Z')
+    // An older reeval stored the turn's span, the session's and the question's wait.
+    const old = new DatabaseSync(process.env.REEVAL_SESSIONS_DB as string)
+    old.prepare('UPDATE session_turns SET active_ms = 1210000 WHERE session_id = ?').run(id)
+    old
+      .prepare(
+        "UPDATE events SET duration_ms = 1190000 WHERE session_id = ? AND tool = 'AskQuestion'",
+      )
+      .run(id)
+    old.close()
+    ageTimes(id, 1_260_000)
+
+    buildSessionsReport({ cwd: repo })
+    const db = openSessionsDb()
+    try {
+      assert.equal(getSession(db, id)?.durationMs, 20_000)
+      assert.deepEqual(
+        listTurnsForSessions(db, [id])
+          .get(id)
+          ?.map((t) => t.activeMs),
+        [20_000],
+      )
+      assert.ok(listSessionEvents(db, id).every((e) => e.durationMs === undefined))
+    } finally {
+      db.close()
+    }
+  })
 })
 
 describe('reeval sessions report insights', () => {
@@ -891,7 +1332,10 @@ describe('reeval sessions report insights', () => {
                 type: 'tool_use',
                 id: `${id}-a`,
                 name: 'Bash',
-                input: { command: `gh pr view ${id.length} --repo acme/private-thing` },
+                input: {
+                  command: `gh pr view ${id.length} --repo acme/private-thing`,
+                  timeout: 300_000,
+                },
               },
             ],
           },

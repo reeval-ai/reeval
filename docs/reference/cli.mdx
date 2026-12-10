@@ -497,6 +497,18 @@ Commands:
 
 [//]: # (/generated:cli-help:sessions)
 
+| Time | What it counts |
+|---|---|
+| `active` (sessions, turns, `durationMs`, `activeMs`) | The gaps inside each turn, leaving out time the agent waited on you |
+| A call's duration (`Dur`, `Slowest call`, `toolMs`) | The part of the call's gap it could have run in |
+| `elapsed` | The wall-clock span of a live session that isn't recorded yet |
+
+Active time leaves out the time between turns, a question or plan waiting on your answer, a call you rejected at its permission prompt, and any gap over 10 minutes with nothing running. A long build or a running subagent still counts.
+
+Neither agent records how long a call waited on a permission prompt you approved. So a Claude Code Bash call counts no more than it says it ran, or its timeout, and a Cursor gap over 10 minutes counts only the call's reported duration.
+
+A session an older reeval recorded is measured again the next time you read it. A Claude Code session whose transcript is gone shows `active time unknown` (`null` in JSON).
+
 ## `reeval sessions init`
 
 The `reeval sessions init` command writes the hooks into `.claude/settings.local.json` and `.cursor/hooks.json` in the current checkout. Each hook runs `./node_modules/.bin/reeval`, then the main checkout's copy (a new git worktree usually has no `node_modules`), then `reeval` on your `PATH`, and exits 0 if none is found. Sessions recorded in a linked worktree are stored under the main checkout, so they stay after the worktree is removed.

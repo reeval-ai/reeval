@@ -145,8 +145,6 @@ export function parseClaudeSubagents(
       events.push({ ...rest, ...(turn !== undefined ? { turn } : {}), agentId })
     }
     const spawnDepth = typeof meta.spawnDepth === 'number' ? meta.spawnDepth : null
-    const wallMs =
-      parsed.firstTs && parsed.lastTs ? Date.parse(parsed.lastTs) - Date.parse(parsed.firstTs) : NaN
     const description = asString(meta.description)
     return {
       agent: {
@@ -161,8 +159,7 @@ export function parseClaudeSubagents(
         finished: meta.finished === true,
         startedAt: parsed.firstTs,
         endedAt: parsed.lastTs,
-        durationMs:
-          parsed.activeDurationMs ?? (Number.isFinite(wallMs) && wallMs >= 0 ? wallMs : null),
+        durationMs: parsed.activeDurationMs,
         inputTokens: parsed.inputTokens,
         outputTokens: parsed.outputTokens,
         cacheReadTokens: parsed.cacheReadTokens,

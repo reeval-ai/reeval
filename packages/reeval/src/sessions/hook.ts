@@ -13,6 +13,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import picomatch from 'picomatch'
@@ -20,10 +21,14 @@ import {
   getSession,
   listAgentsForSessions,
   listSessionEvents,
+  listSessionsWithStaleTimes,
   listTurnsForSessions,
   openSessionsDb,
   readSnapshotFiles,
+  type SessionTimes,
   saveContextSnapshot,
+  sessionTimesAreStale,
+  updateSessionTimes,
   upsertSessionWithEvents,
 } from './db.ts'
 import {
@@ -41,8 +46,17 @@ import {
   summarizeToolDetail,
 } from './paths.ts'
 import { harnessLazyTokens, snapshotContext, snapshotLazyTokensForHarness } from './snapshot.ts'
-import { foldSubagentTokensIntoTurns, parseClaudeSubagents } from './subagents.ts'
-import { normalizeToolCall, parseTranscriptJsonl } from './transcript.ts'
+import {
+  foldSubagentTokensIntoTurns,
+  type ParsedSubagent,
+  parseClaudeSubagents,
+} from './subagents.ts'
+import {
+  normalizeToolCall,
+  type ParsedTranscript,
+  parseTranscriptJsonl,
+  TURN_IDLE_GAP_MS,
+} from './transcript.ts'
 import type {
   ContextFileSnapshot,
   NormalizedEvent,
@@ -183,72 +197,6 @@ export type SpoolEntry =
     }
 
 const IDLE_GAP_MS = 2 * 60_000
-
-/**
- * Computes active agent duration from Cursor spool turn intervals (`beforeSubmitPrompt` -> `stop`),
- * excluding human idle time between prompts. Falls back to an idle-gap-capped event span when
- * explicit turn boundaries are unavailable (e.g. spools captured before `turn_end` markers).
- */
-function computeActiveDurationFromSpool(
-  spool: readonly SpoolEntry[],
-  events: readonly NormalizedEvent[],
-): number | null {
-  let activeTotal = 0
-  let hasIntervals = false
-  let turnStartMs: number | null = null
-  let turnLastMs: number | null = null
-
-  const closeTurn = (endMs?: number) => {
-    const end = endMs ?? turnLastMs
-    if (turnStartMs !== null && end !== null && end >= turnStartMs) {
-      activeTotal += end - turnStartMs
-      hasIntervals = true
-    }
-    turnStartMs = null
-    turnLastMs = null
-  }
-
-  for (const entry of spool) {
-    if (entry.kind === 'turn') {
-      closeTurn()
-      const ms = entry.ts ? Date.parse(entry.ts) : Number.NaN
-      turnStartMs = Number.isFinite(ms) ? ms : null
-      turnLastMs = turnStartMs
-    } else if (entry.kind === 'event') {
-      const ms = Date.parse(entry.event.ts)
-      if (!Number.isFinite(ms)) continue
-      if (turnStartMs === null) turnStartMs = ms
-      turnLastMs = Math.max(turnLastMs ?? ms, ms)
-    } else if (entry.kind === 'turn_end') {
-      const ms = Date.parse(entry.ts)
-      closeTurn(Number.isFinite(ms) ? ms : undefined)
-    }
-  }
-  closeTurn()
-  if (hasIntervals && activeTotal > 0) return activeTotal
-
-  // Fallback for spools without turn timestamps: sum consecutive event deltas <= IDLE_GAP_MS,
-  // preserving explicit long tool durations (e.g. a 3-minute test run) across larger gaps.
-  const timed = events
-    .map((e) => ({ ms: Date.parse(e.ts), dur: e.durationMs ?? 0 }))
-    .filter((x) => Number.isFinite(x.ms))
-    .sort((a, b) => a.ms - b.ms)
-  if (timed.length < 2) return null
-
-  let capped = 0
-  for (let i = 1; i < timed.length; i++) {
-    const delta =
-      (timed[i] as { ms: number; dur: number }).ms -
-      (timed[i - 1] as { ms: number; dur: number }).ms
-    const toolDur = (timed[i] as { ms: number; dur: number }).dur
-    if (delta <= IDLE_GAP_MS) {
-      capped += Math.max(0, delta)
-    } else if (toolDur > 0) {
-      capped += Math.min(delta, toolDur)
-    }
-  }
-  return capped > 0 ? capped : null
-}
 
 const safeSpoolId = (id: string) => id.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 128)
 
@@ -823,6 +771,52 @@ export function ingestHookPayload(
   }
 }
 
+/**
+ * A Claude Code session's main transcript and its subagents' transcripts. The main one is parsed
+ * again with each subagent's own active time, so a spawning call counts only what its subagent
+ * did; the spawns, and so the subagents, don't depend on times.
+ */
+function parseClaudeSession(
+  transcriptPath: string,
+  worktreeRoot: string,
+): { parsed: ParsedTranscript; subagents: ParsedSubagent[] } {
+  const firstParse = parseTranscriptJsonl(transcriptPath, worktreeRoot)
+  // A subagent working anywhere inside the session's checkout, including a nested repository
+  // such as a mounted `.agents/`, reports paths against the session's checkout. Only one that
+  // ran outside it (another worktree) resolves its own.
+  const rootByCwd = new Map<string, string>()
+  const rootForCwd = (dir: string): string => {
+    let root = rootByCwd.get(dir)
+    if (root === undefined) {
+      let realDir: string | null = null
+      try {
+        if (existsSync(dir)) realDir = realpathSync(dir)
+      } catch {}
+      root =
+        !realDir || isWithin(worktreeRoot, realDir)
+          ? worktreeRoot
+          : resolveCheckout(realDir).worktreeRoot
+      rootByCwd.set(dir, root)
+    }
+    return root
+  }
+  const subagents = parseClaudeSubagents(
+    transcriptPath,
+    worktreeRoot,
+    firstParse.spawns,
+    rootForCwd,
+  )
+  const subagentActiveMs = new Map<string, number>()
+  for (const sub of subagents) {
+    const { spawnToolUseId, durationMs } = sub.agent
+    if (spawnToolUseId && durationMs !== null) subagentActiveMs.set(spawnToolUseId, durationMs)
+  }
+  const parsed = subagentActiveMs.size
+    ? parseTranscriptJsonl(transcriptPath, worktreeRoot, { subagentActiveMs })
+    : firstParse
+  return { parsed, subagents }
+}
+
 function readSpecsForCheckout(worktreeRoot: string, repoRoot: string): SessionSpec[] {
   const local = readHookSpecs(worktreeRoot)
   if (local.length > 0 || worktreeRoot === repoRoot) return local
@@ -969,32 +963,8 @@ function ingestClaudeCode(
       }
 
       const transcriptPath = asString(payload.transcript_path) ?? ''
-      const parsed = parseTranscriptJsonl(transcriptPath, sessionWorktreeRoot)
-      // A subagent working anywhere inside the session's checkout, including a nested repository
-      // such as a mounted `.agents/`, reports paths against the session's checkout. Only one that
-      // ran outside it (another worktree) resolves its own.
-      const rootByCwd = new Map<string, string>()
-      const rootForCwd = (dir: string): string => {
-        let root = rootByCwd.get(dir)
-        if (root === undefined) {
-          let realDir: string | null = null
-          try {
-            if (existsSync(dir)) realDir = realpathSync(dir)
-          } catch {}
-          root =
-            !realDir || isWithin(sessionWorktreeRoot, realDir)
-              ? sessionWorktreeRoot
-              : resolveCheckout(realDir).worktreeRoot
-          rootByCwd.set(dir, root)
-        }
-        return root
-      }
-      const subagents = parseClaudeSubagents(
-        transcriptPath,
-        sessionWorktreeRoot,
-        parsed.spawns,
-        rootForCwd,
-      )
+      const hasTranscript = transcriptPath !== '' && existsSync(transcriptPath)
+      const { parsed, subagents } = parseClaudeSession(transcriptPath, sessionWorktreeRoot)
       const spool = readSpool(sessionRepoRoot, 'claude-code', sessionId)
       const spooledEvents = spool.flatMap((entry) => (entry.kind === 'event' ? [entry.event] : []))
       const spoolTitle =
@@ -1035,18 +1005,6 @@ function ingestClaudeCode(
 
       const startedAt = existing?.startedAt ?? ts
       const endedAt = lower === 'sessionend' ? ts : (existing?.endedAt ?? null)
-      const wallDurationMs =
-        endedAt !== null
-          ? Math.max(0, Date.parse(endedAt) - Date.parse(startedAt))
-          : Math.max(0, Date.parse(ts) - Date.parse(startedAt))
-      // Prefer active per-turn duration from the transcript when available so human idle gaps
-      // between follow-up prompts do not distort session duration.
-      const durationMs =
-        parsed.activeDurationMs !== null && parsed.activeDurationMs > 0
-          ? parsed.activeDurationMs
-          : Number.isFinite(wallDurationMs)
-            ? wallDurationMs
-            : 0
 
       const session: SessionRecord = {
         sessionId,
@@ -1057,10 +1015,12 @@ function ingestClaudeCode(
         title: existing?.title ?? spoolTitle ?? parsed.title ?? null,
         startedAt,
         endedAt,
-        durationMs: Number.isFinite(durationMs) ? durationMs : null,
+        // The transcript's active time and turns; never the span from start to end, which counts
+        // the waits between turns.
+        durationMs: hasTranscript ? parsed.activeDurationMs : (existing?.durationMs ?? null),
         gitSha,
         gitBranch,
-        turns: Math.max(parsed.turns, existing?.turns ?? 0),
+        turns: hasTranscript ? parsed.turns : (existing?.turns ?? 0),
         inputTokens: parsed.inputTokens + sumAgents((a) => a.inputTokens),
         outputTokens: parsed.outputTokens + sumAgents((a) => a.outputTokens),
         cacheReadTokens: parsed.cacheReadTokens + sumAgents((a) => a.cacheReadTokens),
@@ -1596,11 +1556,15 @@ function buildCursorAgents(
 }
 
 /**
- * Computes active duration across ordered events, splitting segments at `session_end` markers
- * (so human pauses between resumed turns are excluded) and capping intra-turn gaps at `IDLE_GAP_MS`
- * while preserving explicit long tool durations.
+ * Active duration across ordered events with no turn markers, split into segments at
+ * `turn_start` and `session_end` (so the pauses between resumed turns are left out). Each gap is
+ * counted by `cursorGapActiveMs` with a 2-minute threshold, lower than a turn's: without
+ * markers, a gap may span the user's pause before their next prompt.
  */
-function computeActiveDurationFromEvents(events: readonly NormalizedEvent[]): number | null {
+function computeActiveDurationFromEvents(
+  events: readonly NormalizedEvent[],
+  spans: ReadonlyArray<[number, number]> = [],
+): number | null {
   let total = 0
   let hasSegment = false
   let segStartMs: number | null = null
@@ -1634,13 +1598,7 @@ function computeActiveDurationFromEvents(events: readonly NormalizedEvent[]): nu
       segStartMs = ms
       prevMs = ms
     } else if (prevMs !== null) {
-      const delta = Math.max(0, ms - prevMs)
-      const toolDur = e.durationMs ?? 0
-      if (delta <= IDLE_GAP_MS) {
-        segActive += delta
-      } else if (toolDur > 0) {
-        segActive += Math.min(delta, toolDur)
-      }
+      segActive += cursorGapActiveMs(prevMs, ms, e, IDLE_GAP_MS, spans)
       prevMs = Math.max(prevMs, ms)
     }
     if (e.type === 'session_end') {
@@ -1669,6 +1627,9 @@ function materializeCursorSession(
   },
 ): void {
   const { specs, ts, isEnd, payload, checkout } = options
+  // A resumed session keeps its earlier turns, so they're measured by the current rules first.
+  const stale = sessionTimesAreStale(db, sessionId) ? getSession(db, sessionId) : null
+  if (stale) updateSessionTimes(db, sessionId, cursorSessionTimes(db, stale))
   const existing = getSession(db, sessionId)
   const sessionRepoRoot = existing?.repoRoot ?? repoRoot
   const spoolWorktree =
@@ -1912,35 +1873,21 @@ function materializeCursorSession(
   }
 
   const endedAt = isEnd ? ts : (existing?.endedAt ?? null)
-  const wallDurationMs =
-    endedAt !== null
-      ? Math.max(0, Date.parse(endedAt) - Date.parse(startedAt))
-      : Math.max(0, Date.parse(ts) - Date.parse(startedAt))
-  // Prefer explicit spool turn intervals (`beforeSubmitPrompt` -> `stop`) when present,
-  // otherwise segmented active event duration (excluding pauses between resumed turns and
-  // CLI startup time before `sessionStart`).
-  const hasExplicitSpoolTurns =
-    spool.some((e) => e.kind === 'turn') && spool.some((e) => e.kind === 'turn_end')
-  const activeSpoolDurationMs =
-    hasExplicitSpoolTurns && !prevHasEndedTurn
-      ? computeActiveDurationFromSpool(spool, mergedToolEvents)
-      : null
-  const activeEventDurationMs = computeActiveDurationFromEvents(events)
-  const activeTranscriptDurationMs = parsed?.activeDurationMs ?? null
-  const payloadDurationMs = payload ? asNumber(payload.duration_ms) : undefined
+  const turns = cursorTurns(
+    turnStats,
+    events,
+    agents,
+    parsed?.turnStats ?? [],
+    prevHasEndedTurn ? prevMaxTurn : 0,
+    () => listTurnsForSessions(db, [sessionId]).get(sessionId) ?? [],
+  )
+  // The turns' active time when the spool marks where turns start, else the events', else the
+  // transcript's. Never the span from start to end, which counts the waits between and in turns.
   const durationMs =
-    activeSpoolDurationMs !== null && activeSpoolDurationMs > 0
-      ? activeSpoolDurationMs
-      : activeEventDurationMs !== null && activeEventDurationMs > 0
-        ? activeEventDurationMs
-        : activeTranscriptDurationMs !== null && activeTranscriptDurationMs > 0
-          ? activeTranscriptDurationMs
-          : payloadDurationMs !== undefined && payloadDurationMs >= 0
-            ? payloadDurationMs
-            : Math.max(
-                existing?.durationMs ?? 0,
-                Number.isFinite(wallDurationMs) ? wallDurationMs : 0,
-              )
+    (spool.some((e) => e.kind === 'turn') ? sumActiveMs(turns) : null) ??
+    computeActiveDurationFromEvents(events, subagentSpans(agents)) ??
+    parsed?.activeDurationMs ??
+    null
 
   // Preserve prior main-agent usage across resumed turns or a late `subagentStop` after `sessionEnd`.
   const priorUsage = spool.find(
@@ -2042,20 +1989,16 @@ function materializeCursorSession(
         (id) => getSession(db, id)?.harness === 'cursor',
       )
     : []
-  upsertSessionWithEvents(
-    db,
-    session,
-    events,
-    agents,
-    orphans,
-    cursorTurns(
-      turnStats,
-      events,
-      parsed?.turnStats ?? [],
-      prevHasEndedTurn ? prevMaxTurn : 0,
-      () => listTurnsForSessions(db, [sessionId]).get(sessionId) ?? [],
-    ),
-  )
+  upsertSessionWithEvents(db, session, events.map(withoutUserWait), agents, orphans, turns)
+}
+
+/** A question, plan or mode switch's reported duration is the user's answer time, not work. */
+function withoutUserWait(e: NormalizedEvent): NormalizedEvent {
+  if (e.durationMs === undefined || !CURSOR_USER_INPUT_TOOLS.has((e.tool ?? '').toLowerCase())) {
+    return e
+  }
+  const { durationMs: _, ...rest } = e
+  return rest
 }
 
 /**
@@ -2066,24 +2009,127 @@ function materializeCursorSession(
 function cursorTurns(
   fromSpool: ReadonlyMap<number, SessionTurnRecord & { endedAt: string | null }>,
   events: readonly NormalizedEvent[],
+  agents: readonly SessionAgentRecord[],
   fromTranscript: readonly SessionTurnRecord[],
   priorTurns: number,
   readPrior: () => SessionTurnRecord[],
 ): SessionTurnRecord[] {
   if (!fromSpool.size) return [...fromTranscript]
-  const lastEventTs = new Map<number, string>()
-  for (const e of events) {
-    if (e.turn === undefined) continue
-    const prev = lastEventTs.get(e.turn)
-    if (!prev || e.ts > prev) lastEventTs.set(e.turn, e.ts)
-  }
-  const fresh = [...fromSpool.values()].map(({ endedAt, ...t }) => {
-    const end = endedAt ?? lastEventTs.get(t.turn) ?? null
-    const ms = t.startedAt && end ? Date.parse(end) - Date.parse(t.startedAt) : Number.NaN
-    return { ...t, activeMs: Number.isFinite(ms) && ms >= 0 ? ms : null }
-  })
+  const spans = subagentSpans(agents)
+  const fresh = [...fromSpool.values()].map(({ endedAt, ...t }) => ({
+    ...t,
+    activeMs: cursorTurnActive(t, endedAt, events, spans),
+  }))
   const prior = priorTurns > 0 ? readPrior().filter((t) => t.turn <= priorTurns) : []
   return [...prior, ...fresh.filter((t) => t.turn > priorTurns)].sort((a, b) => a.turn - b.turn)
+}
+
+/** Cursor tools whose call lasts until the user answers a question or approves a plan or mode. */
+const CURSOR_USER_INPUT_TOOLS = new Set(['askquestion', 'ask_question', 'createplan', 'switchmode'])
+
+/** When each subagent ran, as `[start, end]` epoch ms. */
+function subagentSpans(agents: readonly SessionAgentRecord[]): Array<[number, number]> {
+  const spans: Array<[number, number]> = []
+  for (const a of agents) {
+    const start = a.startedAt ? Date.parse(a.startedAt) : Number.NaN
+    const end = a.endedAt ? Date.parse(a.endedAt) : Number.NaN
+    if (Number.isFinite(start) && Number.isFinite(end) && end > start) spans.push([start, end])
+  }
+  return spans
+}
+
+/** How much of `[from, to]` some subagent was running. */
+function subagentOverlapMs(from: number, to: number, spans: ReadonlyArray<[number, number]>) {
+  const clipped = spans
+    .map(([a, b]) => [Math.max(a, from), Math.min(b, to)] as const)
+    .filter(([a, b]) => b > a)
+    .sort((x, y) => x[0] - y[0])
+  let total = 0
+  let reached = from
+  for (const [a, b] of clipped) {
+    if (b <= reached) continue
+    total += b - Math.max(a, reached)
+    reached = b
+  }
+  return total
+}
+
+/** A turn's events that mark agent activity: its tool calls and attachments, not markers. */
+const isCursorTurnActivity = (e: NormalizedEvent) =>
+  e.type !== 'session_start' &&
+  e.type !== 'session_end' &&
+  e.type !== 'turn_start' &&
+  e.loadReason !== 'frontmatter_always_apply' &&
+  e.loadReason !== 'frontmatter_glob_match'
+
+/**
+ * A Cursor turn's active time, from its start to `endedAt` (its `stop`) or else its last event;
+ * null without a start or an end.
+ */
+function cursorTurnActive(
+  turn: SessionTurnRecord,
+  endedAt: string | null,
+  events: readonly NormalizedEvent[],
+  spans: ReadonlyArray<[number, number]>,
+): number | null {
+  const own = events.filter((e) => e.turn === turn.turn && isCursorTurnActivity(e))
+  const startMs = turn.startedAt ? Date.parse(turn.startedAt) : Number.NaN
+  const lastMs = Math.max(...own.map((e) => Date.parse(e.ts)).filter(Number.isFinite))
+  const endMs = endedAt ? Date.parse(endedAt) : lastMs
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return null
+  return cursorTurnActiveMs(startMs, endMs, own, spans)
+}
+
+/**
+ * The active part of a gap in a Cursor session, from `from` to `to`, where `e` is the event that
+ * ends it (null at a turn's end). Cursor's hooks fire as each call finishes, so a gap ends at the
+ * call that ran in it. A gap that ends at a question, plan or mode switch the user answered counts
+ * only its part before the call (less the call's reported duration), or none when Cursor reported
+ * no duration. A gap over `idleMs` counts only what a subagent ran in it or the call's own
+ * reported duration. Cursor records nothing when an approval prompt is shown or answered, so a
+ * wait on one can't be told from the call running: under `idleMs` it counts whole, over it only
+ * the call's reported duration.
+ */
+function cursorGapActiveMs(
+  from: number,
+  to: number,
+  e: NormalizedEvent | null,
+  idleMs: number,
+  spans: ReadonlyArray<[number, number]>,
+): number {
+  const gap = to - from
+  if (gap <= 0) return 0
+  if (e && CURSOR_USER_INPUT_TOOLS.has((e.tool ?? '').toLowerCase())) {
+    return e.durationMs !== undefined ? Math.max(0, gap - e.durationMs) : 0
+  }
+  if (gap <= idleMs) return gap
+  return Math.max(subagentOverlapMs(from, to, spans), Math.min(gap, e?.durationMs ?? 0))
+}
+
+/** The active part of a Cursor turn: its gaps from its prompt through its events to its end. */
+function cursorTurnActiveMs(
+  startMs: number,
+  endMs: number,
+  events: readonly NormalizedEvent[],
+  spans: ReadonlyArray<[number, number]>,
+): number {
+  const points = events
+    .map((e) => ({ e, ms: Date.parse(e.ts) }))
+    .filter((p) => Number.isFinite(p.ms) && p.ms >= startMs && p.ms <= endMs)
+    .sort((a, b) => a.ms - b.ms)
+  let active = 0
+  let prev = startMs
+  for (const { e, ms } of [...points, { e: null, ms: endMs }]) {
+    active += cursorGapActiveMs(prev, ms, e, TURN_IDLE_GAP_MS, spans)
+    prev = Math.max(prev, ms)
+  }
+  return Math.round(active)
+}
+
+/** The sum of the turns' active times; null when none has one. */
+function sumActiveMs(turns: readonly SessionTurnRecord[]): number | null {
+  const known = turns.flatMap((t) => (t.activeMs !== null ? [t.activeMs] : []))
+  return known.length ? known.reduce((a, b) => a + b, 0) : null
 }
 
 export type LiveSpoolFile = {
@@ -2188,6 +2234,123 @@ export function drainPendingSpools(repoRoot: string, dbPath = sessionsDbPath()):
     }
   } finally {
     db.close()
+  }
+}
+
+/**
+ * Measures again the times of this repository's sessions that an older reeval measured, by the
+ * current rules. A Claude Code session is measured from its transcript, found under
+ * `$CLAUDE_CONFIG_DIR/projects` (`~/.claude/projects`); when that's gone (Claude Code deletes old
+ * transcripts), its times can't be measured again, so they're cleared and show as unknown, while
+ * its turn count stays. A Cursor session is measured from the events and turns it stored, each
+ * turn ending where its stored time ended.
+ */
+export function recomputeStaleSessionTimes(
+  repoRoot: string,
+  dbPath = sessionsDbPath(),
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  if (!existsSync(dbPath)) return
+  const db = openSessionsDb(dbPath)
+  try {
+    const stale = listSessionsWithStaleTimes(db).filter((s) => s.repoRoot === repoRoot)
+    if (!stale.length) return
+    const projects = claudeProjectDirs(env)
+    for (const s of stale) {
+      let times = UNKNOWN_TIMES
+      try {
+        times =
+          s.harness === 'cursor'
+            ? cursorSessionTimes(db, s)
+            : claudeSessionTimes(s, claudeTranscriptPath(projects, s.sessionId))
+      } catch {}
+      updateSessionTimes(db, s.sessionId, times)
+    }
+  } finally {
+    db.close()
+  }
+}
+
+/** Claude Code's per-project transcript directories. */
+function claudeProjectDirs(env: NodeJS.ProcessEnv): string[] {
+  const projects = join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects')
+  try {
+    return readdirSync(projects, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => join(projects, d.name))
+  } catch {
+    return []
+  }
+}
+
+function claudeTranscriptPath(projects: readonly string[], sessionId: string): string | null {
+  for (const dir of projects) {
+    const path = join(dir, `${sessionId}.jsonl`)
+    if (existsSync(path)) return path
+  }
+  return null
+}
+
+/** Times that can't be measured again: every duration is cleared, so it shows as unknown. */
+const UNKNOWN_TIMES: SessionTimes = {
+  durationMs: null,
+  turnActiveMs: new Map(),
+  eventDurationMs: (e) => (e.durationMs !== undefined ? null : undefined),
+  agentDurationMs: (a) => (a.durationMs !== null ? null : undefined),
+}
+
+/**
+ * A Claude Code session's times from its transcript, as its `Stop` hook measures them. A stored
+ * event takes the duration of the transcript's event it was made from; one with none to match
+ * loses its duration rather than keep an old one.
+ */
+function claudeSessionTimes(s: SessionRecord, transcriptPath: string | null): SessionTimes {
+  if (!transcriptPath) return UNKNOWN_TIMES
+  const { parsed, subagents } = parseClaudeSession(transcriptPath, s.worktreePath ?? s.repoRoot)
+  const byKey = new Map<string, number | null>()
+  for (const e of [...parsed.events, ...subagents.flatMap((sub) => sub.events)]) {
+    byKey.set(eventDedupKey(e), e.durationMs ?? null)
+  }
+  const agentMs = new Map(subagents.map((sub) => [sub.agent.agentId, sub.agent.durationMs]))
+  return {
+    durationMs: parsed.activeDurationMs,
+    turns: parsed.turns,
+    turnActiveMs: new Map(parsed.turnStats.map((t) => [t.turn, t.activeMs])),
+    eventDurationMs: (e) => {
+      const key = eventDedupKey(e)
+      if (byKey.has(key)) return byKey.get(key) ?? null
+      return e.durationMs !== undefined ? null : undefined
+    },
+    agentDurationMs: (a) => {
+      if (agentMs.has(a.agentId)) return agentMs.get(a.agentId) ?? null
+      return a.durationMs !== null ? null : undefined
+    },
+  }
+}
+
+/**
+ * A Cursor session's times from what it stored. An older reeval stored each turn's time as its
+ * span from its start to its `stop` (or its last event), which gives the turn's end.
+ */
+function cursorSessionTimes(db: DatabaseSync, s: SessionRecord): SessionTimes {
+  const events = listSessionEvents(db, s.sessionId)
+  const spans = subagentSpans(listAgentsForSessions(db, [s.sessionId]).get(s.sessionId) ?? [])
+  const turns = (listTurnsForSessions(db, [s.sessionId]).get(s.sessionId) ?? []).map((t) => {
+    const startMs = t.startedAt ? Date.parse(t.startedAt) : Number.NaN
+    const endedAt =
+      Number.isFinite(startMs) && t.activeMs !== null
+        ? new Date(startMs + t.activeMs).toISOString()
+        : null
+    return { ...t, activeMs: cursorTurnActive(t, endedAt, events, spans) }
+  })
+  const hasTurnMarkers = events.some((e) => e.type === 'turn_start' && e.turn === 1)
+  return {
+    durationMs:
+      (hasTurnMarkers ? sumActiveMs(turns) : null) ??
+      computeActiveDurationFromEvents(events, spans),
+    turnActiveMs: new Map(turns.map((t) => [t.turn, t.activeMs])),
+    eventDurationMs: (e) => (withoutUserWait(e) === e ? undefined : null),
+    agentDurationMs: () => undefined,
   }
 }
 

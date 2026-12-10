@@ -22,6 +22,13 @@ import type {
 const SESSIONS_DB_SCHEMA_VERSION = '1'
 const SQLITE_NODE = '22.16.0'
 
+/**
+ * The version of the rules a session's times (its duration, turns' and calls' active times) were
+ * measured by, stored as `sessions.time_rules`. Raise it when those rules change, so the sessions
+ * measured by older ones are measured again the next time they're read.
+ */
+export const SESSION_TIME_RULES = 1
+
 function nodeAtLeast(version: string, min = SQLITE_NODE): boolean {
   const [a = 0, b = 0, c = 0] = version.replace(/^v/, '').split('.').map(Number)
   const [x = 0, y = 0, z = 0] = min.split('.').map(Number)
@@ -114,7 +121,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   pre_compacts INTEGER NOT NULL DEFAULT 0,
   subagent_count INTEGER NOT NULL DEFAULT 0,
   subagent_usage TEXT,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  -- The SESSION_TIME_RULES its times were measured by; NULL when an older reeval measured them.
+  time_rules INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS events (
@@ -202,7 +211,13 @@ function isSessionsSchemaCurrent(db: DatabaseSync): boolean {
     return required.every((name) => cols.some((c) => c.name === name))
   }
   return (
-    hasAll('sessions', ['title', 'worktree_path', 'subagent_count', 'subagent_usage']) &&
+    hasAll('sessions', [
+      'title',
+      'worktree_path',
+      'subagent_count',
+      'subagent_usage',
+      'time_rules',
+    ]) &&
     hasAll('session_agents', ['tokens_reported']) &&
     hasAll('events', ['detail', 'agent_id', 'error_sig']) &&
     hasAll('session_turns', ['active_ms'])
@@ -234,6 +249,9 @@ export function openSessionsDb(dbPath = sessionsDbPath()): DatabaseSync {
     }
     if (!cols.some((c) => c.name === 'subagent_usage')) {
       db.exec('ALTER TABLE sessions ADD COLUMN subagent_usage TEXT')
+    }
+    if (!cols.some((c) => c.name === 'time_rules')) {
+      db.exec('ALTER TABLE sessions ADD COLUMN time_rules INTEGER')
     }
     const agentCols = db.prepare('PRAGMA table_info(session_agents)').all() as Array<{
       name?: string
@@ -510,7 +528,8 @@ function deleteSessionsInTx(db: DatabaseSync, sessionIds: readonly string[]): vo
  * `agents`, the session's subagent rows are replaced too; without, they're left as they are. With
  * `deleteOrphanIds`, any listed orphan session rows (and their events/subagents) are removed in the
  * same transaction. With a non-empty `turns`, the session's per-turn rows are replaced; otherwise
- * they're left as they are.
+ * they're left as they are. A caller passes `turns` (even empty) when it measured the session's
+ * times, which marks them measured by the current `SESSION_TIME_RULES`; a new row is marked too.
  */
 export function upsertSessionWithEvents(
   db: DatabaseSync,
@@ -529,14 +548,16 @@ export function upsertSessionWithEvents(
         input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, turn1_input_tokens,
         cost_usd, bundle_hash_start, bundle_hash_end, bundle_modified,
         eager_tokens, lazy_tokens_available, lazy_tokens_read,
-        tool_calls, tool_errors, pre_compacts, subagent_count, subagent_usage, updated_at
+        tool_calls, tool_errors, pre_compacts, subagent_count, subagent_usage, updated_at,
+        time_rules
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?,
         ?, ?, ?, ?, ?,
         ?, ?, ?, ?,
         ?, ?, ?,
-        ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?,
+        ?
       )
       ON CONFLICT(session_id) DO UPDATE SET
         repo_root = excluded.repo_root,
@@ -546,10 +567,10 @@ export function upsertSessionWithEvents(
         title = COALESCE(sessions.title, excluded.title),
         started_at = COALESCE(sessions.started_at, excluded.started_at),
         ended_at = COALESCE(excluded.ended_at, sessions.ended_at),
-        duration_ms = COALESCE(excluded.duration_ms, sessions.duration_ms),
+        duration_ms = excluded.duration_ms,
         git_sha = COALESCE(sessions.git_sha, excluded.git_sha),
         git_branch = COALESCE(sessions.git_branch, excluded.git_branch),
-        turns = MAX(sessions.turns, excluded.turns),
+        turns = excluded.turns,
         input_tokens = excluded.input_tokens,
         output_tokens = excluded.output_tokens,
         cache_read_tokens = excluded.cache_read_tokens,
@@ -567,7 +588,8 @@ export function upsertSessionWithEvents(
         pre_compacts = MAX(sessions.pre_compacts, excluded.pre_compacts),
         subagent_count = excluded.subagent_count,
         subagent_usage = excluded.subagent_usage,
-        updated_at = excluded.updated_at`,
+        updated_at = excluded.updated_at,
+        time_rules = CASE WHEN ? THEN excluded.time_rules ELSE sessions.time_rules END`,
     ).run(
       session.sessionId,
       session.repoRoot,
@@ -599,6 +621,8 @@ export function upsertSessionWithEvents(
       session.subagentCount ?? 0,
       session.subagentUsage ?? null,
       session.updatedAt,
+      SESSION_TIME_RULES,
+      turns !== undefined ? 1 : 0,
     )
 
     db.prepare('DELETE FROM events WHERE session_id = ?').run(session.sessionId)
@@ -698,6 +722,84 @@ export function upsertSessionWithEvents(
     if (deleteOrphanIds?.length) {
       const orphans = deleteOrphanIds.filter((id) => id !== session.sessionId)
       deleteSessionsInTx(db, orphans)
+    }
+    db.exec('COMMIT')
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK')
+    } catch {}
+    throw error
+  }
+}
+
+/** Sessions whose times an older `SESSION_TIME_RULES` (or an older reeval) measured. */
+export function listSessionsWithStaleTimes(db: DatabaseSync): SessionRecord[] {
+  const rows = db
+    .prepare(
+      'SELECT * FROM sessions WHERE time_rules IS NULL OR time_rules < ? ORDER BY started_at',
+    )
+    .all(SESSION_TIME_RULES) as Array<Record<string, unknown>>
+  return rows.map(rowToSession)
+}
+
+/** Whether a recorded session's times were measured by an older `SESSION_TIME_RULES`. */
+export function sessionTimesAreStale(db: DatabaseSync, sessionId: string): boolean {
+  const row = db.prepare('SELECT time_rules FROM sessions WHERE session_id = ?').get(sessionId) as
+    | { time_rules: number | null }
+    | undefined
+  return row !== undefined && (row.time_rules === null || row.time_rules < SESSION_TIME_RULES)
+}
+
+/** A session's times measured again, for `updateSessionTimes`. */
+export type SessionTimes = {
+  durationMs: number | null
+  /** The session's turn count, when it was counted again. */
+  turns?: number
+  /** Each turn's active time, by turn; a stored turn not in it gets none. */
+  turnActiveMs: ReadonlyMap<number, number | null>
+  /** A stored event's duration, or `undefined` to keep the one it has. */
+  eventDurationMs: (e: NormalizedEvent) => number | null | undefined
+  /** A stored subagent's duration, or `undefined` to keep the one it has. */
+  agentDurationMs: (a: SessionAgentRecord) => number | null | undefined
+}
+
+/**
+ * Replaces a session's times in place, leaving its tokens and events otherwise as they are, and
+ * marks them measured by the current `SESSION_TIME_RULES`.
+ */
+export function updateSessionTimes(db: DatabaseSync, sessionId: string, times: SessionTimes): void {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    db.prepare(
+      'UPDATE sessions SET duration_ms = ?, turns = COALESCE(?, turns), time_rules = ? WHERE session_id = ?',
+    ).run(times.durationMs, times.turns ?? null, SESSION_TIME_RULES, sessionId)
+    const turns = db
+      .prepare('SELECT turn FROM session_turns WHERE session_id = ?')
+      .all(sessionId) as Array<{ turn: number }>
+    const setTurn = db.prepare(
+      'UPDATE session_turns SET active_ms = ? WHERE session_id = ? AND turn = ?',
+    )
+    for (const { turn } of turns) {
+      setTurn.run(times.turnActiveMs.get(Number(turn)) ?? null, sessionId, turn)
+    }
+    const setEvent = db.prepare('UPDATE events SET duration_ms = ? WHERE id = ?')
+    const events = db.prepare('SELECT * FROM events WHERE session_id = ?').all(sessionId) as Array<
+      Record<string, unknown>
+    >
+    for (const row of events) {
+      const ms = times.eventDurationMs(rowToEvent(row))
+      if (ms !== undefined) setEvent.run(ms, row.id as number)
+    }
+    const setAgent = db.prepare(
+      'UPDATE session_agents SET duration_ms = ? WHERE session_id = ? AND agent_id = ?',
+    )
+    const agents = db
+      .prepare('SELECT * FROM session_agents WHERE session_id = ?')
+      .all(sessionId) as Array<Record<string, unknown>>
+    for (const row of agents) {
+      const agent = rowToAgent(row)
+      const ms = times.agentDurationMs(agent)
+      if (ms !== undefined) setAgent.run(ms, sessionId, agent.agentId)
     }
     db.exec('COMMIT')
   } catch (error) {

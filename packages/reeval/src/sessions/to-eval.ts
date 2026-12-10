@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { UsageError } from '../errors.ts'
 import { findSessionByIdOrPrefix, listSessionEvents, openSessionsDb } from './db.ts'
-import { drainPendingSpools } from './hook.ts'
+import { drainPendingSpools, recomputeStaleSessionTimes } from './hook.ts'
 import {
   isValidationCommand,
   resolveRepoRoot,
@@ -148,6 +148,7 @@ export function generateSessionEval(options: {
   const worktreeRoot = resolveWorktreeRoot(options.cwd)
   const dbPath = options.dbPath ?? sessionsDbPath()
   drainPendingSpools(repoRoot, dbPath)
+  recomputeStaleSessionTimes(repoRoot, dbPath)
   if (!existsSync(dbPath)) {
     throw new UsageError(
       `No sessions database found at ${dbPath}. Run \`reeval sessions init\` and record a session first.`,

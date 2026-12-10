@@ -37,6 +37,11 @@ The JSON is large. Read the parts you need, with `jq`:
 | `.deadAssets[]`, `.topReadDocs[]` | Context files no session read in the window, and the most read |
 | `.sessions[]` | Per session: `title`, `turns`, `durationMs`, `costUsd`, `toolErrors` |
 
+Every time (`durationMs`, `activeMs`, `toolMs`, `modelMs`, a call's `durationMs`) is active
+time: it leaves out waits on the user (questions, plan approval, a rejected permission prompt)
+and gaps over 10 minutes with nothing running. A long build or a running subagent still counts.
+A `durationMs` of `null` is unknown, not zero.
+
 `errorSig` keeps only error vocabulary; every literal value is a placeholder (`<path>`,
 `<str>`, `<n>`, `<url>`, `<value>`). Read it as the error's shape; the original values are gone
 by design.
