@@ -27,7 +27,7 @@ import {
 } from './cursor-usage.ts'
 import { listRepoRoots, openSessionsDb } from './db.ts'
 import { formatOptimizeReport } from './optimize.ts'
-import { resolveCheckout, sessionsDbPath } from './paths.ts'
+import { resolveCheckout, resolveRepoRoot, sessionsDbPath } from './paths.ts'
 import {
   comparePeriods,
   formatComparison,
@@ -48,6 +48,7 @@ import {
   retentionInfo,
 } from './retention.ts'
 import { scanSessions } from './scan.ts'
+import { loadSessionSpecs, selectSessionSpecs, specLoadWarnings } from './spec-load.ts'
 import { generateSessionEval } from './to-eval.ts'
 import { isSessionHarness, SESSION_HARNESSES, type SessionHarness } from './types.ts'
 import { formatUninstallOutput, uninstallSessionHooks } from './uninstall.ts'
@@ -67,6 +68,8 @@ function sinceMs(value: string): number {
 
 export type SessionsIo = {
   out: (text: string) => void
+  /** Warnings, kept off `out` so printed reports and eval sources stay clean. */
+  err?: (text: string) => void
   cwd: string
   stdin?: NodeJS.ReadStream
   stdout?: NodeJS.WriteStream
@@ -90,6 +93,8 @@ export type SessionsIo = {
   /** The sessions database; defaults to {@link sessionsDbPath}. */
   dbPath?: string
 }
+
+const isTTYOf = (io: SessionsIo) => Boolean(io.stdout?.isTTY && io.stdin?.isTTY)
 
 /** Whether `reeval sessions` should launch the interactive live TUI. */
 export function shouldUseSessionsTui(
@@ -161,7 +166,16 @@ async function runSessionsView(
     )
   }
 
-  const isTTY = Boolean(io.stdout?.isTTY && io.stdin?.isTTY)
+  const verbose = Boolean(flags.verbose?.length)
+  if (versions && (flags.spec || verbose) && !shouldUseSessionsTui(flags, isTTYOf(io))) {
+    throw new UsageError('--versions takes no --spec or --verbose outside the TUI; drop them')
+  }
+  // Fails on a spec that doesn't load, or a `--spec` that names none, before any view opens.
+  const repoRoot = resolveRepoRoot(io.cwd)
+  const repo = await loadSessionSpecs(repoRoot)
+  const specs = await selectSessionSpecs(repo, repoRoot, flags.spec, io.cwd)
+
+  const isTTY = isTTYOf(io)
   const dbPath = io.dbPath ?? sessionsDbPath()
   const retention = retentionInfo(readRetentionDays(), now.getTime())
   pruneExpiredSessions(dbPath, retention)
@@ -184,10 +198,6 @@ async function runSessionsView(
     })
   }
 
-  const verbose = Boolean(flags.verbose?.length)
-  if (versions && (flags.spec || verbose)) {
-    throw new UsageError('--versions takes no --spec or --verbose outside the TUI; drop them')
-  }
   await pricesRefreshed
   const current = scopeWindow(scope, now)
   const reportFor = (window: typeof current) =>
@@ -197,7 +207,8 @@ async function runSessionsView(
       retention,
       ...windowReportOptions(scope, window),
       ...(harness ? { harness } : {}),
-      ...(flags.spec ? { specRef: flags.spec } : {}),
+      specs,
+      bundle: repo.bundle,
       verbose,
     })
 
@@ -207,6 +218,7 @@ async function runSessionsView(
       dbPath,
       ...windowReportOptions(scope, current),
       ...(harness ? { harness } : {}),
+      bundle: repo.bundle,
     })
     if (flags.json) io.out(JSON.stringify(report, null, 2))
     else if (flags.markdown) io.out(formatVersionsMarkdown(report))
@@ -355,7 +367,7 @@ async function runCursorUsage(flags: Flags, args: string[], io: SessionsIo): Pro
     }
 
     // Read the Cursor sessions on disk first, so the billed usage is compared with every one.
-    scanForCursorUsage(db, io)
+    await scanForCursorUsage(db, io)
     const summary = summarizeCursorUsage(db)
     if (flags.json) {
       io.out(JSON.stringify({ ...(stored ? { stored } : {}), cursorUsage: summary }, null, 2))
@@ -393,7 +405,10 @@ function pruneExpiredSessions(dbPath: string, retention: RetentionInfo): void {
 }
 
 /** Reads the sessions on disk of every repository with stored sessions, and the current one. */
-function scanForCursorUsage(db: ReturnType<typeof openSessionsDb>, io: SessionsIo): void {
+async function scanForCursorUsage(
+  db: ReturnType<typeof openSessionsDb>,
+  io: SessionsIo,
+): Promise<void> {
   const dbPath = io.dbPath ?? sessionsDbPath()
   const roots = new Set(listRepoRoots(db).map((r) => r.repoRoot))
   try {
@@ -401,8 +416,15 @@ function scanForCursorUsage(db: ReturnType<typeof openSessionsDb>, io: SessionsI
     if (here.gitDir) roots.add(here.repoRoot)
   } catch {}
   for (const root of roots) {
-    if (existsSync(root)) scanSessions(root, { dbPath })
+    if (existsSync(root)) scanSessions(root, { dbPath, bundle: await specBundle(root, io) })
   }
+}
+
+/** Every bundle glob `repoRoot`'s specs declare, warning about the spec files that don't load. */
+async function specBundle(repoRoot: string, io: SessionsIo): Promise<string[]> {
+  const repo = await loadSessionSpecs(repoRoot)
+  for (const warning of specLoadWarnings(repo)) io.err?.(warning)
+  return repo.bundle
 }
 
 const isoWindow = (w: { start: number; end: number }) => ({
@@ -410,18 +432,23 @@ const isoWindow = (w: { start: number; end: number }) => ({
   end: new Date(w.end).toISOString(),
 })
 
-function runToEval(flags: Flags, args: string[], io: SessionsIo): number {
+async function runToEval(flags: Flags, args: string[], io: SessionsIo): Promise<number> {
   const sessionRef = args[0]
   if (!sessionRef) {
     throw new UsageError('reeval sessions to-eval requires a <session-id> argument.')
   }
+  const repoRoot = resolveRepoRoot(io.cwd)
+  const repo = await loadSessionSpecs(repoRoot)
+  for (const warning of specLoadWarnings(repo)) io.err?.(warning)
   if (flags.against !== undefined) {
     if (!flags.against.trim()) throw new UsageError('--against needs a bundle hash.')
-    return runVersionsEval(flags, sessionRef, flags.against, io)
+    return runVersionsEval(flags, sessionRef, flags.against, io, repo.bundle)
   }
   const result = generateSessionEval({
     cwd: io.cwd,
     sessionRef,
+    specs: repo.specs,
+    bundle: repo.bundle,
     ...(flags.out ? { out: flags.out } : {}),
     force: !!flags.force,
     dryRun: !!flags['dry-run'],
@@ -444,11 +471,13 @@ function runVersionsEval(
   sessionRef: string,
   against: string,
   io: SessionsIo,
+  bundle: readonly string[],
 ): number {
   const result = generateVersionsEval({
     cwd: io.cwd,
     sessionRef,
     against,
+    bundle,
     ...(flags.out ? { out: flags.out } : {}),
     ...(io.dbPath ? { dbPath: io.dbPath } : {}),
     force: !!flags.force,

@@ -827,7 +827,10 @@ export const COMMANDS: Record<string, CommandSpec> = {
         help: 'Compare sessions across the context bundle (rules, skills, docs) versions they started on',
       },
       { flags: '--harness <name>', help: 'Only claude-code or cursor' },
-      { flags: '--spec <name|path>', help: 'Evaluate sessions against a telemetry spec' },
+      {
+        flags: '--spec <name|path>',
+        help: 'Evaluate only this session spec (evals/**/*.session.ts), by name or path',
+      },
       { flags: '--plain', help: 'Print the static text report instead of the live TUI' },
       { flags: '--no-interactive', help: 'Print the static text report instead of the live TUI' },
       { flags: '--markdown', help: 'Output as Markdown' },

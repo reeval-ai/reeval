@@ -3,7 +3,7 @@
 // scan replaces it, and a shell command line is parsed once.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
@@ -12,6 +12,7 @@ import { listSessions, openSessionsDb } from '../src/sessions/db.ts'
 import { retentionInfo } from '../src/sessions/retention.ts'
 import { loadSessionData, memoBySession } from '../src/sessions/session-data.ts'
 import { SnapshotBuilds } from '../src/sessions/tui-builder.ts'
+import { pkgRoot } from './helpers.ts'
 import { type SessionsHome, scan, sessionsHome, writeClaudeSession } from './support/sessions.ts'
 
 process.env.XDG_CACHE_HOME = mkdtempSync(join(tmpdir(), 'reeval-sessions-cache-'))
@@ -81,10 +82,15 @@ function writeSession(repo: string, id: string, minutesAgo: number): void {
 }
 
 describe('snapshot builds', () => {
-  test('build nothing until a transcript changes, unless forced', () => {
+  test('build nothing until a transcript or session spec changes, unless forced', async () => {
     const repo = makeRepo()
     writeSession(repo, 'sess-a', 30)
-    const builds = new SnapshotBuilds({ dbPath, specRepoRoot: repo, retention: retentionInfo(0) })
+    const builds = new SnapshotBuilds({
+      dbPath,
+      specRepoRoot: repo,
+      specCwd: repo,
+      retention: retentionInfo(0),
+    })
     const req = {
       repoRoot: repo,
       scope: { period: 'all' } as const,
@@ -93,19 +99,49 @@ describe('snapshot builds', () => {
       force: false,
     }
     const now = Date.now()
-    const first = builds.build(req, now)
+    const first = await builds.build(req, now)
     assert.equal(first?.report.totalSessions, 1)
-    assert.equal(builds.build(req, now + 1_000), null, 'nothing changed')
-    assert.equal(builds.build(req, now + 2_000), null)
-    assert.equal(builds.build({ ...req, force: true }, now + 3_000)?.report.totalSessions, 1)
+    assert.deepEqual(first?.report.specs, [])
+    assert.equal(await builds.build(req, now + 1_000), null, 'nothing changed')
+    assert.equal(await builds.build(req, now + 2_000), null)
+    assert.equal(
+      (await builds.build({ ...req, force: true }, now + 3_000))?.report.totalSessions,
+      1,
+    )
 
     writeSession(repo, 'sess-b', 5)
-    assert.equal(builds.build(req, now + 4_000)?.report.totalSessions, 2, 'a new transcript')
-    assert.equal(builds.build(req, now + 5_000), null)
+    assert.equal(
+      (await builds.build(req, now + 4_000))?.report.totalSessions,
+      2,
+      'a new transcript',
+    )
+    assert.equal(await builds.build(req, now + 5_000), null)
     // What moves with the clock (live sessions, today) is built again within a minute.
-    assert.ok(builds.build(req, now + 70_000))
+    assert.ok(await builds.build(req, now + 70_000))
     // Another period is its own snapshot.
-    assert.ok(builds.build({ ...req, scope: { period: '7d' } }, now + 71_000))
+    assert.ok(await builds.build({ ...req, scope: { period: '7d' } }, now + 71_000))
+
+    // A spec file added, then broken, is built again: its checks, then its error.
+    mkdirSync(join(repo, 'node_modules'), { recursive: true })
+    symlinkSync(pkgRoot, join(repo, 'node_modules/reeval'), 'dir')
+    mkdirSync(join(repo, 'evals'))
+    const specFile = join(repo, 'evals/repo.session.ts')
+    writeFileSync(
+      specFile,
+      `import { ran } from 'reeval/graders/match'
+import { defineSessionSpec } from 'reeval/sessions'
+export default defineSessionSpec({
+  name: 'repo',
+  checks: { 'no-ls': { kind: 'forbidden', pass: (c) => ran(c, 'ls') === 0 } },
+})
+`,
+    )
+    const withSpec = await builds.build(req, now + 72_000)
+    assert.equal(withSpec?.report.specs[0]?.byCheck['no-ls']?.failed, 2)
+    writeFileSync(specFile, 'export default {}\n')
+    const broken = await builds.build(req, now + 73_000)
+    assert.deepEqual(broken?.report.specs, [])
+    assert.match(broken?.report.specErrors[0]?.message ?? '', /doesn't export a session spec/)
   })
 })
 

@@ -12,7 +12,6 @@ import type {
   ContextFileSnapshot,
   ContextSnapshot,
   SessionHarness,
-  SessionSpec,
 } from './types.ts'
 
 /** Calibrated character-to-token divisor validated on real coding-agent markdown bundles. */
@@ -512,13 +511,14 @@ function inspectFile(
 }
 
 /**
- * Scans a checkout's working tree for rules, skills, MCP configs, and any spec-declared lazy doc
- * bundles. Returns a deterministic content-addressed snapshot containing metadata only (never file
- * contents). `target` is a directory, or a checkout the caller already resolved.
+ * Scans a checkout's working tree for rules, skills, MCP configs, and the lazy doc bundles the
+ * session specs' `bundle` globs match. Returns a deterministic content-addressed snapshot
+ * containing metadata only (never file contents). `target` is a directory, or a checkout the
+ * caller already resolved.
  */
 export function snapshotContext(
   target: string | GitCheckout,
-  specs: readonly SessionSpec[] = [],
+  bundle: readonly string[] = [],
 ): ContextSnapshot {
   const checkout = typeof target === 'string' ? resolveCheckout(target) : target
   const { sha, branch } = readCheckoutHead(checkout)
@@ -526,7 +526,7 @@ export function snapshotContext(
     repoRoot: checkout.repoRoot,
     gitSha: sha,
     gitBranch: branch,
-    specs,
+    bundle,
   })
 }
 
@@ -538,12 +538,12 @@ export function snapshotCommit(
   checkout: GitCheckout,
   sha: string,
   branch: string | null,
-  specs: readonly SessionSpec[] = [],
+  bundle: readonly string[] = [],
 ): ContextSnapshot | null {
   const cwd = checkout.commonDir ?? checkout.repoRoot
   const tree = commitTree(cwd, sha)
   if (!tree) return null
-  return snapshotTree(tree, { repoRoot: checkout.repoRoot, gitSha: sha, gitBranch: branch, specs })
+  return snapshotTree(tree, { repoRoot: checkout.repoRoot, gitSha: sha, gitBranch: branch, bundle })
 }
 
 function snapshotTree(
@@ -552,10 +552,10 @@ function snapshotTree(
     repoRoot: string
     gitSha: string | null
     gitBranch: string | null
-    specs: readonly SessionSpec[]
+    bundle: readonly string[]
   },
 ): ContextSnapshot {
-  const { repoRoot, gitSha, gitBranch, specs } = meta
+  const { repoRoot, gitSha, gitBranch, bundle } = meta
   const found = new Map<string, ContextFileKind>()
   const add = (rel: string, kind: ContextFileKind) => {
     if (!found.has(rel)) found.set(rel, kind)
@@ -589,8 +589,7 @@ function snapshotTree(
   }
 
   // Spec-declared lazy doc bundles.
-  const bundleGlobs = specs.flatMap((s) => s.bundleGlobs ?? [])
-  for (const rel of walkMatchingGlobs(tree, bundleGlobs)) {
+  for (const rel of walkMatchingGlobs(tree, bundle)) {
     add(rel, 'spec_doc')
   }
 

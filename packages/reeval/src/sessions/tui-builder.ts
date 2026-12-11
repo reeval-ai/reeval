@@ -13,6 +13,12 @@ import { openSessionsDb } from './db.ts'
 import type { SessionsScope } from './period.ts'
 import { applyRetention, type RetentionInfo, retentionInfo } from './retention.ts'
 import { scanSessions } from './scan.ts'
+import {
+  type LoadedSessionSpec,
+  loadSessionSpecs,
+  type RepoSessionSpecs,
+  selectSessionSpecs,
+} from './spec-load.ts'
 import { loadTuiSnapshot, type TuiSnapshot } from './tui-model.ts'
 import type { SessionHarness } from './types.ts'
 
@@ -20,9 +26,12 @@ import type { SessionHarness } from './types.ts'
 export type BuilderInit = {
   dbPath: string
   harness?: SessionHarness
+  /** `--spec`: a spec's name or path; another project evaluates all of its own specs. */
   specRef?: string
-  /** The repository `--spec` names a spec in; another project loads without it. */
+  /** The repository `--spec` names a spec in. */
   specRepoRoot: string
+  /** Where a relative `--spec` path starts. */
+  specCwd: string
   retention: RetentionInfo
 }
 
@@ -56,16 +65,22 @@ export class SnapshotBuilds {
   }
 
   /** A new snapshot, or null when nothing it shows has changed since the last one for `req`. */
-  build(req: BuildRequest, nowMs = Date.now()): TuiSnapshot | null {
+  async build(req: BuildRequest, nowMs = Date.now()): Promise<TuiSnapshot | null> {
     const { dbPath } = this.init
     const retention = this.retention(nowMs)
     this.prune(retention, nowMs)
+    const repo = await loadSessionSpecs(req.repoRoot)
+    const specRef = req.repoRoot === this.init.specRepoRoot ? this.init.specRef : undefined
+    const specs = specRef
+      ? await selectSessionSpecs(repo, req.repoRoot, specRef, this.init.specCwd)
+      : repo.specs
     const scanned = scanSessions(req.repoRoot, {
       dbPath,
       cutoffMs: retention.cutoff === null ? null : Date.parse(retention.cutoff),
+      bundle: repo.bundle,
     })
     const key = JSON.stringify([req.repoRoot, req.scope, req.compare, req.versions])
-    const stamp = storeStamp(dbPath, req.repoRoot)
+    const stamp = [storeStamp(dbPath, req.repoRoot), ...specStamp(specs, repo)].join('|')
     const prev = this.last.get(key)
     if (
       !req.force &&
@@ -86,10 +101,10 @@ export class SnapshotBuilds {
       nowMs,
       retention,
       scan: false,
+      specs,
+      bundle: repo.bundle,
+      specErrors: repo.errors,
       ...(this.init.harness ? { harness: this.init.harness } : {}),
-      ...(this.init.specRef && req.repoRoot === this.init.specRepoRoot
-        ? { specRef: this.init.specRef }
-        : {}),
     })
     this.last.set(key, { stamp, at: nowMs })
     return snapshot
@@ -116,6 +131,25 @@ export class SnapshotBuilds {
       db.close()
     }
   }
+}
+
+const specIds = new WeakMap<object, number>()
+let nextSpecId = 1
+
+/** What moves when a spec file is edited, added, removed or breaks (each import is a new object). */
+function specStamp(specs: readonly LoadedSessionSpec[], repo: RepoSessionSpecs): string[] {
+  const id = (spec: object) => {
+    let n = specIds.get(spec)
+    if (n === undefined) {
+      n = nextSpecId++
+      specIds.set(spec, n)
+    }
+    return n
+  }
+  return [
+    ...specs.map((s) => `${s.file}#${id(s.spec)}`),
+    ...repo.errors.map((e) => `${e.file}!${e.message}`),
+  ]
 }
 
 /** What in the store moves when a session of `repoRoot` is stored, replaced or deleted. */
@@ -226,18 +260,16 @@ export function startSnapshotBuilder(init: BuilderInit): SnapshotBuilder {
 
 function inProcessBuilder(init: BuilderInit): SnapshotBuilder {
   const builds = new SnapshotBuilds(init)
+  let queue: Promise<unknown> = Promise.resolve()
   return {
-    build: (req) =>
-      new Promise((resolve, reject) => {
-        // Let the TUI draw what it has before a build holds this thread.
-        setImmediate(() => {
-          try {
-            resolve(builds.build(req))
-          } catch (error) {
-            reject(error as Error)
-          }
-        })
-      }),
+    build(req) {
+      // Let the TUI draw what it has before a build holds this thread; one build at a time.
+      const next = queue.then(() =>
+        new Promise<void>((resolve) => setImmediate(resolve)).then(() => builds.build(req)),
+      )
+      queue = next.catch(() => {})
+      return next
+    },
     close() {},
   }
 }
@@ -251,6 +283,7 @@ export function runSnapshotBuilder(): void {
     process.exit(2)
   }
   let builds: SnapshotBuilds | null = null
+  let queue: Promise<void> = Promise.resolve()
   process.on('SIGINT', () => {})
   process.on('disconnect', () => process.exit(0))
   process.on('message', (m: ToBuilder) => {
@@ -258,13 +291,16 @@ export function runSnapshotBuilder(): void {
       builds = new SnapshotBuilds(m.init)
       return
     }
-    let reply: FromBuilder
-    try {
-      if (!builds) throw new Error('the sessions builder got a build before its settings')
-      reply = { t: 'built', id: m.id, snapshot: builds.build(m.req) }
-    } catch (error) {
-      reply = { t: 'failed', id: m.id, message: (error as Error).message }
-    }
-    process.send?.(reply, undefined, {}, () => {})
+    const current = builds
+    queue = queue.then(async () => {
+      let reply: FromBuilder
+      try {
+        if (!current) throw new Error('the sessions builder got a build before its settings')
+        reply = { t: 'built', id: m.id, snapshot: await current.build(m.req) }
+      } catch (error) {
+        reply = { t: 'failed', id: m.id, message: (error as Error).message }
+      }
+      process.send?.(reply, undefined, {}, () => {})
+    })
   })
 }

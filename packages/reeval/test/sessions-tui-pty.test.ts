@@ -42,6 +42,7 @@ const BOX_TITLES = [
   'By branch',
   'Yield',
   'Optimize',
+  'Session specs',
 ] as const
 
 const dirs: string[] = []
@@ -260,7 +261,10 @@ describe('reeval sessions in a terminal', { skip, concurrency: false }, () => {
       [KEYS.down, 5],
       [KEYS.down, 7],
       [KEYS.down, 9],
-      [KEYS.down, 9],
+      [KEYS.down, 11],
+      [KEYS.down, 11],
+      [KEYS.right, 11],
+      [KEYS.up, 9],
       [KEYS.right, 10],
       [KEYS.up, 8],
       [KEYS.left, 7],

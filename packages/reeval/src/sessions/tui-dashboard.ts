@@ -1,6 +1,6 @@
 // Dashboard tab of the `reeval sessions` TUI: a grid of summary boxes (session log, friction,
-// thrash, one-shot rate, long turns, token usage, context, optimize findings), each opening into
-// a full list. Pure:
+// thrash, one-shot rate, long turns, token usage, context, optimize findings, session specs), each
+// opening into a full list. Pure:
 // builds rows from a snapshot and renders lines, with no React or Ink imports.
 import stringWidth from 'string-width'
 import { formatDuration, plural } from '../text.ts'
@@ -17,7 +17,8 @@ import type { OneShotRate } from './one-shot.ts'
 import { type Finding, type FindingCost, formatFindingCost, GROUP_TITLES } from './optimize.ts'
 import { localDate, localDateTime } from './period.ts'
 import { type CostTotalSource, costSourceNote, totalCostSource } from './pricing.ts'
-import type { SessionsReport } from './report.ts'
+import { checkTally, type SessionsReport } from './report.ts'
+import type { SpecRate } from './spec.ts'
 import type { SessionCostSource } from './types.ts'
 
 export type DashboardBoxId =
@@ -31,6 +32,7 @@ export type DashboardBoxId =
   | 'branches'
   | 'yield'
   | 'optimize'
+  | 'specs'
 
 export const DASHBOARD_BOXES: readonly DashboardBoxId[] = [
   'sessions',
@@ -43,6 +45,7 @@ export const DASHBOARD_BOXES: readonly DashboardBoxId[] = [
   'branches',
   'yield',
   'optimize',
+  'specs',
 ]
 
 /** Terminal width from which the grid shows two boxes per row. */
@@ -598,6 +601,85 @@ function yieldBox(r: SessionsReport): DashboardBox {
   }
 }
 
+const rate = (r: SpecRate) => `${r.failing}/${r.of} (${r.pct}%)`
+
+function specsBox(r: SessionsReport): DashboardBox {
+  const many = r.specs.length > 1
+  const errorRows: DashboardRow[] = r.specErrors.map((e) => ({
+    key: `spec-error:${e.file}`,
+    cells: ['—', 'error', e.file],
+    detail: [e.message],
+    sessionId: null,
+  }))
+  const checkRows = r.specs.flatMap((sp) =>
+    Object.entries(sp.byCheck).map(([name, ch]) => {
+      const scored = ch.passed + ch.failed
+      return {
+        row: {
+          key: `check:${sp.specName}:${name}`,
+          cells: [`${ch.failed}/${scored}`, ch.kind, many ? `${sp.specName} · ${name}` : name],
+          detail: [
+            `${ch.slices ? `Slices: ${ch.slices.join(', ')}` : 'Every session'}  ·  ${checkTally(ch)}`,
+            ...(ch.message ? [ch.message] : []),
+            ...(ch.failingSessions.length
+              ? [`Failed: ${ch.failingSessions.map(shortId).join(', ')}`]
+              : []),
+          ],
+          sessionId: ch.failingSessions[0] ?? null,
+          share: scored ? ch.failed / scored : 0,
+        } satisfies DashboardRow,
+        failed: ch.failed,
+      }
+    }),
+  )
+  checkRows.sort((a, b) => b.failed - a.failed)
+  const titles = new Map(r.sessions.map((s) => [s.sessionId, s.title]))
+  const failing = r.specs.flatMap((sp) =>
+    sp.verdicts
+      .filter((v) => v.commission.length || v.omission.length)
+      .map((v) => ({
+        key: `failing:${sp.specName}:${v.sessionId}`,
+        cells: [
+          v.slice,
+          [...v.commission, ...v.omission].join(', '),
+          `${many ? `${sp.specName} · ` : ''}${titles.get(v.sessionId) ?? shortId(v.sessionId)}`,
+        ],
+        detail: [
+          `${shortId(v.sessionId)}  ${v.harness}`,
+          ...v.checks.map(
+            (c) =>
+              `${c.status.padEnd(13)}${c.kind.padEnd(12)}${c.check}${c.message ? `: ${c.message}` : ''}`,
+          ),
+        ],
+        sessionId: v.sessionId,
+      })),
+  )
+  return {
+    id: 'specs',
+    title: 'Session specs',
+    summary: r.specs.length
+      ? r.specs
+          .map(
+            (sp) =>
+              `${many ? `${sp.specName}: ` : ''}commission ${rate(sp.commission)}  ·  omission ${rate(sp.omission)}`,
+          )
+          .join('  |  ')
+      : r.specErrors.length
+        ? `${plural(r.specErrors.length, 'spec file')} failed to load`
+        : 'checks from evals/**/*.session.ts',
+    headers: ['Failed', 'Kind', 'Check'],
+    numeric: [true, false, false],
+    rows: [...errorRows, ...checkRows.map((c) => c.row)],
+    list: {
+      headers: ['Slice', 'Failed', 'Session'],
+      numeric: [false, false, false],
+      rows: [...errorRows, ...failing],
+    },
+    empty:
+      'No session specs. Add evals/<name>.session.ts exporting defineSessionSpec from reeval/sessions.',
+  }
+}
+
 /** Builds every dashboard box from a report. */
 export function buildDashboardBoxes(r: SessionsReport): DashboardBox[] {
   return [
@@ -611,6 +693,7 @@ export function buildDashboardBoxes(r: SessionsReport): DashboardBox[] {
     branchesBox(r),
     yieldBox(r),
     optimizeBox(r),
+    specsBox(r),
   ]
 }
 

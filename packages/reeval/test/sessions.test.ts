@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, test } from 'node:test'
+import { ran } from '../src/grade/match.ts'
 import { configDir } from '../src/login/credentials.ts'
 import { sessionsCommand, shouldUseSessionsTui } from '../src/sessions/command.ts'
 import {
@@ -27,6 +28,7 @@ import {
   openSessionsDb,
   upsertSessionWithEvents,
 } from '../src/sessions/db.ts'
+import { defineSessionSpec, script } from '../src/sessions/define.ts'
 import {
   normalizeSessionPath,
   readCheckoutFromGit,
@@ -44,6 +46,7 @@ import { buildSessionsReport, formatSessionsReport } from '../src/sessions/repor
 import { scanSessions } from '../src/sessions/scan.ts'
 import { harnessLazyTokens, snapshotContext } from '../src/sessions/snapshot.ts'
 import { classifySessionSlice, evaluateSpec } from '../src/sessions/spec.ts'
+import { type LoadedSessionSpec, loadSessionSpecs } from '../src/sessions/spec-load.ts'
 import { generateSessionEval } from '../src/sessions/to-eval.ts'
 import { parseTranscriptJsonl } from '../src/sessions/transcript.ts'
 import {
@@ -56,10 +59,10 @@ import {
   reduceTuiKey,
   renderTuiFrame,
 } from '../src/sessions/tui-model.ts'
-import type { SessionRecord, SessionSpec } from '../src/sessions/types.ts'
+import type { SessionRecord } from '../src/sessions/types.ts'
 import { uninstallSessionHooks } from '../src/sessions/uninstall.ts'
 import { colors } from '../src/ui/colors.ts'
-import { runCli } from './helpers.ts'
+import { pkgRoot, runCli } from './helpers.ts'
 import {
   type CursorBubble,
   type CursorComposer,
@@ -156,7 +159,17 @@ function runSessionsCli(cwd: string, args: string[]) {
 }
 
 /** Reads the test home's sessions for `repo` into the sessions database. */
-const scan = (repo: string) => scanSessions(repo, { env: h.env, home: h.home })
+const scan = (repo: string, bundle?: string[]) =>
+  scanSessions(repo, { env: h.env, home: h.home, ...(bundle ? { bundle } : {}) })
+
+/** Resolves `reeval` in `repo` to this package, so its session specs import `reeval/sessions`. */
+function linkReeval(repo: string): void {
+  mkdirSync(join(repo, 'node_modules'), { recursive: true })
+  symlinkSync(pkgRoot, join(repo, 'node_modules/reeval'), 'dir')
+}
+
+/** The lazy doc bundle of the subagent tests' repositories. */
+const OKF_BUNDLE = ['okf-bundle/**/*.md']
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
@@ -411,11 +424,8 @@ describe('context snapshotter', () => {
       'okf-bundle/testing/guide.md': '# Testing guide\n'.repeat(200),
     })
 
-    const spec: SessionSpec = {
-      name: 'okf-bundle',
-      bundleGlobs: ['okf-bundle/**/*.md'],
-    }
-    const snap = snapshotContext(repo, [spec])
+    const bundle = ['okf-bundle/**/*.md']
+    const snap = snapshotContext(repo, bundle)
 
     assert.equal(snap.fileCount, 7)
     assert.ok(snap.hash.length === 64)
@@ -453,7 +463,7 @@ describe('context snapshotter', () => {
 
     // Editing a spec doc changes the deterministic snapshot hash.
     writeFileSync(join(repo, 'okf-bundle/testing/guide.md'), '# Updated guide\n', 'utf8')
-    const snap2 = snapshotContext(repo, [spec])
+    const snap2 = snapshotContext(repo, bundle)
     assert.notEqual(snap2.hash, snap.hash)
   })
 
@@ -582,11 +592,8 @@ describe('Claude Code and Cursor session ingestion & privacy invariant', () => {
       '.agents/skills/check-skill/SKILL.md': '---\nname: check-skill\n---\nSkill body text.\n',
       'docs-bundle/huge.md': bigDocLines,
       'src/app.ts': `export const x = '${FILE_CONTENT_SENTINEL}'\n`,
-      '.reeval/specs.json': JSON.stringify({
-        name: 'docs-bundle',
-        bundleGlobs: ['docs-bundle/**/*.md'],
-      }),
     })
+    const bundle = ['docs-bundle/**/*.md']
 
     const base = { sessionId: 'cc-sess-001', cwd: repo, gitBranch: 'main' }
     const rows = [
@@ -737,8 +744,8 @@ describe('Claude Code and Cursor session ingestion & privacy invariant', () => {
     })
 
     // Reading twice stores the session once: no doubled tokens or events.
-    assert.equal(scan(repo).read, 1)
-    assert.equal(scan(repo).unchanged, 1)
+    assert.equal(scan(repo, bundle).read, 1)
+    assert.equal(scan(repo, bundle).unchanged, 1)
 
     const dbPath = sessionsDbPath()
     const db = openSessionsDb(dbPath)
@@ -908,38 +915,41 @@ describe('Claude Code and Cursor session ingestion & privacy invariant', () => {
 
 describe('reeval sessions, spec evaluation, and to-eval', () => {
   test('produces zero-config insights, evaluates optional spec with commission/omission split, and generates deterministic to-eval skeleton', async () => {
-    const spec: SessionSpec = {
-      name: 'okf-bundle',
-      bundleGlobs: ['okf-bundle/**/*.md'],
-      slices: [
-        {
-          name: 'okf-only',
-          globs: ['okf-bundle/**', 'AGENTS.md'],
-          unnecessaryCommands: ['yarn tests:e2e'],
-        },
-        {
-          name: 'native',
-          globs: ['packages/*/specs/*.ts', 'packages/*/ios/**'],
-          requiredCommands: ['yarn lint:ios'],
-        },
-        {
-          name: 'docs-only',
-          globs: ['docs/**/*.mdx'],
-          requiredCommands: ['yarn lint:markdown'],
-          unnecessaryCommands: ['yarn tests:e2e'],
-        },
-        {
-          name: 'js-lib',
-          globs: ['packages/*/lib/**/*.ts'],
-          requiredCommands: ['yarn lint:js', 'yarn test:jest'],
-        },
-      ],
-      forbiddenCommands: ['yarn workspace * prepare'],
-      thresholds: {
-        wrongValidationPct: 20,
-        oversizedReadTokens: 1000,
-      },
-    }
+    const slices = [
+      { name: 'okf-only', globs: ['okf-bundle/**', 'AGENTS.md'] },
+      { name: 'native', globs: ['packages/*/specs/*.ts', 'packages/*/ios/**'] },
+      { name: 'docs-only', globs: ['docs/**/*.mdx'] },
+      { name: 'js-lib', globs: ['packages/*/lib/**/*.ts'] },
+    ]
+    const specSource = `import { ran } from 'reeval/graders/match'
+import { defineSessionSpec, script } from 'reeval/sessions'
+
+export default defineSessionSpec({
+  name: 'okf-bundle',
+  bundle: ['okf-bundle/**/*.md'],
+  slices: ${JSON.stringify(slices)},
+  checks: {
+    'no-e2e': {
+      kind: 'unnecessary',
+      slice: ['okf-only', 'docs-only'],
+      pass: (c) => ran(c, script('tests:e2e')) === 0,
+    },
+    'lint-ios': { kind: 'required', slice: 'native', pass: (c) => ran(c, script('lint:ios')) > 0 },
+    'lint-markdown': {
+      kind: 'required',
+      slice: 'docs-only',
+      pass: (c) => ran(c, script('lint:markdown')) > 0,
+    },
+    'lint-js': { kind: 'required', slice: 'js-lib', pass: (c) => ran(c, script('lint:js')) > 0 },
+    jest: { kind: 'required', slice: 'js-lib', pass: (c) => ran(c, script('test:jest')) > 0 },
+    'no-prepare': {
+      kind: 'forbidden',
+      pass: (c) => ran(c, { program: 'yarn', args: /^workspace \\S+ prepare$/ }) === 0,
+    },
+  },
+  thresholds: { commissionPct: 20, oversizedReadTokens: 1000 },
+})
+`
 
     const repo = makeTempRepo({
       'AGENTS.md': '# Agents\n',
@@ -950,15 +960,17 @@ describe('reeval sessions, spec evaluation, and to-eval', () => {
         '---\nalwaysApply: false\nglobs: ["never/**"]\n---\nDead rule.\n',
       'okf-bundle/testing/running-e2e.md': '# E2E guide\n'.repeat(600),
       'okf-bundle/testing/unused-doc.md': '# Unused doc\n'.repeat(50),
-      '.reeval/specs.json': JSON.stringify(spec, null, 2),
+      'evals/okf.session.ts': specSource,
     })
+    linkReeval(repo)
 
     // Verify ordered slice precedence directly.
-    assert.equal(classifySessionSlice(['okf-bundle/testing/running-e2e.md'], spec), 'okf-only')
-    assert.equal(classifySessionSlice(['packages/app/specs/NativeApp.ts'], spec), 'native')
-    assert.equal(classifySessionSlice(['docs/guide.mdx'], spec), 'docs-only')
-    assert.equal(classifySessionSlice(['packages/app/lib/index.ts'], spec), 'js-lib')
-    assert.equal(classifySessionSlice([], spec), 'read-only')
+    assert.equal(classifySessionSlice(['okf-bundle/testing/running-e2e.md'], slices), 'okf-only')
+    assert.equal(classifySessionSlice(['packages/app/specs/NativeApp.ts'], slices), 'native')
+    assert.equal(classifySessionSlice(['docs/guide.mdx'], slices), 'docs-only')
+    assert.equal(classifySessionSlice(['packages/app/lib/index.ts'], slices), 'js-lib')
+    assert.equal(classifySessionSlice(['README.md'], slices), 'unclassified')
+    assert.equal(classifySessionSlice([], slices), 'read-only')
 
     // Session 1 (Claude Code): docs-only session that ran unnecessary e2e + forbidden cmd + thrashed a file + read huge doc.
     const cc = claudeRows(Date.parse('2026-12-03T09:00:00Z'), repo)
@@ -1023,7 +1035,13 @@ describe('reeval sessions, spec evaluation, and to-eval', () => {
       ),
     ])
 
-    const report = buildSessionsReport({ cwd: repo })
+    const repoSpecs = await loadSessionSpecs(repo)
+    assert.deepEqual(repoSpecs.errors, [])
+    const report = buildSessionsReport({
+      cwd: repo,
+      specs: repoSpecs.specs,
+      bundle: repoSpecs.bundle,
+    })
     assert.equal(report.totalSessions, 3)
     assert.equal(report.harnessSplit['claude-code'].count, 1)
     assert.equal(report.harnessSplit.cursor.count, 2)
@@ -1050,18 +1068,36 @@ describe('reeval sessions, spec evaluation, and to-eval', () => {
     assert.ok(report.outliers.some((o) => o.sessionId === 'sess-docs-bad'))
 
     // Spec evaluation: WIP session was NOT flagged as an omission error.
-    assert.ok(report.spec)
-    assert.equal(report.spec.specName, 'okf-bundle')
-    assert.equal(report.spec.sessionsEvaluated, 3)
-    assert.equal(report.spec.commissionErrorCount, 1)
-    assert.equal(report.spec.omissionEligibleCount, 2)
-    assert.equal(report.spec.omissionErrorCount, 1)
-    const wipVerdict = report.spec.verdicts.find((v) => v.sessionId === 'sess-js-wip')
+    const [sp] = report.specs
+    assert.ok(sp)
+    assert.equal(sp.specName, 'okf-bundle')
+    assert.equal(sp.file, 'evals/okf.session.ts')
+    assert.equal(sp.sessionsEvaluated, 3)
+    assert.deepEqual(sp.commission, { failing: 1, of: 3, pct: 33.3 })
+    assert.deepEqual(sp.omission, { failing: 1, of: 2, pct: 50 })
+    const verdict = (id: string) => sp.verdicts.find((v) => v.sessionId === id)
+    assert.deepEqual(verdict('sess-docs-bad')?.commission, ['no-e2e', 'no-prepare'])
+    assert.deepEqual(verdict('sess-docs-bad')?.omission, ['lint-markdown'])
+    assert.equal(verdict('sess-js-clean')?.slice, 'js-lib')
+    assert.deepEqual(
+      verdict('sess-js-clean')?.checks.map((r) => [r.check, r.status]),
+      [
+        ['lint-js', 'pass'],
+        ['jest', 'pass'],
+        ['no-prepare', 'pass'],
+      ],
+    )
+    const wipVerdict = verdict('sess-js-wip')
     assert.equal(wipVerdict?.omissionEligible, false)
-    assert.equal(wipVerdict?.wrongValidation, false)
-    assert.ok(report.spec.remarks.some((r) => r.includes('wrong-validation rate')))
-    assert.ok(report.spec.remarks.some((r) => r.includes('oversized lazy doc read')))
-    assert.ok(report.spec.remarks.some((r) => r.includes('forbidden commands')))
+    assert.deepEqual(wipVerdict?.omission, [])
+    assert.equal(sp.byCheck['lint-js']?.notEligible, 1)
+    assert.deepEqual(sp.byCheck['no-prepare']?.failingSessions, ['sess-docs-bad'])
+    assert.equal(sp.byCheck['lint-ios']?.sessions, 0)
+    assert.ok(sp.remarks.some((r) => r.includes('commission failures in 33.3% of sessions')))
+    assert.ok(sp.remarks.some((r) => r.includes('oversized lazy doc read')))
+    assert.ok(
+      sp.remarks.some((r) => r.includes('forbidden checks failed in 1 session: no-prepare')),
+    )
 
     // Formatted CLI report contains all major sections.
     const formatted = formatSessionsReport(report)
@@ -1076,7 +1112,8 @@ describe('reeval sessions, spec evaluation, and to-eval', () => {
       'Unread context files (0 reads across 3 sessions)',
       'Most re-edited files',
       'Outlier sessions',
-      'Spec evaluation: okf-bundle',
+      'Spec okf-bundle  (evals/okf.session.ts)',
+      'commission 1/3 (33.3%)',
     ]) {
       assert.ok(formatted.includes(heading), `report missing heading: ${heading}`)
     }
@@ -1087,6 +1124,29 @@ describe('reeval sessions, spec evaluation, and to-eval', () => {
     const cliRepJson = JSON.parse(cliRep.stdout)
     assert.equal(cliRepJson.totalSessions, 1)
     assert.equal(cliRepJson.harnessFilter, 'claude-code')
+    assert.deepEqual(
+      cliRepJson.specs.map((s: { specName: string }) => s.specName),
+      ['okf-bundle'],
+    )
+
+    // `--spec` selects by name or by path, and names the specs it has when none matches.
+    const byName = await runSessionsCli(repo, ['sessions', '--spec', 'okf-bundle', '--json'])
+    assert.equal(byName.code, 0, byName.stderr)
+    assert.equal(JSON.parse(byName.stdout).specs[0].commission.failing, 1)
+    const byPath = await runSessionsCli(repo, [
+      'sessions',
+      '--spec',
+      'evals/okf.session.ts',
+      '--json',
+    ])
+    assert.equal(byPath.code, 0, byPath.stderr)
+    assert.equal(JSON.parse(byPath.stdout).specs[0].specName, 'okf-bundle')
+    const unknownSpec = await runSessionsCli(repo, ['sessions', '--spec', 'okf', '--json'])
+    assert.equal(unknownSpec.code, 2)
+    assert.match(
+      unknownSpec.stderr,
+      /No session spec named "okf" \(the repository has okf-bundle\)/,
+    )
 
     // Removed `reeval sessions report` subcommand fails with exit 2 (no backwards-compat alias).
     const removedSub = await runSessionsCli(repo, ['sessions', 'report'])
@@ -1097,9 +1157,10 @@ describe('reeval sessions, spec evaluation, and to-eval', () => {
     assert.equal(dryEval.code, 0, dryEval.stderr)
     assert.match(dryEval.stdout, /import \{ defineEval \} from 'reeval'/)
     assert.match(dryEval.stdout, /hasFile\('packages\/app\/lib\/index\.ts'\)/)
-    assert.match(dryEval.stdout, /succeeded\('yarn lint:js'\)/)
+    assert.match(dryEval.stdout, /succeeded\('yarn lint:js && yarn test:jest'\)/)
     assert.match(dryEval.stdout, /await c\.exec\('yarn lint:js && yarn test:jest'/)
     assert.match(dryEval.stdout, /Task slice: js-lib/)
+    assert.doesNotMatch(dryEval.stdout, /\bname:/)
 
     const written = generateSessionEval({ cwd: repo, sessionRef: 'sess-js-clean' })
     assert.equal(existsSync(written.outPath), true)
@@ -1110,10 +1171,9 @@ describe('reeval sessions, spec evaluation, and to-eval', () => {
     const overwritten = generateSessionEval({ cwd: repo, sessionRef: 'sess-js-clean', force: true })
     assert.equal(overwritten.outPath, written.outPath)
 
-    // Verify empty evaluateSpec edge case.
-    const emptySpec = evaluateSpec([], new Map(), spec)
+    const emptySpec = evaluateSpec([], new Map(), (repoSpecs.specs[0] as LoadedSessionSpec).spec)
     assert.equal(emptySpec.sessionsEvaluated, 0)
-    assert.equal(emptySpec.wrongValidationPct, 0)
+    assert.deepEqual(emptySpec.commission, { failing: 0, of: 0, pct: 0 })
   })
 })
 describe('real-world regressions (shell signals, token math, active duration, doc discovery)', () => {
@@ -1133,10 +1193,6 @@ describe('real-world regressions (shell signals, token math, active duration, do
         '---\nname: ts-js-validation\ndescription: Validate TS/JS\n---\n# TS/JS\n'.repeat(180),
       'okf-bundle/ios-spm-native-imports.md': '# iOS SPM\nNotes.\n'.repeat(60),
       'packages/app/firebase_spm.rb': 'Pod::Spec.new {}\n',
-      '.reeval/specs.json': JSON.stringify({
-        name: 'okf-bundle',
-        bundleGlobs: ['okf-bundle/**/*.md'],
-      }),
     })
 
     // Modeled on a real `react-native-firebase` conversation: 1 turn, 18 tool calls: 15 Shell
@@ -1181,7 +1237,7 @@ describe('real-world regressions (shell signals, token math, active duration, do
       composer('rnfb-cursor-1', repo, bubbles, { model: 'claude-sonnet-5-5-high' }),
     ])
 
-    const report = buildSessionsReport({ cwd: repo })
+    const report = buildSessionsReport({ cwd: repo, bundle: ['okf-bundle/**/*.md'] })
     assert.equal(report.totalSessions, 1)
     assert.equal(report.harnessSplit.cursor.count, 1)
     assert.equal(report.harnessSplit['claude-code'].count, 0)
@@ -1243,10 +1299,6 @@ describe('real-world regressions (shell signals, token math, active duration, do
       '.agents/skills/ts-js-validation/SKILL.md':
         '---\nname: ts-js-validation\ndescription: Validate\n---\n# Body\n'.repeat(100),
       'okf-bundle/ios.md': '# iOS\n'.repeat(60),
-      '.reeval/specs.json': JSON.stringify({
-        name: 'okf-bundle',
-        bundleGlobs: ['okf-bundle/**/*.md'],
-      }),
     })
     const snap = snapshotContext(repo)
 
@@ -1880,14 +1932,13 @@ describe('Claude Code subagents', () => {
       'AGENTS.md': '# Guide\n',
       'okf-bundle/guide.md': '# Bundle guide\nHow to validate a change.\n'.repeat(40),
       'src/app.ts': 'export const app = 1\n',
-      '.reeval/specs.json': JSON.stringify({ name: 'okf', bundleGlobs: ['okf-bundle/**/*.md'] }),
     })
   }
 
   test('groups subagent transcripts under the parent session, with one row per subagent', () => {
     const repo = makeSubagentRepo()
     writeSessionWithSubagents(repo, 'cc-sub-1')
-    scan(repo)
+    scan(repo, OKF_BUNDLE)
 
     const db = openSessionsDb()
     try {
@@ -1968,9 +2019,9 @@ describe('Claude Code subagents', () => {
   test('spec verdicts count commands subagents ran, and a rescan stores them once', () => {
     const repo = makeSubagentRepo()
     const { transcript } = writeSessionWithSubagents(repo, 'cc-sub-2')
-    scan(repo)
+    scan(repo, OKF_BUNDLE)
     touch(transcript)
-    assert.equal(scan(repo).read, 1, 'a changed transcript is read again')
+    assert.equal(scan(repo, OKF_BUNDLE).read, 1, 'a changed transcript is read again')
     const db = openSessionsDb()
     try {
       const sess = getSession(db, 'cc-sub-2')
@@ -1980,14 +2031,25 @@ describe('Claude Code subagents', () => {
       const events = listSessionEvents(db, 'cc-sub-2')
       assert.equal(events.filter((e) => e.agentId === 'bbb' && e.command === 'pnpm test').length, 1)
 
-      const spec: SessionSpec = {
+      const spec = defineSessionSpec({
         name: 'okf',
-        slices: [{ name: 'src', globs: ['src/**'], requiredCommands: ['pnpm test'] }],
-      }
+        slices: [{ name: 'src', globs: ['src/**'] }],
+        checks: {
+          test: { kind: 'required', slice: 'src', pass: (c) => ran(c, script('test')) > 0 },
+          'subagent-tested': {
+            kind: 'required',
+            pass: (c) => c.turns[0]?.trajectory.some((e) => e.subagent === 'bbb') ?? false,
+          },
+        },
+      })
       const summary = evaluateSpec([sess], new Map([['cc-sub-2', events]]), spec)
       assert.equal(summary.verdicts[0]?.slice, 'src')
       assert.equal(summary.verdicts[0]?.omissionEligible, true)
-      assert.deepEqual(summary.verdicts[0]?.omissionErrors, [])
+      assert.deepEqual(summary.verdicts[0]?.omission, [])
+      assert.deepEqual(
+        summary.verdicts[0]?.checks.map((r) => r.status),
+        ['pass', 'pass'],
+      )
     } finally {
       db.close()
     }
@@ -2007,7 +2069,7 @@ describe('Claude Code subagents', () => {
   test('a subagent in a nested repo keeps the parent repoRoot, and multi-turn timelines stay chronological in TUI', () => {
     const repo = makeSubagentRepo()
     writeSessionWithSubagents(repo, 'cc-sub-3', true)
-    scan(repo)
+    scan(repo, OKF_BUNDLE)
 
     const db = openSessionsDb()
     try {
@@ -2058,7 +2120,6 @@ describe('Cursor subagents', () => {
     return makeTempRepo({
       'okf-bundle/guide.md': '# Guide\nHow to validate a change.\n'.repeat(40),
       'src/a.ts': 'export const a = 1\n',
-      '.reeval/specs.json': JSON.stringify({ name: 'okf', bundleGlobs: ['okf-bundle/**/*.md'] }),
     })
   }
 
@@ -2110,7 +2171,7 @@ describe('Cursor subagents', () => {
         { isSubagent: true, subagentType: 'explore', parentId: B },
       ),
     ])
-    scan(repo)
+    scan(repo, OKF_BUNDLE)
 
     const sess = storedSession(P)
     assert.equal(sess.subagentCount, 3)

@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { configDir } from '../login/credentials.ts'
 import { redactSecrets } from '../redact.ts'
+import { withoutHeredocs } from '../shell-commands.ts'
 import { parseCommand } from './calls.ts'
 import type { SessionEventType } from './types.ts'
 
@@ -401,9 +402,12 @@ export function normalizeToolDisplayName(
   return TOOL_DISPLAY_ALIASES[snake] ?? snake
 }
 
-/** Redacts secret-looking tokens and clips a shell command before persistence. */
+/**
+ * Drops heredoc bodies (file or script text, not commands), redacts secret-looking tokens and
+ * clips a shell command before persistence.
+ */
 export function sanitizeCommand(command: string): string {
-  const oneLine = command.replace(/\s+/g, ' ').trim()
+  const oneLine = withoutHeredocs(command).replace(/\s+/g, ' ').trim()
   const redacted = redactSecrets(oneLine)
   return redacted.length > MAX_COMMAND_CHARS
     ? `${redacted.slice(0, MAX_COMMAND_CHARS - 1)}…`
@@ -746,7 +750,6 @@ export function isGitCommitCommand(command: string): boolean {
 }
 
 export const SESSIONS_DB_ENV = 'REEVAL_SESSIONS_DB'
-export const SESSIONS_SPECS_RELATIVE = join('.reeval', 'specs.json')
 
 /**
  * Global SQLite path for `reeval sessions`: `REEVAL_SESSIONS_DB` when set, else

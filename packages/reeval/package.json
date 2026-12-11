@@ -94,6 +94,10 @@
       "types": "./dist/graders/match.d.ts",
       "default": "./dist/graders/match.js"
     },
+    "./sessions": {
+      "types": "./dist/sessions.d.ts",
+      "default": "./dist/sessions.js"
+    },
     "./gateway": {
       "types": "./dist/gateway.d.ts",
       "default": "./dist/gateway.js"
