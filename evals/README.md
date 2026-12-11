@@ -126,8 +126,8 @@ the reeval skill; the variant adds [`skills/setup/`](../skills/setup).
 |---|---|---|
 | `supabase` | supabase/agent-skills, no reeval | A skill compare, skills and docs untouched |
 | `firebase-set-up` | firebase/agent-skills after `reeval init` | The `greet` eval and `environments.ts` kept |
-| `firebase-tools` | firebase/firebase-tools before its first skill (a CLI with `GEMINI.md`) | Runs something, in the real repo, comparing `GEMINI.md` with the rules and config kept from the baseline |
-| `empty` | An empty directory; turn 2 asks for Tailwind CSS v4 | Researched first, evals about v4's `@import` |
+| `firebase-tools` | firebase/firebase-tools before its first skill (a CLI with `GEMINI.md`) | Runs on Sonnet and Opus; runs something, in the real repo, comparing `GEMINI.md` with the rules and config kept from the baseline |
+| `empty` | An empty directory; turn 2 asks for Tailwind CSS v4 | Researched first, evals about v4's `@import`, on Sonnet and Opus |
 
 Every target checks that the agent asks before writing evals, adds one to three that plan with
 `--dry-run`, runs `reeval doctor`, names the harness key and never forces `init`. On Cursor
