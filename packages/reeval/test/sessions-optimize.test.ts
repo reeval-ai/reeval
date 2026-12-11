@@ -771,6 +771,13 @@ describe('reeval sessions optimize', () => {
     )
   })
 
+  test('rejects --versions', async () => {
+    await assert.rejects(
+      sessionsCommand({ versions: true }, ['optimize'], { out: () => {}, cwd: makeRepo() }),
+      /takes no --versions/,
+    )
+  })
+
   test('the TTY launches the TUI opened on the Optimize list', async () => {
     const repo = makeRepo()
     let optimize: boolean | undefined
