@@ -1,7 +1,7 @@
 // CLI command handler for `reeval sessions` and its subcommands (`uninstall`, `cursor-usage`,
 // `to-eval`).
 import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
 import type { Flags } from '../cli-spec.ts'
 import { UsageError } from '../errors.ts'
 import { fromCwd } from '../ids.ts'
@@ -42,6 +42,8 @@ import { buildSessionsReport, formatSessionsMarkdown, formatSessionsReport } fro
 import { generateSessionEval } from './to-eval.ts'
 import { isSessionHarness, SESSION_HARNESSES, type SessionHarness } from './types.ts'
 import { formatUninstallOutput, uninstallSessionHooks } from './uninstall.ts'
+import { buildVersionsReport, formatVersionsMarkdown, formatVersionsReport } from './versions.ts'
+import { generateVersionsEval } from './versions-eval.ts'
 
 /** Parses `--since`: `7d`, `12h`, `2w` or `90m`, in milliseconds. */
 function sinceMs(value: string): number {
@@ -64,6 +66,7 @@ export type SessionsIo = {
     cwd: string
     scope: SessionsScope
     compare?: boolean
+    versions?: boolean
     harness?: SessionHarness
     specRef?: string
     stdout?: NodeJS.WriteStream
@@ -121,6 +124,8 @@ async function runSessionsView(flags: Flags, io: SessionsIo): Promise<number> {
     throw new UsageError('--since and --period both set the window; use one')
   }
   const compare = !!flags.compare
+  const versions = !!flags.versions
+  if (compare && versions) throw new UsageError('--compare and --versions are two views; use one')
   const scope: SessionsScope =
     flags.since !== undefined
       ? { sinceMs: sinceMs(flags.since), sinceLabel: flags.since }
@@ -145,6 +150,7 @@ async function runSessionsView(flags: Flags, io: SessionsIo): Promise<number> {
       cwd: io.cwd,
       scope,
       ...(compare ? { compare } : {}),
+      ...(versions ? { versions } : {}),
       ...(harness ? { harness } : {}),
       ...(flags.spec ? { specRef: flags.spec } : {}),
       ...(io.stdout ? { stdout: io.stdout } : {}),
@@ -153,6 +159,9 @@ async function runSessionsView(flags: Flags, io: SessionsIo): Promise<number> {
   }
 
   const verbose = Boolean(flags.verbose?.length)
+  if (versions && (flags.spec || verbose)) {
+    throw new UsageError('--versions takes no --spec or --verbose outside the TUI; drop them')
+  }
   await pricesRefreshed
   const current = scopeWindow(scope, now)
   const reportFor = (window: typeof current) =>
@@ -163,6 +172,19 @@ async function runSessionsView(flags: Flags, io: SessionsIo): Promise<number> {
       ...(flags.spec ? { specRef: flags.spec } : {}),
       verbose,
     })
+
+  if (versions) {
+    const report = buildVersionsReport({
+      cwd: io.cwd,
+      ...(io.dbPath ? { dbPath: io.dbPath } : {}),
+      ...windowReportOptions(scope, current),
+      ...(harness ? { harness } : {}),
+    })
+    if (flags.json) io.out(JSON.stringify(report, null, 2))
+    else if (flags.markdown) io.out(formatVersionsMarkdown(report))
+    else io.out(formatVersionsReport(report))
+    return 0
+  }
 
   if (compare && previous) {
     // Both sides print closed bounds, so the span A was cut to can be read against B's.
@@ -315,6 +337,10 @@ function runToEval(flags: Flags, args: string[], io: SessionsIo): number {
   if (!sessionRef) {
     throw new UsageError('reeval sessions to-eval requires a <session-id> argument.')
   }
+  if (flags.against !== undefined) {
+    if (!flags.against.trim()) throw new UsageError('--against needs a bundle hash.')
+    return runVersionsEval(flags, sessionRef, flags.against, io)
+  }
   const result = generateSessionEval({
     cwd: io.cwd,
     sessionRef,
@@ -332,5 +358,36 @@ function runToEval(flags: Flags, args: string[], io: SessionsIo): number {
       ].join('\n'),
     )
   }
+  return 0
+}
+
+function runVersionsEval(
+  flags: Flags,
+  sessionRef: string,
+  against: string,
+  io: SessionsIo,
+): number {
+  const result = generateVersionsEval({
+    cwd: io.cwd,
+    sessionRef,
+    against,
+    ...(flags.out ? { out: flags.out } : {}),
+    ...(io.dbPath ? { dbPath: io.dbPath } : {}),
+    force: !!flags.force,
+    dryRun: !!flags['dry-run'],
+  })
+  if (result.dryRun) {
+    io.out(result.source.trimEnd())
+    return 0
+  }
+  const placed =
+    result.shared.files.length + result.baseline.files.length + result.variant.files.length
+  io.out(
+    [
+      `Wrote ${fromCwd(result.outPath)} from session ${result.sessionId}`,
+      `  Baseline ${result.baseline.hash.slice(0, 12)}  |  Variant ${result.variant.hash.slice(0, 12)}  |  Context files: ${result.changedFiles.length} changed, ${result.shared.files.length + result.shared.unreadable.length} shared (${placed} copied)`,
+      `  Fill in the task, then run it: reeval run ${basename(result.outPath).replace(/\.eval\.ts$/, '')}`,
+    ].join('\n'),
+  )
   return 0
 }

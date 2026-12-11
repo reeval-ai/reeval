@@ -31,6 +31,8 @@ export type SessionsTuiOptions = {
   scope: SessionsScope
   /** Open on the compare view. */
   compare?: boolean
+  /** Open on the context versions view. */
+  versions?: boolean
   harness?: SessionHarness
   specRef?: string
   stdout?: NodeJS.WriteStream
@@ -53,7 +55,12 @@ function masking(stdout: NodeJS.WriteStream): NodeJS.WriteStream {
   })
 }
 
-type Load = (repoRoot: string, scope: SessionsScope, compare: boolean) => TuiSnapshot
+type Load = (
+  repoRoot: string,
+  scope: SessionsScope,
+  compare: boolean,
+  versions: boolean,
+) => TuiSnapshot
 
 type AppProps = {
   initial: TuiSnapshot
@@ -66,7 +73,8 @@ function loadedFor(state: TuiState, snapshot: TuiSnapshot): boolean {
   return (
     state.snapshot.repoRoot === snapshot.repoRoot &&
     sameScope(state.scope, snapshot.scope) &&
-    state.compare === snapshot.compare
+    state.compare === snapshot.compare &&
+    state.versions === (snapshot.versions !== null)
   )
 }
 
@@ -77,19 +85,22 @@ function SessionsTuiApp({ initial, load, dbPath }: AppProps) {
   const [pulse, setPulse] = useState(0)
   const [repoRoot, setRepoRoot] = useState(initial.repoRoot)
 
-  const { scope, compare } = state
+  const { scope, compare, versions } = state
   const doRefresh = useCallback(() => {
     try {
-      const next = load(repoRoot, scope, compare)
+      const next = load(repoRoot, scope, compare, versions)
       // A refresh started before a project or period switch must not bring the old one back.
       setState((prev) => (loadedFor(prev, next) ? applyTuiSnapshot(prev, next) : prev))
     } catch {
       // Keep previous snapshot on transient read contention.
     }
-  }, [load, repoRoot, scope, compare])
+  }, [load, repoRoot, scope, compare, versions])
 
-  // Switch period or open the compare view: reload what the state now asks for.
-  const stale = !sameScope(scope, state.snapshot.scope) || compare !== state.snapshot.compare
+  // Switch period or open the compare or versions view: reload what the state now asks for.
+  const stale =
+    !sameScope(scope, state.snapshot.scope) ||
+    compare !== state.snapshot.compare ||
+    versions !== (state.snapshot.versions !== null)
   useEffect(() => {
     if (stale) doRefresh()
   }, [stale, doRefresh])
@@ -103,13 +114,13 @@ function SessionsTuiApp({ initial, load, dbPath }: AppProps) {
     const target = state.requestedRepoRoot
     if (!target) return
     try {
-      const next = load(target, state.scope, state.compare)
+      const next = load(target, state.scope, state.compare, state.versions)
       setRepoRoot(next.repoRoot)
       setState(createInitialTuiState(next))
     } catch {
       setState((prev) => ({ ...prev, requestedRepoRoot: null }))
     }
-  }, [state.requestedRepoRoot, state.scope, state.compare, load])
+  }, [state.requestedRepoRoot, state.scope, state.compare, state.versions, load])
 
   // Watch the global sessions DB dir for updates; the poll also reads new transcript activity.
   useEffect(() => {
@@ -192,13 +203,15 @@ function SessionsTuiApp({ initial, load, dbPath }: AppProps) {
   const focusId =
     state.projectPicker !== null
       ? `project:${state.projectPicker}`
-      : state.tab === 'dashboard'
-        ? dashboardFocusId(state.dashboard, buildDashboardBoxes(state.snapshot.report))
-        : state.tab === 'overview'
-          ? state.overviewSelectedKey
-          : state.detailSessionId !== null
-            ? null
-            : state.selectedId
+      : state.tab === 'dashboard' && state.versions
+        ? 'versions:detail'
+        : state.tab === 'dashboard'
+          ? dashboardFocusId(state.dashboard, buildDashboardBoxes(state.snapshot.report))
+          : state.tab === 'overview'
+            ? state.overviewSelectedKey
+            : state.detailSessionId !== null
+              ? null
+              : state.selectedId
   const visible =
     state.projectPicker === null && state.tab === 'threads' && state.detailSessionId !== null
       ? body.slice(0, actualBodyHeight)
@@ -226,17 +239,18 @@ export async function runSessionsTui(options: SessionsTuiOptions): Promise<numbe
   const dbPath = options.dbPath ?? sessionsDbPath()
 
   // `--spec` names a spec in the repo the TUI started in; another project loads without it.
-  const load: Load = (root, scope, compare) =>
+  const load: Load = (root, scope, compare, versions) =>
     loadTuiSnapshot({
       cwd: root,
       dbPath,
       scope,
       compare,
+      versions,
       ...(options.harness ? { harness: options.harness } : {}),
       ...(options.specRef && root === repoRoot ? { specRef: options.specRef } : {}),
     })
 
-  const initial = load(repoRoot, options.scope, !!options.compare)
+  const initial = load(repoRoot, options.scope, !!options.compare, !!options.versions)
   let altScreenEntered = false
   const leaveAltScreen = () => {
     if (!altScreenEntered) return

@@ -100,6 +100,8 @@ export const FLAGS = {
   since: { type: 'string' },
   period: { type: 'string' },
   compare: { type: 'boolean' },
+  versions: { type: 'boolean' },
+  against: { type: 'string' },
   at: { type: 'string' },
   original: { type: 'boolean' },
   regrades: { type: 'boolean' },
@@ -795,6 +797,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
       'since',
       'period',
       'compare',
+      'versions',
       'harness',
       'spec',
       'plain',
@@ -818,6 +821,10 @@ export const COMMANDS: Record<string, CommandSpec> = {
       {
         flags: '--compare',
         help: 'Compare the period (default 7d) or --since window with the one before, cut to the same elapsed time',
+      },
+      {
+        flags: '--versions',
+        help: 'Compare sessions across the context bundle (rules, skills, docs) versions they started on',
       },
       { flags: '--harness <name>', help: 'Only claude-code or cursor' },
       { flags: '--spec <name|path>', help: 'Evaluate sessions against a telemetry spec' },
@@ -860,11 +867,15 @@ export const COMMANDS: Record<string, CommandSpec> = {
         ],
       },
       'to-eval': {
-        flags: ['out', 'force', 'dry-run'],
+        flags: ['against', 'out', 'force', 'dry-run'],
         positionals: 1,
         usage: 'sessions to-eval <session-id>',
         summary: 'Scaffold a deterministic eval skeleton from a session',
         options: [
+          {
+            flags: '--against <bundle-hash>',
+            help: "Compare the session's context bundle with another version in a baseline/variant eval",
+          },
           { flags: '--out <file>', help: 'Output eval path (default: evals/session-<id>.eval.ts)' },
           { flags: '--force', help: 'Overwrite an existing eval file' },
           { flags: '--dry-run', help: 'Print the generated eval without writing a file' },

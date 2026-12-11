@@ -559,12 +559,12 @@ describe('periods in the TUI', () => {
     assert.ok(frame.body.some((l) => l.text.includes('All time has no period before it')))
   })
 
-  test('the dashboard footer lists the period and compare keys', () => {
+  test('the dashboard footer lists the period, compare and versions keys', () => {
     const snap = loadTuiSnapshot({ env: h.env, cwd: recordedRepo(), nowMs: NOW })
     const frame = renderTuiFrame(createInitialTuiState(snap), 200, colors(false))
     assert.match(
       frame.footer[1] ?? '',
-      /1-7 box {2}· {2}t\/T period {2}· {2}c compare {2}· {2}p project/,
+      /1-7 box {2}· {2}t\/T period {2}· {2}c compare {2}· {2}v versions {2}· {2}p project/,
     )
   })
 
@@ -574,10 +574,10 @@ describe('periods in the TUI', () => {
       stripAnsi(renderTuiFrame(createInitialTuiState(snap), width, colors(false)).footer[1] ?? '')
     assert.equal(
       footer(100),
-      '  ↑↓←→ move  ·  Enter open  ·  t/T period  ·  c compare  ·  p project  ·  Tab threads  ·  q quit',
+      '  ↑↓←→ move  ·  Enter open  ·  t/T period  ·  c compare  ·  v versions  ·  p project  ·  q quit',
     )
-    assert.match(footer(120), /Tab threads {2}· {2}r refresh {2}· {2}q quit$/)
-    assert.doesNotMatch(footer(120), /1-7 box/)
+    assert.match(footer(130), /Tab threads {2}· {2}r refresh {2}· {2}q quit$/)
+    assert.doesNotMatch(footer(130), /1-7 box/)
   })
 })
 
