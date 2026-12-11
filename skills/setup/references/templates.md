@@ -25,7 +25,7 @@ export const newProject = defineEnvironment('new-project', {
 // evals/getting-started.eval.ts
 import { defineEval } from 'reeval'
 import { claudeCode } from 'reeval/agent'
-import { hasFile, succeeded } from 'reeval/graders'
+import { succeeded } from 'reeval/graders'
 import { newProject } from './environments.ts'
 
 export default defineEval({
@@ -36,9 +36,7 @@ export default defineEval({
   ],
   trials: 4,
   graders: [
-    hasFile('package.json', /"acme-queue":\s*"[\^~>=]*3\./, {
-      name: 'installs-acme-queue-3',
-    }),
+    succeeded('installs acme-queue 3'),
     succeeded('runs the first job', { required: true }),
   ],
   task: async (c) => {
@@ -47,6 +45,10 @@ export default defineEval({
         'carrying { to: "ada@example.com" } and a worker prints "sent ada@example.com" ' +
         'when it handles it, then the script exits.',
     )
+    // The version npm resolved, whatever range package.json spells.
+    await c.exec(`grep -q '"version": "3\\.' node_modules/acme-queue/package.json`, {
+      label: 'installs acme-queue 3',
+    })
     await c.exec('timeout 60 node first-job.js | grep -x "sent ada@example.com"', {
       label: 'runs the first job',
     })
@@ -54,21 +56,87 @@ export default defineEval({
 })
 ```
 
+Its canary and oracle, in `reeval.config.ts` (add `fakeAgent` to the harness import). A fake
+agent's `script` runs real commands in the sandbox, so each answer is installed as an agent's
+would be. The canary is the answer from memory, on the last major: it must fail the version
+check. The oracle is a right answer written another way than the README's.
+
+```ts
+// … inside defineConfig({ … suites: [ …
+    defineSuite('canary-getting-started', {
+      evals: ['getting-started'],
+      agents: fakeAgent({
+        layout: 'claude-code',
+        script: [
+          [
+            {
+              write: {
+                'package.json':
+                  '{ "type": "module", "dependencies": { "acme-queue": "^2.0.0" } }\n',
+                'first-job.js':
+                  "import { Queue } from 'acme-queue'\n" +
+                  "const q = new Queue('mail')\n" +
+                  "q.process((job) => console.log('sent ' + job.data.to))\n" +
+                  "await q.add({ to: 'ada@example.com' })\nawait q.close()\n",
+              },
+            },
+            { exec: 'npm install --no-audit --no-fund' },
+            { reply: 'Done.' },
+          ],
+        ],
+      }),
+    }),
+    defineSuite('oracle-getting-started', {
+      evals: ['getting-started'],
+      agents: fakeAgent({
+        layout: 'claude-code',
+        script: [
+          [
+            {
+              write: {
+                'package.json':
+                  '{ "type": "module", "dependencies": { "acme-queue": "latest" } }\n',
+                'first-job.js':
+                  "import { createQueue, createWorker } from 'acme-queue'\n" +
+                  "const mail = createQueue('mail')\n" +
+                  'const worker = createWorker(mail, async ({ payload }) => {\n' +
+                  '  console.log(`sent ${payload.to}`)\n})\n' +
+                  "await mail.add({ to: 'ada@example.com' })\nawait worker.drain()\n",
+              },
+            },
+            { exec: 'npm install --no-audit --no-fund' },
+            { reply: 'Done.' },
+          ],
+        ],
+      }),
+    }),
+```
+
 - The task is the quickstart's, not yours: read the README's install and usage sections or the
   docs' getting-started page, and ask for what they have a new user end up with. The prompt
   names the product and the outcome, never the quickstart's commands, options or function
   names: finding those is the task.
 - The agent installs the product itself, from the registry, as a user would: the sandbox has
-  network access, so it can read the public docs too. `installs-acme-queue-3` catches the agent
-  that writes `package.json` from memory with the major it was trained on; update it when the
-  product ships a new major. Don't seed the product's repository; its source and tests answer
+  network access, so it can read the public docs too. `installs acme-queue 3` catches the agent
+  that writes `package.json` from memory with the major it was trained on; it reads the
+  installed version, so `^3.2.0`, `latest` and `3` all pass. Update it when the product ships
+  a new major. Don't seed the product's repository; its source and tests answer
   questions a user's agent can't look up. A product with no release yet goes in as a packed tarball:
   `files: { '~/acme-queue.tgz': file('../acme-queue.tgz') }`, and the prompt says to install
   from it.
 - Check by running what the user would run (`node first-job.js`, `acme init && acme build`,
   `pytest`), as the one `required` grader, under `timeout 60` so a script that never exits
   fails instead of holding the trial. Add a `hasFile` check only for what the quickstart
-  requires of every project (the dependency, a config file), not for one way of writing the code.
+  requires of every project (a config file), not for one way of writing the code.
+- A quickstart that ends at a server (a web framework, a dev server) has no command that
+  exits. Start it yourself and request it:
+  `const app = await c.serve('npm run dev')`, then
+  ``await c.exec(`curl -fsS http://localhost:${app.port}/ | grep -x "Hello Acme!"`, { label: 'answers the first request' })``.
+  `c.serve` returns once the command listens, on the port it picked, and fails the trial when
+  it exits or never listens. The prompt names the script (`npm run dev`) and the answer.
+- A quickstart that starts with a scaffolder (`npm create acme@latest`) wants an empty
+  directory: seed only the `.gitignore`, and ask for the app at the top level, not in a
+  subfolder, so the check knows where to run.
 - A quickstart step that needs an account, a real key or a hosted service stays out: keep the
   part that runs in the sandbox (a local mode, an emulator, a build, a dry run, a typecheck
   against the SDK's types) and say in the handover which step you left out.

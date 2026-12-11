@@ -5,15 +5,18 @@ description: >
   try or get started with reeval (the eval runner for coding agents), in a project or an empty
   directory, including "set up reeval here" and "add evals". It detects what's set up, asks what
   to evaluate, installs reeval, writes a getting-started eval for the user's product that runs on
-  Claude Sonnet and Claude Opus, plus up to two more (a skill with and without, when the project
-  has skills), runs `reeval doctor` for keys and Docker, and explains the results.
+  Claude Sonnet and Claude Opus, then one compare (a skill or rules file, with and without) when
+  the project has one, runs `reeval doctor` for keys and Docker, and explains the results.
 ---
 
 # Set up reeval
 
 Your job is the user's first good run: the getting-started task of their own product, run on
-Claude Sonnet and Claude Opus, that passes `--dry-run`, the keys and Docker sorted, and a short
-explanation of what the result shows. Small and readable beats complete.
+Claude Sonnet and Claude Opus (or, in a project with no product to install, one of its skills
+with and without), that passes `--dry-run`, the keys and Docker sorted, and a short explanation
+of what the result shows. Small and readable beats complete. On the way, tell the user what you
+learn about their project that they may not know: a quickstart step that fails as written is
+worth more to them than the setup.
 For the authoring API in depth, the reeval skill has it; this file has everything a first setup
 needs. The reeval and audit skills ship in the package: once reeval is installed they are at
 `node_modules/reeval/skills/<name>/SKILL.md` (and in github.com/reeval-ai/reeval).
@@ -51,9 +54,16 @@ grep -o '^[A-Z_]*=' .env.local .env 2>/dev/null                      # key names
 The directory is a **project** if it has code, docs or skills (`package.json`, `src/`,
 `README.md`, `skills/`, a `.git` with commits); it's **empty** if there's nothing but dotfiles.
 
+This skill, and any other the user installed for their own agent (untracked, under `.claude/`,
+`.agents/` and the like), isn't one of the project's skills.
+
 In a project, find the **product** and its **quickstart** now: the product is what the project
 gives its users to install or call (a package, a CLI, an API, a framework), and the quickstart
-is what its README or its docs' getting-started page has a new user do first. Read it through.
+is what its README or its docs' getting-started page has a new user do first. Read it through,
+on the docs site if the README only links there. Note the product's current version from the
+repo's manifest or its registry (`npm view <pkg> version`), not from memory, and read the
+quickstart as its new user would: a step that can't work in the order given, a command that no
+longer exists and a version it still names are findings for the proposal.
 
 ## 2. Agree what to evaluate
 
@@ -61,17 +71,24 @@ is what its README or its docs' getting-started page has a new user do first. Re
 however clear the choice looks from the repo. Your first reply is the proposal and the
 question, with nothing installed or written yet: end your turn there and wait for the answer.
 
-**In a project,** say in two or three sentences what you found and what you propose, then ask
-and stop. Name the product and the getting-started task in its own terms, the steps its
-quickstart has a new user take: that's what makes the proposal about this project. For example:
-"This repo is `acme-queue`. Its README has a new user install it, create a queue, add a job and
-run a worker. I'd set up reeval with one eval that asks a coding agent to do that in an empty
-project, on Claude Sonnet and Claude Opus, to show whether each gets a new user to a first
-working job, and what it costs. Shall I set up evals for this project?" When the project has
-skills or agent rules, add one sentence on the second eval: one skill or the rules file, with
-and without, naming the rule you'd test. A project with no product for others to install (a
+**In a project,** say in a short paragraph what you found and what you propose, then ask and
+stop. Name the product and the getting-started task in its own terms, the steps its quickstart
+has a new user take, and the one thing the run could show that the user can't guess: mostly
+that an agent sets the product up from memory, on the major before the current one. For example:
+"This repo is `acme-queue`, now at 3.2. Its README has a new user install it, create a queue,
+add a job and run a worker. I'd set up reeval with one eval that asks a coding agent to do that
+in an empty project, on Claude Sonnet and Claude Opus, to show whether each gets a new user to
+a first working job on `acme-queue` 3 rather than the 2 most code online still uses, and what
+it costs. It adds `reeval` as a dev dependency, a `reeval.config.ts` and an `evals/` folder.
+Shall I set up evals for this project?" Put anything you found wrong in the quickstart before
+the question: it costs the user nothing and it's theirs to fix either way. A quickstart with
+several paths (runtimes, templates): say which one you'd take. When the project has skills or
+agent rules, add one sentence on the second eval: one skill or the rules file, with and
+without, naming the rule you'd test; with several skills, name one or two others you could
+start with instead, so the user can choose. A project with no product for others to install (a
 repo of skills, an app, an internal service) starts from that second eval, or from a task in
-its code. When the user asks what their skills or rules change
+its code: say so, since there is no Sonnet and Opus comparison then. When the user asks what
+their skills or rules change
 across the project, rather than for a first setup, the audit skill
 (`node_modules/reeval/skills/audit/SKILL.md`) is the one to follow.
 
@@ -99,7 +116,7 @@ and Claude Opus, so the harness is Claude Code unless the user names another:
 
 ```bash
 npm init -y                                  # only if there's no package.json
-npm i -D reeval                              # pnpm add -D reeval · yarn add -D reeval
+npm i -D reeval       # pnpm add -D reeval (-w at a workspace root) · yarn add -D reeval
 npx reeval init --bare --agent claude-code # pnpm reeval init … · yarn reeval init …
 ```
 
@@ -118,11 +135,12 @@ getting-started eval names (`claude-sonnet-5-5`), so a second eval runs on the s
 In a project that isn't a Node one (Dart, Python, Go), `npm init -y` fills `package.json` from
 the README and the folder. Write it yourself instead, `{ "name": "<project>-evals", "private":
 true }`, before the install, add `node_modules/` to `.gitignore` if nothing ignores it, and say
-in the proposal that reeval adds a `package.json` to the repo.
+in the proposal that reeval adds a `package.json` (and its lockfile) to the repo.
 
-## 4. Write one to three evals
+## 4. Write the first eval, and one compare
 
-The first eval is the getting-started one. After it, add the first of 2 to 4 that fits:
+The first eval is the getting-started one. After it, add the first of 2 to 4 that fits, if one
+does:
 
 1. **Getting started with the product, on Sonnet and Opus.** The happy path: what the
    quickstart has a new user do in their first minutes (install it, the least configuration,
@@ -132,7 +150,9 @@ The first eval is the getting-started one. After it, add the first of 2 to 4 tha
    A in [references/templates.md](references/templates.md).
 2. **The project has skills:** a compare of one skill, with and without. The baseline is an empty
    workspace, the variant the same plus the skill; the task is one the skill's own rules decide.
-   This is the eval that shows lift. Template B.
+   This is the eval that shows lift. Among several skills, take the one whose rules are tied to
+   a version and that a file or a command can check with no account or hosted service.
+   Template B.
 3. **No skills, but agent rules** (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursor/rules`): a
    compare of the rules file, with and without, on a small task in the real repo. Template D.
 4. **An empty directory:** a compare of a short skill or doc you write from the research
@@ -155,17 +175,22 @@ The getting-started eval:
   product itself, from the registry, and reads its public docs if it chooses to: the sandbox
   has network access, and both are part of getting started. Seed no docs and no skill. A
   product a user adds to code they already have (a monorepo tool, a linter, a plugin) starts
-  from the least such code: two plain packages, one source file, written by you with nothing of
-  the product in them.
-- **The prompt names the product and the outcome,** never the quickstart's commands, options or
-  function names: finding those is the task.
+  from the least such code: two plain packages of one source file each, written by you with
+  nothing of the product in them. A quickstart that begins with a scaffolder (`npm create
+  acme`) wants an empty directory: seed no `package.json`. One with several paths (runtimes,
+  templates) gets the path that runs in the sandbox with no account, named in the prompt.
+- **The prompt names the product and the outcome,** and what your check will call (a file name,
+  a script name, the text it prints), never the quickstart's commands, options or function
+  names: finding those is the task.
 - **Check it by running it:** the command a new user would run, as the one `required` grader,
   and beside it that the project is on the product's current major version: an agent that
   writes the manifest from memory pins the release it was trained on, and an old major often
-  still runs. Read the version where the ecosystem resolves it (the lockfile, or the tool's
-  `--version`), not from one spelling of a constraint. A tool the agent installed globally
-  isn't on the `PATH` of your check: call it through the project (`npx acme`, `dart run
-  melos`, `python -m acme`). Leave out a step that
+  still runs. Read the version where the ecosystem resolves it (the lockfile, the tool's
+  `--version`, `node_modules/<pkg>/package.json`), not from one spelling of a constraint. A
+  tool the agent installed globally isn't on the `PATH` of your check: call it through the
+  project (`npx acme`, `dart run melos`, `python -m acme`). When the quickstart ends at a
+  server that never exits, start it with `c.serve` and request it (Template A). `required:
+  true` fails the trial on that check whatever the others score. Leave out a step that
   needs an account, a real key or a hosted service; keep what runs in the sandbox and say in
   the handover what you left out.
 - **Sonnet and Opus, named in the eval file:**
@@ -204,7 +229,11 @@ Each eval:
   decides (where the test goes): check those with a glob or the one path the rule allows.
 - **Deterministic checks first:** a file's content, a command's exit code, a script that imports
   the agent's code. Make each requirement its own grader in `graders` (`hasFile`, `succeeded`, …
-  from `reeval/graders`); a failed one is recorded and the others still run. Add a `judge()` grader
+  from `reeval/graders`); a failed one is recorded and the others still run. A search of the
+  whole workspace finds the skill's own text in the variant, where skills sit in a dot-folder:
+  search the source folders, or pass `--exclude-dir='.*'`. For what the agent tells the user,
+  read its last message: `const turn = await c.send(…)`, then `c.exec('printf %s "$ANSWER" |
+  grep -q "…"', { env: { ANSWER: turn.text } })`. Add a `judge()` grader
   only for what no check can see, with the inputs its question reads
   (`{ inputs: { diff: true } }`, `{ inputs: { output: true } }`), and then add `judge:` to the config.
 - **A file name that states the question:** the eval's name is its file's, so
@@ -221,13 +250,14 @@ Each eval:
   `evals/environments.ts` exists, append your environments below what's there and leave its
   lines, comments included, as they are.
 
-When a check is a regex or a script you wrote, add two fake-agent suites (Template B shows
-both): a **canary** that does the task wrong must fail each check on what it got wrong and
+When a check is a regex or a script you wrote, add two fake-agent suites (Templates A and B
+show both): a **canary** that does the task wrong must fail each check on what it got wrong and
 score under 100%, so the checks check; an
 **oracle** that does it right, written another way than you'd expect (another helper name,
 another order, schema-qualified `public.notes`), must pass, so the checks don't demand one
 spelling: a regex that wants `on notes (` fails the agent that writes `on public.notes (`. A
-check that runs a build or the project's tests needs no oracle.
+check that runs a build or the project's tests needs no oracle. With two evals, each gets its
+own pair, scoped with `evals: ['<eval-name>']`.
 
 ## 5. Check it plans, then the machine
 
@@ -250,6 +280,13 @@ npx reeval doctor               # Docker, image, keys; exit 1 names each fix
   same files for every eval, so it answers only the one it was written for. Needs no keys,
   seconds each. A canary that passes means a check isn't checking; an oracle that fails means a
   check is too narrow. Fix the check.
+- Without Docker, when the product's toolchain is on this machine, run your check commands
+  yourself on the two answers: write each fake agent's files into a throwaway directory
+  outside the project (`npm`, `dart run` and the like resolve upward into the repo around
+  them), run its install, then each check. It isn't the sandbox, so say in the handover that
+  the checks passed and failed as meant here and are unproven there. What breaks while you do
+  this as the quickstart says (a step out of order, a command that errors) is a finding about
+  the product's docs: keep it for the handover.
 
 When `doctor` exits 0, offer the real run with its price: `--dry-run` prints the scope,
 `Est. Time` and a `cost` line, so quote those three and ask whether to run it. Only start a
@@ -262,13 +299,17 @@ haven't run, so the checks are unproven until they do.
 
 ## 6. Hand over
 
-End with a short message, not a report. If a real run finished, its first line is the result in
+End with a short message, not a report. Anything you found wrong in the product's quickstart
+or its skills while setting up comes first, with the file and the line: it's the one result the
+user has before any run. If a real run finished, its first line is the result in
 the project's words, with the run's own counts, one model beside the other ("Sonnet got a new
 project to its first `acme-queue` job in 4 of 4 trials at $0.06 a pass, Opus in 4 of 4 at
 $0.21"; for a compare, "Without `acme-billing`, 0 of 4 trials stored the total in cents; with
-it, 4 of 4"), then the points below. Close with what keeps the answer
-true: `npx reeval diff --fail-on-regression` in CI, and a rerun when the model or the skill
-changes.
+it, 4 of 4"), then the points below. Before a run, say instead what its first line will tell
+them, in those words ("Sonnet and Opus, N of 4 each, on `acme-queue` 3"). Close with what
+keeps the answer true: `npx reeval diff --fail-on-regression` in CI, and a rerun when the model
+or the skill changes. The `pr` suite runs a compare without its variants, so a skill's answer
+is kept by `npx reeval run --suite nightly`.
 
 1. What you added, one line per file, and what each eval asks.
 2. Each key the config needs by name (`ANTHROPIC_API_KEY`, the analysis key) and whether `doctor`
