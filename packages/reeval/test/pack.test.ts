@@ -416,6 +416,7 @@ test('the packed package installs into a clean project and runs reeval', {
     'judge',
     'graders',
     'graders/match',
+    'sessions',
     'view/index',
     'view/report/index',
     'renderer/markdown',

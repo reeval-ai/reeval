@@ -1,5 +1,6 @@
-// The state one scan of a repository shares across harnesses: its checkouts, specs, the commits and
-// context snapshots its sessions started on, and the fingerprints that let unchanged files be skipped.
+// The state one scan of a repository shares across harnesses: its checkouts, spec bundle globs, the
+// commits and context snapshots its sessions started on, and the fingerprints that let unchanged
+// files be skipped.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
@@ -13,14 +14,13 @@ import {
 } from './db.ts'
 import { type GitCheckout, resolveCheckout, safeRealpath } from './paths.ts'
 import { snapshotCommit } from './snapshot.ts'
-import { loadRepoSpecs } from './spec.ts'
-import type { ContextSnapshot, NormalizedEvent, SessionSpec } from './types.ts'
+import type { ContextSnapshot, NormalizedEvent } from './types.ts'
 
 /**
  * The version of the rules a scan reads sessions by, part of every stored fingerprint. Raise it
  * when they change, so every session is read again by the new ones.
  */
-const SCAN_RULES = 3
+const SCAN_RULES = 4
 
 export type ScanResult = {
   /** Sessions read and stored. */
@@ -39,7 +39,8 @@ export type ScanContext = {
   checkout: GitCheckout
   /** Every checkout path the repository's sessions may have run in, removed worktrees included. */
   checkouts: string[]
-  specs: SessionSpec[]
+  /** The session specs' bundle globs, which context snapshots list as `spec_doc` files. */
+  bundle: readonly string[]
   /** Context snapshots by commit, so sessions that started on one commit share one. */
   snapshotsBySha: Map<string, ContextSnapshot | null>
   /** Commits by branch and time. */
@@ -54,20 +55,17 @@ export function scanContext(
   db: DatabaseSync,
   repoRoot: string,
   cutoffMs: number | null = null,
+  bundle: readonly string[] = [],
 ): ScanContext {
   const checkout = resolveCheckout(repoRoot)
   const checkouts = new Set([repoRoot, ...listGitWorktrees(repoRoot)])
   for (const path of listSessionWorktrees(db, repoRoot)) checkouts.add(path)
-  let specs: SessionSpec[] = []
-  try {
-    specs = loadRepoSpecs(repoRoot)
-  } catch {}
   return {
     db,
     repoRoot,
     checkout,
     checkouts: [...checkouts],
-    specs,
+    bundle,
     snapshotsBySha: new Map(),
     commitsAt: new Map(),
     hookSessionIds: new Set(listHookSessionIds(db, repoRoot)),
@@ -142,7 +140,7 @@ export function snapshotAt(
   if (ctx.snapshotsBySha.has(sha)) return ctx.snapshotsBySha.get(sha) ?? null
   let snap: ContextSnapshot | null = null
   try {
-    snap = snapshotCommit(ctx.checkout, sha, branch, ctx.specs)
+    snap = snapshotCommit(ctx.checkout, sha, branch, ctx.bundle)
     if (snap) saveContextSnapshot(ctx.db, snap, ts)
   } catch {
     snap = null

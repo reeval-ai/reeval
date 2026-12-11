@@ -1,5 +1,5 @@
-// `reeval sessions`: zero-config insights from local metadata-only sessions,
-// plus optional spec evaluation when `.reeval/specs.json` or `--spec` is configured.
+// `reeval sessions`: zero-config insights from local metadata-only sessions, plus each session
+// spec's checks when the repository has `evals/**/*.session.ts` or `--spec` names one.
 
 import { existsSync } from 'node:fs'
 import { redactSecrets } from '../redact.ts'
@@ -49,7 +49,14 @@ import { configuredRetention, type RetentionInfo } from './retention.ts'
 import { scanSessions } from './scan.ts'
 import { loadSessionData } from './session-data.ts'
 import { snapshotContext } from './snapshot.ts'
-import { evaluateSpec, loadRepoSpecs, resolveSpec, type SpecEvaluationSummary } from './spec.ts'
+import {
+  evaluateSpec,
+  type SpecCheckRollup,
+  type SpecEvaluation,
+  type SpecRate,
+  type SpecRollup,
+} from './spec.ts'
+import type { LoadedSessionSpec, SessionSpecLoadError } from './spec-load.ts'
 import type {
   ContextFileSnapshot,
   NormalizedEvent,
@@ -260,7 +267,10 @@ export type SessionsReport = {
   /** Ranked findings with costs and fixes (see `optimize.ts`, `reeval sessions optimize`). */
   optimize: OptimizeReport
   sessions: SessionReportItem[]
-  spec: SpecEvaluationSummary | null
+  /** Each session spec's checks over the sessions; empty without specs. */
+  specs: SpecEvaluation[]
+  /** The spec files that failed to load, whose checks `specs` is missing. */
+  specErrors: SessionSpecLoadError[]
   /**
    * What a reader must know before trusting the totals, such as sessions whose tokens and cost
    * leave out their subagents' usage. Empty when there's nothing to say.
@@ -617,7 +627,12 @@ export function buildSessionsReport(options: {
   sinceLabel?: string
   period?: SessionPeriod
   harness?: SessionHarness
-  specRef?: string
+  /** The session specs to evaluate (`selectSessionSpecs`). */
+  specs?: readonly LoadedSessionSpec[]
+  /** Every spec's bundle globs (`RepoSessionSpecs.bundle`), for the context snapshots. */
+  bundle?: readonly string[]
+  /** The spec files that failed to load (`RepoSessionSpecs.errors`). */
+  specErrors?: readonly SessionSpecLoadError[]
   verbose?: boolean
   /** The retention in force; by default, the one reeval's `config.yaml` sets. */
   retention?: RetentionInfo
@@ -626,7 +641,8 @@ export function buildSessionsReport(options: {
 }): SessionsReport {
   const repoRoot = resolveRepoRoot(options.cwd)
   const dbPath = options.dbPath ?? sessionsDbPath(options.env)
-  const spec = resolveSpec(repoRoot, options.specRef)
+  const specs = options.specs ?? []
+  const bundle = options.bundle ?? []
   const retention = options.retention ?? configuredRetention(options.env)
   const cutRetention =
     retention.cutoff !== null && (!options.sinceIso || options.sinceIso < retention.cutoff)
@@ -639,19 +655,16 @@ export function buildSessionsReport(options: {
       dbPath,
       ...(options.env ? { env: options.env } : {}),
       cutoffMs: retention.cutoff === null ? null : Date.parse(retention.cutoff),
+      bundle,
     })
   }
 
   if (!existsSync(dbPath)) {
     return {
-      ...emptyReport(
-        repoRoot,
-        options.sinceLabel ?? null,
-        options.harness ?? null,
-        spec?.name ?? null,
-      ),
+      ...emptyReport(repoRoot, options.sinceLabel ?? null, options.harness ?? null, specs),
       period: options.period ?? null,
       retention: cutRetention,
+      specErrors: [...(options.specErrors ?? [])],
     }
   }
 
@@ -668,7 +681,7 @@ export function buildSessionsReport(options: {
     const latestHash = readLatestSnapshotHash(db, repoRoot)
     const snapshotFiles: ContextFileSnapshot[] = latestHash
       ? readSnapshotFiles(db, repoRoot, latestHash)
-      : snapshotContext(repoRoot, spec ? [spec] : loadRepoSpecs(repoRoot)).files
+      : snapshotContext(repoRoot, bundle).files
     const fileKindByPath = new Map(snapshotFiles.map((f) => [f.path, f.kind]))
 
     const totalSessions = sessions.length
@@ -1029,7 +1042,9 @@ export function buildSessionsReport(options: {
 
     const outliers = detectOutliers(sessions, medianTurns, medianDurationMs, median(lazyReads))
 
-    const specSummary = spec ? evaluateSpec(sessions, eventsBySession, spec) : null
+    const specEvaluations = specs.map(({ spec, file }) =>
+      evaluateSpec(sessions, eventsBySession, spec, { file, turnsBySession }),
+    )
     const totalActiveMs = durations.reduce((acc, d) => acc + d, 0)
     const activeTimeUnknown = totalSessions - durations.length
     const insights = computeSessionsInsights({
@@ -1104,7 +1119,8 @@ export function buildSessionsReport(options: {
       branches: buildBranchesReport({ repoRoot, sessions, eventsBySession }),
       optimize,
       sessions: sessionItems,
-      spec: specSummary,
+      specs: specEvaluations,
+      specErrors: [...(options.specErrors ?? [])],
     }
   } finally {
     db.close()
@@ -1161,7 +1177,7 @@ function emptyReport(
   repoRoot: string,
   since: string | null,
   harnessFilter: SessionHarness | null,
-  specName: string | null,
+  specs: readonly LoadedSessionSpec[],
 ): SessionsReport {
   return {
     repoRoot,
@@ -1224,25 +1240,33 @@ function emptyReport(
       env: emptyOptimizeEnvironment(),
     }),
     sessions: [],
-    spec: specName
-      ? {
-          specName,
-          sessionsEvaluated: 0,
-          commissionErrorCount: 0,
-          omissionEligibleCount: 0,
-          omissionErrorCount: 0,
-          wrongValidationCount: 0,
-          wrongValidationPct: 0,
-          byHarness: {},
-          bySlice: {},
-          verdicts: [],
-          remarks: [],
-        }
-      : null,
+    specs: specs.map(({ spec, file }) => evaluateSpec([], new Map(), spec, { file })),
+    specErrors: [],
   }
 }
 
 type TableAlign = 'left' | 'right'
+
+/** A rate as `3/21 (14.3%)`. */
+const rateText = (r: SpecRate) => `${r.failing}/${r.of} (${r.pct}%)`
+
+/** A spec's commission and omission rates over every session it checked. */
+export const specRates = (sp: SpecEvaluation): string =>
+  `${plural(sp.sessionsEvaluated, 'session')}  ·  commission ${rateText(sp.commission)}  ·  omission ${rateText(sp.omission)} of eligible`
+
+const rollupLine = (r: SpecRollup): string =>
+  `${plural(r.sessions, 'session')}, commission ${rateText(r.commission)}, omission ${rateText(r.omission)}`
+
+/** A check's failures of the sessions it scored, with those it couldn't score. */
+export function checkTally(ch: SpecCheckRollup): string {
+  const scored = ch.passed + ch.failed
+  const notes = [
+    ch.notEligible ? `${ch.notEligible} not eligible` : null,
+    ch.notCheckable ? `${ch.notCheckable} not checkable` : null,
+    ch.errors ? `${plural(ch.errors, 'error')}` : null,
+  ].filter(Boolean)
+  return `${ch.failed}/${scored}${notes.length ? `  (${notes.join(', ')})` : ''}`
+}
 
 function renderPlainTable(
   headers: readonly string[],
@@ -1884,29 +1908,28 @@ export function formatSessionsReport(r: SessionsReport, options?: { verbose?: bo
     }
   }
 
-  // Optional spec evaluation
-  if (r.spec) {
-    const sp = r.spec
+  for (const sp of r.specs) {
     lines.push(
       '',
-      `Spec evaluation: ${sp.specName}`,
-      `  Wrong validation: ${sp.wrongValidationCount}/${sp.sessionsEvaluated} (${sp.wrongValidationPct}%)  |  Commission: ${sp.commissionErrorCount}  |  Omission: ${sp.omissionErrorCount}/${sp.omissionEligibleCount} eligible`,
+      `Spec ${sp.specName}  (${sp.file})`,
+      `  ${specRates(sp)}`,
+      ...renderPlainTable(
+        ['Check', 'Kind', 'Failed'],
+        Object.entries(sp.byCheck).map(([name, ch]) => [name, ch.kind, checkTally(ch)]),
+        ['left', 'left', 'left'],
+      ),
     )
+    for (const [slice, sl] of Object.entries(sp.bySlice)) {
+      lines.push(`  slice:${slice.padEnd(14)} ${rollupLine(sl)}`)
+    }
     for (const [harness, h] of Object.entries(sp.byHarness)) {
       lines.push(
-        `  ${harness.padEnd(13)} ${plural(h.sessions, 'session')}  wrong-val ${h.wrongValidationPct}% (comm ${h.commissionErrors}, omit ${h.omissionErrors})  median bundle read ~${formatNum(h.medianBundleTokensRead)} tok`,
-      )
-    }
-    for (const [slice, sl] of Object.entries(sp.bySlice)) {
-      lines.push(
-        `  slice:${slice.padEnd(14)} ${plural(sl.sessions, 'session')}  wrong-val ${sl.wrongValidationPct}% (comm ${sl.commissionErrors}, omit ${sl.omissionErrors})`,
+        `  ${harness.padEnd(20)} ${rollupLine(h)}  median bundle read ~${formatNum(h.medianBundleTokensRead)} tok`,
       )
     }
     if (sp.remarks.length > 0) {
       lines.push('  Remarks:')
-      for (const remark of sp.remarks) {
-        lines.push(`    - ${remark}`)
-      }
+      for (const remark of sp.remarks) lines.push(`    - ${remark}`)
     }
   }
 
@@ -2171,22 +2194,22 @@ export function formatSessionsMarkdown(r: SessionsReport, options?: { verbose?: 
     }
   }
 
-  if (r.spec) {
-    const sp = r.spec
+  for (const sp of r.specs) {
+    lines.push('', `## Spec ${sp.specName}`, '', `\`${sp.file}\` · ${specRates(sp)}`, '')
     lines.push(
+      ...renderMarkdownTable(
+        ['Check', 'Kind', 'Failed'],
+        Object.entries(sp.byCheck).map(([name, ch]) => [`\`${name}\``, ch.kind, checkTally(ch)]),
+        ['left', 'left', 'left'],
+      ),
       '',
-      `## Spec evaluation: ${sp.specName}`,
-      '',
-      `- **Wrong validation:** ${sp.wrongValidationCount}/${sp.sessionsEvaluated} (${sp.wrongValidationPct}%) · **Commission:** ${sp.commissionErrorCount} · **Omission:** ${sp.omissionErrorCount}/${sp.omissionEligibleCount} eligible`,
     )
+    for (const [slice, sl] of Object.entries(sp.bySlice)) {
+      lines.push(`- **slice:${slice}:** ${rollupLine(sl)}`)
+    }
     for (const [harness, h] of Object.entries(sp.byHarness)) {
       lines.push(
-        `- **${harness}:** ${plural(h.sessions, 'session')}, wrong-val ${h.wrongValidationPct}% (comm ${h.commissionErrors}, omit ${h.omissionErrors}), median bundle read ~${formatNum(h.medianBundleTokensRead)} tok`,
-      )
-    }
-    for (const [slice, sl] of Object.entries(sp.bySlice)) {
-      lines.push(
-        `- **slice:${slice}:** ${plural(sl.sessions, 'session')}, wrong-val ${sl.wrongValidationPct}% (comm ${sl.commissionErrors}, omit ${sl.omissionErrors})`,
+        `- **${harness}:** ${rollupLine(h)}, median bundle read ~${formatNum(h.medianBundleTokensRead)} tok`,
       )
     }
     for (const remark of sp.remarks) {

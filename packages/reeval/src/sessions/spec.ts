@@ -1,188 +1,93 @@
-// Optional telemetry spec loader and evaluator (`.reeval/specs.json` or `--spec <name|path>`).
-// Incorporates ordered path-to-slice rules, commission vs omission wrong-validation separation,
-// forbidden command checks, and oversized lazy-doc read guardrails.
-import { existsSync, readFileSync } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+// Runs a session spec's checks over stored sessions: each session's slice, each check's result on
+// it, and rollups by check, slice and harness, with commission and omission counted apart.
 import picomatch from 'picomatch'
-import { z } from 'zod'
-import { UsageError } from '../errors.ts'
-import { parseCommand } from './calls.ts'
-import { isGitCommitCommand, isValidationCommand, SESSIONS_SPECS_RELATIVE } from './paths.ts'
-import type { NormalizedEvent, SessionRecord, SessionSpec } from './types.ts'
-
-const sliceSchema = z.object({
-  name: z.string().min(1),
-  globs: z.array(z.string().min(1)).min(1),
-  requiredCommands: z.array(z.string().min(1)).optional(),
-  unnecessaryCommands: z.array(z.string().min(1)).optional(),
-})
-
-const specSchema = z.object({
-  name: z.string().min(1),
-  bundleGlobs: z.array(z.string().min(1)).optional(),
-  slices: z.array(sliceSchema).optional(),
-  forbiddenCommands: z.array(z.string().min(1)).optional(),
-  thresholds: z
-    .object({
-      wrongValidationPct: z.number().min(0).max(100).optional(),
-      oversizedReadTokens: z.number().int().positive().optional(),
-      contextTokensDeltaPct: z.number().min(0).optional(),
-    })
-    .optional(),
-})
-
-const specsFileSchema = z.union([
-  specSchema.transform((s) => [s]),
-  z.object({ specs: z.array(specSchema).min(1) }).transform((f) => f.specs),
-])
-
-/** Loads specs from `.reeval/specs.json` (if present); returns `[]` when absent or malformed on hooks. */
-export function loadRepoSpecs(repoRoot: string, strict = false): SessionSpec[] {
-  const file = join(repoRoot, SESSIONS_SPECS_RELATIVE)
-  if (!existsSync(file)) return []
-  return parseSpecsFile(file, strict)
-}
-
-/** Loads a spec from an explicit path or by name from `.reeval/specs.json`. */
-export function resolveSpec(repoRoot: string, specRef?: string): SessionSpec | null {
-  if (!specRef) {
-    const specs = loadRepoSpecs(repoRoot, true)
-    return specs[0] ?? null
-  }
-  const asPath = isAbsolute(specRef) ? specRef : resolve(repoRoot, specRef)
-  if (existsSync(asPath)) {
-    const specs = parseSpecsFile(asPath, true)
-    return specs[0] ?? null
-  }
-  const specs = loadRepoSpecs(repoRoot, true)
-  const found = specs.find((s) => s.name === specRef)
-  if (!found) {
-    const names = specs.map((s) => s.name)
-    throw new UsageError(
-      names.length
-        ? `No spec named "${specRef}" in ${SESSIONS_SPECS_RELATIVE} (available: ${names.join(', ')})`
-        : `No spec file at "${specRef}" and no ${SESSIONS_SPECS_RELATIVE} found`,
-    )
-  }
-  return found
-}
-
-function parseSpecsFile(file: string, strict: boolean): SessionSpec[] {
-  try {
-    const raw = JSON.parse(readFileSync(file, 'utf8'))
-    const parsed = specsFileSchema.safeParse(raw)
-    if (!parsed.success) {
-      if (!strict) return []
-      const issue = parsed.error.issues[0]
-      throw new UsageError(
-        `Invalid session spec in ${file}: ${issue?.path.join('.') || 'root'} ${issue?.message ?? ''}`.trim(),
-      )
-    }
-    return parsed.data
-  } catch (error) {
-    if (!strict) return []
-    if (error instanceof UsageError) throw error
-    throw new UsageError(
-      `Failed to read session spec ${file}: ${error instanceof Error ? error.message : String(error)}`,
-    )
-  }
-}
+import { HarnessCapabilityError } from '../assert.ts'
+import { plural } from '../text.ts'
+import {
+  READ_ONLY_SLICE,
+  type SessionCheckContext,
+  type SessionCheckKind,
+  type SessionSpec,
+  type SessionSpecSlice,
+  UNCLASSIFIED_SLICE,
+} from './define.ts'
+import { isGitCommitCommand, isValidationCommand } from './paths.ts'
+import { memoBySession } from './session-data.ts'
+import { repoPath, type SessionTrajectory, sessionTrajectory } from './trajectory.ts'
+import type { NormalizedEvent, SessionRecord, SessionTurnRecord } from './types.ts'
 
 /**
- * Matches a configured command pattern against a shell command line.
- * Supports either exact program/arg prefix matching across shell segments (`yarn lint:js`)
- * or a `/regex/` literal string.
+ * `not-eligible`: a required check on a session that didn't edit the repository and then run a
+ * validation command or `git commit`. `not-checkable`: the check reads what stored sessions don't
+ * have (web searches). `error`: the check threw.
  */
-export function matchesCommandPattern(commandLine: string, pattern: string): boolean {
-  if (pattern.startsWith('/') && pattern.lastIndexOf('/') > 0) {
-    const last = pattern.lastIndexOf('/')
-    const body = pattern.slice(1, last)
-    const flags = pattern.slice(last + 1)
-    try {
-      return new RegExp(body, flags).test(commandLine)
-    } catch {
-      return false
-    }
-  }
-  const wanted = pattern.trim().split(/\s+/).filter(Boolean)
-  if (!wanted.length) return false
-  const segments = parseCommand(commandLine)
-  for (const seg of segments) {
-    const tokens = [seg.program, ...seg.args]
-    if (matchesTokens(tokens, wanted)) return true
-  }
-  // Fallback for patterns that include paths like `./gradlew ktlintFormat`.
-  const normalized = commandLine.replace(/\s+/g, ' ').trim()
-  return normalized.includes(pattern.trim())
-}
+export type SessionCheckStatus = 'pass' | 'fail' | 'not-eligible' | 'not-checkable' | 'error'
 
-function matchesTokens(tokens: readonly string[], wanted: readonly string[]): boolean {
-  if (tokens.length < wanted.length) return false
-  // Allow `yarn run <script>` or `pnpm run <script>` to match `yarn <script>`.
-  const compact =
-    (tokens[0] === 'npm' || tokens[0] === 'pnpm' || tokens[0] === 'yarn' || tokens[0] === 'bun') &&
-    tokens[1] === 'run'
-      ? [tokens[0], ...tokens.slice(2)]
-      : tokens
-  for (const candidate of [tokens, compact]) {
-    if (candidate.length < wanted.length) continue
-    let ok = true
-    for (let i = 0; i < wanted.length; i++) {
-      const w = wanted[i] as string
-      const c = candidate[i] as string
-      if (w === '*') continue
-      if (c !== w) {
-        ok = false
-        break
-      }
-    }
-    if (ok) return true
-  }
-  return false
+export type SessionCheckResult = {
+  check: string
+  kind: SessionCheckKind
+  status: SessionCheckStatus
+  /** Why it wasn't checkable, or what it threw. */
+  message?: string
 }
 
 export type SessionSpecVerdict = {
   sessionId: string
   harness: SessionRecord['harness']
   slice: string
-  commissionErrors: string[]
-  omissionErrors: string[]
-  forbiddenHits: string[]
-  /** True when omission checks were scored (session ran a validation command or `git commit`). */
+  /** Whether required checks were scored: it edited the repository, then validated or committed. */
   omissionEligible: boolean
-  wrongValidation: boolean
+  /** The checks whose slices it's in, in the spec's order. */
+  checks: SessionCheckResult[]
+  /** The commission (`forbidden`, `unnecessary`) checks it failed. */
+  commission: string[]
+  /** The required checks it failed. */
+  omission: string[]
+  /** Edits outside the repository, which slices and checks leave out. */
+  outsideRepoEdits: number
   bundleFilesRead: number
   bundleTokensRead: number
   maxSingleReadTokens: number
 }
 
-export type SpecEvaluationSummary = {
+/** `failing` of `of` sessions, as a percent of `of`. */
+export type SpecRate = { failing: number; of: number; pct: number }
+
+export type SpecRollup = {
+  sessions: number
+  /** Sessions failing a commission check, of all its sessions. */
+  commission: SpecRate
+  /** Sessions failing a required check, of its omission-eligible sessions. */
+  omission: SpecRate
+}
+
+export type SpecCheckRollup = {
+  kind: SessionCheckKind
+  /** The slices it checks; null for every session. */
+  slices: string[] | null
+  /** Sessions in its slices. */
+  sessions: number
+  passed: number
+  failed: number
+  notEligible: number
+  notCheckable: number
+  errors: number
+  /** The sessions that failed it, in the order they were evaluated. */
+  failingSessions: string[]
+  /** The first not-checkable reason or error. */
+  message?: string
+}
+
+export type SpecEvaluation = {
   specName: string
+  /** The spec's file, relative to the repository root. */
+  file: string
   sessionsEvaluated: number
-  commissionErrorCount: number
-  omissionEligibleCount: number
-  omissionErrorCount: number
-  wrongValidationCount: number
-  wrongValidationPct: number
-  byHarness: Record<
-    string,
-    {
-      sessions: number
-      commissionErrors: number
-      omissionErrors: number
-      wrongValidationPct: number
-      medianBundleTokensRead: number
-    }
-  >
-  bySlice: Record<
-    string,
-    {
-      sessions: number
-      commissionErrors: number
-      omissionErrors: number
-      wrongValidationPct: number
-    }
-  >
+  commission: SpecRate
+  omission: SpecRate
+  byHarness: Record<string, SpecRollup & { medianBundleTokensRead: number }>
+  bySlice: Record<string, SpecRollup>
+  byCheck: Record<string, SpecCheckRollup>
   verdicts: SessionSpecVerdict[]
   remarks: string[]
 }
@@ -198,75 +103,118 @@ function median(values: readonly number[]): number {
     : (sorted[mid] as number)
 }
 
-/** Classifies a session's edited paths into the first matching slice in precedence order. */
-export function classifySessionSlice(editedPaths: readonly string[], spec: SessionSpec): string {
-  if (!editedPaths.length) return 'read-only'
-  for (const slice of spec.slices ?? []) {
-    const matchers = slice.globs.map((g) => picomatch(g, { dot: true }))
-    if (editedPaths.some((p) => matchers.some((m) => m(p)))) {
-      return slice.name
-    }
+const rate = (failing: number, of: number): SpecRate => ({
+  failing,
+  of,
+  pct: of ? Math.round((failing / of) * 1000) / 10 : 0,
+})
+const matchers = new WeakMap<SessionSpecSlice, (path: string) => boolean>()
+
+function sliceMatcher(slice: SessionSpecSlice): (path: string) => boolean {
+  let m = matchers.get(slice)
+  if (!m) {
+    m = picomatch([...slice.globs], { dot: true })
+    matchers.set(slice, m)
   }
-  return 'unclassified'
+  return m
 }
 
-/** Evaluates one session against `spec`, splitting commission errors from gated omission errors. */
+/**
+ * The first of `slices` any of `editedPaths` (repository paths) matches; `read-only` with none,
+ * `unclassified` when no slice takes them.
+ */
+export function classifySessionSlice(
+  editedPaths: readonly string[],
+  slices: readonly SessionSpecSlice[],
+): string {
+  if (!editedPaths.length) return READ_ONLY_SLICE
+  for (const slice of slices) {
+    const m = sliceMatcher(slice)
+    if (editedPaths.some((p) => m(p))) return slice.name
+  }
+  return UNCLASSIFIED_SLICE
+}
+
+/** `session`'s rebuilt trajectory, once per stored copy of its events. */
+export const trajectoryOf = (
+  session: SessionRecord,
+  events: readonly NormalizedEvent[],
+  turns: readonly SessionTurnRecord[] = [],
+): SessionTrajectory =>
+  memoBySession('trajectory', session.sessionId, events, () =>
+    sessionTrajectory(session, events, turns),
+  )
+
+function runCheck(
+  pass: (c: SessionCheckContext) => boolean,
+  c: SessionCheckContext,
+): Pick<SessionCheckResult, 'status' | 'message'> {
+  try {
+    const ok: unknown = pass(c)
+    if (typeof ok !== 'boolean') {
+      return {
+        status: 'error',
+        message: `pass returned ${ok instanceof Promise ? 'a promise' : JSON.stringify(ok)}, not true or false`,
+      }
+    }
+    return { status: ok ? 'pass' : 'fail' }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    // By name: the spec file may import another copy of reeval than the one running it.
+    const notCheckable = error instanceof Error && error.name === new HarnessCapabilityError().name
+    return { status: notCheckable ? 'not-checkable' : 'error', message }
+  }
+}
+
+/** Runs `spec`'s checks on one session. */
 export function evaluateSessionAgainstSpec(
   session: SessionRecord,
   events: readonly NormalizedEvent[],
   spec: SessionSpec,
+  turns: readonly SessionTurnRecord[] = [],
 ): SessionSpecVerdict {
-  const editedPaths = [
-    ...new Set(events.filter((e) => e.type === 'file_edit' && e.path).map((e) => e.path as string)),
-  ]
-  const sliceName = classifySessionSlice(editedPaths, spec)
-  const slice = (spec.slices ?? []).find((s) => s.name === sliceName)
-
-  const commands = events
-    .filter((e) => e.type === 'shell_exec' && e.command)
-    .map((e) => e.command as string)
-
-  const commissionErrors: string[] = []
-  const forbiddenHits: string[] = []
-
-  for (const pattern of slice?.unnecessaryCommands ?? []) {
-    if (commands.some((cmd) => matchesCommandPattern(cmd, pattern))) {
-      commissionErrors.push(`unnecessary:${pattern}`)
-    }
-  }
-
-  for (const pattern of spec.forbiddenCommands ?? []) {
-    if (commands.some((cmd) => matchesCommandPattern(cmd, pattern))) {
-      forbiddenHits.push(pattern)
-      commissionErrors.push(`forbidden:${pattern}`)
-    }
-  }
-
-  // Omission checks apply only when the session reached a validation step or `git commit`,
-  // avoiding false alarms on paused or exploratory sessions.
+  const t = trajectoryOf(session, events, turns)
+  const slice = classifySessionSlice(t.editedPaths, spec.slices)
   const omissionEligible =
-    editedPaths.length > 0 &&
-    commands.some((cmd) => isValidationCommand(cmd) || isGitCommitCommand(cmd))
-
-  const omissionErrors: string[] = []
-  if (omissionEligible) {
-    for (const pattern of slice?.requiredCommands ?? []) {
-      if (!commands.some((cmd) => matchesCommandPattern(cmd, pattern))) {
-        omissionErrors.push(`skipped:${pattern}`)
-      }
-    }
+    t.editedPaths.length > 0 &&
+    t.commands.some((cmd) => isValidationCommand(cmd) || isGitCommitCommand(cmd))
+  const c: SessionCheckContext = {
+    turns: t.turns,
+    execs: [],
+    changedFiles: t.editedPaths.map((path) => ({ path, status: 'modified' })),
+    session: {
+      id: session.sessionId,
+      harness: session.harness,
+      model: session.model,
+      slice,
+      gitBranch: session.gitBranch,
+      costUsd: session.costUsd,
+    },
   }
+  const checks: SessionCheckResult[] = []
+  for (const [name, check] of Object.entries(spec.checks)) {
+    const slices = check.slice === undefined ? null : [check.slice].flat()
+    if (slices && !slices.includes(slice)) continue
+    if (check.kind === 'required' && !omissionEligible) {
+      checks.push({ check: name, kind: check.kind, status: 'not-eligible' })
+      continue
+    }
+    checks.push({ check: name, kind: check.kind, ...runCheck(check.pass, c) })
+  }
+  const failed = (required: boolean) =>
+    checks
+      .filter((r) => r.status === 'fail' && (r.kind === 'required') === required)
+      .map((r) => r.check)
 
-  const bundleMatchers = (spec.bundleGlobs ?? []).map((g) => picomatch(g, { dot: true }))
+  const bundle = spec.bundle.length ? picomatch([...spec.bundle], { dot: true }) : null
   const bundleReadFiles = new Set<string>()
   let bundleTokensRead = 0
   let maxSingleReadTokens = 0
   for (const e of events) {
     if (e.type !== 'file_read' || !e.path) continue
-    const isBundle =
-      e.isLazyDoc || (bundleMatchers.length > 0 && bundleMatchers.some((m) => m(e.path as string)))
-    if (!isBundle) continue
-    bundleReadFiles.add(e.path)
+    const path = repoPath(session.repoRoot, e.path).path
+    if (!e.isLazyDoc && !bundle?.(path)) continue
+    bundleReadFiles.add(path)
     const tok = e.estTokens ?? 0
     bundleTokensRead += tok
     if (tok > maxSingleReadTokens) maxSingleReadTokens = tok
@@ -275,115 +223,142 @@ export function evaluateSessionAgainstSpec(
   return {
     sessionId: session.sessionId,
     harness: session.harness,
-    slice: sliceName,
-    commissionErrors,
-    omissionErrors,
-    forbiddenHits,
+    slice,
     omissionEligible,
-    wrongValidation: commissionErrors.length > 0 || omissionErrors.length > 0,
+    checks,
+    commission: failed(false),
+    omission: failed(true),
+    outsideRepoEdits: t.outsideRepoPaths.length,
     bundleFilesRead: bundleReadFiles.size,
     bundleTokensRead,
     maxSingleReadTokens,
   }
 }
 
-/** Evaluates a set of sessions against `spec` and produces rollups and threshold remarks. */
+function rollup(verdicts: readonly SessionSpecVerdict[]): SpecRollup {
+  const eligible = verdicts.filter((v) => v.omissionEligible)
+  return {
+    sessions: verdicts.length,
+    commission: rate(verdicts.filter((v) => v.commission.length > 0).length, verdicts.length),
+    omission: rate(eligible.filter((v) => v.omission.length > 0).length, eligible.length),
+  }
+}
+
+function groupBy<K extends string>(
+  verdicts: readonly SessionSpecVerdict[],
+  key: (v: SessionSpecVerdict) => K,
+): Map<K, SessionSpecVerdict[]> {
+  const out = new Map<K, SessionSpecVerdict[]>()
+  for (const v of verdicts) {
+    const k = key(v)
+    const list = out.get(k)
+    if (list) list.push(v)
+    else out.set(k, [v])
+  }
+  return out
+}
+
+/** Runs `spec` over `sessions` and rolls the results up, with remarks on its thresholds. */
 export function evaluateSpec(
   sessions: readonly SessionRecord[],
   eventsBySession: ReadonlyMap<string, readonly NormalizedEvent[]>,
   spec: SessionSpec,
-): SpecEvaluationSummary {
+  options: {
+    file?: string
+    turnsBySession?: ReadonlyMap<string, readonly SessionTurnRecord[]>
+  } = {},
+): SpecEvaluation {
   const verdicts = sessions.map((s) =>
-    evaluateSessionAgainstSpec(s, eventsBySession.get(s.sessionId) ?? [], spec),
+    evaluateSessionAgainstSpec(
+      s,
+      eventsBySession.get(s.sessionId) ?? [],
+      spec,
+      options.turnsBySession?.get(s.sessionId) ?? [],
+    ),
   )
+  const all = rollup(verdicts)
 
-  const commissionErrorCount = verdicts.filter((v) => v.commissionErrors.length > 0).length
-  const omissionEligibleCount = verdicts.filter((v) => v.omissionEligible).length
-  const omissionErrorCount = verdicts.filter((v) => v.omissionErrors.length > 0).length
-  const wrongValidationCount = verdicts.filter((v) => v.wrongValidation).length
-  const wrongValidationPct = verdicts.length
-    ? Math.round((wrongValidationCount / verdicts.length) * 1000) / 10
-    : 0
-
-  const byHarness: SpecEvaluationSummary['byHarness'] = {}
-  for (const v of verdicts) {
-    let bucket = byHarness[v.harness]
-    if (!bucket) {
-      bucket = {
-        sessions: 0,
-        commissionErrors: 0,
-        omissionErrors: 0,
-        wrongValidationPct: 0,
-        medianBundleTokensRead: 0,
-      }
-      byHarness[v.harness] = bucket
+  const byHarness: SpecEvaluation['byHarness'] = {}
+  for (const [harness, mine] of groupBy(verdicts, (v) => v.harness)) {
+    byHarness[harness] = {
+      ...rollup(mine),
+      medianBundleTokensRead: median(mine.map((v) => v.bundleTokensRead)),
     }
-    bucket.sessions++
-    if (v.commissionErrors.length > 0) bucket.commissionErrors++
-    if (v.omissionErrors.length > 0) bucket.omissionErrors++
   }
-  for (const [harness, bucket] of Object.entries(byHarness)) {
-    const mine = verdicts.filter((v) => v.harness === harness)
-    const wrong = mine.filter((v) => v.wrongValidation).length
-    bucket.wrongValidationPct = mine.length ? Math.round((wrong / mine.length) * 1000) / 10 : 0
-    bucket.medianBundleTokensRead = median(mine.map((v) => v.bundleTokensRead))
-  }
+  const bySlice: SpecEvaluation['bySlice'] = {}
+  for (const [slice, mine] of groupBy(verdicts, (v) => v.slice)) bySlice[slice] = rollup(mine)
 
-  const bySlice: SpecEvaluationSummary['bySlice'] = {}
-  for (const v of verdicts) {
-    let bucket = bySlice[v.slice]
-    if (!bucket) {
-      bucket = {
-        sessions: 0,
-        commissionErrors: 0,
-        omissionErrors: 0,
-        wrongValidationPct: 0,
-      }
-      bySlice[v.slice] = bucket
+  const byCheck: SpecEvaluation['byCheck'] = {}
+  for (const [name, check] of Object.entries(spec.checks)) {
+    const results = verdicts.flatMap((v) =>
+      v.checks.filter((r) => r.check === name).map((r) => ({ r, sessionId: v.sessionId })),
+    )
+    const count = (status: SessionCheckStatus) => results.filter((x) => x.r.status === status)
+    const message = results.find((x) => x.r.message !== undefined)?.r.message
+    byCheck[name] = {
+      kind: check.kind,
+      slices: check.slice === undefined ? null : [check.slice].flat(),
+      sessions: results.length,
+      passed: count('pass').length,
+      failed: count('fail').length,
+      notEligible: count('not-eligible').length,
+      notCheckable: count('not-checkable').length,
+      errors: count('error').length,
+      failingSessions: count('fail').map((x) => x.sessionId),
+      ...(message !== undefined ? { message } : {}),
     }
-    bucket.sessions++
-    if (v.commissionErrors.length > 0) bucket.commissionErrors++
-    if (v.omissionErrors.length > 0) bucket.omissionErrors++
-  }
-  for (const [slice, bucket] of Object.entries(bySlice)) {
-    const mine = verdicts.filter((v) => v.slice === slice)
-    const wrong = mine.filter((v) => v.wrongValidation).length
-    bucket.wrongValidationPct = mine.length ? Math.round((wrong / mine.length) * 1000) / 10 : 0
   }
 
   const remarks: string[] = []
-  const wvThreshold = spec.thresholds?.wrongValidationPct
-  if (wvThreshold !== undefined && wrongValidationPct >= wvThreshold && verdicts.length > 0) {
+  const { commissionPct, omissionPct } = spec.thresholds
+  if (commissionPct !== undefined && all.commission.pct > commissionPct) {
     remarks.push(
-      `wrong-validation rate ${wrongValidationPct}% (${wrongValidationCount}/${verdicts.length}) exceeds threshold ${wvThreshold}%`,
+      `commission failures in ${all.commission.pct}% of sessions (${all.commission.failing}/${all.commission.of}), over the ${commissionPct}% threshold`,
     )
   }
-  const oversizedLimit = spec.thresholds?.oversizedReadTokens ?? DEFAULT_OVERSIZED_READ_TOKENS
-  const oversized = verdicts.filter((v) => v.maxSingleReadTokens >= oversizedLimit)
+  if (omissionPct !== undefined && all.omission.pct > omissionPct) {
+    remarks.push(
+      `omission failures in ${all.omission.pct}% of eligible sessions (${all.omission.failing}/${all.omission.of}), over the ${omissionPct}% threshold`,
+    )
+  }
+  const oversizedLimit = spec.thresholds.oversizedReadTokens ?? DEFAULT_OVERSIZED_READ_TOKENS
+  const oversized = verdicts.filter((v) => v.maxSingleReadTokens > oversizedLimit)
   if (oversized.length > 0) {
     const worst = Math.max(...oversized.map((v) => v.maxSingleReadTokens))
     remarks.push(
-      `${oversized.length} session${oversized.length === 1 ? '' : 's'} had an oversized lazy doc read (max ~${worst.toLocaleString('en-US')} tokens, limit ${oversizedLimit.toLocaleString('en-US')})`,
+      `${plural(oversized.length, 'session')} had an oversized lazy doc read (max ~${worst.toLocaleString('en-US')} tokens, limit ${oversizedLimit.toLocaleString('en-US')})`,
     )
   }
-  const forbiddenSessions = verdicts.filter((v) => v.forbiddenHits.length > 0)
-  if (forbiddenSessions.length > 0) {
-    const names = [...new Set(forbiddenSessions.flatMap((v) => v.forbiddenHits))]
+  const forbidden = Object.entries(byCheck).filter(([, r]) => r.kind === 'forbidden' && r.failed)
+  if (forbidden.length > 0) {
+    const sessionsHit = new Set(forbidden.flatMap(([, r]) => r.failingSessions)).size
     remarks.push(
-      `forbidden commands ran in ${forbiddenSessions.length} session${forbiddenSessions.length === 1 ? '' : 's'}: ${names.join(', ')}`,
+      `forbidden checks failed in ${plural(sessionsHit, 'session')}: ${forbidden.map(([n]) => n).join(', ')}`,
+    )
+  }
+  for (const [name, r] of Object.entries(byCheck)) {
+    if (r.notCheckable) {
+      remarks.push(`check "${name}" can't be checked on recorded sessions: ${r.message}`)
+    } else if (r.errors) {
+      remarks.push(`check "${name}" threw in ${plural(r.errors, 'session')}: ${r.message}`)
+    }
+  }
+  const outside = verdicts.filter((v) => v.outsideRepoEdits > 0).length
+  if (outside > 0) {
+    remarks.push(
+      `${plural(outside, 'session')} also edited files outside the repository, which slices and checks leave out`,
     )
   }
 
   return {
     specName: spec.name,
+    file: options.file ?? '',
     sessionsEvaluated: verdicts.length,
-    commissionErrorCount,
-    omissionEligibleCount,
-    omissionErrorCount,
-    wrongValidationCount,
-    wrongValidationPct,
+    commission: all.commission,
+    omission: all.omission,
     byHarness,
     bySlice,
+    byCheck,
     verdicts,
     remarks,
   }

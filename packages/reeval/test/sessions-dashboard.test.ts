@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import stringWidth from 'string-width'
+import { ran, searched } from '../src/grade/match.ts'
+import { defineSessionSpec } from '../src/sessions/define.ts'
 import {
   buildDashboardBoxes,
   DASHBOARD_BOX_ROWS,
@@ -145,6 +147,7 @@ describe('dashboard boxes', () => {
         'branches',
         'yield',
         'optimize',
+        'specs',
       ],
     )
     const byId = Object.fromEntries(boxes.map((b) => [b.id, b]))
@@ -170,6 +173,56 @@ describe('dashboard boxes', () => {
     assert.equal(byId.thrash?.rows.length, 0)
   })
 
+  test('the specs box rows each check; its list, the sessions that failed one', () => {
+    const spec = defineSessionSpec({
+      name: 'repo',
+      checks: {
+        'no-gh': { kind: 'forbidden', pass: (c) => ran(c, { program: 'gh' }) === 0 },
+        'no-web': { kind: 'unnecessary', pass: (c) => searched(c) === 0 },
+      },
+    })
+    const snap = loadTuiSnapshot({
+      env: h.env,
+      cwd: recordedRepo(),
+      specs: [{ spec, file: 'evals/repo.session.ts' }],
+      specErrors: [{ file: 'evals/broken.session.ts', message: 'Failed to load: boom' }],
+    })
+    const box = buildDashboardBoxes(snap.report).find((b) => b.id === 'specs')
+    assert.ok(box)
+    assert.equal(box.title, 'Session specs')
+    assert.equal(box.summary, 'commission 2/2 (100%)  ·  omission 0/0 (0%)')
+    assert.deepEqual(
+      box.rows.map((r) => r.cells),
+      [
+        ['—', 'error', 'evals/broken.session.ts'],
+        ['2/2', 'forbidden', 'no-gh'],
+        ['0/0', 'unnecessary', 'no-web'],
+      ],
+    )
+    assert.match(box.rows[2]?.detail.join('\n') ?? '', /2 not checkable/)
+    assert.match(box.rows[2]?.detail.join('\n') ?? '', /web searches/)
+    const list = box.list
+    assert.deepEqual(
+      list?.rows.map((r) => [r.cells[1], r.sessionId]),
+      [
+        ['error', null],
+        ['no-gh', 'sess-bbbb'],
+        ['no-gh', 'sess-aaaa'],
+      ],
+    )
+    const boxes = buildDashboardBoxes(snap.report)
+    const opened: DashboardState = {
+      box: 'specs',
+      open: 'specs',
+      row: list?.rows[1]?.key ?? null,
+      expanded: new Set(),
+    }
+    assert.deepEqual(reduceDashboardKey(opened, boxes, { input: '', return: true }), {
+      kind: 'openSession',
+      sessionId: 'sess-bbbb',
+    })
+  })
+
   test('show an empty message when there is nothing to report', () => {
     const snap = loadTuiSnapshot({ env: h.env, cwd: makeRepo() })
     const lines = renderDashboardLines(
@@ -193,7 +246,7 @@ describe('dashboard rendering', () => {
         assert.ok(stripAnsi(l.text).length <= width, `too wide: ${l.text}`)
       }
       const perBox = DASHBOARD_BOX_ROWS + 4
-      const rowsOfBoxes = width >= 110 ? 5 : 10
+      const rowsOfBoxes = width >= 110 ? 6 : 11
       assert.equal(lines.length, perBox * rowsOfBoxes)
       assert.ok(lines[0]?.text.includes('1 Session log'))
       // Colors on: same visible layout.
@@ -252,7 +305,8 @@ describe('reduceDashboardKey', () => {
     s = step(s, { input: '', downArrow: true, columns: 140 })
     s = step(s, { input: '', downArrow: true, columns: 140 })
     s = step(s, { input: '', downArrow: true, columns: 140 })
-    assert.equal(s.box, 'yield', 'stops at the last row')
+    s = step(s, { input: '', downArrow: true, columns: 140 })
+    assert.equal(s.box, 'specs', 'stops at the last row')
     s = step(s, { input: '2', columns: 140 })
     assert.equal(s.box, 'friction')
   })

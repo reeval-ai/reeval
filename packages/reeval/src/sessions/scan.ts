@@ -23,6 +23,11 @@ export type ScanOptions = {
    * every session; by default, the cutoff the settings file's retention sets.
    */
   cutoffMs?: number | null
+  /**
+   * The repository's session specs' bundle globs (`RepoSessionSpecs.bundle`), which its context
+   * snapshots list as `spec_doc` files.
+   */
+  bundle?: readonly string[]
 }
 
 /** Reads `repoRoot`'s sessions from disk into the sessions database. Never throws. */
@@ -40,7 +45,7 @@ export function scanSessions(repoRoot: string, options: ScanOptions = {}): ScanR
     const cutoff =
       options.cutoffMs !== undefined ? options.cutoffMs : configuredRetention(env).cutoff
     const cutoffMs = typeof cutoff === 'string' ? Date.parse(cutoff) : cutoff
-    const ctx = scanContext(db, repoRoot, cutoffMs)
+    const ctx = scanContext(db, repoRoot, cutoffMs, options.bundle)
     scanClaudeCode(ctx, claudeProjectsDirs(env, home), result)
     scanCursor(ctx, cursorPaths(env, home), result)
   } catch {

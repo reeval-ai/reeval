@@ -282,18 +282,19 @@ export async function runSessionsTui(options: SessionsTuiOptions): Promise<numbe
   const init: BuilderInit = {
     dbPath,
     specRepoRoot: repoRoot,
+    specCwd: options.cwd,
     retention: options.retention ?? configuredRetention(),
     ...(options.harness ? { harness: options.harness } : {}),
     ...(options.specRef ? { specRef: options.specRef } : {}),
   }
   // The first frame waits for its snapshot here; later builds run in the builder.
-  const initial = new SnapshotBuilds(init).build({
+  const initial = (await new SnapshotBuilds(init).build({
     repoRoot,
     scope: options.scope,
     compare: !!options.compare,
     versions: !!options.versions,
     force: true,
-  }) as TuiSnapshot
+  })) as TuiSnapshot
   const builder = startSnapshotBuilder(init)
   let altScreenEntered = false
   const leaveAltScreen = () => {

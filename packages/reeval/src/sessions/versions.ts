@@ -485,6 +485,8 @@ export function buildVersionsReport(options: {
   harness?: SessionHarness
   /** Read sessions new or changed on disk first (default true). */
   scan?: boolean
+  /** The session specs' bundle globs, for the context snapshots that scan takes. */
+  bundle?: readonly string[]
 }): VersionsReport {
   const repoRoot = resolveRepoRoot(options.cwd)
   const dbPath = options.dbPath ?? sessionsDbPath(options.env)
@@ -498,7 +500,11 @@ export function buildVersionsReport(options: {
     leftOut: { bundleModified: 0, noBundle: 0 },
   }
   if (options.scan !== false) {
-    scanSessions(repoRoot, { dbPath, ...(options.env ? { env: options.env } : {}) })
+    scanSessions(repoRoot, {
+      dbPath,
+      ...(options.env ? { env: options.env } : {}),
+      ...(options.bundle ? { bundle: options.bundle } : {}),
+    })
   }
   if (!existsSync(dbPath)) return base
   const db = openSessionsDb(dbPath)

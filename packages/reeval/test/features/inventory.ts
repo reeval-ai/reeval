@@ -2970,6 +2970,16 @@ export const inventory: InventoryFeature[] = [
     unit: ['reeval/test/sessions-branches.test.ts'],
   },
   {
+    id: 'sessions.specs',
+    area: 'CLI and runner',
+    name: "`reeval sessions` session specs: `defineSessionSpec` checks in `evals/**/*.session.ts` run over recorded sessions with `reeval/graders/match`, by check, slice and harness, in the report (`--spec`) and the dashboard's Session specs box",
+    unit: [
+      'reeval/test/sessions-spec.test.ts',
+      'reeval/test/sessions.test.ts',
+      'reeval/test/sessions-tui-builder.test.ts',
+    ],
+  },
+  {
     id: 'sdk.python',
     area: 'CLI and runner',
     name: 'Python eval authoring SDK (conformance goldens and fake run)',

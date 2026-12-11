@@ -516,7 +516,7 @@ Options:
   --compare                 Compare the period (default 7d) or --since window with the one before, cut to the same elapsed time
   --versions                Compare sessions across the context bundle (rules, skills, docs) versions they started on
   --harness <name>          Only claude-code or cursor
-  --spec <name|path>        Evaluate sessions against a telemetry spec
+  --spec <name|path>        Evaluate only this session spec (evals/**/*.session.ts), by name or path
   --plain                   Print the static text report instead of the live TUI
   --no-interactive          Print the static text report instead of the live TUI
   --markdown                Output as Markdown
@@ -559,6 +559,27 @@ Sessions are bucketed by their start time: a session counts in the window it sta
 The compare's `Active time` adds up each session's active time by the rules above, so it leaves out waiting on you. It leaves out sessions whose active time is unknown and says how many (`activeTimeUnknown` on each side in JSON); with every session on a side unknown, it shows `—`. A side's `timed turns` are the turns with a measured active time.
 
 The compare's `Cost` is priced like the report's: a side estimated from tokens shows `~$`, and a note says which side is all or part estimated (`source` on the `costUsd` metric in JSON).
+
+### Session specs
+
+A session spec says what you expect of the sessions recorded in a repository. `reeval sessions` runs every spec in the main checkout's `evals/**/*.session.ts` over the stored sessions, also from a linked worktree, and reports each check's failures by slice and harness. The dashboard shows them in its Session specs box. `--spec` picks one spec by name or path. `reeval run` doesn't plan these files.
+
+```ts
+import { ran } from '{{ pkg }}/graders/match'
+import { defineSessionSpec, ranAfterLastEdit, script } from '{{ pkg }}/sessions'
+
+export default defineSessionSpec({
+  name: 'repo',
+  bundle: ['docs/**/*.md'],
+  slices: [{ name: 'src', globs: ['packages/*/src/**'] }],
+  checks: {
+    typecheck: { kind: 'required', slice: 'src', pass: (c) => ranAfterLastEdit(c, script('typecheck')) > 0 },
+    'no-broad-tests': { kind: 'forbidden', pass: (c) => ran(c, script('test')) === 0 },
+  },
+})
+```
+
+A check's `pass` takes the functions of `{{ pkg }}/graders/match` over what was stored: shell commands without heredoc bodies, repo-relative edits, reads and skill loads. No prompts, replies or tool output are stored. A session is in the first slice its edits in the repository match, `read-only` when it edited none, or `unclassified`. `required` checks count as omissions, and only for sessions that edited the repository and then ran a validation command or `git commit`. `forbidden` and `unnecessary` checks count as commissions on every session in their slices. `script('typecheck')` matches `pnpm typecheck`, `pnpm --filter x typecheck` and `npm run typecheck`. `bundle` lists docs read on demand, and the report counts the tokens sessions read from them.
 
 ## `reeval sessions optimize`
 

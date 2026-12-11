@@ -135,6 +135,7 @@ export default defineConfig({
     judge: 'src/judge.ts',
     graders: 'src/graders.ts',
     'graders/match': 'src/graders-match.ts',
+    sessions: 'src/sessions-spec.ts',
     'internal/vm': 'src/internal-vm.ts',
     'internal/vm-api': 'src/internal-vm-api.ts',
     'internal/vm-api/boat': 'src/internal-vm-api-boat.ts',

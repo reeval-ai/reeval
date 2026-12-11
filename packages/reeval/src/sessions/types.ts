@@ -226,30 +226,3 @@ export type SessionTurnRecord = {
   cacheReadTokens: number
   cacheWriteTokens: number
 }
-
-/** Path-to-slice rule in a telemetry spec, evaluated in declared precedence order. */
-export type SessionSpecSlice = {
-  name: string
-  globs: string[]
-  /** Commands required when a session reaches validation or commit (omission checks). */
-  requiredCommands?: string[]
-  /** Commands that should not run on this slice (commission checks). */
-  unnecessaryCommands?: string[]
-}
-
-/** Optional telemetry spec (`.reeval/specs.json` or `--spec <path>`). */
-export type SessionSpec = {
-  name: string
-  /** Globs for lazy doc bundles (e.g. `['okf-bundle/**\/*.md']`). */
-  bundleGlobs?: string[]
-  /** Ordered path-to-slice rules; first matching slice wins. */
-  slices?: SessionSpecSlice[]
-  /** Commands forbidden across all slices (commission checks). */
-  forbiddenCommands?: string[]
-  /** Optional alert thresholds for remarks. */
-  thresholds?: {
-    wrongValidationPct?: number
-    oversizedReadTokens?: number
-    contextTokensDeltaPct?: number
-  }
-}

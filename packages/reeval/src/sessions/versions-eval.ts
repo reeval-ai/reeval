@@ -16,7 +16,7 @@ import {
 } from './db.ts'
 import { resolveRepoRoot, resolveWorktreeRoot, sessionsDbPath } from './paths.ts'
 import { scanSessions } from './scan.ts'
-import { escapeSingle, selectValidationCommands } from './to-eval.ts'
+import { escapeSingle, selectTouchedFiles, selectValidationCommands } from './to-eval.ts'
 import type { NormalizedEvent } from './types.ts'
 import { diffBundleFiles, type VersionFileChange } from './versions.ts'
 
@@ -107,15 +107,14 @@ function gitShow(repoRoot: string, sha: string, path: string): Buffer | null {
  */
 export function renderVersionsEvalSource(options: {
   sessionId: string
+  repoRoot: string
   events: readonly NormalizedEvent[]
   baseline: EvalBundleSide
   variant: EvalBundleSide
   shared: PlacedContextFiles
 }): string {
   const { sessionId, events, baseline, variant, shared } = options
-  const touched = [
-    ...new Set(events.filter((e) => e.type === 'file_edit' && e.path).map((e) => e.path as string)),
-  ].sort((a, b) => a.localeCompare(b))
+  const touched = selectTouchedFiles(options.repoRoot, events)
   const checks = selectValidationCommands(events)
   const graders = [
     ...touched.slice(0, 10).map((f) => `hasFile('${escapeSingle(f)}')`),
@@ -199,11 +198,13 @@ export function generateVersionsEval(options: {
   force?: boolean
   dryRun?: boolean
   dbPath?: string
+  /** The session specs' bundle globs, for the context snapshots that scan takes. */
+  bundle?: readonly string[]
 }): VersionsEvalResult {
   const repoRoot = resolveRepoRoot(options.cwd)
   const worktreeRoot = resolveWorktreeRoot(options.cwd)
   const dbPath = options.dbPath ?? sessionsDbPath()
-  scanSessions(repoRoot, { dbPath })
+  scanSessions(repoRoot, { dbPath, ...(options.bundle ? { bundle: options.bundle } : {}) })
   if (!existsSync(dbPath)) {
     throw new UsageError(
       `No sessions database found at ${dbPath}. Record a Claude Code or Cursor session in this repository first.`,
@@ -296,6 +297,7 @@ export function generateVersionsEval(options: {
     const variant = side(b, (f) => f.change !== 'removed')
     const source = renderVersionsEvalSource({
       sessionId: session.sessionId,
+      repoRoot: session.repoRoot,
       events: listSessionEvents(db, session.sessionId),
       baseline,
       variant,

@@ -10,10 +10,11 @@ import {
   resolveRepoRoot,
   resolveWorktreeRoot,
   sessionsDbPath,
-  summarizeShellProgram,
 } from './paths.ts'
 import { scanSessions } from './scan.ts'
-import { classifySessionSlice, loadRepoSpecs } from './spec.ts'
+import { classifySessionSlice } from './spec.ts'
+import type { LoadedSessionSpec } from './spec-load.ts'
+import { repoPath, withoutStoredHeredocs } from './trajectory.ts'
 import type { NormalizedEvent, SessionRecord } from './types.ts'
 
 export type ToEvalResult = {
@@ -37,30 +38,58 @@ export function escapeSingle(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")
 }
 
-/** Picks deduplicated validation commands from observed `shell_exec` events. */
+const LABEL_MAX = 48
+
+/**
+ * `command` as a `c.exec` from the repository root can run it: without a leading `cd` to an
+ * absolute path, a `timeout` wrapper, output redirects, or a trailing pipe into `head`/`tail` or
+ * `echo` that hides its exit code. Null for what can't be replayed: heredocs, clipped commands,
+ * `git stash`.
+ */
+export function replayableCommand(command: string): string | null {
+  let cmd = command.trim()
+  if (/<<|…$|\bgit\s+stash\b/.test(cmd)) return null
+  const absCd = /^cd\s+(?:"[/~][^"]*"|'[/~][^']*'|[/~]\S*)\s*(?:&&|;)\s*/
+  while (absCd.test(cmd)) cmd = cmd.replace(absCd, '')
+  cmd = cmd
+    .replace(/^g?timeout\s+(?:-\S+\s+)*\d+(?:\.\d+)?[smhd]?\s+/, '')
+    .replace(/\s*(?:\|\|\s*true|;\s*echo\b.*)$/, '')
+    .replace(/\s*\|\s*(?:head|tail)\b[^|]*$/, '')
+    .replace(/\s+\d?>&\d\b/g, '')
+    .replace(/\s+(?:\d|&)?>>?\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return cmd || null
+}
+
+/** Up to six distinct validation commands the session ran, each labeled by what it ran. */
 export function selectValidationCommands(
   events: readonly NormalizedEvent[],
 ): Array<{ label: string; command: string }> {
-  const seen = new Set<string>()
   const picked: Array<{ label: string; command: string }> = []
-  const allShell = events.filter((e) => e.type === 'shell_exec' && e.command)
-  const validation = allShell.filter((e) => isValidationCommand(e.command as string))
-  const source = validation.length > 0 ? validation : allShell.slice(0, 3)
-
-  for (const e of source) {
-    const cmd = (e.command as string).trim()
-    if (!cmd || seen.has(cmd)) continue
-    seen.add(cmd)
-    const baseLabel = summarizeShellProgram(cmd) || e.program || `check-${picked.length + 1}`
-    let label = baseLabel
-    let n = 2
-    while (picked.some((p) => p.label === label)) {
-      label = `${baseLabel} (${n++})`
-    }
-    picked.push({ label, command: cmd })
+  for (const e of events) {
+    if (e.type !== 'shell_exec' || !e.command) continue
+    const command = replayableCommand(withoutStoredHeredocs(e.command))
+    if (!command || !isValidationCommand(command)) continue
+    if (picked.some((p) => p.command === command)) continue
+    const base = command.length > LABEL_MAX ? `${command.slice(0, LABEL_MAX - 1)}…` : command
+    let label = base
+    for (let n = 2; picked.some((p) => p.label === label); n++) label = `${base} (${n})`
+    picked.push({ label, command })
     if (picked.length >= 6) break
   }
   return picked
+}
+
+/** The repository files the session edited, relative to its root, sorted. */
+export function selectTouchedFiles(repoRoot: string, events: readonly NormalizedEvent[]): string[] {
+  const paths = new Set<string>()
+  for (const e of events) {
+    if (e.type !== 'file_edit' || !e.path) continue
+    const p = repoPath(repoRoot, e.path)
+    if (p.inRepo) paths.add(p.path)
+  }
+  return [...paths].sort((a, b) => a.localeCompare(b))
 }
 
 /** Renders a deterministic, metadata-only `reeval` eval file skeleton for `session`. */
@@ -73,9 +102,7 @@ export function renderSessionEvalSource(
   touchedFiles: string[]
   validationCommands: Array<{ label: string; command: string }>
 } {
-  const touchedFiles = [
-    ...new Set(events.filter((e) => e.type === 'file_edit' && e.path).map((e) => e.path as string)),
-  ].sort((a, b) => a.localeCompare(b))
+  const touchedFiles = selectTouchedFiles(session.repoRoot, events)
   const validationCommands = selectValidationCommands(events)
 
   const graderImports: string[] = []
@@ -95,7 +122,6 @@ export function renderSessionEvalSource(
   }
 
   lines.push('', 'export default defineEval({')
-  lines.push(`  name: 'session-${safeSlug(session.sessionId)}',`)
   if (slice) {
     lines.push(`  tags: ['from-session', '${escapeSingle(slice)}'],`)
   } else {
@@ -143,11 +169,15 @@ export function generateSessionEval(options: {
   force?: boolean
   dryRun?: boolean
   dbPath?: string
+  /** The repository's session specs; the first with slices tags the eval with the session's. */
+  specs?: readonly LoadedSessionSpec[]
+  /** The specs' bundle globs, for the context snapshots that scan takes. */
+  bundle?: readonly string[]
 }): ToEvalResult {
   const repoRoot = resolveRepoRoot(options.cwd)
   const worktreeRoot = resolveWorktreeRoot(options.cwd)
   const dbPath = options.dbPath ?? sessionsDbPath()
-  scanSessions(repoRoot, { dbPath })
+  scanSessions(repoRoot, { dbPath, ...(options.bundle ? { bundle: options.bundle } : {}) })
   if (!existsSync(dbPath)) {
     throw new UsageError(
       `No sessions database found at ${dbPath}. Record a Claude Code or Cursor session in this repository first.`,
@@ -160,13 +190,10 @@ export function generateSessionEval(options: {
     if ('error' in found) throw new UsageError(found.error)
     const { session } = found
     const events = listSessionEvents(db, session.sessionId)
-    const specs = loadRepoSpecs(worktreeRoot)
-    const edited = [
-      ...new Set(
-        events.filter((e) => e.type === 'file_edit' && e.path).map((e) => e.path as string),
-      ),
-    ]
-    const slice = specs[0] ? classifySessionSlice(edited, specs[0]) : undefined
+    const sliced = options.specs?.find((s) => s.spec.slices.length > 0)?.spec
+    const slice = sliced
+      ? classifySessionSlice(selectTouchedFiles(session.repoRoot, events), sliced.slices)
+      : undefined
     const rendered = renderSessionEvalSource(session, events, slice)
 
     const outPath = options.out

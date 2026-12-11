@@ -46,7 +46,7 @@ import { buildSessionsReport, type SessionsReport } from './report.ts'
 import type { RetentionInfo } from './retention.ts'
 import { loadSessionData } from './session-data.ts'
 import { snapshotContext } from './snapshot.ts'
-import { loadRepoSpecs, resolveSpec } from './spec.ts'
+import type { LoadedSessionSpec, SessionSpecLoadError } from './spec-load.ts'
 import {
   buildDashboardBoxes,
   type DashboardState,
@@ -709,7 +709,12 @@ export function loadTuiSnapshot(options: {
   /** Also load the context bundle versions for the versions view. */
   versions?: boolean
   harness?: SessionHarness
-  specRef?: string
+  /** The session specs to evaluate (`selectSessionSpecs`). */
+  specs?: readonly LoadedSessionSpec[]
+  /** Every spec's bundle globs (`RepoSessionSpecs.bundle`), for the context snapshots. */
+  bundle?: readonly string[]
+  /** The spec files that failed to load (`RepoSessionSpecs.errors`). */
+  specErrors?: readonly SessionSpecLoadError[]
   nowMs?: number
   /** The retention in force; by default, the one reeval's `config.yaml` sets. */
   retention?: RetentionInfo
@@ -731,7 +736,9 @@ export function loadTuiSnapshot(options: {
       ...(options.env ? { env: options.env } : {}),
       ...windowReportOptions(scope, w),
       ...(options.harness ? { harness: options.harness } : {}),
-      ...(options.specRef ? { specRef: options.specRef } : {}),
+      ...(options.specs ? { specs: options.specs } : {}),
+      ...(options.bundle ? { bundle: options.bundle } : {}),
+      ...(options.specErrors ? { specErrors: options.specErrors } : {}),
       ...(options.retention ? { retention: options.retention } : {}),
       // One scan for both windows.
       scan: options.scan !== false && w === window,
@@ -741,7 +748,6 @@ export function loadTuiSnapshot(options: {
   const comparison = previous
     ? comparePeriods({ window: previous, report: reportFor(previous) }, { window, report })
     : null
-  const spec = resolveSpec(repoRoot, options.specRef)
   let sessions: SessionRecord[] = []
   let eventsBySession = new Map<string, NormalizedEvent[]>()
   let snapshotFiles: ContextFileSnapshot[] = []
@@ -790,7 +796,7 @@ export function loadTuiSnapshot(options: {
     versions = versionsCache.report
   }
   if (!snapshotFiles.length) {
-    const snap = snapshotContext(repoRoot, spec ? [spec] : loadRepoSpecs(repoRoot))
+    const snap = snapshotContext(repoRoot, options.bundle)
     snapshotFiles = snap.files
   }
   const snapshotByPath = new Map(snapshotFiles.map((f) => [f.path, f]))

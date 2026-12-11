@@ -307,6 +307,7 @@ async function run(argv: string[]): Promise<number> {
     const { sessionsCommand } = await import('./sessions/command.ts')
     return sessionsCommand(values, filters, {
       out: (s) => console.log(s),
+      err: (s) => console.error(yellow(s)),
       cwd: process.cwd(),
       stdin: process.stdin,
       stdout: process.stdout,

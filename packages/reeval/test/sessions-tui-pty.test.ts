@@ -42,6 +42,7 @@ const BOX_TITLES = [
   'By branch',
   'Yield',
   'Optimize',
+  'Session specs',
 ] as const
 
 const dirs: string[] = []
@@ -260,7 +261,10 @@ describe('reeval sessions in a terminal', { skip, concurrency: false }, () => {
       [KEYS.down, 5],
       [KEYS.down, 7],
       [KEYS.down, 9],
-      [KEYS.down, 9],
+      [KEYS.down, 11],
+      [KEYS.down, 11],
+      [KEYS.right, 11],
+      [KEYS.up, 9],
       [KEYS.right, 10],
       [KEYS.up, 8],
       [KEYS.left, 7],
@@ -339,8 +343,9 @@ describe('reeval sessions in a terminal', { skip, concurrency: false }, () => {
   test('c opens the compare view and Esc closes it', async () => {
     const run = await startTui(h, repo, { cols: 140, rows: 60 })
     await press(run, 't', 't')
-    const compare = await press(run, 'c')
-    assert.match(compare, /Last 7 days vs/)
+    await press(run, 'c')
+    // The view says "Loading the comparison…" until its build lands.
+    const compare = await run.waitFor(/Last 7 days vs/)
     const fromJson = JSON.parse(
       execFileSync(process.execPath, [cli, 'sessions', '--json', '--compare', '--period', '7d'], {
         cwd: repo,
@@ -364,12 +369,16 @@ describe('reeval sessions in a terminal', { skip, concurrency: false }, () => {
     assert.doesNotMatch(picker, /reeval-qa-gone-/, 'a deleted repo is left out')
     const otherLine = picker.split('\n').findIndex((l) => l.includes(other))
     const repoLine = picker.split('\n').findIndex((l) => l.includes(repo) && l.includes('current'))
-    const switched = await press(
+    await press(
       run,
       ...Array(Math.max(0, otherLine - repoLine)).fill(KEYS.down),
       ...(otherLine < repoLine ? Array(repoLine - otherLine).fill(KEYS.up) : []),
       KEYS.enter,
     )
+    // The header keeps the old project until the new one's build lands.
+    const switched = await run
+      .waitFor((text) => lineWith(text, 'reeval sessions').includes(other))
+      .catch(() => run.screen.text())
     assert.ok(lineWith(switched, 'reeval sessions').includes(other), switched)
     assert.match(switched, /Threads \(1\)/)
     await quit(run)
