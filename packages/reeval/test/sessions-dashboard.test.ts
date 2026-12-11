@@ -134,7 +134,17 @@ describe('dashboard boxes', () => {
     const boxes = buildDashboardBoxes(snap.report)
     assert.deepEqual(
       boxes.map((b) => b.id),
-      ['sessions', 'friction', 'thrash', 'oneShot', 'longTurns', 'tokens', 'context'],
+      [
+        'sessions',
+        'friction',
+        'thrash',
+        'oneShot',
+        'longTurns',
+        'tokens',
+        'context',
+        'branches',
+        'yield',
+      ],
     )
     const byId = Object.fromEntries(boxes.map((b) => [b.id, b]))
 
@@ -182,7 +192,7 @@ describe('dashboard rendering', () => {
         assert.ok(stripAnsi(l.text).length <= width, `too wide: ${l.text}`)
       }
       const perBox = DASHBOARD_BOX_ROWS + 4
-      const rowsOfBoxes = width >= 110 ? 4 : 7
+      const rowsOfBoxes = width >= 110 ? 5 : 9
       assert.equal(lines.length, perBox * rowsOfBoxes)
       assert.ok(lines[0]?.text.includes('1 Session log'))
       // Colors on: same visible layout.
@@ -240,7 +250,8 @@ describe('reduceDashboardKey', () => {
     s = step(s, { input: '', downArrow: true, columns: 140 })
     s = step(s, { input: '', downArrow: true, columns: 140 })
     s = step(s, { input: '', downArrow: true, columns: 140 })
-    assert.equal(s.box, 'context', 'stops at the last row')
+    s = step(s, { input: '', downArrow: true, columns: 140 })
+    assert.equal(s.box, 'yield', 'stops at the last row')
     s = step(s, { input: '2', columns: 140 })
     assert.equal(s.box, 'friction')
   })

@@ -6,6 +6,13 @@ import { redactSecrets } from '../redact.ts'
 import { formatDuration, plural } from '../text.ts'
 import { colors } from '../ui/colors.ts'
 import {
+  BRANCH_RECORDED_NOTE,
+  type BranchesReport,
+  branchTable,
+  buildBranchesReport,
+  yieldLines,
+} from './branches.ts'
+import {
   type CursorUsageSummary,
   formatCursorUsageLines,
   summarizeCursorUsage,
@@ -34,8 +41,8 @@ import {
 import { periodLabel, type SessionPeriod } from './period.ts'
 import {
   type CostTotalSource,
-  costSourceNote,
   totalCostSource as costSourceOf,
+  costWithNote,
   formatCostUsd,
 } from './pricing.ts'
 import { scanSessions } from './scan.ts'
@@ -241,6 +248,8 @@ export type SessionsReport = {
   outliers: OutlierSessionStat[]
   /** Friction, thrash, long turns and token usage across the sessions (see `insights.ts`). */
   insights: SessionsInsights
+  /** Spend, friction and yield per branch the sessions started on (see `branches.ts`). */
+  branches: BranchesReport
   sessions: SessionReportItem[]
   spec: SpecEvaluationSummary | null
   /**
@@ -1038,6 +1047,7 @@ export function buildSessionsReport(options: {
         turnsBySession,
         agentsBySession,
       }),
+      branches: buildBranchesReport({ repoRoot, sessions, eventsBySession }),
       sessions: sessionItems,
       spec: specSummary,
     }
@@ -1142,6 +1152,7 @@ function emptyReport(
       eventsBySession: new Map(),
       turnsBySession: new Map(),
     }),
+    branches: { branchRecorded: 'start', notes: [BRANCH_RECORDED_NOTE], branches: [], yield: null },
     sessions: [],
     spec: specName
       ? {
@@ -1203,12 +1214,6 @@ function longTurnHeading(i: SessionsInsights): string {
   return t.longTurnBasis === 'relative'
     ? `Long turns (>= ${formatSlowDuration(t.longTurnMs)}, slowest 10% of ${formatNum(t.turnsSampled)} turns)`
     : `Long turns (>= ${formatSlowDuration(t.longTurnMs)}; fewer than ${MIN_TURNS_FOR_RELATIVE} turns recorded, so a fixed threshold)`
-}
-
-/** `$1.234`, `~$1.234 (estimated from tokens)` or `$1.234 (part estimated from tokens)`. */
-function costWithNote(usd: number, source: CostTotalSource | null): string {
-  const note = costSourceNote(source)
-  return `${formatCostUsd(usd, source)}${note ? ` (${note})` : ''}`
 }
 
 function tokenSummaryLine(i: SessionsInsights): string {
@@ -1587,6 +1592,33 @@ function buildVerboseTimelineItems(events: readonly NormalizedEvent[]): Timeline
 
 const PLAIN = colors(false)
 
+/** The by-branch and yield sections of the text report. */
+function branchesPlainLines(r: SessionsReport): string[] {
+  const b = r.branches
+  if (!b.branches.length) return []
+  const t = branchTable(b)
+  const out = [
+    '',
+    'By branch',
+    ...renderPlainTable(t.headers, t.rows, t.align),
+    ...t.notes.map((n) => `  ${n}`),
+  ]
+  if (b.yield) out.push('', 'Yield', ...yieldLines(b.yield).map((l) => `  ${l}`))
+  out.push(...b.notes.map((n) => `  Note: ${n}`))
+  return out
+}
+
+function branchesMarkdownLines(r: SessionsReport): string[] {
+  const b = r.branches
+  if (!b.branches.length) return []
+  const t = branchTable(b)
+  const out = ['', '## By branch', '', ...renderMarkdownTable(t.headers, t.rows, t.align)]
+  if (t.notes.length) out.push('', ...t.notes.map((n) => `- ${n}`))
+  if (b.yield) out.push('', '## Yield', '', ...yieldLines(b.yield).map((l) => `- ${l}`))
+  out.push('', ...b.notes.map((n) => `> ${n}`))
+  return out
+}
+
 /** The Cursor billed-vs-recorded section of the text report; empty without a stored export. */
 function cursorUsagePlainLines(r: SessionsReport): string[] {
   if (!r.cursorUsage) return []
@@ -1754,6 +1786,7 @@ export function formatSessionsReport(r: SessionsReport, options?: { verbose?: bo
   }
 
   lines.push(...insightsPlainLines(r.insights))
+  lines.push(...branchesPlainLines(r))
 
   // Most re-edited files
   if (r.thrashFiles.length > 0) {
@@ -2041,6 +2074,7 @@ export function formatSessionsMarkdown(r: SessionsReport, options?: { verbose?: 
   }
 
   lines.push(...insightsMarkdownLines(r.insights))
+  lines.push(...branchesMarkdownLines(r))
 
   if (r.thrashFiles.length > 0) {
     lines.push('', '## Most re-edited files', '')

@@ -2958,6 +2958,12 @@ export const inventory: InventoryFeature[] = [
     unit: ['reeval/test/sessions-pricing.test.ts'],
   },
   {
+    id: 'sessions.branches',
+    area: 'CLI and runner',
+    name: "`reeval sessions` by branch and yield: spend, friction and thrash per start branch, and which sessions' own commits shipped to the default branch, squash merges and deleted branches included",
+    unit: ['reeval/test/sessions-branches.test.ts'],
+  },
+  {
     id: 'sdk.python',
     area: 'CLI and runner',
     name: 'Python eval authoring SDK (conformance goldens and fake run)',

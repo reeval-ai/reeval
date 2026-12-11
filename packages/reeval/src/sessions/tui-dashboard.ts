@@ -4,6 +4,14 @@
 import stringWidth from 'string-width'
 import { formatDuration, plural } from '../text.ts'
 import { type Colors, stripAnsi } from '../ui/colors.ts'
+import {
+  branchCost,
+  branchCostWithNote,
+  branchLabel,
+  SHIP_LABELS,
+  thrashTotal,
+  YIELD_CATEGORIES,
+} from './branches.ts'
 import type { OneShotRate } from './one-shot.ts'
 import { type CostTotalSource, costSourceNote, totalCostSource } from './pricing.ts'
 import type { SessionsReport } from './report.ts'
@@ -17,6 +25,8 @@ export type DashboardBoxId =
   | 'longTurns'
   | 'tokens'
   | 'context'
+  | 'branches'
+  | 'yield'
 
 export const DASHBOARD_BOXES: readonly DashboardBoxId[] = [
   'sessions',
@@ -26,6 +36,8 @@ export const DASHBOARD_BOXES: readonly DashboardBoxId[] = [
   'longTurns',
   'tokens',
   'context',
+  'branches',
+  'yield',
 ]
 
 /** Terminal width from which the grid shows two boxes per row. */
@@ -426,6 +438,92 @@ function contextBox(r: SessionsReport): DashboardBox {
   }
 }
 
+function branchesBox(r: SessionsReport): DashboardBox {
+  const b = r.branches
+  const most = Math.max(Number.EPSILON, ...b.branches.map((x) => x.costUsd ?? 0))
+  return {
+    id: 'branches',
+    title: 'By branch',
+    summary: b.branches.length
+      ? `${plural(b.branches.length, 'branch', 'branches')}  ·  start branch per session`
+      : 'spend, friction and thrash per branch',
+    headers: ['Cost', 'Sess', 'Shipped', 'Branch'],
+    numeric: [true, true, false, false],
+    rows: b.branches.map((x) => ({
+      key: `branch:${x.branch ?? ''}`,
+      cells: [branchCost(x), formatNum(x.sessions), SHIP_LABELS[x.shipped], branchLabel(x.branch)],
+      detail: [
+        `Cost: ${branchCostWithNote(x)}`,
+        `${plural(x.sessions, 'session')}${x.worktreeSessions ? ` (${x.worktreeSessions} in worktrees)` : ''}, ${plural(x.turns, 'turn')}, ${formatDuration(x.activeMs)} active`,
+        `${compactNum(x.tokens)} tok${x.tokensUnknown ? ` (+${plural(x.tokensUnknown, 'session')} unknown)` : ''}  ·  ${plural(x.toolErrors, 'failed call')} of ${formatNum(x.toolCalls)} (${x.toolErrorRatePct}%)  ·  ${plural(thrashTotal(x), 'loop')}`,
+        `Yield: ${
+          YIELD_CATEGORIES.filter((c) => x.yield[c] > 0)
+            .map((c) => `${x.yield[c]} ${c}`)
+            .join(', ') || '—'
+        }`,
+      ],
+      sessionId: x.sessionIds[0] ?? null,
+      share: (x.costUsd ?? 0) / most,
+    })),
+    empty: 'No sessions recorded yet.',
+  }
+}
+
+function yieldBox(r: SessionsReport): DashboardBox {
+  const y = r.branches.yield
+  const shortTitle = (s: { title: string | null; sessionId: string }) =>
+    s.title ?? shortId(s.sessionId)
+  return {
+    id: 'yield',
+    title: 'Yield',
+    summary: y
+      ? `productive ${y.summary.productive.costPct}% of cost  ·  timestamp window vs ${y.defaultBranch}`
+      : (r.branches.notes[1] ?? 'sessions whose commits shipped'),
+    headers: ['Cost', 'Share', 'Sess', 'Category'],
+    numeric: [true, true, true, false],
+    rows: y
+      ? YIELD_CATEGORIES.map((c) => ({
+          key: `yield:${c}`,
+          cells: [
+            branchCost(y.summary[c]),
+            `${y.summary[c].costPct}%`,
+            formatNum(y.summary[c].sessions),
+            c,
+          ],
+          detail: [
+            `Cost: ${branchCostWithNote(y.summary[c])}`,
+            ...y.sessions
+              .filter((s) => s.category === c)
+              .map((s) => `${shortId(s.sessionId)}  ${shortTitle(s)}`),
+          ],
+          sessionId: null,
+          share: y.summary[c].costPct / 100,
+        }))
+      : [],
+    list: {
+      headers: ['Category', 'Cost', 'Commits', 'Session'],
+      numeric: [false, true, true, false],
+      rows: (y?.sessions ?? []).map((s) => ({
+        key: s.sessionId,
+        cells: [
+          s.category,
+          branchCost(s),
+          formatNum(s.commits),
+          `${branchLabel(s.branch)}  ${shortTitle(s)}`,
+        ],
+        detail: [
+          `${shortId(s.sessionId)}  ${plural(s.commits, 'commit')}, ${formatNum(s.commitsOnDefault)} on ${y?.defaultBranch}${s.rescuedBy ? '  ·  shipped through a squash merge' : ''}`,
+          ...(s.commitShas.length
+            ? [`Commits: ${s.commitShas.map((sha) => sha.slice(0, 7)).join(', ')}`]
+            : []),
+        ],
+        sessionId: s.sessionId,
+      })),
+    },
+    empty: y ? 'No sessions recorded yet.' : (r.branches.notes[1] ?? 'No yield.'),
+  }
+}
+
 /** Builds every dashboard box from a report. */
 export function buildDashboardBoxes(r: SessionsReport): DashboardBox[] {
   return [
@@ -436,6 +534,8 @@ export function buildDashboardBoxes(r: SessionsReport): DashboardBox[] {
     longTurnsBox(r),
     tokensBox(r),
     contextBox(r),
+    branchesBox(r),
+    yieldBox(r),
   ]
 }
 
