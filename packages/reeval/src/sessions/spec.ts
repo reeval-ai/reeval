@@ -6,7 +6,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import picomatch from 'picomatch'
 import { z } from 'zod'
 import { UsageError } from '../errors.ts'
-import { parseCommandLine } from '../shell-commands.ts'
+import { parseCommand } from './calls.ts'
 import { isGitCommitCommand, isValidationCommand, SESSIONS_SPECS_RELATIVE } from './paths.ts'
 import type { NormalizedEvent, SessionRecord, SessionSpec } from './types.ts'
 
@@ -106,7 +106,7 @@ export function matchesCommandPattern(commandLine: string, pattern: string): boo
   }
   const wanted = pattern.trim().split(/\s+/).filter(Boolean)
   if (!wanted.length) return false
-  const segments = parseCommandLine(commandLine)
+  const segments = parseCommand(commandLine)
   for (const seg of segments) {
     const tokens = [seg.program, ...seg.args]
     if (matchesTokens(tokens, wanted)) return true

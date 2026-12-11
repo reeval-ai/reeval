@@ -1,7 +1,6 @@
 // End-to-end checks of `reeval sessions` in a real pseudo-terminal: keys sent as a terminal sends
 // them, the screen read back as a person sees it, and the TUI's numbers checked against `--json`
-// and `--plain` for the same store. Runs the built CLI (`pnpm build` first). Tests marked `todo`
-// reproduce known bugs: they report without failing the run.
+// and `--plain` for the same store. Runs the built CLI (`pnpm build` first).
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
@@ -12,13 +11,14 @@ import { pkgRoot } from './helpers.ts'
 import { scan, writeCursorStore } from './support/sessions.ts'
 import {
   hugeSession,
+  largeStore,
   makeRepo,
   type QaHome,
   qaHome,
   richSessions,
   writeSession,
 } from './support/sessions-qa.ts'
-import { KEYS, type PtyRun, runInPty, type Screen } from './support/tui-pty.ts'
+import { KEYS, type PtyRun, runInPty, type Screen, treeCpuMs } from './support/tui-pty.ts'
 
 const cli = join(pkgRoot, 'dist/cli.js')
 const hasPython = spawnSync('python3', ['-c', 'import pty'], { stdio: 'ignore' }).status === 0
@@ -101,6 +101,7 @@ async function startTui(
   cwd: string,
   size: { cols: number; rows: number },
   env: NodeJS.ProcessEnv = {},
+  timeoutMs = 30_000,
 ): Promise<PtyRun> {
   const run = runInPty(process.execPath, [cli, 'sessions'], {
     ...size,
@@ -109,7 +110,7 @@ async function startTui(
   })
   runs.push(run)
   // The footer can be cut short on a narrow terminal, so wait for the tab line instead.
-  await run.waitFor(/Threads \(\d+\)/, 30_000)
+  await run.waitFor(/Threads \(\d+\)/, timeoutMs)
   await run.settle(300)
   return run
 }
@@ -416,9 +417,7 @@ describe('reeval sessions in a terminal', { skip, concurrency: false }, () => {
     assert.ok(plain.includes(json.insights.tokens.totalTokens.toLocaleString('en-US')))
   })
 
-  test('tool error counts agree between the totals, the tool and program tables, and long turns', {
-    todo: 'bug: per-tool counts also treat an exit code found in the output as a failure',
-  }, () => {
+  test('tool error counts agree between the totals, the tool and program tables, and long turns', () => {
     const byTool = json.toolBreakdown.reduce((n, t) => n + t.errors, 0)
     assert.equal(byTool, json.totalToolErrors, 'tool breakdown errors vs total')
     const gh = json.topShellPrograms.find((p) => p.program === 'gh')
@@ -429,9 +428,7 @@ describe('reeval sessions in a terminal', { skip, concurrency: false }, () => {
     }
   })
 
-  test('the Session log groups sessions by local day, like the periods', {
-    todo: 'bug: day rows use the UTC date of startedAt',
-  }, async () => {
+  test('the Session log groups sessions by local day, like the periods', async () => {
     // A zone whose date differs from the UTC date right now: UTC+14 after 10:00 UTC, else UTC-11.
     const tz = new Date().getUTCHours() >= 10 ? 'Pacific/Kiritimati' : 'Pacific/Pago_Pago'
     const run = await startTui(h, repo, { cols: 140, rows: 60 }, { TZ: tz })
@@ -444,9 +441,7 @@ describe('reeval sessions in a terminal', { skip, concurrency: false }, () => {
     await quit(run)
   })
 
-  test('the footer keeps q quit at 80 columns', {
-    todo: 'bug: the v versions hint is not in the hints a narrow footer drops',
-  }, async () => {
+  test('the footer keeps q quit at 80 columns', async () => {
     const run = await startTui(h, repo, { cols: 80, rows: 40 })
     const footer =
       run.screen
@@ -538,6 +533,40 @@ describe('reeval sessions edge cases in a terminal', { skip, concurrency: false 
     await quit(run)
   })
 
+  test('a large store answers keys while it builds, and idles quietly', async () => {
+    const h = qaHome(dirs)
+    const repo = makeRepo(dirs, 'large')
+    for (const s of largeStore(repo, Date.now(), 150)) writeSession(h, s)
+    const run = await startTui(h, repo, { cols: 140, rows: 50 }, {}, 120_000)
+    // The builder's first build after startup is a full one; keys must not wait behind it.
+    await run.settle(500)
+    // Keys sent together arrive as one input, so each waits a moment after the last.
+    const gap = () => new Promise((resolve) => setTimeout(resolve, 30))
+    run.send('r')
+    await gap()
+    const keyAt = Date.now()
+    run.send('6')
+    await run.waitFor(() => focusedBox(run.screen) === 6, 10_000)
+    const keyMs = Date.now() - keyAt
+    assert.ok(keyMs < 1_000, `a key took ${keyMs}ms to show during a build`)
+
+    // Idle, with nothing on disk changing: polls find nothing to rebuild.
+    await run.settle(2_000, 20_000)
+    const before = treeCpuMs(run.pid)
+    const idleMs = 10_000
+    await new Promise((resolve) => setTimeout(resolve, idleMs))
+    const used = treeCpuMs(run.pid) - before
+    assert.ok(used < idleMs * 0.2, `idle for ${idleMs}ms, it used ${used}ms of CPU`)
+
+    run.send('r')
+    await gap()
+    const quitAt = Date.now()
+    run.send('q')
+    assert.equal(await run.exited, 0)
+    const quitMs = Date.now() - quitAt
+    assert.ok(quitMs < 2_000, `q took ${quitMs}ms to quit during a build`)
+  })
+
   test('Cursor sessions with subagents warn that usage is unknown', async () => {
     const h = qaHome(dirs)
     const repo = makeRepo(dirs, 'cursor')
@@ -582,9 +611,7 @@ describe('reeval sessions edge cases in a terminal', { skip, concurrency: false 
     await quit(run)
   })
 
-  test('a file inside a linked worktree is reported by its path in the repo', {
-    todo: 'bug: a session run from the main checkout reports .claude/worktrees/<name>/<path>',
-  }, () => {
+  test('a file inside a linked worktree is reported by its path in the repo', () => {
     const h = qaHome(dirs)
     const repo = makeRepo(dirs, 'wt')
     const wt = join(repo, '.claude', 'worktrees', 'feature')

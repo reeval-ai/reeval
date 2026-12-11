@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, test } from 'node:test'
+import { isFailed } from '../src/sessions/calls.ts'
 import { storeCursorUsage } from '../src/sessions/cursor-usage.ts'
 import {
   deleteSessions,
@@ -23,7 +24,6 @@ import {
   FALLBACK_LONG_TURN_MS,
   findSessionThrash,
   fingerprintCommand,
-  isFailed,
   MIN_LONG_TURN_MS,
 } from '../src/sessions/insights.ts'
 import { scrubErrorSignature } from '../src/sessions/paths.ts'

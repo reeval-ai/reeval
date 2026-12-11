@@ -77,6 +77,9 @@ const isSessionHook =
   !process.argv.includes('-h') &&
   !process.argv.includes('--version')
 if (process.argv[2] === '__worker') await import('./engine/worker-entry.ts')
+// The sessions TUI's builder (src/sessions/tui-builder.ts).
+else if (process.argv[2] === '__sessions-builder')
+  (await import('./sessions/tui-builder.ts')).runSnapshotBuilder()
 // Hooks an older reeval installed still run this on every agent event; it does nothing.
 else if (isSessionHook) process.exitCode = 0
 else if (process.argv.length === 3 && process.argv[2] === '--version') {

@@ -2,27 +2,35 @@
 // context snapshots its sessions started on, and the fingerprints that let unchanged files be skipped.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { getSession, listSessionWorktrees, saveContextSnapshot } from './db.ts'
-import { type GitCheckout, resolveCheckout } from './paths.ts'
+import {
+  deleteSessions,
+  getScanSource,
+  listHookSessionIds,
+  listSessionWorktrees,
+  saveContextSnapshot,
+} from './db.ts'
+import { type GitCheckout, resolveCheckout, safeRealpath } from './paths.ts'
 import { snapshotCommit } from './snapshot.ts'
 import { loadRepoSpecs } from './spec.ts'
-import type { ContextSnapshot, SessionSpec } from './types.ts'
+import type { ContextSnapshot, NormalizedEvent, SessionSpec } from './types.ts'
 
 /**
  * The version of the rules a scan reads sessions by, part of every stored fingerprint. Raise it
  * when they change, so every session is read again by the new ones.
  */
-const SCAN_RULES = 2
+const SCAN_RULES = 3
 
 export type ScanResult = {
   /** Sessions read and stored. */
   read: number
   /** Files skipped because they hadn't changed since the last scan. */
   unchanged: number
-  /** Sessions left as they are because hooks recorded them. */
-  hookRecorded: number
+  /** Sessions hooks recorded that were read again from their transcripts, replacing the hooks' numbers. */
+  hookReplaced: number
+  /** Files skipped because their sessions ended before the retention cutoff. */
+  expired: number
 }
 
 export type ScanContext = {
@@ -36,9 +44,17 @@ export type ScanContext = {
   snapshotsBySha: Map<string, ContextSnapshot | null>
   /** Commits by branch and time. */
   commitsAt: Map<string, string | null>
+  /** The ids of the repository's sessions hooks recorded, read again whenever a transcript has them. */
+  hookSessionIds: Set<string>
+  /** Sessions that ended before this time are not read: retention has deleted them. */
+  cutoffMs: number | null
 }
 
-export function scanContext(db: DatabaseSync, repoRoot: string): ScanContext {
+export function scanContext(
+  db: DatabaseSync,
+  repoRoot: string,
+  cutoffMs: number | null = null,
+): ScanContext {
   const checkout = resolveCheckout(repoRoot)
   const checkouts = new Set([repoRoot, ...listGitWorktrees(repoRoot)])
   for (const path of listSessionWorktrees(db, repoRoot)) checkouts.add(path)
@@ -54,6 +70,8 @@ export function scanContext(db: DatabaseSync, repoRoot: string): ScanContext {
     specs,
     snapshotsBySha: new Map(),
     commitsAt: new Map(),
+    hookSessionIds: new Set(listHookSessionIds(db, repoRoot)),
+    cutoffMs,
   }
 }
 
@@ -163,17 +181,65 @@ export function listFilesDeep(dir: string, depth: number, out: string[] = []): s
 }
 
 /**
- * Whether a stored session can be replaced by one read from disk: hooks recorded it, so it's kept.
+ * Paths inside another of the repository's checkouts nested in `worktree` (a linked worktree under
+ * `.claude/worktrees/`, say), made relative to that checkout, so a file has one path in the
+ * repository whichever checkout the session edited it from.
  */
-export function keepHookRecorded(ctx: ScanContext, sessionId: string, result: ScanResult): boolean {
-  const existing = getSession(ctx.db, sessionId)
-  if (existing && existing.source !== 'transcript') {
-    result.hookRecorded++
-    return true
+export function rebaseNestedCheckoutPaths(
+  ctx: ScanContext,
+  worktree: string,
+  events: NormalizedEvent[],
+): NormalizedEvent[] {
+  const root = safeRealpath(worktree)
+  const prefixes: string[] = []
+  for (const checkout of ctx.checkouts) {
+    const rel = relative(root, safeRealpath(checkout)).split(sep).join('/')
+    if (rel && !rel.startsWith('..') && !isAbsolute(rel)) prefixes.push(`${rel}/`)
   }
-  return false
+  if (!prefixes.length) return events
+  // The deepest checkout wins when worktrees nest.
+  prefixes.sort((a, b) => b.length - a.length)
+  return events.map((e) => {
+    const prefix = e.path ? prefixes.find((p) => e.path?.startsWith(p)) : undefined
+    return prefix ? { ...e, path: (e.path as string).slice(prefix.length) } : e
+  })
 }
 
-export function replaceStoredSession(db: DatabaseSync, sessionId: string): void {
-  db.prepare("DELETE FROM sessions WHERE session_id = ? AND source = 'transcript'").run(sessionId)
+/**
+ * Whether a file whose fingerprint is `print` needs no reading: it's unchanged since the last scan
+ * and its session isn't one hooks recorded (those are read again until a transcript replaces them).
+ */
+export function isUnchanged(
+  ctx: ScanContext,
+  path: string,
+  sessionId: string,
+  print: string,
+): boolean {
+  if (ctx.hookSessionIds.has(sessionId)) return false
+  return getScanSource(ctx.db, ctx.repoRoot, path)?.fingerprint === print
+}
+
+/** Whether every one of `paths` was last written before the retention cutoff. */
+export function expiredFiles(ctx: ScanContext, paths: readonly string[]): boolean {
+  if (ctx.cutoffMs === null) return false
+  let latest = Number.NEGATIVE_INFINITY
+  for (const path of paths) {
+    try {
+      latest = Math.max(latest, statSync(path).mtimeMs)
+    } catch {}
+  }
+  return Number.isFinite(latest) && latest < ctx.cutoffMs
+}
+
+/**
+ * Removes a stored session whole, before the one read from disk is stored in its place. Counts it
+ * when hooks recorded it.
+ */
+export function replaceStoredSession(
+  ctx: ScanContext,
+  sessionId: string,
+  result: ScanResult,
+): void {
+  if (ctx.hookSessionIds.delete(sessionId)) result.hookReplaced++
+  deleteSessions(ctx.db, [sessionId])
 }

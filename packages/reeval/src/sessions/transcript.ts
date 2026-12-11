@@ -2,6 +2,7 @@
 // Resilient to unknown/drift row types and duplicate streamed `requestId` chunks.
 // Strictly metadata-only: never extracts or returns prompt text, assistant prose, or file contents.
 import { existsSync, readFileSync } from 'node:fs'
+import { countFailedCalls } from './calls.ts'
 import {
   normalizeSessionPath,
   sanitizeCommand,
@@ -216,11 +217,14 @@ function resultText(result: Record<string, unknown>): string {
     .join('\n')
 }
 
+/**
+ * A result's exit code: from its structured field, else a leading `Exit code N` (as Claude Code
+ * starts a failed command's output). An exit code the command's own output mentions is not one.
+ */
 function extractExitCodeFromResult(result: Record<string, unknown>): number | null {
   const direct = asNumber(result.exit_code) ?? asNumber(result.exitCode)
   if (direct !== undefined) return direct
-  const content = typeof result.content === 'string' ? result.content : ''
-  const match = /\bexit(?:ed with)? code[: ]+(\d+)\b/i.exec(content)
+  const match = /^exit code (\d+)\b/i.exec(resultText(result).trimStart())
   return match?.[1] ? Number(match[1]) : null
 }
 
@@ -281,7 +285,6 @@ export function parseTranscriptJsonl(
   let hasCost = false
   let costStateUsd: number | null = null
   let toolCalls = 0
-  let toolErrors = 0
   let activeDurationTotal = 0
   let hasActiveDuration = false
   // The current turn's latest row time and the active time summed so far.
@@ -470,7 +473,6 @@ export function parseTranscriptJsonl(
             const useId = asString(block.tool_use_id)
             const target = useId ? toolById.get(useId) : undefined
             const isError = block.is_error === true
-            if (isError) toolErrors++
             const text = resultText(block)
             if (useId) {
               closing.set(useId, {
@@ -703,7 +705,7 @@ export function parseTranscriptJsonl(
     costUsd: finalCost,
     usage,
     toolCalls,
-    toolErrors,
+    toolErrors: countFailedCalls(events),
     events,
     cwd,
     firstTs,

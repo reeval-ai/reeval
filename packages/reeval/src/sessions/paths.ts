@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { configDir } from '../login/credentials.ts'
 import { redactSecrets } from '../redact.ts'
-import { parseCommandLine } from '../shell-commands.ts'
+import { parseCommand } from './calls.ts'
 import type { SessionEventType } from './types.ts'
 
 const MAX_COMMAND_CHARS = 512
@@ -284,9 +284,9 @@ const SHELL_PREAMBLE = new Set([
 
 /** Summarizes a shell command line into its canonical program + primary subcommand for rollups. */
 export function summarizeShellProgram(command: string): string {
-  let segments: ReturnType<typeof parseCommandLine> = []
+  let segments: ReturnType<typeof parseCommand> = []
   try {
-    segments = parseCommandLine(command)
+    segments = parseCommand(command)
   } catch {
     // shell-quote refuses an unclosed `${`, as a clipped command can end; the split below works.
   }
@@ -742,7 +742,7 @@ export function isValidationCommand(command: string): boolean {
 
 /** Whether a shell command runs `git commit`. */
 export function isGitCommitCommand(command: string): boolean {
-  return parseCommandLine(command).some((seg) => seg.program === 'git' && seg.args[0] === 'commit')
+  return parseCommand(command).some((seg) => seg.program === 'git' && seg.args[0] === 'commit')
 }
 
 export const SESSIONS_DB_ENV = 'REEVAL_SESSIONS_DB'

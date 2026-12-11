@@ -5,7 +5,6 @@ import { formatDuration, plural } from '../text.ts'
 import { type Colors, stripAnsi } from '../ui/colors.ts'
 import { formatCursorUsageLines } from './cursor-usage.ts'
 import {
-  listEventsForSessions,
   listRepoRoots,
   listSessions,
   openSessionsDb,
@@ -29,6 +28,7 @@ import {
   formatMetricDelta,
   formatMetricValue,
   formatWindowEdge,
+  localDate,
   metricTrend,
   type PeriodComparison,
   type PeriodWindow,
@@ -43,6 +43,8 @@ import {
 } from './period.ts'
 import { type CostTotalSource, costSourceNote, formatCostUsd } from './pricing.ts'
 import { buildSessionsReport, type SessionsReport } from './report.ts'
+import type { RetentionInfo } from './retention.ts'
+import { loadSessionData } from './session-data.ts'
 import { snapshotContext } from './snapshot.ts'
 import { loadRepoSpecs, resolveSpec } from './spec.ts'
 import {
@@ -709,6 +711,10 @@ export function loadTuiSnapshot(options: {
   harness?: SessionHarness
   specRef?: string
   nowMs?: number
+  /** The retention in force; by default, the one reeval's `config.yaml` sets. */
+  retention?: RetentionInfo
+  /** Don't read sessions from disk first: the caller just did. */
+  scan?: boolean
 }): TuiSnapshot {
   const repoRoot = resolveRepoRoot(options.cwd)
   const dbPath = options.dbPath ?? sessionsDbPath(options.env)
@@ -726,6 +732,9 @@ export function loadTuiSnapshot(options: {
       ...windowReportOptions(scope, w),
       ...(options.harness ? { harness: options.harness } : {}),
       ...(options.specRef ? { specRef: options.specRef } : {}),
+      ...(options.retention ? { retention: options.retention } : {}),
+      // One scan for both windows.
+      scan: options.scan !== false && w === window,
     })
   const report = reportFor(window)
   const previous = options.compare ? previousWindow(scope, new Date(nowMs)) : null
@@ -747,10 +756,7 @@ export function loadTuiSnapshot(options: {
         ...(sinceIso ? { sinceIso } : {}),
         ...(options.harness ? { harness: options.harness } : {}),
       })
-      eventsBySession = listEventsForSessions(
-        db,
-        sessions.map((s) => s.sessionId),
-      )
+      eventsBySession = loadSessionData(db, sessions).eventsBySession
       const latestHash = readLatestSnapshotHash(db, repoRoot)
       snapshotFiles = latestHash ? readSnapshotFiles(db, repoRoot, latestHash) : []
       if (options.versions) snapshotCount = countSnapshots(db, repoRoot)
@@ -1764,11 +1770,14 @@ export function renderTuiFrame(
     r.totalToolErrors > 0 ? c.red(` (${r.totalToolErrors} err)`) : c.dim(' (0 err)')
   const summaryParts = [
     `${c.dim('Sessions')} ${c.bold(String(r.totalSessions))}`,
+    r.retention?.cutoff
+      ? c.dim(`since ${localDate(r.retention.cutoff)} (${r.retention.days}-day retention)`)
+      : null,
     `${c.dim('Tools')} ${c.bold(formatNum(r.totalToolCalls))}${errDisplay}`,
     eagerParts.length > 0 ? `${c.dim('Eager')} ${c.teal(`${eagerParts.join(' / ')} tok`)}` : null,
     `${c.dim('Lazy read')} ${c.teal(`~${formatNum(r.contextTokens.medianLazyRead)} tok`)} ${c.dim(`/ ~${formatNum(r.contextTokens.latestLazyAvailable)} avail`)}`,
     r.deadAssets.length > 0 ? `${c.dim('Unread')} ${c.muted(String(r.deadAssets.length))}` : null,
-    r.warnings.length > 0 ? c.yellow('⚠ Token totals incomplete (see Overview)') : null,
+    r.warnings.length > 0 ? c.yellow('⚠ Some totals incomplete (see Overview)') : null,
   ].filter(Boolean)
   const summaryLine = `  ${summaryParts.join(c.dim('  ·  '))}`
 
@@ -1848,6 +1857,8 @@ const OPTIONAL_HINTS = [
   'Tab dashboard',
   'PgUp/PgDn scroll',
   'p project',
+  'v versions',
+  'c compare',
 ]
 
 function fitHints(hint: string, room: number): string {

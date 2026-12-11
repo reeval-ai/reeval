@@ -1,6 +1,6 @@
 // Drives a TUI in a real pseudo-terminal (test/support/pty_driver.py) and keeps a screen of what it drew,
 // so tests can send keys and assert on the text a person would see at a given terminal size.
-import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
+import { type ChildProcessWithoutNullStreams, execFileSync, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import stringWidth from 'string-width'
 
@@ -321,6 +321,8 @@ export type PtyRun = {
   settle: (quietMs?: number, timeoutMs?: number) => Promise<string>
   exited: Promise<number | null>
   kill: () => void
+  /** The pseudo-terminal driver's process id; the command runs under it. */
+  pid: number
 }
 
 /** Starts `cmd` in a `cols` x `rows` pseudo-terminal. */
@@ -410,6 +412,7 @@ export function runInPty(
     waitFor,
     settle,
     exited,
+    pid: child.pid as number,
     kill: () => {
       try {
         child.stdin.end()
@@ -417,4 +420,34 @@ export function runInPty(
       setTimeout(() => child.kill('SIGKILL'), 2000).unref()
     },
   }
+}
+
+/** `ps`'s `[[dd-]hh:]mm:ss[.cc]` CPU time, in milliseconds. */
+function psTimeMs(text: string): number {
+  const [days, rest] = text.includes('-') ? text.split('-') : ['0', text]
+  const parts = (rest ?? '').split(':').map(Number)
+  while (parts.length < 3) parts.unshift(0)
+  const [h = 0, m = 0, sec = 0] = parts
+  return ((Number(days) * 24 + h) * 3600 + m * 60 + sec) * 1000
+}
+
+/** The CPU time used so far by `pid` and every process under it that is still running, in ms. */
+export function treeCpuMs(pid: number): number {
+  const out = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,time='], { encoding: 'utf8' })
+  const rows = out
+    .trim()
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/))
+    .map(([p, pp, t]) => ({ pid: Number(p), ppid: Number(pp), ms: psTimeMs(t ?? '0') }))
+  const tree = new Set([pid])
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const r of rows) {
+      if (!tree.has(r.pid) && tree.has(r.ppid)) {
+        tree.add(r.pid)
+        grew = true
+      }
+    }
+  }
+  return rows.filter((r) => tree.has(r.pid)).reduce((n, r) => n + r.ms, 0)
 }

@@ -15,6 +15,7 @@ import {
 } from './branches.ts'
 import type { OneShotRate } from './one-shot.ts'
 import { type Finding, type FindingCost, formatFindingCost, GROUP_TITLES } from './optimize.ts'
+import { localDate, localDateTime } from './period.ts'
 import { type CostTotalSource, costSourceNote, totalCostSource } from './pricing.ts'
 import type { SessionsReport } from './report.ts'
 import type { SessionCostSource } from './types.ts'
@@ -146,7 +147,7 @@ function sessionsBox(r: SessionsReport): DashboardBox {
     }
   >()
   for (const s of r.sessions) {
-    const day = s.startedAt.slice(0, 10)
+    const day = localDate(s.startedAt)
     const d = byDay.get(day) ?? { sessions: 0, turns: 0, cost: 0, priced: false, sources: [] }
     d.sessions++
     d.turns += s.turns
@@ -168,9 +169,9 @@ function sessionsBox(r: SessionsReport): DashboardBox {
       d.priced ? money(d.cost, totalCostSource(d.sources)) : '—',
     ],
     detail: r.sessions
-      .filter((s) => s.startedAt.startsWith(day))
+      .filter((s) => localDate(s.startedAt) === day)
       .map((s) => `${shortId(s.sessionId)}  ${s.title}`),
-    sessionId: r.sessions.find((s) => s.startedAt.startsWith(day))?.sessionId ?? null,
+    sessionId: r.sessions.find((s) => localDate(s.startedAt) === day)?.sessionId ?? null,
     share: d.sessions / most,
   }))
   return {
@@ -192,7 +193,7 @@ function sessionsBox(r: SessionsReport): DashboardBox {
       rows: r.sessions.map((s) => ({
         key: s.sessionId,
         cells: [
-          s.startedAt.slice(0, 16).replace('T', ' '),
+          localDateTime(s.startedAt),
           formatNum(s.turns),
           money(s.costUsd, s.costSource),
           s.title,
@@ -200,6 +201,9 @@ function sessionsBox(r: SessionsReport): DashboardBox {
         detail: [
           `${shortId(s.sessionId)}  ${s.harness}  ${s.model ?? 'unknown model'}`,
           `${plural(s.toolCalls, 'tool call')}, ${plural(s.toolErrors, 'error')}${s.durationMs !== null ? `, ${formatDuration(s.durationMs)} active` : ''}`,
+          ...(s.source === 'hook'
+            ? ["Recorded by reeval's old hooks; no transcript left to read"]
+            : []),
         ],
         sessionId: s.sessionId,
       })),
@@ -345,7 +349,7 @@ function longTurnsBox(r: SessionsReport): DashboardBox {
       ],
       detail: [
         `Tools ${shortDuration(t.toolMs)} across ${plural(t.toolCalls, 'call')}${t.toolErrors ? `, ${plural(t.toolErrors, 'error')}` : ''}; model ${shortDuration(t.modelMs)}`,
-        `${compactNum(t.tokens)} tokens`,
+        t.tokens === null ? 'Tokens unknown' : `${compactNum(t.tokens)} tokens`,
         ...(t.title ? [`Session: ${t.title}`] : []),
       ],
       sessionId: t.sessionId,
@@ -806,7 +810,8 @@ export function renderDashboardBox(
     }
     for (let i = shown.length; i < DASHBOARD_BOX_ROWS; i++) out.push(line(''))
   }
-  const more = listOf(box).rows.length - shown.length
+  // The box's own rows left out; its opened list may count something else (sessions, not days).
+  const more = box.rows.length - shown.length
   const footer = more > 0 ? ` +${more} more ` : ''
   out.push(
     `${border('╰')}${border('─'.repeat(Math.max(0, width - 3 - footer.length)))}${c.dim(footer)}${border('─╯')}`,

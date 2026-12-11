@@ -25,9 +25,9 @@ import {
   summarizeCursorUsage,
   writeCursorUsageSyncState,
 } from './cursor-usage.ts'
-import { openSessionsDb } from './db.ts'
+import { listRepoRoots, openSessionsDb } from './db.ts'
 import { formatOptimizeReport } from './optimize.ts'
-import { sessionsDbPath } from './paths.ts'
+import { resolveCheckout, sessionsDbPath } from './paths.ts'
 import {
   comparePeriods,
   formatComparison,
@@ -41,6 +41,13 @@ import {
 } from './period.ts'
 import { refreshSessionPrices } from './pricing.ts'
 import { buildSessionsReport, formatSessionsMarkdown, formatSessionsReport } from './report.ts'
+import {
+  applyRetention,
+  type RetentionInfo,
+  readRetentionDays,
+  retentionInfo,
+} from './retention.ts'
+import { scanSessions } from './scan.ts'
 import { generateSessionEval } from './to-eval.ts'
 import { isSessionHarness, SESSION_HARNESSES, type SessionHarness } from './types.ts'
 import { formatUninstallOutput, uninstallSessionHooks } from './uninstall.ts'
@@ -73,6 +80,8 @@ export type SessionsIo = {
     specRef?: string
     /** Open on the dashboard's Optimize list. */
     optimize?: boolean
+    retention?: RetentionInfo
+    dbPath?: string
     stdout?: NodeJS.WriteStream
     stdin?: NodeJS.ReadStream
   }) => Promise<number>
@@ -153,6 +162,9 @@ async function runSessionsView(
   }
 
   const isTTY = Boolean(io.stdout?.isTTY && io.stdin?.isTTY)
+  const dbPath = io.dbPath ?? sessionsDbPath()
+  const retention = retentionInfo(readRetentionDays(), now.getTime())
+  pruneExpiredSessions(dbPath, retention)
   // The TUI opens on the prices already on disk; a printed report waits up to 2s for fresh ones.
   const pricesRefreshed = refreshSessionPrices()
   if (shouldUseSessionsTui(flags, isTTY)) {
@@ -165,6 +177,8 @@ async function runSessionsView(
       ...(harness ? { harness } : {}),
       ...(flags.spec ? { specRef: flags.spec } : {}),
       ...(optimize ? { optimize } : {}),
+      retention,
+      dbPath,
       ...(io.stdout ? { stdout: io.stdout } : {}),
       ...(io.stdin ? { stdin: io.stdin } : {}),
     })
@@ -179,6 +193,8 @@ async function runSessionsView(
   const reportFor = (window: typeof current) =>
     buildSessionsReport({
       cwd: io.cwd,
+      dbPath,
+      retention,
       ...windowReportOptions(scope, window),
       ...(harness ? { harness } : {}),
       ...(flags.spec ? { specRef: flags.spec } : {}),
@@ -188,7 +204,7 @@ async function runSessionsView(
   if (versions) {
     const report = buildVersionsReport({
       cwd: io.cwd,
-      ...(io.dbPath ? { dbPath: io.dbPath } : {}),
+      dbPath,
       ...windowReportOptions(scope, current),
       ...(harness ? { harness } : {}),
     })
@@ -338,6 +354,8 @@ async function runCursorUsage(flags: Flags, args: string[], io: SessionsIo): Pro
       })
     }
 
+    // Read the Cursor sessions on disk first, so the billed usage is compared with every one.
+    scanForCursorUsage(db, io)
     const summary = summarizeCursorUsage(db)
     if (flags.json) {
       io.out(JSON.stringify({ ...(stored ? { stored } : {}), cursorUsage: summary }, null, 2))
@@ -360,6 +378,30 @@ async function runCursorUsage(flags: Flags, args: string[], io: SessionsIo): Pro
     return 0
   } finally {
     db.close()
+  }
+}
+
+/** Deletes the sessions retention no longer keeps, when the store exists. */
+function pruneExpiredSessions(dbPath: string, retention: RetentionInfo): void {
+  if (!retention.cutoff || !existsSync(dbPath)) return
+  const db = openSessionsDb(dbPath)
+  try {
+    applyRetention(db, retention)
+  } finally {
+    db.close()
+  }
+}
+
+/** Reads the sessions on disk of every repository with stored sessions, and the current one. */
+function scanForCursorUsage(db: ReturnType<typeof openSessionsDb>, io: SessionsIo): void {
+  const dbPath = io.dbPath ?? sessionsDbPath()
+  const roots = new Set(listRepoRoots(db).map((r) => r.repoRoot))
+  try {
+    const here = resolveCheckout(io.cwd)
+    if (here.gitDir) roots.add(here.repoRoot)
+  } catch {}
+  for (const root of roots) {
+    if (existsSync(root)) scanSessions(root, { dbPath })
   }
 }
 

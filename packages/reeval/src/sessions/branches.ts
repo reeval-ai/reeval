@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { formatDuration, plural } from '../text.ts'
-import { findSessionThrash, type ThrashKind } from './insights.ts'
+import { sessionThrash, type ThrashKind } from './insights.ts'
 import { type CostTotalSource, costWithNote, formatCostUsd, totalCostSource } from './pricing.ts'
 import type { NormalizedEvent, SessionCostSource, SessionRecord } from './types.ts'
 
@@ -701,7 +701,7 @@ export function buildBranchesReport(input: {
     const toolErrors = list.reduce((acc, s) => acc + s.toolErrors, 0)
     const thrash: Record<ThrashKind, number> = { retry_loop: 0, edit_fail_cycle: 0, reread: 0 }
     for (const s of list) {
-      for (const hit of findSessionThrash(input.eventsBySession.get(s.sessionId) ?? [])) {
+      for (const hit of sessionThrash(s.sessionId, input.eventsBySession.get(s.sessionId) ?? [])) {
         thrash[hit.kind]++
       }
     }

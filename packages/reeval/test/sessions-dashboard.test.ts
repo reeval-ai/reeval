@@ -399,6 +399,31 @@ describe('dashboard review fixes', () => {
     assert.equal(st.detailSessionId, 'sess-aaaa')
   })
 
+  test("the session log's +N more counts day rows left out, not sessions", () => {
+    const repo = makeRepo()
+    for (let i = 0; i < DASHBOARD_BOX_ROWS + 2; i++) {
+      recordSession(repo, `sess-same-day-${i}`, '2026-12-01')
+    }
+    recordSession(repo, 'sess-next-day', '2026-12-02')
+    const box = buildDashboardBoxes(loadTuiSnapshot({ env: h.env, cwd: repo }).report).find(
+      (b) => b.id === 'sessions',
+    )
+    assert.ok(box)
+    assert.equal(box.rows.length, 2, 'two days')
+    const bottom = renderDashboardBox(box, 80, false, colors(false), 0).at(-1) ?? ''
+    assert.doesNotMatch(bottom, /more/, bottom)
+
+    for (let d = 3; d <= DASHBOARD_BOX_ROWS + 4; d++) {
+      recordSession(repo, `sess-day-${d}`, `2026-12-${String(d).padStart(2, '0')}`)
+    }
+    const days = buildDashboardBoxes(loadTuiSnapshot({ env: h.env, cwd: repo }).report).find(
+      (b) => b.id === 'sessions',
+    )
+    assert.ok(days)
+    const last = renderDashboardBox(days, 80, false, colors(false), 0).at(-1) ?? ''
+    assert.match(last, new RegExp(`\\+${days.rows.length - DASHBOARD_BOX_ROWS} more`), last)
+  })
+
   test('the selection and expanded rows follow their items when rows reorder', () => {
     const snap = loadTuiSnapshot({ env: h.env, cwd: recordedRepo() })
     let st = createInitialTuiState(snap)

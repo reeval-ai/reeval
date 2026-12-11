@@ -493,7 +493,7 @@ For more information about the tools and resources, see [the history MCP server]
 
 ## `reeval sessions`
 
-A session's cost is the one its harness recorded, or else an estimate from its tokens at list prices, shown as `~$` (`costSource` in `--json`). Totals that add both say "part estimated from tokens". `reeval sessions` reads sessions from the transcripts Claude Code and Cursor keep on disk and stores only tokens and recorded costs, estimating the rest each time it reads them, so a price change reaches every session. Cursor keeps no token counts on disk, so a Cursor session's tokens and cost come from the rows of its usage export (`reeval sessions cursor-usage`) made during it, and are unknown without one.
+A session's cost is the one its harness recorded, or else an estimate from its tokens at list prices, shown as `~$` (`costSource` in `--json`). Totals that add both say "part estimated from tokens". `reeval sessions` reads sessions from the transcripts Claude Code and Cursor keep on disk and stores only tokens and recorded costs, estimating the rest each time it reads them, so a price change reaches every session. Cursor keeps no token counts on disk, so a Cursor session's tokens and cost come from the rows of its usage export (`reeval sessions cursor-usage`) made during it, and are unknown without one. It keeps sessions for 90 days and deletes older ones, which it doesn't read again: set `sessions.retentionDays` in `config.yaml` in reeval's config folder (`~/.config/reeval/` by default), `0` to keep everything.
 
 | Price source, in order | What it is |
 |---|---|

@@ -1,9 +1,10 @@
 // Read-time insights over recorded sessions: friction (the same failure recurring across
 // sessions), thrash (retry loops, edit/fail cycles, unchanged re-reads), long turns, and token
 // usage. Pure functions over stored metadata, so heuristics can change without re-recording.
-import { parseCommandLine } from '../shell-commands.ts'
+import { isFailed, isToolEvent, parseCommand } from './calls.ts'
 import { computeOneShot, type OneShotInsights } from './one-shot.ts'
 import { type CostTotalSource, totalCostSource } from './pricing.ts'
+import { memoBySession } from './session-data.ts'
 import type {
   NormalizedEvent,
   SessionAgentRecord,
@@ -82,7 +83,8 @@ export type LongTurnItem = {
   toolErrors: number
   /** The single slowest call in the turn. */
   slowest: { label: string; durationMs: number } | null
-  tokens: number
+  /** Null when the harness kept no token counts for the session (Cursor without its usage export). */
+  tokens: number | null
 }
 
 export type TokenSessionItem = {
@@ -211,7 +213,7 @@ const INTERPRETERS = new Set(['bash', 'deno', 'node', 'python', 'python3', 'ruby
  */
 export function fingerprintCommand(command: string): string {
   const parts: string[] = []
-  for (const seg of parseCommandLine(command)) {
+  for (const seg of parseCommand(command)) {
     if (!seg.program || seg.program === 'cd') continue
     const program = seg.program.split('/').pop() ?? seg.program
     const words = [program]
@@ -249,37 +251,7 @@ export function fingerprintCommand(command: string): string {
   return out.length > 160 ? `${out.slice(0, 159)}…` : out || command.trim().slice(0, 160)
 }
 
-/** Programs whose exit code 1 means "no match" or "differs", not an error. */
-const EXIT_ONE_IS_ANSWER = new Set(['cmp', 'diff', 'egrep', 'fgrep', 'grep', 'rg', 'test', '['])
-
-function lastProgram(command: string): string | undefined {
-  const segs = parseCommandLine(command)
-  const program = segs[segs.length - 1]?.program
-  return program?.split('/').pop()
-}
-
-/** A failed call; a search that found nothing or a diff that differed is not one. */
-export function isFailed(e: NormalizedEvent): boolean {
-  if (e.type === 'shell_exec' && e.exitCode === 1 && e.command) {
-    const program = lastProgram(e.command)
-    if (program && EXIT_ONE_IS_ANSWER.has(program)) return false
-  }
-  return e.ok === false || (e.exitCode !== undefined && e.exitCode !== null && e.exitCode !== 0)
-}
-
 const isMainAgent = (e: NormalizedEvent): boolean => e.agentId === undefined
-
-const SYNTHETIC_TOOLS = new Set(['afterFileEdit'])
-
-/** A call the agent made, as friction and thrash count them (no lifecycle or hook-only events). */
-export const isToolEvent = (e: NormalizedEvent): boolean =>
-  !!e.tool &&
-  !SYNTHETIC_TOOLS.has(e.tool) &&
-  e.type !== 'session_start' &&
-  e.type !== 'session_end' &&
-  e.type !== 'turn_start' &&
-  !(e.type === 'skill_load' && e.loadReason === 'skill_file_read') &&
-  !(e.type === 'file_read' && e.loadReason !== undefined && e.loadReason !== 'tool_read')
 
 const turnTokens = (t: SessionTurnRecord): number =>
   t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens
@@ -335,6 +307,22 @@ function thrashHint(kind: ThrashKind, target: string): string {
   return `${target} is read repeatedly without changing. It may be too long to keep in context; consider splitting it or summarizing it in a rule.`
 }
 
+/** A session's failed calls, each with the fingerprint friction groups it by. */
+function sessionFailures(
+  sessionId: string,
+  events: readonly NormalizedEvent[],
+): Array<{ e: NormalizedEvent; kind: FrictionItem['kind']; fingerprint: string }> {
+  return memoBySession('failures', sessionId, events, () =>
+    events.flatMap((e) => {
+      if (!isToolEvent(e) || !isFailed(e)) return []
+      const kind: FrictionItem['kind'] = e.type === 'shell_exec' ? 'shell' : 'tool'
+      const fingerprint =
+        kind === 'shell' && e.command ? fingerprintCommand(e.command) : (e.tool ?? 'unknown')
+      return [{ e, kind, fingerprint }]
+    }),
+  )
+}
+
 function computeFriction(input: InsightsInput): FrictionItem[] {
   type Acc = {
     kind: FrictionItem['kind']
@@ -348,11 +336,10 @@ function computeFriction(input: InsightsInput): FrictionItem[] {
   }
   const groups = new Map<string, Acc>()
   for (const s of input.sessions) {
-    for (const e of input.eventsBySession.get(s.sessionId) ?? []) {
-      if (!isToolEvent(e) || !isFailed(e)) continue
-      const kind: FrictionItem['kind'] = e.type === 'shell_exec' ? 'shell' : 'tool'
-      const fingerprint =
-        kind === 'shell' && e.command ? fingerprintCommand(e.command) : (e.tool ?? 'unknown')
+    for (const { e, kind, fingerprint } of sessionFailures(
+      s.sessionId,
+      input.eventsBySession.get(s.sessionId) ?? [],
+    )) {
       const errorSig = e.errorSig ?? null
       const key = `${kind}\u0000${fingerprint}\u0000${errorSig ?? ''}`
       const acc = groups.get(key) ?? {
@@ -500,6 +487,13 @@ function findAgentThrash(events: readonly NormalizedEvent[], hits: ThrashHit[]):
 }
 
 /** Thrash found in one session's events: the main agent's, then each subagent's. */
+/** {@link findSessionThrash}, once per session's events (see `session-data.ts`). */
+export const sessionThrash = (
+  sessionId: string,
+  events: readonly NormalizedEvent[],
+): readonly ThrashHit[] =>
+  memoBySession('thrash', sessionId, events, () => findSessionThrash(events))
+
 export function findSessionThrash(events: readonly NormalizedEvent[]): ThrashHit[] {
   const byAgent = new Map<string, NormalizedEvent[]>()
   for (const e of events) {
@@ -523,7 +517,7 @@ function computeThrash(input: InsightsInput): ThrashItem[] {
   }
   const groups = new Map<string, Acc>()
   for (const s of input.sessions) {
-    for (const hit of findSessionThrash(input.eventsBySession.get(s.sessionId) ?? [])) {
+    for (const hit of sessionThrash(s.sessionId, input.eventsBySession.get(s.sessionId) ?? [])) {
       const key = `${hit.kind}\u0000${hit.target}`
       const acc = groups.get(key) ?? {
         kind: hit.kind,
@@ -588,6 +582,60 @@ function coveredMs(intervals: Array<[number, number]>): number {
   return total
 }
 
+/**
+ * Every timed turn of a session as a long turn would show it, once per session's events (see
+ * `session-data.ts`); the report keeps the ones past its threshold.
+ */
+function sessionTurnSummaries(
+  s: SessionRecord,
+  events: readonly NormalizedEvent[],
+  turns: readonly SessionTurnRecord[],
+): readonly LongTurnItem[] {
+  return memoBySession('turnSummaries', s.sessionId, events, () => {
+    const calls = new Map<number, NormalizedEvent[]>()
+    for (const e of events) {
+      if (e.turn === undefined || !isToolEvent(e) || !isMainAgent(e)) continue
+      const list = calls.get(e.turn) ?? []
+      list.push(e)
+      calls.set(e.turn, list)
+    }
+    const out: LongTurnItem[] = []
+    for (const t of turns) {
+      if (t.activeMs === null || t.activeMs <= 0) continue
+      const intervals: Array<[number, number]> = []
+      let toolErrors = 0
+      let slowest: LongTurnItem['slowest'] = null
+      const turnCalls = calls.get(t.turn) ?? []
+      for (const e of turnCalls) {
+        if (isFailed(e)) toolErrors++
+        const d = e.durationMs ?? 0
+        // Claude Code times a call from its call row; Cursor's hooks fire as it finishes.
+        const ts = Date.parse(e.ts)
+        const start = s.harness === 'cursor' ? ts - d : ts
+        if (d > 0 && Number.isFinite(start)) intervals.push([start, start + d])
+        if (d > 0 && (!slowest || d > slowest.durationMs)) {
+          slowest = { label: callLabel(e), durationMs: d }
+        }
+      }
+      const toolMs = Math.min(coveredMs(intervals), t.activeMs)
+      out.push({
+        sessionId: s.sessionId,
+        title: s.title ?? null,
+        turn: t.turn,
+        startedAt: t.startedAt,
+        activeMs: t.activeMs,
+        toolMs,
+        modelMs: t.activeMs - toolMs,
+        toolCalls: turnCalls.length,
+        toolErrors,
+        slowest,
+        tokens: s.usageSource === 'none' ? null : turnTokens(t),
+      })
+    }
+    return out
+  })
+}
+
 function computeLongTurns(input: InsightsInput): {
   thresholds: SessionsInsights['thresholds']
   longTurns: LongTurnItem[]
@@ -605,40 +653,12 @@ function computeLongTurns(input: InsightsInput): {
 
   const items: LongTurnItem[] = []
   for (const s of input.sessions) {
-    const events = input.eventsBySession.get(s.sessionId) ?? []
-    for (const t of input.turnsBySession.get(s.sessionId) ?? []) {
-      if (t.activeMs === null || t.activeMs < longTurnMs) continue
-      const intervals: Array<[number, number]> = []
-      let toolCalls = 0
-      let toolErrors = 0
-      let slowest: LongTurnItem['slowest'] = null
-      for (const e of events) {
-        if (e.turn !== t.turn || !isToolEvent(e) || !isMainAgent(e)) continue
-        toolCalls++
-        if (isFailed(e)) toolErrors++
-        const d = e.durationMs ?? 0
-        // Claude Code times a call from its call row; Cursor's hooks fire as it finishes.
-        const ts = Date.parse(e.ts)
-        const start = s.harness === 'cursor' ? ts - d : ts
-        if (d > 0 && Number.isFinite(start)) intervals.push([start, start + d])
-        if (d > 0 && (!slowest || d > slowest.durationMs)) {
-          slowest = { label: callLabel(e), durationMs: d }
-        }
-      }
-      const toolMs = Math.min(coveredMs(intervals), t.activeMs)
-      items.push({
-        sessionId: s.sessionId,
-        title: s.title ?? null,
-        turn: t.turn,
-        startedAt: t.startedAt,
-        activeMs: t.activeMs,
-        toolMs,
-        modelMs: t.activeMs - toolMs,
-        toolCalls,
-        toolErrors,
-        slowest,
-        tokens: turnTokens(t),
-      })
+    for (const t of sessionTurnSummaries(
+      s,
+      input.eventsBySession.get(s.sessionId) ?? [],
+      input.turnsBySession.get(s.sessionId) ?? [],
+    )) {
+      if (t.activeMs >= longTurnMs) items.push(t)
     }
   }
   items.sort((a, b) => b.activeMs - a.activeMs || a.sessionId.localeCompare(b.sessionId))

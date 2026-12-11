@@ -11,14 +11,9 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { attributeReadTokens, simulateCursorRuleLoads } from './build.ts'
+import { countFailedCalls } from './calls.ts'
 import { cursorStateDbPath } from './cursor-usage.ts'
-import {
-  getScanSource,
-  loadSqlite,
-  readSnapshotFiles,
-  saveScanSource,
-  upsertSessionWithEvents,
-} from './db.ts'
+import { loadSqlite, readSnapshotFiles, saveScanSource, upsertSessionWithEvents } from './db.ts'
 import {
   resolveCheckout,
   safeRealpath,
@@ -28,8 +23,10 @@ import {
 import { addModelUsage } from './pricing.ts'
 import {
   commitAt,
+  expiredFiles,
   fingerprint,
-  keepHookRecorded,
+  isUnchanged,
+  rebaseNestedCheckoutPaths,
   replaceStoredSession,
   type ScanContext,
   type ScanResult,
@@ -499,11 +496,18 @@ function scanComposer(
     }
   }
 
+  if (
+    ctx.cutoffMs !== null &&
+    Math.max(header.lastUpdatedAt, ...family.map((f) => f.header.lastUpdatedAt)) < ctx.cutoffMs
+  ) {
+    result.expired++
+    return true
+  }
   const path = `cursor:${header.id}`
   const print = `${fingerprint([])}|${header.lastUpdatedAt}|${family
     .map((f) => f.header.lastUpdatedAt)
     .join(',')}|${usage.stamp}`
-  if (getScanSource(ctx.db, ctx.repoRoot, path)?.fingerprint === print) {
+  if (isUnchanged(ctx, path, header.id, print)) {
     result.unchanged++
     return true
   }
@@ -516,13 +520,11 @@ function scanComposer(
       fingerprint: print,
       scannedAt: new Date().toISOString(),
     })
-  if (keepHookRecorded(ctx, header.id, result)) {
-    remember()
-    return true
-  }
   const bubbles = readBubbles(store, header.id)
-  if (!bubbles.some((b) => b.type === 1)) {
-    // A draft: nothing was sent.
+  if (!bubbles.some((b) => b.type === 1) || !bubbles.some((b) => b.type === 2)) {
+    // A draft, or a chat nothing answered (such as an archived one whose conversation moved to
+    // another workspace): not a session.
+    replaceStoredSession(ctx, header.id, result)
     remember()
     return true
   }
@@ -537,7 +539,7 @@ function scanComposer(
     subBubbles,
     usageRows: usage.of(header.id),
   })
-  replaceStoredSession(ctx.db, header.id)
+  replaceStoredSession(ctx, header.id, result)
   upsertSessionWithEvents(ctx.db, built.session, built.events, built.agents, undefined, built.turns)
   remember()
   result.read++
@@ -584,7 +586,6 @@ function readTurns(
   const spawnTurn = new Map<string, number>()
   const spawns: Turned['spawns'] = new Map()
   let toolCalls = 0
-  let toolErrors = 0
   let turn = 0
   let lastMs: number | null = null
   let waiting = false
@@ -637,7 +638,6 @@ function readTurns(
         : b.tool.status === 'completed'
           ? true
           : null
-    if (ok === false) toolErrors++
     toolCalls++
     const callStart = b.tool.startedMs ?? b.createdMs
     const durationMs =
@@ -670,6 +670,7 @@ function readTurns(
       })
     }
   }
+  const toolErrors = countFailedCalls(events)
   return { events, turns, toolCalls, toolErrors, firstMs, lastMs: endMs, spawnTurn, spawns }
 }
 
@@ -769,7 +770,7 @@ function buildCursorSession(
   const endSnap = snapshotAt(ctx, commitAt(ctx, where, endedAt), c.data.branch, endedAt)
   const snapshotFiles = startSnap ? readSnapshotFiles(ctx.db, ctx.repoRoot, startSnap.hash) : []
 
-  const body = [...main.events, ...subEvents]
+  const body = rebaseNestedCheckoutPaths(ctx, c.worktree, [...main.events, ...subEvents])
     .map((ev, idx) => ({ ev, idx, ms: Date.parse(ev.ts) }))
     .sort((a, b) => a.ms - b.ms || a.idx - b.idx)
     .map((x) => x.ev)
@@ -919,8 +920,12 @@ function scanCursorTranscript(
   worktree: string,
   result: ScanResult,
 ): void {
+  if (expiredFiles(ctx, [file])) {
+    result.expired++
+    return
+  }
   const print = fingerprint([file])
-  if (getScanSource(ctx.db, ctx.repoRoot, file)?.fingerprint === print) {
+  if (isUnchanged(ctx, file, id, print)) {
     result.unchanged++
     return
   }
@@ -933,10 +938,6 @@ function scanCursorTranscript(
       fingerprint: print,
       scannedAt: new Date().toISOString(),
     })
-  if (keepHookRecorded(ctx, id, result)) {
-    remember()
-    return
-  }
   const st = statSync(file)
   const startedAt = new Date(st.birthtimeMs || st.mtimeMs).toISOString()
   const endedAt = new Date(st.mtimeMs).toISOString()
@@ -949,7 +950,10 @@ function scanCursorTranscript(
   // there's no commit to snapshot the context at.
   const events: NormalizedEvent[] = [
     { type: 'session_start', ts: startedAt },
-    ...parsed.events.map((e) => ({ ...e, ts: startedAt })),
+    ...rebaseNestedCheckoutPaths(ctx, worktree, parsed.events).map((e) => ({
+      ...e,
+      ts: startedAt,
+    })),
   ]
   const session: SessionRecord = {
     sessionId: id,
@@ -987,7 +991,7 @@ function scanCursorTranscript(
     usageSource: 'none',
     updatedAt: endedAt,
   }
-  replaceStoredSession(ctx.db, id)
+  replaceStoredSession(ctx, id, result)
   upsertSessionWithEvents(ctx.db, session, events, [], undefined, [])
   remember()
   result.read++

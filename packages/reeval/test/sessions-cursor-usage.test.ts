@@ -1,6 +1,7 @@
 // Tests for checking recorded Cursor usage against Cursor's billed usage export
 // (`reeval sessions cursor-usage`). Every download runs on a fake `fetch`; nothing calls cursor.com.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createCipheriv, pbkdf2Sync } from 'node:crypto'
 import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -31,6 +32,7 @@ import {
 } from '../src/sessions/tui-model.ts'
 import type { SessionRecord } from '../src/sessions/types.ts'
 import { colors } from '../src/ui/colors.ts'
+import { sessionsHome, writeCursorStore } from './support/sessions.ts'
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'sessions')
 const EXPORT = join(FIXTURES, 'cursor-usage-export.csv')
@@ -492,6 +494,44 @@ describe('reeval sessions cursor-usage', () => {
       io: { out: (s: string) => out.push(s), cwd, dbPath, ...(d ? { cursorUsageDeps: d } : {}) },
     }
   }
+
+  test('reads the Cursor sessions on disk before comparing them with the bill', async () => {
+    const h = sessionsHome()
+    dirs.push(h.home)
+    const repo = tempDir()
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo })
+    const at = Date.parse('2026-11-03T10:01:00Z')
+    writeCursorStore(h, [
+      {
+        id: 'cur-unread',
+        folder: repo,
+        createdAt: at,
+        bubbles: [
+          { id: 'u1', type: 1, createdAt: new Date(at).toISOString() },
+          {
+            id: 'a1',
+            type: 2,
+            createdAt: new Date(at + 30_000).toISOString(),
+            tool: { name: 'run_terminal_cmd', params: { command: 'ls' } },
+          },
+        ],
+      },
+    ])
+    const file = join(repo, 'november.csv')
+    copyFileSync(EXPORT, file)
+    const dbPath = join(h.home, 'sessions.db')
+    const saved = { ...process.env }
+    Object.assign(process.env, h.env)
+    try {
+      const { out, io: sessionIo } = io(dbPath, repo)
+      await sessionsCommand({ json: true }, ['cursor-usage', 'november.csv'], sessionIo)
+      const json = JSON.parse(out.join('\n'))
+      assert.equal(json.cursorUsage.comparison.recorded.sessions, 1, 'never scanned before')
+    } finally {
+      for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
+      Object.assign(process.env, saved)
+    }
+  })
 
   test('downloads the export and shows billed beside recorded in the report and the TUI', async () => {
     const dir = tempDir()
