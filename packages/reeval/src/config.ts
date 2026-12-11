@@ -1,7 +1,6 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { availableParallelism, totalmem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { parseDocument } from 'yaml'
 import { boatProviderProblem } from './contract/boat.ts'
 import { configDataProblem } from './contract/config.ts'
@@ -39,7 +38,7 @@ import {
 } from './harness/agents.ts'
 import type { ExportFormat } from './history/types.ts'
 import { fromCwd } from './ids.ts'
-import { canNativeImportFile, reevalJiti, shouldFallbackToJiti } from './jiti.ts'
+import { importFresh } from './jiti.ts'
 import {
   checkModelString,
   judgeCredentials,
@@ -57,7 +56,6 @@ import {
   parseTrialsConfig,
 } from './options.ts'
 import { badCharacterAt } from './redact.ts'
-import { ownFileURL, ownRequire } from './root.ts'
 import { type Credential, isSandboxKind, sandboxKind } from './sandbox/kinds.ts'
 import { docker } from './sandbox.ts'
 import { DEFAULT_PASS_ESTIMATOR, DEFAULT_PASS_K } from './stats.ts'
@@ -252,28 +250,6 @@ export async function loadConfig(
   return resolved
 }
 
-let configImportSeq = 0
-
-async function importConfigModule(path: string): Promise<Record<string, unknown>> {
-  const abs = resolve(path)
-  if (canNativeImportFile(abs)) {
-    // Cache-busting query + CJS eviction keep reload semantics aligned with `{ moduleCache: false }`.
-    delete ownRequire.cache[abs]
-    try {
-      delete ownRequire.cache[realpathSync(abs)]
-    } catch {}
-    const url = pathToFileURL(abs)
-    url.searchParams.set('r', String(++configImportSeq))
-    try {
-      return (await import(url.href)) as Record<string, unknown>
-    } catch (error) {
-      if (!shouldFallbackToJiti(error)) throw error
-    }
-  }
-  const jiti = await reevalJiti(ownFileURL('dist/cli.js').href, { moduleCache: false })
-  return (await jiti.import(path)) as Record<string, unknown>
-}
-
 async function importScriptConfig(
   path: string,
   root: string,
@@ -281,7 +257,7 @@ async function importScriptConfig(
   command: string,
   suite: string | undefined,
 ): Promise<ReevalConfig> {
-  const module = await importConfigModule(path)
+  const module = await importFresh(path)
   // Without this, a config that forgets `export default` would run the default harness for real.
   if (!module || typeof module !== 'object' || !('default' in module)) {
     const names = module && typeof module === 'object' ? Object.keys(module) : []

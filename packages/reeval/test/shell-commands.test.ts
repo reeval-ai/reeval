@@ -48,6 +48,14 @@ describe('parseCommandLine', () => {
       ['[ -f x ]', 'genkit start', 'genkit init'],
     ],
     ['for f in a b; do genkit run $f; done', ['genkit run $f']],
+    [
+      'for c in "pnpm lint" "genkit start --port 1"; do echo "== $c"; sh -c "$c" >> log; done',
+      ['echo == $c', 'pnpm lint', 'genkit start --port 1'],
+    ],
+    ['for c in "pnpm lint" typos\ndo\n  $c --fix\ndone', ['pnpm lint --fix', 'typos --fix']],
+    ['for c in "npx genkit start"; do eval "$c"; done', ['genkit start']],
+    ['eval "$c"', ['eval $c']],
+    ['for f in *.ts; do cat "$f"; done', ['cat $f']],
     ['{ genkit start; }', ['genkit start']],
     ['nohup nice -n 5 command genkit start &', ['genkit start']],
     ['command -v genkit', ['command -v genkit']],
@@ -90,6 +98,11 @@ describe('parseCommandLine', () => {
 
   test("the program's own @ is kept outside a package runner", () => {
     assert.deepEqual(parseCommandLine('./tool@2 run'), [{ program: 'tool@2', args: ['run'] }])
+  })
+
+  test("a line shell-quote can't parse is read as plain words instead of throwing", () => {
+    const line = ['node -e "console.log(`$', '{plural(n, x)}`)"'].join('')
+    assert.equal(parseCommandLine(line)[0]?.program, 'node')
   })
 })
 

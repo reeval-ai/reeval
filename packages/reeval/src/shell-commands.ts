@@ -46,8 +46,8 @@ const LINE_BREAK = '\n;;'
 
 const HEREDOC = /(?<!<)<<-?[ \t]*(['"]?)([A-Za-z_][\w.-]*)\1/g
 
-/** The line without its heredocs' bodies, which are text, not commands. */
-function withoutHeredocs(line: string): string {
+/** The line without its heredocs' bodies and end lines, which are text, not commands. */
+export function withoutHeredocs(line: string): string {
   const lines = line.split('\n')
   const kept: string[] = []
   for (let i = 0; i < lines.length; i++) {
@@ -74,15 +74,27 @@ const shellText = (line: string) =>
 
 const word = (token: string) => token.replaceAll(LINE_BREAK, '\n').replaceAll('\\#', '#')
 
+/** shell-quote's tokens, or null for a line it rejects (whitespace inside `${...}`). */
+function tokensOf(text: string) {
+  try {
+    return parse(text, (name) => `$${name}`)
+  } catch {
+    return null
+  }
+}
+
 /**
  * The command line's words, a list per segment, as shell-quote reads them: variables stay as
  * written, a glob is its pattern, a redirection drops its target, and a comment runs to the end
  * of its line.
  */
 function words(text: string): string[][] {
+  const tokens = tokensOf(text)
+  // A line shell-quote rejects is read as plain whitespace-separated words.
+  if (!tokens) return [text.split(/\s+/).filter(Boolean).map(word)].filter((w) => w.length > 0)
   const out: string[][] = [[]]
   let redirect = false
-  for (const token of parse(text, (name) => `$${name}`)) {
+  for (const token of tokens) {
     const current = out.at(-1) as string[]
     if (typeof token === 'string' || ('op' in token && token.op === 'glob')) {
       if (!redirect) current.push(word(typeof token === 'string' ? token : token.pattern))
@@ -209,12 +221,23 @@ const KEYWORDS = set('!', '{', 'if', 'then', 'else', 'elif', 'while', 'until', '
 /** Segments that run nothing: a block's end, or a `for`, `case` or `select` header. */
 const NOT_A_COMMAND = set('}', 'fi', 'done', 'esac', 'for', 'case', 'select', 'function')
 
-function parseSegment(words: string[]): ParsedCommand[] {
+/** A `for` loop's variable, as its body's words spell it, and the words it loops over. */
+type LoopWords = ReadonlyMap<string, readonly string[]>
+
+const LOOP_VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+function parseSegment(words: string[], loops: LoopWords = new Map()): ParsedCommand[] {
   let i = 0
   let runner = false
   let wrapper = -1
   while (i < words.length && KEYWORDS.has(words[i] as string)) i++
   if (NOT_A_COMMAND.has(words[i] as string)) return []
+  // `for c in "pnpm lint" "pnpm test"; do $c; done`: each word ran, split on whitespace.
+  const looped = loops.get(words[i] as string)
+  if (looped) {
+    const rest = words.slice(i + 1)
+    return looped.flatMap((w) => parseSegment([...w.split(/\s+/).filter(Boolean), ...rest]))
+  }
   for (;;) {
     while (i < words.length && ASSIGNMENT.test(words[i] as string)) i++
     if (i >= words.length) break
@@ -233,13 +256,23 @@ function parseSegment(words: string[]): ParsedCommand[] {
   const args = words.slice(i + 1)
   // `bash -lc '<script>'`, as Codex runs every command: the script's programs ran.
   const script = !runner && SHELLS.has(program) ? scriptOf(args) : undefined
-  if (script !== undefined) return parseCommandLine(script)
+  if (script !== undefined)
+    return (loops.get(script) ?? [script]).flatMap((s) => parseCommandLine(s))
+  const evaluated =
+    program === 'eval' && args.length === 1 ? loops.get(args[0] as string) : undefined
+  if (evaluated) return evaluated.flatMap((s) => parseCommandLine(s))
   return [{ program, args }]
 }
 
 /** The programs a command line runs, one per segment, in order. */
 export function parseCommandLine(line: string): ParsedCommand[] {
-  return segments(line).flatMap(parseSegment)
+  const loops = new Map<string, readonly string[]>()
+  return segments(line).flatMap((words) => {
+    if (words[0] === 'for' && words[2] === 'in' && LOOP_VARIABLE.test(words[1] ?? '')) {
+      loops.set(`$${words[1]}`, words.slice(3))
+    }
+    return parseSegment(words, loops)
+  })
 }
 
 /** The programs the trajectory's shell calls ran, in order. */
@@ -261,7 +294,8 @@ type ShellSubject =
  * The programs the agent ran from its shell calls (the tools named `bash` or `shell`), in order:
  * one per segment of each command line, after its env assignments, `env`, `timeout`, `time`,
  * `exec`, `sudo`, `nohup`, `nice`, `command`, `bash -c` and package runners (`npx`, `bunx`, `npm exec`, `pnpm exec`,
- * `pnpm dlx`, `yarn dlx`). Takes a turn from `c.send()`, a list of turns, or `c`.
+ * `pnpm dlx`, `yarn dlx`). A `for` loop whose body runs its variable (`$c`, `sh -c "$c"` or
+ * `eval "$c"`) ran each word it loops over. Takes a turn from `c.send()`, a list of turns, or `c`.
  */
 export function shellCommands(subject: ShellSubject | TrialContext): ShellCommand[] {
   const given: unknown = subject
