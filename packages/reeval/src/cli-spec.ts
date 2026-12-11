@@ -835,6 +835,25 @@ export const COMMANDS: Record<string, CommandSpec> = {
       { flags: '-v, --verbose', help: 'Include per-session details and event timelines' },
     ],
     sub: {
+      optimize: {
+        flags: ['since', 'period', 'harness', 'plain', 'no-interactive', 'json'],
+        positionals: 0,
+        usage: 'sessions optimize',
+        summary: 'Rank what costs agents tokens, time and retries, with a fix for each',
+        description:
+          'Turn recorded sessions into ranked findings (context loaded every turn, unread skills, recurring failures, retry loops, slow commands), each with its cost, the sessions behind it, and a fix or a prompt for an agent (opens the TUI on TTY)',
+        options: [
+          { flags: '--since <duration>', help: 'Only sessions in the last duration, e.g. 7d' },
+          {
+            flags: '--period <name>',
+            help: 'Only sessions started in today, 7d, 30d, month (local days) or all (default)',
+          },
+          { flags: '--harness <name>', help: 'Only claude-code or cursor' },
+          { flags: '--plain', help: 'Print the findings as text instead of the live TUI' },
+          { flags: '--no-interactive', help: 'Print the findings as text instead of the live TUI' },
+          { flags: '--json', help: 'Output as JSON' },
+        ],
+      },
       uninstall: {
         flags: ['dry-run', 'json'],
         positionals: 0,

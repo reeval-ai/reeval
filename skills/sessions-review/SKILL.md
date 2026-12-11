@@ -15,9 +15,10 @@ contents or tool output, so every finding is a symptom. Your job is the diagnosi
 symptom against the session's calls, trace it to the context file, missing doc or slow command
 behind it, and propose the edit.
 
-## 1. Pull the report
+## 1. Pull the findings, then the report
 
 ```bash
+npx reeval sessions optimize --json --since 14d > /tmp/findings.json
 npx reeval sessions --json --since 14d > /tmp/sessions.json
 ```
 
@@ -25,7 +26,15 @@ No sessions? Try a longer `--since` (`30d`, `2w`) first. reeval reads Claude Cod
 sessions from the transcripts they keep on disk, so if there are still none, nobody has run an agent
 in this repository yet: come back after some real work.
 
-The JSON is large. Read the parts you need, with `jq`:
+`.findings[]` is your worklist, already ranked: `group` (`fix-now`, `habits`, `fyi`), then
+`severity`, then cost. Each finding has a stable `id`, a `rule`, `title`, `detail`, `cost`
+(`tokens`, `usd`, `timeMs`, and `basis`: `measured` or `estimated`), `files`, `commands`, and
+`sessions` with the `turn` and the `transcriptPath` to read. `fixKind: mechanical` findings state
+the whole `fix`; confirm it against the repo and write the edit. `fixKind: judgment` findings
+carry an `agentPrompt`: follow it, reading the named turns in the transcripts, to find the cause.
+
+The report holds the numbers behind the findings. It is large, so read the parts you need with
+`jq`:
 
 | Path | Holds |
 |---|---|
@@ -53,9 +62,9 @@ Read the repo's agent context first: `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`,
 `.claude/rules/`, skills in `.agents/skills`, `.claude/skills` and `.cursor/skills`, and the
 scripts in `package.json` (or the build files).
 
-Then go through every friction and thrash item, and the top long turns and token items. The
-matching behind them is heuristic, so before diagnosing one, open the calls around it in a
-session it names:
+Then go through every finding in `.findings[]`, and any friction or thrash item it doesn't
+cover. The matching behind them is heuristic, so before diagnosing one, open the calls around it
+in a session it names:
 
 ```bash
 npx reeval sessions --json -v --since 14d \
@@ -88,14 +97,13 @@ A finding is accounted for when it has a cause and a fix, or a reason it needs n
 
 ## 3. Report
 
-Rank by reach: sessions affected, then repeats (`failures`, `occurrences`), then cost: `activeMs`
-for long turns, dollars for token items. For each finding give:
+Keep the order of `.findings[]`, and cite each by its `id`. For each finding give:
 
-- **Evidence**: the numbers and session ids from the report, and what the calls showed.
+- **Evidence**: the numbers and session ids from the findings, and what the calls showed.
 - **Cause**: what in the repo produces it, with the file and line.
 - **Fix**: the exact edit, as a diff.
 
-Every friction and thrash item appears, fixed or dismissed with its reason. Apply edits only
+Every finding appears, fixed or dismissed with its reason. Apply edits only
 when the user says to.
 
 ## 4. Prove the fix

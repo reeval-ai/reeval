@@ -9,7 +9,13 @@ import { redactSecrets } from '../redact.ts'
 import { colors, depthOf } from '../ui/colors.ts'
 import { resolveRepoRoot, sessionsDbPath } from './paths.ts'
 import { type SessionsScope, sameScope } from './period.ts'
-import { buildDashboardBoxes, dashboardFocusId } from './tui-dashboard.ts'
+import {
+  buildDashboardBoxes,
+  type DashboardState,
+  dashboardFocusId,
+  initialDashboardState,
+  listOf,
+} from './tui-dashboard.ts'
 import {
   applyTuiSnapshot,
   createInitialTuiState,
@@ -35,6 +41,8 @@ export type SessionsTuiOptions = {
   versions?: boolean
   harness?: SessionHarness
   specRef?: string
+  /** Open on the dashboard's Optimize list (`reeval sessions optimize`). */
+  optimize?: boolean
   stdout?: NodeJS.WriteStream
   stdin?: NodeJS.ReadStream
 }
@@ -64,8 +72,20 @@ type Load = (
 
 type AppProps = {
   initial: TuiSnapshot
+  optimize?: boolean
   load: Load
   dbPath: string
+}
+
+/** The dashboard opened on its Optimize list, first finding selected. */
+function openOptimize(snapshot: TuiSnapshot): DashboardState {
+  const box = buildDashboardBoxes(snapshot.report).find((b) => b.id === 'optimize')
+  return {
+    ...initialDashboardState(),
+    box: 'optimize',
+    open: 'optimize',
+    row: box ? (listOf(box).rows[0]?.key ?? null) : null,
+  }
 }
 
 /** Whether a snapshot was loaded for what the state now asks for. */
@@ -78,10 +98,12 @@ function loadedFor(state: TuiState, snapshot: TuiSnapshot): boolean {
   )
 }
 
-function SessionsTuiApp({ initial, load, dbPath }: AppProps) {
+function SessionsTuiApp({ initial, optimize, load, dbPath }: AppProps) {
   const { exit } = useApp()
   const { stdout } = useStdout()
-  const [state, setState] = useState<TuiState>(() => createInitialTuiState(initial))
+  const [state, setState] = useState<TuiState>(() =>
+    createInitialTuiState(initial, 'dashboard', optimize ? openOptimize(initial) : undefined),
+  )
   const [pulse, setPulse] = useState(0)
   const [repoRoot, setRepoRoot] = useState(initial.repoRoot)
 
@@ -264,7 +286,7 @@ export async function runSessionsTui(options: SessionsTuiOptions): Promise<numbe
     stdout.write('\x1b[?1049h\x1b[H\x1b[?25l')
     altScreenEntered = true
 
-    const app = render(h(SessionsTuiApp, { initial, load, dbPath }), {
+    const app = render(h(SessionsTuiApp, { initial, optimize: !!options.optimize, load, dbPath }), {
       interactive: true,
       stdout: masking(stdout),
       stdin,

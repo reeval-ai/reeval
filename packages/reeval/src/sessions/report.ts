@@ -32,6 +32,12 @@ import {
   type SessionsInsights,
 } from './insights.ts'
 import {
+  computeOptimize,
+  emptyOptimizeEnvironment,
+  loadOptimizeEnvironment,
+  type OptimizeReport,
+} from './optimize.ts'
+import {
   normalizeToolDisplayName,
   resolveRepoRoot,
   sessionsDbPath,
@@ -44,6 +50,7 @@ import {
   totalCostSource as costSourceOf,
   costWithNote,
   formatCostUsd,
+  loadSessionPricer,
 } from './pricing.ts'
 import { scanSessions } from './scan.ts'
 import { snapshotContext } from './snapshot.ts'
@@ -250,6 +257,8 @@ export type SessionsReport = {
   insights: SessionsInsights
   /** Spend, friction and yield per branch the sessions started on (see `branches.ts`). */
   branches: BranchesReport
+  /** Ranked findings with costs and fixes (see `optimize.ts`, `reeval sessions optimize`). */
+  optimize: OptimizeReport
   sessions: SessionReportItem[]
   spec: SpecEvaluationSummary | null
   /**
@@ -998,6 +1007,26 @@ export function buildSessionsReport(options: {
     )
     const totalActiveMs = durations.reduce((acc, d) => acc + d, 0)
     const activeTimeUnknown = totalSessions - durations.length
+    const insights = computeSessionsInsights({
+      sessions,
+      eventsBySession,
+      turnsBySession,
+      agentsBySession,
+    })
+    const optimize = computeOptimize({
+      repoRoot,
+      sessions,
+      eventsBySession,
+      turnsBySession,
+      insights,
+      snapshotFiles,
+      pricer: loadSessionPricer(options.env),
+      env: loadOptimizeEnvironment(
+        db,
+        repoRoot,
+        sessions.map((s) => s.sessionId),
+      ),
+    })
 
     return {
       repoRoot,
@@ -1041,13 +1070,9 @@ export function buildSessionsReport(options: {
       outliers,
       totalActiveMs,
       activeTimeUnknown,
-      insights: computeSessionsInsights({
-        sessions,
-        eventsBySession,
-        turnsBySession,
-        agentsBySession,
-      }),
+      insights,
       branches: buildBranchesReport({ repoRoot, sessions, eventsBySession }),
+      optimize,
       sessions: sessionItems,
       spec: specSummary,
     }
@@ -1153,6 +1178,20 @@ function emptyReport(
       turnsBySession: new Map(),
     }),
     branches: { branchRecorded: 'start', notes: [BRANCH_RECORDED_NOTE], branches: [], yield: null },
+    optimize: computeOptimize({
+      repoRoot,
+      sessions: [],
+      eventsBySession: new Map(),
+      turnsBySession: new Map(),
+      insights: computeSessionsInsights({
+        sessions: [],
+        eventsBySession: new Map(),
+        turnsBySession: new Map(),
+      }),
+      snapshotFiles: [],
+      pricer: () => null,
+      env: emptyOptimizeEnvironment(),
+    }),
     sessions: [],
     spec: specName
       ? {

@@ -723,7 +723,15 @@ describe('findSessionThrash', () => {
     ])
     assert.deepEqual(
       hits.filter((h) => h.kind === 'retry_loop'),
-      [{ kind: 'retry_loop', target: 'pnpm test <arg>', repeats: 3 }],
+      [
+        {
+          kind: 'retry_loop',
+          target: 'pnpm test <arg>',
+          repeats: 3,
+          turn: 1,
+          command: 'pnpm test a.ts',
+        },
+      ],
     )
   })
 
@@ -787,7 +795,7 @@ describe('findSessionThrash', () => {
       { ...edit('src/a.ts'), tool: 'afterFileEdit' },
       read('src/a.ts'),
     ])
-    assert.deepEqual(hits, [{ kind: 'reread', target: 'docs/big.md', repeats: 3 }])
+    assert.deepEqual(hits, [{ kind: 'reread', target: 'docs/big.md', repeats: 3, turn: null }])
   })
 
   test('finds loops inside a subagent too', () => {
@@ -798,7 +806,16 @@ describe('findSessionThrash', () => {
       shell('pnpm lint', { ok: false }),
       sub(shell('pnpm lint', { ok: false })),
     ])
-    assert.deepEqual(hits, [{ kind: 'retry_loop', target: 'pnpm lint', repeats: 3 }])
+    assert.deepEqual(hits, [
+      {
+        kind: 'retry_loop',
+        target: 'pnpm lint',
+        repeats: 3,
+        turn: 1,
+        agentId: 'sub-1',
+        command: 'pnpm lint',
+      },
+    ])
   })
 })
 

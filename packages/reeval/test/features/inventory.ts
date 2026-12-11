@@ -2952,6 +2952,12 @@ export const inventory: InventoryFeature[] = [
     unit: ['reeval/test/sessions-cursor-usage.test.ts'],
   },
   {
+    id: 'sessions.optimize',
+    area: 'CLI and runner',
+    name: "`reeval sessions optimize` and the dashboard's Context and Optimize boxes: ranked findings with cost, evidence and a fix or agent prompt",
+    unit: ['reeval/test/sessions-optimize.test.ts'],
+  },
+  {
     id: 'sessions.pricing',
     area: 'CLI and runner',
     name: '`reeval sessions` costs priced from tokens when the harness recorded none, each marked recorded or estimated',

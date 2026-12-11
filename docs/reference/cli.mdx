@@ -524,6 +524,7 @@ Options:
   -v, --verbose             Include per-session details and event timelines
 
 Commands:
+  optimize                  Rank what costs agents tokens, time and retries, with a fix for each
   uninstall                 Remove the Claude Code and Cursor hooks an older reeval sessions init installed
   cursor-usage [csv]        Import Cursor's billed usage export to check recorded Cursor usage against
   to-eval <session-id>      Scaffold a deterministic eval skeleton from a session
@@ -558,6 +559,26 @@ Sessions are bucketed by their start time: a session counts in the window it sta
 The compare's `Active time` adds up each session's active time by the rules above, so it leaves out waiting on you. It leaves out sessions whose active time is unknown and says how many (`activeTimeUnknown` on each side in JSON); with every session on a side unknown, it shows `—`. A side's `timed turns` are the turns with a measured active time.
 
 The compare's `Cost` is priced like the report's: a side estimated from tokens shows `~$`, and a note says which side is all or part estimated (`source` on the `costUsd` metric in JSON).
+
+## `reeval sessions optimize`
+
+[//]: # (generated:cli-help:sessions-optimize)
+
+```text
+Usage: reeval sessions optimize [options]
+
+Turn recorded sessions into ranked findings (context loaded every turn, unread skills, recurring failures, retry loops, slow commands), each with its cost, the sessions behind it, and a fix or a prompt for an agent (opens the TUI on TTY)
+
+Options:
+  --since <duration>        Only sessions in the last duration, e.g. 7d
+  --period <name>           Only sessions started in today, 7d, 30d, month (local days) or all (default)
+  --harness <name>          Only claude-code or cursor
+  --plain                   Print the findings as text instead of the live TUI
+  --no-interactive          Print the findings as text instead of the live TUI
+  --json                    Output as JSON
+```
+
+[//]: # (/generated:cli-help:sessions-optimize)
 
 ## `reeval sessions uninstall`
 
