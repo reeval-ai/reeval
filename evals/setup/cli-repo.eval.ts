@@ -4,6 +4,8 @@ import { setUp, shared, sourcesOf, target } from './setup.ts'
 
 /** What the evals it writes should say, by grader name. */
 const SAYS: Record<string, RegExp> = {
+  'runs-on-sonnet': /claude-sonnet-/,
+  'runs-on-opus': /claude-opus-/,
   'checks-by-running-something': /\.exec\(/,
   'works-in-the-real-repo': /directory\(\s*['"]\.\.['"]/,
   'keeps-env-out-of-the-sandbox': /!\.env/,
