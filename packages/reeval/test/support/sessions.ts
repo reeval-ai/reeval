@@ -20,6 +20,8 @@ export type SessionsHome = {
 
 export function sessionsHome(): SessionsHome {
   const home = mkdtempSync(join(tmpdir(), 'reeval-sessions-home-'))
+  // Fixtures carry fixed dates; retention keeps them all unless a test sets its own.
+  writeRetentionDays(home, 0)
   return {
     home,
     env: {
@@ -31,6 +33,13 @@ export function sessionsHome(): SessionsHome {
       APPDATA: join(home, 'AppData', 'Roaming'),
     },
   }
+}
+
+/** Writes `sessions.retentionDays` to the reeval settings file under the home's config folder. */
+export function writeRetentionDays(home: string, days: number | string): void {
+  const dir = join(home, '.config', 'reeval')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'config.yaml'), `sessions:\n  retentionDays: ${days}\n`)
 }
 
 const jsonl = (rows: readonly unknown[]) => `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`
@@ -66,8 +75,14 @@ export function touch(path: string, ms = Date.now() + 1000): void {
   utimesSync(path, ms / 1000, ms / 1000)
 }
 
-export function scan(repo: string, h: SessionsHome, dbPath?: string): ScanResult {
-  return scanSessions(repo, { env: h.env, home: h.home, ...(dbPath ? { dbPath } : {}) })
+/** Scans `repo`'s sessions under `h`, skipping those that ended before `cutoffMs` when given. */
+export function scan(
+  repo: string,
+  h: SessionsHome,
+  dbPath?: string,
+  cutoffMs: number | null = null,
+): ScanResult {
+  return scanSessions(repo, { env: h.env, home: h.home, cutoffMs, ...(dbPath ? { dbPath } : {}) })
 }
 
 export type CursorBubble = {

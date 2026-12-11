@@ -1,6 +1,6 @@
 // Tests for reading `reeval sessions` from the files Claude Code and Cursor keep on disk: finding a
 // repository's transcripts (its checkout, linked worktrees and subagents), skipping unchanged ones,
-// not counting a forked session's copied rows twice, keeping sessions hooks recorded, rebuilding
+// not counting a forked session's copied rows twice, rereading sessions hooks recorded, rebuilding
 // the context snapshot from git, Cursor's store and usage export, and never storing prompt text.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -14,9 +14,11 @@ import {
   listAgentsForSessions,
   listSessionEvents,
   listSessions,
+  listTurnsForSessions,
   openSessionsDb,
   upsertSessionWithEvents,
 } from '../src/sessions/db.ts'
+import { buildSessionsReport } from '../src/sessions/report.ts'
 import type { SessionRecord } from '../src/sessions/types.ts'
 import {
   type SessionsHome,
@@ -222,8 +224,8 @@ describe('Claude Code transcripts', () => {
   test('skips unchanged transcripts and rereads a changed one', () => {
     const repo = makeRepo()
     const path = writeClaudeSession(h, repo, 'sess-a', claudeRows('sess-a', repo))
-    assert.deepEqual(scan(repo, h, dbPath), { read: 1, unchanged: 0, hookRecorded: 0 })
-    assert.deepEqual(scan(repo, h, dbPath), { read: 0, unchanged: 1, hookRecorded: 0 })
+    assert.deepEqual(scan(repo, h, dbPath), { read: 1, unchanged: 0, hookReplaced: 0, expired: 0 })
+    assert.deepEqual(scan(repo, h, dbPath), { read: 0, unchanged: 1, hookReplaced: 0, expired: 0 })
 
     const rows = [
       ...claudeRows('sess-a', repo),
@@ -256,45 +258,177 @@ describe('Claude Code transcripts', () => {
     assert.equal(fork.startedAt, '2026-12-02T10:00:00Z')
   })
 
-  test('keeps a session hooks recorded rather than overwriting it', () => {
+  /** A session as reeval's old hooks stored it: `source` null, with numbers of its own. */
+  function storeHooked(repo: string, sessionId: string): void {
+    const db = openSessionsDb(dbPath)
+    try {
+      const hooked: SessionRecord = {
+        sessionId,
+        repoRoot: repo,
+        harness: 'claude-code',
+        model: 'claude-opus-5-5',
+        startedAt: '2026-12-01T10:00:00Z',
+        endedAt: null,
+        durationMs: 68_000_000,
+        gitSha: null,
+        gitBranch: 'main',
+        turns: 7,
+        inputTokens: 999,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        turn1InputTokens: null,
+        costUsd: null,
+        bundleHashStart: null,
+        bundleHashEnd: null,
+        bundleModified: false,
+        eagerTokens: 0,
+        lazyTokensAvailable: 0,
+        lazyTokensRead: 0,
+        toolCalls: 100,
+        toolErrors: 9,
+        preCompacts: 0,
+        updatedAt: '2026-12-01T10:00:00Z',
+      }
+      upsertSessionWithEvents(
+        db,
+        hooked,
+        [{ type: 'shell_exec', ts: '2026-12-01T10:00:01Z', turn: 3, tool: 'Bash', ok: false }],
+        [],
+        undefined,
+        [
+          {
+            turn: 3,
+            startedAt: '2026-12-01T10:00:00Z',
+            activeMs: 68_000_000,
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+          },
+        ],
+      )
+    } finally {
+      db.close()
+    }
+  }
+
+  test('rereads a session hooks recorded from its transcript, replacing it whole', () => {
     const repo = makeRepo()
     writeClaudeSession(h, repo, 'sess-hooked', claudeRows('sess-hooked', repo))
-    const db = openSessionsDb(dbPath)
-    const hooked: SessionRecord = {
-      sessionId: 'sess-hooked',
-      repoRoot: repo,
-      harness: 'claude-code',
-      model: 'claude-opus-5-5',
-      startedAt: '2026-12-01T10:00:00Z',
-      endedAt: null,
-      durationMs: null,
-      gitSha: null,
-      gitBranch: 'main',
-      turns: 7,
-      inputTokens: 999,
-      outputTokens: 0,
-      cacheReadTokens: 0,
-      cacheWriteTokens: 0,
-      turn1InputTokens: null,
-      costUsd: null,
-      bundleHashStart: null,
-      bundleHashEnd: null,
-      bundleModified: false,
-      eagerTokens: 0,
-      lazyTokensAvailable: 0,
-      lazyTokensRead: 0,
-      toolCalls: 0,
-      toolErrors: 0,
-      preCompacts: 0,
-      updatedAt: '2026-12-01T10:00:00Z',
-    }
-    upsertSessionWithEvents(db, hooked, [])
-    db.close()
-    assert.deepEqual(scan(repo, h, dbPath), { read: 0, unchanged: 0, hookRecorded: 1 })
+    storeHooked(repo, 'sess-hooked')
+    assert.equal((stored('sess-hooked') as SessionRecord).source, 'hook')
+    assert.deepEqual(scan(repo, h, dbPath), { read: 1, unchanged: 0, hookReplaced: 1, expired: 0 })
     const s = stored('sess-hooked') as SessionRecord
+    assert.equal(s.source, 'transcript')
+    assert.equal(s.turns, 1)
+    assert.equal(s.toolCalls, 1)
+    assert.equal(s.toolErrors, 0)
+    assert.equal(s.inputTokens, 100)
+    const db = openSessionsDb(dbPath)
+    try {
+      const turns = listTurnsForSessions(db, ['sess-hooked']).get('sess-hooked') ?? []
+      assert.deepEqual(
+        turns.map((t) => t.turn),
+        [1],
+        "the hooks' 19-hour turn 3 is gone",
+      )
+      assert.ok(listSessionEvents(db, 'sess-hooked').every((e) => e.ok !== false))
+    } finally {
+      db.close()
+    }
+    // Reading again changes nothing.
+    assert.deepEqual(scan(repo, h, dbPath), { read: 0, unchanged: 1, hookReplaced: 0, expired: 0 })
+    assert.deepEqual(stored('sess-hooked'), s)
+  })
+
+  test('rereads a hooked session whose transcript a scan already skipped as unchanged', () => {
+    const repo = makeRepo()
+    writeClaudeSession(h, repo, 'sess-hooked', claudeRows('sess-hooked', repo))
+    scan(repo, h, dbPath)
+    // An older reeval kept the hooks' row and remembered the transcript as read.
+    storeHooked(repo, 'sess-hooked')
+    assert.equal(scan(repo, h, dbPath).hookReplaced, 1)
+    assert.equal((stored('sess-hooked') as SessionRecord).turns, 1)
+  })
+
+  test('keeps a session hooks recorded with no transcript left, marked as hook data', () => {
+    const repo = makeRepo()
+    storeHooked(repo, 'sess-gone')
+    assert.deepEqual(scan(repo, h, dbPath), { read: 0, unchanged: 0, hookReplaced: 0, expired: 0 })
+    const s = stored('sess-gone') as SessionRecord
     assert.equal(s.source, 'hook')
     assert.equal(s.turns, 7)
-    assert.equal(s.inputTokens, 999)
+    const report = buildSessionsReport({ cwd: repo, dbPath, env: h.env })
+    assert.equal(report.sessions[0]?.source, 'hook')
+    assert.ok(
+      report.warnings.some((w) => /old hooks and has no transcript left/.test(w)),
+      JSON.stringify(report.warnings),
+    )
+  })
+
+  test('reports a file in a linked worktree by its path there, from whichever checkout', () => {
+    const repo = makeRepo()
+    const wt = join(repo, '.claude', 'worktrees', 'feature')
+    git(repo, 'worktree', 'add', '-q', '-b', 'feature', wt)
+    writeClaudeSession(
+      h,
+      repo,
+      'sess-from-main',
+      claudeRows('sess-from-main', repo, '2026-12-01', {
+        tool: { name: 'Edit', input: { file_path: join(wt, 'src', 'login.ts') } },
+      }),
+    )
+    scan(repo, h, dbPath)
+    const db = openSessionsDb(dbPath)
+    try {
+      const edits = listSessionEvents(db, 'sess-from-main').filter((e) => e.type === 'file_edit')
+      assert.deepEqual(
+        edits.map((e) => e.path),
+        ['src/login.ts'],
+      )
+    } finally {
+      db.close()
+    }
+  })
+
+  test('counts as failed only what the tool reports, or an exit code it leads with', () => {
+    const repo = makeRepo()
+    const rows = claudeRows('sess-exit', repo, '2026-12-01', {
+      tool: { name: 'Bash', input: { command: 'gh run view 99 --log' } },
+    })
+    const result = rows[3] as { message: { content: Array<Record<string, unknown>> } }
+    // A successful command whose output mentions an exit code.
+    ;(result.message.content[0] as Record<string, unknown>).content =
+      'build  ##[error]Process completed with exit code 1.'
+    writeClaudeSession(h, repo, 'sess-exit', rows)
+    const failing = claudeRows('sess-fail', repo, '2026-12-02', {
+      tool: { name: 'Bash', input: { command: 'pnpm test' } },
+    })
+    const failed = (failing[3] as { message: { content: Array<Record<string, unknown>> } }).message
+      .content[0] as Record<string, unknown>
+    failed.is_error = true
+    failed.content = 'Exit code 2\nERR_PNPM_RECURSIVE_RUN_FIRST_FAIL'
+    writeClaudeSession(h, repo, 'sess-fail', failing)
+    scan(repo, h, dbPath)
+    assert.equal((stored('sess-exit') as SessionRecord).toolErrors, 0)
+    assert.equal((stored('sess-fail') as SessionRecord).toolErrors, 1)
+    const db = openSessionsDb(dbPath)
+    try {
+      const ok = listSessionEvents(db, 'sess-exit').find((e) => e.type === 'shell_exec')
+      assert.equal(ok?.exitCode, undefined)
+      const bad = listSessionEvents(db, 'sess-fail').find((e) => e.type === 'shell_exec')
+      assert.equal(bad?.exitCode, 2)
+    } finally {
+      db.close()
+    }
+    const report = buildSessionsReport({ cwd: repo, dbPath, env: h.env })
+    assert.equal(report.totalToolErrors, 1)
+    assert.equal(
+      report.toolBreakdown.reduce((n, t) => n + t.errors, 0),
+      1,
+    )
+    assert.equal(report.topShellPrograms.find((p) => p.program.startsWith('gh'))?.errors, 0)
   })
 
   test('a session stored again takes the new source and usage source', () => {
@@ -599,6 +733,95 @@ describe('Cursor store and transcripts', () => {
     s = stored('cur-2') as SessionRecord
     assert.equal(s.usageSource, 'usage_export')
     assert.equal(s.inputTokens, 50)
+  })
+
+  test('skips a chat nothing answered, and removes one stored before', () => {
+    const repo = makeRepo()
+    // Archived, with the user's message and no reply: its conversation moved to another workspace.
+    writeCursorStore(h, [
+      {
+        id: 'cur-moved',
+        folder: repo,
+        createdAt: ms(0),
+        name: 'PR review and CI fix',
+        bubbles: [{ id: 'u1', type: 1, createdAt: at(0) }],
+      },
+    ])
+    const db = openSessionsDb(dbPath)
+    try {
+      upsertSessionWithEvents(
+        db,
+        {
+          sessionId: 'cur-moved',
+          repoRoot: repo,
+          harness: 'cursor',
+          model: null,
+          startedAt: at(0),
+          endedAt: at(0),
+          durationMs: 0,
+          gitSha: null,
+          gitBranch: null,
+          turns: 1,
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          turn1InputTokens: null,
+          costUsd: null,
+          bundleHashStart: null,
+          bundleHashEnd: null,
+          bundleModified: false,
+          eagerTokens: 0,
+          lazyTokensAvailable: 0,
+          lazyTokensRead: 0,
+          toolCalls: 0,
+          toolErrors: 0,
+          preCompacts: 0,
+          source: 'transcript',
+          updatedAt: at(0),
+        },
+        [],
+      )
+    } finally {
+      db.close()
+    }
+    scan(repo, h, dbPath)
+    assert.equal(stored('cur-moved'), null)
+  })
+
+  test("counts a completed call's non-zero exit code as a failure, and leaves unknown tokens unknown", () => {
+    const repo = makeRepo()
+    writeCursorStore(h, [
+      {
+        id: 'cur-lint',
+        folder: repo,
+        createdAt: ms(0),
+        lastUpdatedAt: ms(40),
+        bubbles: [
+          { id: 'u1', type: 1, createdAt: at(0), turnDurationMs: 600_000 },
+          {
+            id: 'a1',
+            type: 2,
+            createdAt: at(2),
+            completedAtMs: ms(8),
+            tool: {
+              name: 'run_terminal_cmd',
+              params: { command: 'pnpm lint' },
+              result: { exitCode: 1 },
+              status: 'completed',
+            },
+          },
+        ],
+      },
+    ])
+    scan(repo, h, dbPath)
+    assert.equal((stored('cur-lint') as SessionRecord).toolErrors, 1)
+    const report = buildSessionsReport({ cwd: repo, dbPath, env: h.env })
+    assert.equal(report.totalToolErrors, 1)
+    assert.equal(report.topShellPrograms[0]?.errors, 1)
+    const long = report.insights.longTurns.find((t) => t.sessionId === 'cur-lint')
+    assert.ok(long, JSON.stringify(report.insights.longTurns))
+    assert.equal(long.tokens, null)
   })
 
   test("reads a CLI agent transcript that isn't in the IDE store", () => {

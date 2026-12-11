@@ -1,14 +1,19 @@
 // Interactive live TUI for `reeval sessions`, built with Ink (already a reeval dependency).
 // Dynamically imported only when stdout/stdin are interactive TTYs and neither `--plain` nor `--json`
 // is set, so hooks and non-TTY commands never load React or Ink.
-import { existsSync, type FSWatcher, watch } from 'node:fs'
-import { dirname } from 'node:path'
 import { Box, render, Text, useApp, useInput, useStdout } from 'ink'
-import { createElement as h, useCallback, useEffect, useState } from 'react'
+import { createElement as h, useCallback, useEffect, useRef, useState } from 'react'
 import { redactSecrets } from '../redact.ts'
 import { colors, depthOf } from '../ui/colors.ts'
 import { resolveRepoRoot, sessionsDbPath } from './paths.ts'
 import { type SessionsScope, sameScope } from './period.ts'
+import { configuredRetention, type RetentionInfo } from './retention.ts'
+import {
+  type BuilderInit,
+  type SnapshotBuilder,
+  SnapshotBuilds,
+  startSnapshotBuilder,
+} from './tui-builder.ts'
 import {
   buildDashboardBoxes,
   type DashboardState,
@@ -19,7 +24,6 @@ import {
 import {
   applyTuiSnapshot,
   createInitialTuiState,
-  loadTuiSnapshot,
   reduceTuiKey,
   renderTuiFrame,
   sliceViewport,
@@ -29,7 +33,6 @@ import {
 import type { SessionHarness } from './types.ts'
 
 const POLL_INTERVAL_MS = 1000
-const WATCH_DEBOUNCE_MS = 120
 
 export type SessionsTuiOptions = {
   cwd: string
@@ -43,6 +46,8 @@ export type SessionsTuiOptions = {
   specRef?: string
   /** Open on the dashboard's Optimize list (`reeval sessions optimize`). */
   optimize?: boolean
+  /** The retention `reeval sessions` opened with; by default, the one `config.yaml` sets. */
+  retention?: RetentionInfo
   stdout?: NodeJS.WriteStream
   stdin?: NodeJS.ReadStream
 }
@@ -63,18 +68,10 @@ function masking(stdout: NodeJS.WriteStream): NodeJS.WriteStream {
   })
 }
 
-type Load = (
-  repoRoot: string,
-  scope: SessionsScope,
-  compare: boolean,
-  versions: boolean,
-) => TuiSnapshot
-
 type AppProps = {
   initial: TuiSnapshot
   optimize?: boolean
-  load: Load
-  dbPath: string
+  builder: SnapshotBuilder
 }
 
 /** The dashboard opened on its Optimize list, first finding selected. */
@@ -98,7 +95,7 @@ function loadedFor(state: TuiState, snapshot: TuiSnapshot): boolean {
   )
 }
 
-function SessionsTuiApp({ initial, optimize, load, dbPath }: AppProps) {
+function SessionsTuiApp({ initial, optimize, builder }: AppProps) {
   const { exit } = useApp()
   const { stdout } = useStdout()
   const [state, setState] = useState<TuiState>(() =>
@@ -108,15 +105,42 @@ function SessionsTuiApp({ initial, optimize, load, dbPath }: AppProps) {
   const [repoRoot, setRepoRoot] = useState(initial.repoRoot)
 
   const { scope, compare, versions } = state
-  const doRefresh = useCallback(() => {
-    try {
-      const next = load(repoRoot, scope, compare, versions)
-      // A refresh started before a project or period switch must not bring the old one back.
-      setState((prev) => (loadedFor(prev, next) ? applyTuiSnapshot(prev, next) : prev))
-    } catch {
-      // Keep previous snapshot on transient read contention.
-    }
-  }, [load, repoRoot, scope, compare, versions])
+  // One build at a time: a refresh asked for while one runs waits for it, then runs once.
+  const inFlight = useRef<Promise<void> | null>(null)
+  const queued = useRef<{ force: boolean } | null>(null)
+  const lastBuildMs = useRef(0)
+  const request = useRef({ repoRoot, scope, compare, versions })
+  request.current = { repoRoot, scope, compare, versions }
+
+  const refresh = useCallback(
+    (force: boolean): Promise<void> => {
+      if (inFlight.current) {
+        queued.current = { force: force || !!queued.current?.force }
+        return inFlight.current
+      }
+      const started = Date.now()
+      const run = builder
+        .build({ ...request.current, force })
+        .then((next) => {
+          // A build started before a project or period switch must not bring the old one back.
+          if (next)
+            setState((prev) => (loadedFor(prev, next) ? applyTuiSnapshot(prev, next) : prev))
+        })
+        .catch(() => {
+          // Keep the previous snapshot on transient read contention.
+        })
+        .finally(() => {
+          lastBuildMs.current = Date.now() - started
+          inFlight.current = null
+          const again = queued.current
+          queued.current = null
+          if (again) void refresh(again.force)
+        })
+      inFlight.current = run
+      return run
+    },
+    [builder],
+  )
 
   // Switch period or open the compare or versions view: reload what the state now asks for.
   const stale =
@@ -124,67 +148,62 @@ function SessionsTuiApp({ initial, optimize, load, dbPath }: AppProps) {
     compare !== state.snapshot.compare ||
     versions !== (state.snapshot.versions !== null)
   useEffect(() => {
-    if (stale) doRefresh()
-  }, [stale, doRefresh])
+    if (stale) void refresh(true)
+  }, [stale, refresh])
 
   useEffect(() => {
-    if (state.quit) exit()
-  }, [state.quit, exit])
+    if (state.quit) {
+      builder.close()
+      exit()
+    }
+  }, [state.quit, exit, builder])
 
   // Switch project: load the chosen repository and start over on its dashboard.
   useEffect(() => {
     const target = state.requestedRepoRoot
     if (!target) return
-    try {
-      const next = load(target, state.scope, state.compare, state.versions)
-      setRepoRoot(next.repoRoot)
-      setState(createInitialTuiState(next))
-    } catch {
-      setState((prev) => ({ ...prev, requestedRepoRoot: null }))
-    }
-  }, [state.requestedRepoRoot, state.scope, state.compare, state.versions, load])
-
-  // Watch the global sessions DB dir for updates; the poll also reads new transcript activity.
-  useEffect(() => {
-    const watchers: FSWatcher[] = []
-    let debounceTimer: NodeJS.Timeout | undefined
-
-    const scheduleRefresh = () => {
-      if (debounceTimer) clearTimeout(debounceTimer)
-      debounceTimer = setTimeout(() => {
-        debounceTimer = undefined
-        doRefresh()
-      }, WATCH_DEBOUNCE_MS)
-    }
-
-    const dirs = [dirname(dbPath)]
-    for (const dir of dirs) {
-      if (!existsSync(dir)) continue
-      try {
-        const w = watch(dir, { persistent: false }, () => scheduleRefresh())
-        w.on('error', () => {})
-        watchers.push(w)
-      } catch {
-        // Poll fallback handles missing or unsupported watch targets.
-      }
-    }
-
-    const poll = setInterval(() => {
-      setPulse((n) => (n + 1) % 2)
-      doRefresh()
-    }, POLL_INTERVAL_MS)
-    poll.unref()
-
+    let current = true
+    builder
+      .build({
+        repoRoot: target,
+        scope: state.scope,
+        compare: state.compare,
+        versions: state.versions,
+        force: true,
+      })
+      .then((next) => {
+        if (!current || !next) return
+        setRepoRoot(next.repoRoot)
+        setState(createInitialTuiState(next))
+      })
+      .catch(() => {
+        if (current) setState((prev) => ({ ...prev, requestedRepoRoot: null }))
+      })
     return () => {
-      if (debounceTimer) clearTimeout(debounceTimer)
-      clearInterval(poll)
-      for (const w of watchers) {
-        try {
-          w.close()
-        } catch {}
-      }
+      current = false
     }
-  }, [repoRoot, dbPath, doRefresh])
+  }, [state.requestedRepoRoot, state.scope, state.compare, state.versions, builder])
+
+  // Poll for new transcript activity. The next poll starts once the last build is done, and a
+  // slow build spaces them out; a poll that finds nothing changed builds nothing.
+  useEffect(() => {
+    let stopped = false
+    let timer: NodeJS.Timeout | undefined
+    const tick = () => {
+      setPulse((n) => (n + 1) % 2)
+      void refresh(false).then(() => {
+        if (stopped) return
+        timer = setTimeout(tick, Math.max(POLL_INTERVAL_MS, 2 * lastBuildMs.current))
+        timer.unref()
+      })
+    }
+    timer = setTimeout(tick, POLL_INTERVAL_MS)
+    timer.unref()
+    return () => {
+      stopped = true
+      if (timer) clearTimeout(timer)
+    }
+  }, [repoRoot, refresh])
 
   const columns = (stdout as { columns?: number }).columns || 80
   const rows = (stdout as { rows?: number }).rows || 24
@@ -192,7 +211,7 @@ function SessionsTuiApp({ initial, optimize, load, dbPath }: AppProps) {
 
   useInput((input, key) => {
     if (!state.searchActive && input === 'r') {
-      doRefresh()
+      void refresh(true)
       return
     }
     setState((prev) =>
@@ -260,19 +279,22 @@ export async function runSessionsTui(options: SessionsTuiOptions): Promise<numbe
   const repoRoot = resolveRepoRoot(options.cwd)
   const dbPath = options.dbPath ?? sessionsDbPath()
 
-  // `--spec` names a spec in the repo the TUI started in; another project loads without it.
-  const load: Load = (root, scope, compare, versions) =>
-    loadTuiSnapshot({
-      cwd: root,
-      dbPath,
-      scope,
-      compare,
-      versions,
-      ...(options.harness ? { harness: options.harness } : {}),
-      ...(options.specRef && root === repoRoot ? { specRef: options.specRef } : {}),
-    })
-
-  const initial = load(repoRoot, options.scope, !!options.compare, !!options.versions)
+  const init: BuilderInit = {
+    dbPath,
+    specRepoRoot: repoRoot,
+    retention: options.retention ?? configuredRetention(),
+    ...(options.harness ? { harness: options.harness } : {}),
+    ...(options.specRef ? { specRef: options.specRef } : {}),
+  }
+  // The first frame waits for its snapshot here; later builds run in the builder.
+  const initial = new SnapshotBuilds(init).build({
+    repoRoot,
+    scope: options.scope,
+    compare: !!options.compare,
+    versions: !!options.versions,
+    force: true,
+  }) as TuiSnapshot
+  const builder = startSnapshotBuilder(init)
   let altScreenEntered = false
   const leaveAltScreen = () => {
     if (!altScreenEntered) return
@@ -286,7 +308,7 @@ export async function runSessionsTui(options: SessionsTuiOptions): Promise<numbe
     stdout.write('\x1b[?1049h\x1b[H\x1b[?25l')
     altScreenEntered = true
 
-    const app = render(h(SessionsTuiApp, { initial, optimize: !!options.optimize, load, dbPath }), {
+    const app = render(h(SessionsTuiApp, { initial, optimize: !!options.optimize, builder }), {
       interactive: true,
       stdout: masking(stdout),
       stdin,
@@ -302,6 +324,7 @@ export async function runSessionsTui(options: SessionsTuiOptions): Promise<numbe
     try {
       await app.waitUntilExit()
     } finally {
+      builder.close()
       process.removeListener('SIGINT', onSignal)
       process.removeListener('SIGTERM', onSignal)
     }

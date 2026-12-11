@@ -4,8 +4,9 @@
 // as one-shot. Each turn also gets a task type, classified from metadata only (tool names, programs
 // run, file kinds), since reeval never stores prompt text. Computed at read time from stored
 // events, so the rules can change without re-recording.
-import { parseCommandLine } from '../shell-commands.ts'
+import { isFailed, parseCommand } from './calls.ts'
 import { summarizeShellProgram } from './paths.ts'
+import { memoBySession } from './session-data.ts'
 import type {
   NormalizedEvent,
   SessionAgentRecord,
@@ -156,7 +157,7 @@ const isReadOnlySegment = (program: string, args: readonly string[]): boolean =>
  */
 export function isReadOnlyShell(e: NormalizedEvent): boolean {
   if (e.command) {
-    const segments = parseCommandLine(e.command)
+    const segments = parseCommand(e.command)
     return segments.length > 0 && segments.every((s) => isReadOnlySegment(s.program, s.args))
   }
   const [first, ...rest] = programOf(e).split(' ')
@@ -221,9 +222,7 @@ const SEARCH_TOOLS = new Set(['glob', 'grep', 'websearch', 'webfetch', 'web_sear
 
 const isEdit = (e: NormalizedEvent): boolean =>
   e.type === 'file_edit' && !!e.path && e.ok !== false && !e.errorSig
-const isFailedShell = (e: NormalizedEvent): boolean =>
-  e.type === 'shell_exec' &&
-  (e.ok === false || (e.exitCode !== undefined && e.exitCode !== null && e.exitCode !== 0))
+const isFailedShell = (e: NormalizedEvent): boolean => e.type === 'shell_exec' && isFailed(e)
 
 /**
  * Retried edits in one agent's events for one turn. A file is checked once a shell command that
@@ -415,11 +414,14 @@ export function computeOneShot(input: OneShotInput): OneShotInsights {
   const sessions: OneShotSessionRow[] = []
   const retried: RetriedTurnItem[] = []
   for (const s of input.sessions) {
-    const turns = analyzeSessionTurns(
-      s,
-      input.eventsBySession.get(s.sessionId) ?? [],
-      input.agentsBySession?.get(s.sessionId) ?? [],
-      input.turnsBySession.get(s.sessionId) ?? [],
+    const events = input.eventsBySession.get(s.sessionId) ?? []
+    const turns = memoBySession('oneShotTurns', s.sessionId, events, () =>
+      analyzeSessionTurns(
+        s,
+        events,
+        input.agentsBySession?.get(s.sessionId) ?? [],
+        input.turnsBySession.get(s.sessionId) ?? [],
+      ),
     )
     const sCounts: Counts = { edit: 0, unchecked: 0, oneShot: 0 }
     for (const t of turns) {

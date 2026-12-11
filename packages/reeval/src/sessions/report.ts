@@ -12,20 +12,13 @@ import {
   buildBranchesReport,
   yieldLines,
 } from './branches.ts'
+import { isFailed } from './calls.ts'
 import {
   type CursorUsageSummary,
   formatCursorUsageLines,
   summarizeCursorUsage,
 } from './cursor-usage.ts'
-import {
-  listAgentsForSessions,
-  listEventsForSessions,
-  listSessions,
-  listTurnsForSessions,
-  openSessionsDb,
-  readLatestSnapshotHash,
-  readSnapshotFiles,
-} from './db.ts'
+import { listSessions, openSessionsDb, readLatestSnapshotHash, readSnapshotFiles } from './db.ts'
 import {
   computeSessionsInsights,
   MIN_TURNS_FOR_RELATIVE,
@@ -44,7 +37,7 @@ import {
   summarizeShellProgram,
   synthesizeFallbackTitle,
 } from './paths.ts'
-import { periodLabel, type SessionPeriod } from './period.ts'
+import { localDate, periodLabel, type SessionPeriod } from './period.ts'
 import {
   type CostTotalSource,
   totalCostSource as costSourceOf,
@@ -52,7 +45,9 @@ import {
   formatCostUsd,
   loadSessionPricer,
 } from './pricing.ts'
+import { configuredRetention, type RetentionInfo } from './retention.ts'
 import { scanSessions } from './scan.ts'
+import { loadSessionData } from './session-data.ts'
 import { snapshotContext } from './snapshot.ts'
 import { evaluateSpec, loadRepoSpecs, resolveSpec, type SpecEvaluationSummary } from './spec.ts'
 import type {
@@ -204,6 +199,11 @@ export type SessionReportItem = {
    * `none`, nowhere (Cursor keeps no token counts on disk), so tokens and cost are unknown.
    */
   usageSource?: Exclude<SessionUsageSource, 'harness'>
+  /**
+   * `hook` when reeval's old hooks recorded the session and its transcript is gone, so its
+   * numbers are the hooks' rather than read from disk. Absent for a session read from disk.
+   */
+  source?: 'hook'
   /** Populated when `verbose: true` (`--verbose` / `-v`): each subagent, in start order. */
   agents?: Array<Omit<SessionAgentRecord, 'sessionId'>>
   /** Populated when `verbose: true` (`--verbose` / `-v`). */
@@ -272,6 +272,12 @@ export type SessionsReport = {
    * `--harness claude-code`.
    */
   cursorUsage: CursorUsageSummary | null
+  /**
+   * How far back the data goes when retention (`sessions.retentionDays` in reeval's
+   * `config.yaml`) cut the report's window short: sessions that ended before `cutoff` were
+   * deleted. Null when the window starts after the cutoff, or retention keeps everything.
+   */
+  retention: RetentionInfo | null
 }
 
 function median(values: readonly number[]): number {
@@ -359,6 +365,20 @@ function unknownDataWarnings(sessions: readonly SessionRecord[]): string[] {
     )
   }
   return warnings
+}
+
+/** A warning for sessions hooks recorded whose transcripts are gone, so they were never read again. */
+function hookDataWarnings(sessions: readonly SessionRecord[]): string[] {
+  const hooked = sessions.filter((s) => s.source === 'hook').length
+  if (!hooked) return []
+  return [
+    `${plural(hooked, 'session')} ${hooked === 1 ? 'was' : 'were'} recorded by reeval's old hooks and ${hooked === 1 ? 'has' : 'have'} no transcript left to read again: ${hooked === 1 ? 'its' : 'their'} turns, tool calls and times are the hooks' and may be off.`,
+  ]
+}
+
+/** How far back the data goes, when retention cut the report's window. */
+function retentionNote(r: RetentionInfo): string {
+  return `${localDate(r.cutoff as string)} (sessions.retentionDays: ${r.days}; older sessions were deleted)`
 }
 
 function formatNum(n: number): string {
@@ -599,13 +619,28 @@ export function buildSessionsReport(options: {
   harness?: SessionHarness
   specRef?: string
   verbose?: boolean
+  /** The retention in force; by default, the one reeval's `config.yaml` sets. */
+  retention?: RetentionInfo
+  /** Don't read sessions from disk first: the caller just did. */
+  scan?: boolean
 }): SessionsReport {
   const repoRoot = resolveRepoRoot(options.cwd)
   const dbPath = options.dbPath ?? sessionsDbPath(options.env)
   const spec = resolveSpec(repoRoot, options.specRef)
+  const retention = options.retention ?? configuredRetention(options.env)
+  const cutRetention =
+    retention.cutoff !== null && (!options.sinceIso || options.sinceIso < retention.cutoff)
+      ? retention
+      : null
 
   // Read sessions new or changed on disk since the last scan.
-  scanSessions(repoRoot, { dbPath, ...(options.env ? { env: options.env } : {}) })
+  if (options.scan !== false) {
+    scanSessions(repoRoot, {
+      dbPath,
+      ...(options.env ? { env: options.env } : {}),
+      cutoffMs: retention.cutoff === null ? null : Date.parse(retention.cutoff),
+    })
+  }
 
   if (!existsSync(dbPath)) {
     return {
@@ -616,6 +651,7 @@ export function buildSessionsReport(options: {
         spec?.name ?? null,
       ),
       period: options.period ?? null,
+      retention: cutRetention,
     }
   }
 
@@ -626,14 +662,7 @@ export function buildSessionsReport(options: {
       ...(options.untilIso ? { untilIso: options.untilIso } : {}),
       ...(options.harness ? { harness: options.harness } : {}),
     })
-    const eventsBySession = listEventsForSessions(
-      db,
-      sessions.map((s) => s.sessionId),
-    )
-    const agentsBySession = listAgentsForSessions(
-      db,
-      sessions.map((s) => s.sessionId),
-    )
+    const { eventsBySession, agentsBySession, turnsBySession } = loadSessionData(db, sessions)
 
     // Latest context snapshot (from DB, falling back to live disk snapshot if DB has none).
     const latestHash = readLatestSnapshotHash(db, repoRoot)
@@ -728,8 +757,7 @@ export function buildSessionsReport(options: {
       const sessionEdits = new Map<string, number>()
 
       for (const e of events) {
-        const failed =
-          e.ok === false || (e.exitCode !== undefined && e.exitCode !== null && e.exitCode !== 0)
+        const failed = isFailed(e)
 
         // Count real tool invocations (excluding synthetic hook events & secondary skill_file_read).
         const isRealToolEvent =
@@ -893,6 +921,7 @@ export function buildSessionsReport(options: {
         subagents: s.subagentCount ?? 0,
         ...(s.subagentUsage ? { subagentUsage: s.subagentUsage } : {}),
         ...(s.usageSource && s.usageSource !== 'harness' ? { usageSource: s.usageSource } : {}),
+        ...(s.source === 'hook' ? { source: 'hook' as const } : {}),
       }
       if (options.verbose) {
         item.agents = (agentsBySession.get(s.sessionId) ?? []).map(
@@ -1001,10 +1030,6 @@ export function buildSessionsReport(options: {
     const outliers = detectOutliers(sessions, medianTurns, medianDurationMs, median(lazyReads))
 
     const specSummary = spec ? evaluateSpec(sessions, eventsBySession, spec) : null
-    const turnsBySession = listTurnsForSessions(
-      db,
-      sessions.map((s) => s.sessionId),
-    )
     const totalActiveMs = durations.reduce((acc, d) => acc + d, 0)
     const activeTimeUnknown = totalSessions - durations.length
     const insights = computeSessionsInsights({
@@ -1046,7 +1071,12 @@ export function buildSessionsReport(options: {
       toolErrorRatePct: pct(totalToolErrors, totalToolCalls),
       totalCostUsd,
       totalCostSource,
-      warnings: [...subagentUsageWarnings(sessions), ...unknownDataWarnings(sessions)],
+      warnings: [
+        ...subagentUsageWarnings(sessions),
+        ...unknownDataWarnings(sessions),
+        ...hookDataWarnings(sessions),
+      ],
+      retention: cutRetention,
       cursorUsage:
         options.harness === 'claude-code'
           ? null
@@ -1155,6 +1185,7 @@ function emptyReport(
     activeTimeUnknown: 0,
     warnings: [],
     cursorUsage: null,
+    retention: null,
     toolBreakdown: [],
     topShellPrograms: [],
     slowToolCalls: [],
@@ -1711,6 +1742,7 @@ export function formatSessionsReport(r: SessionsReport, options?: { verbose?: bo
     `  Sessions:       ${r.totalSessions}  (claude-code: ${cc.count} [${cc.pct}%], cursor: ${cur.count} [${cur.pct}%])`,
     `  Median turns:   ${r.medianTurns}${r.medianDurationMs !== null ? `  |  Median active duration: ${formatDuration(r.medianDurationMs)}` : ''}`,
     `  Tool calls:     ${formatNum(r.totalToolCalls)}  (${plural(r.totalToolErrors, 'error')}, ${r.toolErrorRatePct}%)${r.totalCostUsd !== null ? `  |  Cost: ${costWithNote(r.totalCostUsd, r.totalCostSource)}` : ''}`,
+    ...(r.retention?.cutoff ? [`  Kept since:     ${retentionNote(r.retention)}`] : []),
     ...r.warnings.map((w) => `  Warning:        ${w}`),
   )
   if (r.models.length > 0) {
@@ -2001,6 +2033,7 @@ export function formatSessionsMarkdown(r: SessionsReport, options?: { verbose?: 
     `- **Sessions:** ${r.totalSessions} (claude-code: ${cc.count} [${cc.pct}%], cursor: ${cur.count} [${cur.pct}%])`,
     `- **Median turns:** ${r.medianTurns}${r.medianDurationMs !== null ? ` · **Median active duration:** ${formatDuration(r.medianDurationMs)}` : ''}`,
     `- **Tool calls:** ${formatNum(r.totalToolCalls)} (${plural(r.totalToolErrors, 'error')}, ${r.toolErrorRatePct}%)${r.totalCostUsd !== null ? ` · **Cost:** ${costWithNote(r.totalCostUsd, r.totalCostSource)}` : ''}`,
+    ...(r.retention?.cutoff ? [`- **Kept since:** ${retentionNote(r.retention)}`] : []),
     ...r.warnings.map((w) => `- **Warning:** ${w}`),
   )
   if (r.models.length > 0) {

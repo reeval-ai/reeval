@@ -852,6 +852,63 @@ export function deleteSessions(db: DatabaseSync, sessionIds: readonly string[]):
   }
 }
 
+/**
+ * Deletes, in one transaction, every session that ended before `cutoffIso` (in any repository),
+ * with everything keyed by its id, and the context snapshots and scan bookkeeping no remaining
+ * session uses. Returns the number of sessions deleted.
+ */
+export function pruneSessionsBefore(db: DatabaseSync, cutoffIso: string): number {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const ids = (
+      db
+        .prepare('SELECT session_id FROM sessions WHERE COALESCE(ended_at, started_at) < ?')
+        .all(cutoffIso) as Array<{ session_id: string }>
+    ).map((r) => r.session_id)
+    db.exec('CREATE TEMP TABLE IF NOT EXISTS pruned_sessions (session_id TEXT PRIMARY KEY)')
+    db.exec('DELETE FROM pruned_sessions')
+    const mark = db.prepare('INSERT OR IGNORE INTO pruned_sessions (session_id) VALUES (?)')
+    for (const id of ids) mark.run(id)
+    for (const table of ['events', 'session_agents', 'session_turns', 'sessions']) {
+      db.exec(`DELETE FROM ${table} WHERE session_id IN (SELECT session_id FROM pruned_sessions)`)
+    }
+    // A pruned session's files, and older bookkeeping of files that held no session (drafts,
+    // another repository's), whose transcripts the cutoff now skips unread.
+    db.prepare(
+      `DELETE FROM scan_sources
+       WHERE session_id IN (SELECT session_id FROM pruned_sessions)
+          OR (scanned_at < ? AND session_id NOT IN (SELECT session_id FROM sessions))`,
+    ).run(cutoffIso)
+    // Snapshots from before the cutoff that no remaining session started or ended on.
+    db.exec('CREATE TEMP TABLE IF NOT EXISTS pruned_snapshots (repo_root TEXT, hash TEXT)')
+    db.exec('DELETE FROM pruned_snapshots')
+    db.prepare(
+      `INSERT INTO pruned_snapshots (repo_root, hash)
+       SELECT c.repo_root, c.hash FROM context_snapshots c
+       WHERE c.captured_at < ? AND NOT EXISTS (
+         SELECT 1 FROM sessions s WHERE s.repo_root = c.repo_root
+           AND (s.bundle_hash_start = c.hash OR s.bundle_hash_end = c.hash))`,
+    ).run(cutoffIso)
+    db.exec(
+      `DELETE FROM context_files WHERE EXISTS (SELECT 1 FROM pruned_snapshots p
+         WHERE p.repo_root = context_files.repo_root AND p.hash = context_files.snapshot_hash)`,
+    )
+    db.exec(
+      `DELETE FROM context_snapshots WHERE EXISTS (SELECT 1 FROM pruned_snapshots p
+         WHERE p.repo_root = context_snapshots.repo_root AND p.hash = context_snapshots.hash)`,
+    )
+    db.exec('DELETE FROM pruned_snapshots')
+    db.exec('DELETE FROM pruned_sessions')
+    db.exec('COMMIT')
+    return ids.length
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK')
+    } catch {}
+    throw error
+  }
+}
+
 export function listSessions(
   db: DatabaseSync,
   repoRoot: string,
@@ -1012,6 +1069,14 @@ export function saveScanSource(db: DatabaseSync, source: ScanSource): void {
     source.fingerprint,
     source.scannedAt,
   )
+}
+
+/** The ids of the repository's sessions hooks recorded (`source` is null). */
+export function listHookSessionIds(db: DatabaseSync, repoRoot: string): string[] {
+  const rows = db
+    .prepare('SELECT session_id FROM sessions WHERE repo_root = ? AND source IS NULL')
+    .all(repoRoot) as Array<{ session_id: string }>
+  return rows.map((r) => r.session_id)
 }
 
 /** The worktree paths this repository's stored sessions ran in, removed worktrees included. */

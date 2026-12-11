@@ -3,13 +3,15 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { attributeReadTokens, isWithin, parseClaudeSession, subagentUsageOf } from './build.ts'
-import { getScanSource, readSnapshotFiles, saveScanSource, upsertSessionWithEvents } from './db.ts'
+import { readSnapshotFiles, saveScanSource, upsertSessionWithEvents } from './db.ts'
 import { normalizeSessionPath, resolveCheckout, safeRealpath, skillNameFromPath } from './paths.ts'
 import {
   commitAt,
+  expiredFiles,
   fingerprint,
-  keepHookRecorded,
+  isUnchanged,
   listFilesDeep,
+  rebaseNestedCheckoutPaths,
   replaceStoredSession,
   type ScanContext,
   type ScanResult,
@@ -129,9 +131,13 @@ function scanClaudeTranscript(
   result: ScanResult,
 ): void {
   const subagentFiles = listFilesDeep(join(t.path.slice(0, -'.jsonl'.length), 'subagents'), 2)
-  const print = fingerprint([t.path, ...subagentFiles])
-  const stored = getScanSource(ctx.db, ctx.repoRoot, t.path)
-  if (stored?.fingerprint === print) {
+  const files = [t.path, ...subagentFiles]
+  if (expiredFiles(ctx, files)) {
+    result.expired++
+    return
+  }
+  const print = fingerprint(files)
+  if (isUnchanged(ctx, t.path, t.sessionId, print)) {
     result.unchanged++
     return
   }
@@ -144,10 +150,6 @@ function scanClaudeTranscript(
       fingerprint: print,
       scannedAt: new Date().toISOString(),
     })
-  if (keepHookRecorded(ctx, t.sessionId, result)) {
-    remember(t.sessionId)
-    return
-  }
 
   // Rows another session wrote, copied here when it was forked or resumed, count there.
   const skipRowsOf = (id: string) => id !== t.sessionId && sessionIds.has(id)
@@ -167,6 +169,8 @@ function scanClaudeTranscript(
     return
   }
   const built = buildClaudeSession(ctx, t.sessionId, worktree, parsed, subagents)
+  // A rescan replaces the stored session whole, rather than merging into it.
+  replaceStoredSession(ctx, t.sessionId, result)
   upsertSessionWithEvents(ctx.db, built.session, built.events, built.agents, undefined, built.turns)
   remember(t.sessionId)
   result.read++
@@ -210,7 +214,11 @@ function buildClaudeSession(
     }
   })
   const subagentEvents = subagents.flatMap((sub) => sub.events)
-  const body = [...instructionEvents, ...parsed.events, ...subagentEvents]
+  const body = rebaseNestedCheckoutPaths(ctx, worktree, [
+    ...instructionEvents,
+    ...parsed.events,
+    ...subagentEvents,
+  ])
     .map((ev, idx) => {
       const ms = Date.parse(ev.ts)
       return { ev, idx, ms: Number.isFinite(ms) ? ms : Number.POSITIVE_INFINITY }
@@ -268,8 +276,6 @@ function buildClaudeSession(
     source: 'transcript',
     updatedAt: lastTs,
   }
-  // A rescan replaces the stored session whole, rather than merging into it.
-  replaceStoredSession(ctx.db, sessionId)
   return {
     session,
     events,

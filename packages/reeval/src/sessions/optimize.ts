@@ -9,16 +9,14 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Price } from '../prices.ts'
-import { parseCommandLine } from '../shell-commands.ts'
 import { formatDuration, plural } from '../text.ts'
+import { isFailed, isToolEvent, parseCommand } from './calls.ts'
 import {
   type FrictionItem,
-  findSessionThrash,
   fingerprintCommand,
-  isFailed,
-  isToolEvent,
   normalizeCommand,
   type SessionsInsights,
+  sessionThrash,
   type ThrashHit,
 } from './insights.ts'
 import { pricingModelId, type SessionPricer } from './pricing.ts'
@@ -742,7 +740,7 @@ const PM_BUILTINS = new Set(
 
 /** The package script a command runs (`pnpm lint`, `npm run build`, `yarn --cwd x test`). */
 export function scriptOf(command: string): { pm: string; script: string } | null {
-  for (const seg of parseCommandLine(command)) {
+  for (const seg of parseCommand(command)) {
     const pm = seg.program?.split('/').pop()
     if (pm !== 'pnpm' && pm !== 'npm' && pm !== 'yarn' && pm !== 'bun') continue
     const words: string[] = []
@@ -1292,7 +1290,7 @@ export function computeOptimize(input: OptimizeInput): OptimizeReport {
     thrash: new Map(
       input.sessions.map((s) => [
         s.sessionId,
-        findSessionThrash(input.eventsBySession.get(s.sessionId) ?? []),
+        sessionThrash(s.sessionId, input.eventsBySession.get(s.sessionId) ?? []),
       ]),
     ),
   }

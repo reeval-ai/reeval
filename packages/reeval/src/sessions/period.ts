@@ -63,6 +63,22 @@ export type PeriodWindow = {
   to: string | null
 }
 
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+/** `YYYY-MM-DD` of an ISO time in the local time zone, the day the periods count it on. */
+export function localDate(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10)
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+}
+
+/** `YYYY-MM-DD HH:MM` of an ISO time in the local time zone. */
+export function localDateTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 16).replace('T', ' ')
+  return `${localDate(iso)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
 function localDay(now: Date, dayOffset: number): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset)
 }

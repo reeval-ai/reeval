@@ -275,3 +275,35 @@ export function hugeSession(repo: string, nowMs: number, turns: number): ClaudeS
     })),
   }
 }
+
+/**
+ * `count` sessions over the last `days` days, each of `turns` turns with reads, edits and shell
+ * commands (some failing): a store like a busy repository's months of history.
+ */
+export function largeStore(
+  repo: string,
+  nowMs: number,
+  count: number,
+  turns = 12,
+): ClaudeSession[] {
+  const commands = ['pnpm test', 'pnpm lint', 'gh pr view 12', 'git status', 'rg describe src']
+  return Array.from({ length: count }, (_, s) => ({
+    id: `qa-large-${String(s).padStart(4, '0')}`,
+    cwd: repo,
+    startMs: nowMs - (s / count) * 60 * DAY - 2 * 3_600_000,
+    turns: Array.from({ length: turns }, (_, i) => ({
+      prompt: `task ${s} step ${i}`,
+      idleBeforeMs: 30_000,
+      usage: { input: 2_000, output: 300, cacheRead: 40_000 },
+      steps: [
+        { tool: 'Read', file: `src/m${(s + i) % 40}.ts` },
+        { tool: 'Edit', file: `src/m${(s + i) % 40}.ts` },
+        {
+          tool: 'Bash',
+          command: `${commands[(s + i) % commands.length]} --run ${i}`,
+          fail: (s + i) % 5 === 0,
+        },
+      ],
+    })),
+  }))
+}
