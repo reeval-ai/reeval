@@ -1,3 +1,4 @@
+
 ```
                                     ██
  ▄▄ ▄▄▄  ▄▄▄▄   ▄▄▄▄  ▄▄  ▄▄  ▄▄▄▄  ██
@@ -24,11 +25,18 @@
   <a href="https://x.com/reeval_ai"><img src="https://img.shields.io/badge/follow-%40reeval__ai-000000?style=flat-square&amp;logo=x&amp;logoColor=white" alt="Follow on X"></a>
 </p>
 
-AI agents are now first-class users of your software. They read your docs, call your APIs, and use your SDKs, CLIs, MCP servers, and skills. When an agent fails with your product, your users feel it. Deterministic tests check that your software behaves as expected, not that an agent reliably completes a task.
+**reeval** is an open-source TypeScript evaluation harness for testing how coding agents use your software. Define a task, environment, and graders in a single `*.eval.ts` file; `reeval` runs real coding agents in isolated sandboxes across multiple trials, grades the results deterministically and with LLM judges, and tracks regressions in Git.
 
-**reeval** is an open-source TypeScript evaluation harness. It gives a real coding agent a task in a fresh sandbox, then grades the final state with deterministic graders and, where code can't decide, a model grader. Run the same task with and without a skill, doc, or MCP server, and reeval reports the change's lift in pass rate: whether it helped, made it worse, or made no difference.
+## Core primitives
 
-Each task is a `*.eval.ts` file in `evals/`, next to the tool it tests. Each run writes a JSON record, and recorded runs commit to Git, so `reeval diff` can compare a pull request's run against the last recorded one and fail the job when a task regresses.
+Every evaluation lives in a single `*.eval.ts` file and is built from four primitives:
+
+| Primitive | What it defines |
+| :--- | :--- |
+| **Task** | The prompt and instructions simulating how an agent uses your product. |
+| [**Agents**](https://docs.reeval.ai/configuration/agents) | The coding agents and models to test (Cursor, Claude Code, Codex, Antigravity, OpenCode, Goose, pi, fx, Grok Build). |
+| [**Environment**](https://docs.reeval.ai/configuration/environments) | The starting workspace, pinned repo/files, setup commands, skills, MCP servers, rules, and scoped secrets. |
+| [**Graders**](https://docs.reeval.ai/evaluations/grading/graders) | Deterministic checks (`hasFile`, `succeeded`, `wrote`, `usedSkill`, `calledMcp`) and LLM judges (`judge()`) that score the outcome. |
 
 ## What you can find out
 
@@ -41,13 +49,13 @@ Each task is a `*.eval.ts` file in `evals/`, next to the tool it tests. Each run
 
 ## Features
 
-- **[Real agents](https://docs.reeval.ai/configuration/agents):** An agent is an agent harness plus a model. The agent harness runs its own CLI with its own tools, skills and rules: Cursor, Claude Code, Codex, Antigravity, OpenCode, Goose, pi, fx or Grok Build. Each trial starts in a fresh [sandbox](https://docs.reeval.ai/configuration/sandboxes): Docker by default, or Podman, a macOS VM with Tart, Boat, Daytona or Vercel Sandbox.
-- **[Environments](https://docs.reeval.ai/configuration/environments):** `defineEnvironment()` sets what the agent starts with: files or a git repository at a pinned ref, setup commands, skills, MCP servers and rules. `.extend()` derives a variant from a baseline, so the two differ by one change.
-- **[Graders](https://docs.reeval.ai/evaluations/grading/graders):** A grader scores a trial's final state or trajectory. Deterministic graders such as `hasFile`, `succeeded`, `wrote`, `usedSkill` and `calledMcp` check files, commands and tool calls first, and `tokens`, `cost` and `withinLimits` cap what a trial spends. A [model grader](https://docs.reeval.ai/evaluations/grading/graders#grade-with-a-model), `judge()`, scores only what code can't decide. By default it reads the agent's last turn.
-- **[Trials and gates](https://docs.reeval.ai/evaluations/runs/gates):** `trials` runs each cell several times. A `gate` decides when a task fails: `allPass()` needs every trial to pass, `anyPass()` one, `passRate(rate)` a share, and `minLift()` a variant's lift over the baseline. Without a gate, a task only reports.
-- **[Compare](https://docs.reeval.ai/results/compare/lift):** `compare: { baseline, variants }` runs the same task on the baseline and on each variant. The statistical lift reads `helped` when a variant's pass rate is above the baseline's, `made it worse` when below, and `same` when equal. The 95% interval says whether the difference holds.
-- **[Secrets](https://docs.reeval.ai/configuration/environments/secrets):** Pass a key with `secret.fromEnv()` and the `hosts` it goes to. With `hosts`, the sandbox holds only a placeholder, and the egress gateway swaps in the real key on requests to those hosts. Without them, the sandbox gets the real value.
-- **[Record runs in Git](https://docs.reeval.ai/evaluations/runs/recording):** `reeval record` copies a run into the `.history` folder, to commit with the code. `reeval query` runs SQL over recorded runs, `reeval studio` opens the results viewer with each trajectory, diff and grade, and `reeval regrade` grades recorded trials again with today's graders.
+- **[Real agents & sandboxes](https://docs.reeval.ai/configuration/sandboxes):** Each agent harness runs its own CLI with its own tools, skills, and rules inside a fresh sandbox—Docker by default, or Podman, a macOS VM with Tart, Boat, Daytona, or Vercel Sandbox.
+- **[Environments & variants](https://docs.reeval.ai/configuration/environments):** `defineEnvironment()` sets what the agent starts with. `.extend()` derives a variant from a baseline so the two differ by exactly one change.
+- **[Deterministic & model graders](https://docs.reeval.ai/evaluations/grading/graders):** Check files, commands, and tool calls deterministically first, cap spend with `tokens`, `cost`, and `withinLimits`, and use [`judge()`](https://docs.reeval.ai/evaluations/grading/graders#grade-with-a-model) only for what code can't decide.
+- **[Reliability metrics & gates](https://docs.reeval.ai/evaluations/runs/gates):** Run multiple `trials` per cell to measure `pass@k`, `pass^k`, and cost per pass. Gate CI with `allPass()`, `anyPass()`, `passRate(rate)`, or `minLift()`.
+- **[Statistical comparison](https://docs.reeval.ai/results/compare/lift):** `compare: { baseline, variants }` runs the same task across arms and reports whether each variant `helped`, `made it worse`, or stayed `same`, with a 95% confidence interval.
+- **[Scoped secrets](https://docs.reeval.ai/configuration/environments/secrets):** Pass keys with `secret.fromEnv()` and allowed `hosts`. The sandbox holds only a placeholder, and the egress gateway injects the real key only on outbound requests to those hosts.
+- **[Git history & $0 regrading](https://docs.reeval.ai/evaluations/runs/recording):** `reeval record` saves runs to `.history/` to commit with your code. Tighten your graders and run `reeval regrade` to re-score past runs in seconds at $0 agent cost.
 
 ## Install
 
@@ -190,18 +198,20 @@ Explore [`examples/`](examples) for ~80 `with-*` projects. Most run on a fake ag
 
 ## Run in CI
 
-| Command                               | Use it for                                                                                                                                  |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reeval run --suite pr`               | A run sized for a pull request. In the config `init` writes, that is one trial per cell, no variants, and a budget of 20 trials. In CI, `defaultSuite` picks it. |
-| `reeval diff --fail-on-regression`   | Diff a run against its nearest recorded ancestor, and exit 1 when a task regressed.                                                        |
-| `reeval show --md`                    | One run's results as Markdown, for a job summary or a PR comment.                                                                           |
-| `reeval query`                        | Read-only SQL over every run, or built-in views such as `lift`, `effort`, and `failing_trials`.                                            |
-| `reeval studio`                       | The results viewer: runs, trajectories, diffs, and grades in the browser.                                                                   |
+| Command | Use it for |
+| :--- | :--- |
+| `reeval run --suite pr` | A run sized for a pull request. In the config `init` writes, that is one trial per cell, no variants, and a budget of 20 trials. In CI, `defaultSuite` picks it. |
+| `reeval regrade` | Re-score recorded trials against updated graders in seconds, at $0 agent cost. |
+| `reeval diff --fail-on-regression` | Diff a run against its nearest recorded ancestor, and exit 1 when a task regressed. |
+| `reeval show --md` | One run's results as Markdown, for a job summary or a PR comment. |
+| `reeval query` | Read-only SQL over every run, or built-in views such as `lift`, `effort`, and `failing_trials`. |
+| `reeval studio` | The results viewer: runs, trajectories, diffs, and grades in the browser. |
 
 ## Documentation
 
-Read the [docs](https://docs.reeval.ai/) to learn more about writing tasks and graders, choosing agents, environments, and sandboxes, running in CI, and reading results and trajectories.
+Read the [docs](https://docs.reeval.ai/) for full guides, step-by-step recipes for common workflows (testing SDKs, measuring skills/docs/MCP servers, and gating PRs), and the complete API reference.
 
 ## License
 
 [Apache-2.0](LICENSE). Copyright 2026 Invertase Limited. The npm package ships third-party licenses and attributions in `THIRD_PARTY_NOTICES.md`. Questions about licensing: [oss@invertase.io](mailto:oss@invertase.io).
+
