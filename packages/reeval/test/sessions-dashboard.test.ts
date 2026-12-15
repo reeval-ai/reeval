@@ -8,13 +8,16 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import stringWidth from 'string-width'
 import { ran, searched } from '../src/grade/match.ts'
+import { copyPromptNotice } from '../src/sessions/clipboard.ts'
 import { defineSessionSpec } from '../src/sessions/define.ts'
+import type { Finding } from '../src/sessions/optimize.ts'
 import {
   buildDashboardBoxes,
   DASHBOARD_BOX_ROWS,
   type DashboardState,
   dashboardFocusId,
   initialDashboardState,
+  ROW_ACTION_HINT,
   reduceDashboardKey,
   renderDashboardBox,
   renderDashboardLines,
@@ -22,6 +25,7 @@ import {
 import {
   applyTuiSnapshot,
   createInitialTuiState,
+  fitHints,
   loadTuiSnapshot,
   reduceTuiKey,
   renderTuiFrame,
@@ -551,5 +555,135 @@ describe('dashboard review fixes', () => {
     search = press(search, { input: '/' }, { input: 'p' })
     assert.equal(search.projectPicker, null)
     assert.equal(search.searchQuery, 'p')
+  })
+})
+
+describe('opened rows offer only the keys that act on them', () => {
+  const LONG_FIX =
+    'Delete or archive skills nobody uses. If one should have been used, make its description say when, using the task words an agent would see in the prompt, ending here.'
+  const finding = (id: string, agentPrompt: string | null): Finding =>
+    ({
+      id,
+      rule: 'unread-skills',
+      area: 'context',
+      group: 'fix-now',
+      severity: 'low',
+      title: `finding ${id}`,
+      detail: 'Some detail.',
+      cost: { tokens: null, usd: null, timeMs: null, basis: 'estimated' },
+      sessions: [],
+      sessionCount: 0,
+      files: [],
+      commands: [],
+      fixKind: agentPrompt ? 'judgment' : 'mechanical',
+      fix: LONG_FIX,
+      agentPrompt,
+      evidence: [],
+    }) as unknown as Finding
+
+  /** A TUI state on the recorded repo whose Optimize box holds a mechanical then a judgment finding. */
+  const withFindings = (): TuiState => {
+    const snap = loadTuiSnapshot({ env: h.env, cwd: recordedRepo() })
+    const report = {
+      ...snap.report,
+      optimize: {
+        ...snap.report.optimize,
+        findings: [finding('mech', null), finding('judge', 'Read the transcripts.')],
+      },
+    }
+    return createInitialTuiState({ ...snap, report })
+  }
+
+  test('p on an opened row without a prompt does not open the project picker', () => {
+    let st = press(withFindings(), { input: 'o' }, { input: '', return: true })
+    assert.equal(st.dashboard.open, 'optimize')
+    assert.equal(st.dashboard.row, 'mech')
+    st = press(st, { input: 'p' })
+    assert.equal(st.projectPicker, null)
+    assert.equal(st.pendingAct, null)
+    const footer = stripAnsi(renderTuiFrame(st, 140, colors(false)).footer.at(-1) ?? '')
+    assert.doesNotMatch(footer, /p project|p copy/)
+
+    st = press(st, { input: '', downArrow: true }, { input: 'p' })
+    assert.equal(st.projectPicker, null)
+    assert.deepEqual(st.pendingAct, { type: 'copyPrompt', prompt: 'Read the transcripts.' })
+  })
+
+  test('finding details wrap instead of cutting the fix', () => {
+    for (const box of ['optimize', 'context'] as const) {
+      const st = press(
+        withFindings(),
+        { input: box === 'optimize' ? 'o' : '7' },
+        { input: '', return: true },
+        { input: '', rightArrow: true },
+      )
+      assert.equal(st.dashboard.open, box)
+      const body = renderTuiFrame(st, 100, colors(false)).body.map((l) => stripAnsi(l.text))
+      assert.ok(
+        body.every((l) => !l.includes('…')),
+        `${box}: ${body.join('\n')}`,
+      )
+      assert.match(body.join(' '), /ending\s+here\./, box)
+    }
+  })
+
+  test('0 and o reach the Optimize box, which the grid labels 0', () => {
+    let s = initialDashboardState()
+    const boxes = buildDashboardBoxes(withFindings().snapshot.report)
+    const step = (key: Parameters<typeof reduceDashboardKey>[2]) => {
+      const a = reduceDashboardKey(s, boxes, key)
+      s = a.kind === 'state' ? a.state : s
+    }
+    step({ input: '0' })
+    assert.equal(s.box, 'optimize')
+    step({ input: '1' })
+    assert.equal(s.box, 'sessions')
+    step({ input: 'o' })
+    assert.equal(s.box, 'optimize')
+    const grid = renderDashboardLines(initialDashboardState(), boxes, 140, colors(false))
+      .map((l) => l.text)
+      .join('\n')
+    assert.match(grid, / 0 Optimize /)
+    assert.match(grid, /╭─ Session specs /)
+    assert.doesNotMatch(grid, / 1[01] /)
+  })
+
+  test('Enter open session shows only on rows that open a session', () => {
+    const optimize = press(withFindings(), { input: 'o' }, { input: '', return: true })
+    const hint = (st: TuiState) =>
+      stripAnsi(renderTuiFrame(st, 200, colors(false)).footer.at(-1) ?? '')
+    assert.doesNotMatch(hint(optimize), /Enter open session/)
+
+    const friction = press(withFindings(), { input: '2' }, { input: '', return: true })
+    assert.match(hint(friction), /Enter open session/)
+
+    const specs = press(
+      withFindings(),
+      { input: '9' },
+      { input: '', downArrow: true },
+      { input: '', return: true },
+    )
+    assert.equal(specs.dashboard.open, 'specs')
+    assert.equal(specs.dashboard.row, null)
+    assert.doesNotMatch(hint(specs), /Enter open session|→ details/)
+  })
+
+  test('the copy notice suggests a only when a can launch an agent', () => {
+    assert.doesNotMatch(copyPromptNotice(null, false), /press a/)
+    assert.match(copyPromptNotice(null, true), /press a/)
+    assert.doesNotMatch(copyPromptNotice('pbcopy', true), /press a/)
+  })
+
+  test('a narrow friction footer keeps q quit', () => {
+    const hint = `↑↓ move  ·  → details  ·  ${ROW_ACTION_HINT}  ·  Enter open session  ·  ← back  ·  q quit`
+    for (const room of [40, 78, 98]) {
+      const fitted = fitHints(hint, room)
+      assert.ok(stringWidth(fitted) <= room, `${room}: ${fitted}`)
+      assert.match(fitted, /q quit$/)
+    }
+    const st = press(withFindings(), { input: '2' }, { input: '', return: true })
+    const footer = stripAnsi(renderTuiFrame(st, 80, colors(false)).footer.at(-1) ?? '')
+    assert.ok(stringWidth(footer) <= 80, footer)
+    assert.match(footer, /q quit$/)
   })
 })

@@ -1,6 +1,7 @@
 // Pure view model, reducer, search filter, and line renderer for the interactive
 // `reeval sessions` live TUI. Zero React/Ink imports so it is fast and unit-testable.
 import { existsSync } from 'node:fs'
+import stringWidth from 'string-width'
 import { formatDuration, plural } from '../text.ts'
 import { type Colors, stripAnsi } from '../ui/colors.ts'
 import { formatCursorUsageLines } from './cursor-usage.ts'
@@ -1290,10 +1291,20 @@ function reduceProjectPicker(state: TuiState, cursor: string, key: TuiKeyEvent):
   return state
 }
 
+/** Whether an opened dashboard box's list is what is shown. */
+function dashboardListInView(state: TuiState): boolean {
+  return (
+    state.tab === 'dashboard' &&
+    !state.compare &&
+    !state.versions &&
+    state.projectPicker === null &&
+    state.dashboard.open !== null
+  )
+}
+
 /** The opened dashboard row under the cursor, when the dashboard list is what is shown. */
 function dashboardRowInView(state: TuiState) {
-  if (state.tab !== 'dashboard' || state.compare || state.versions || state.projectPicker !== null)
-    return undefined
+  if (!dashboardListInView(state)) return undefined
   return selectedRow(state.dashboard, buildDashboardBoxes(state.snapshot.report))
 }
 
@@ -1304,8 +1315,8 @@ export function reduceTuiKey(prev: TuiState, key: TuiKeyEvent): TuiState {
     return { ...state, quit: true }
   }
   if (state.projectPicker !== null) return reduceProjectPicker(state, state.projectPicker, key)
-  // On an opened row with a prompt, `p` copies it instead of opening the project switcher.
-  if (!state.searchActive && key.input === 'p' && !dashboardRowInView(state)?.prompt) {
+  // In an opened dashboard list `p` belongs to the row (copy its prompt), never the project switcher.
+  if (!state.searchActive && key.input === 'p' && !dashboardListInView(state)) {
     return { ...state, projectPicker: state.snapshot.repoRoot }
   }
   if (!state.searchActive && (key.input === 't' || key.input === 'T')) {
@@ -1834,7 +1845,7 @@ export function renderTuiFrame(
     body = renderDashboardLines(state.dashboard, buildDashboardBoxes(r), width, c)
     footerHint =
       state.dashboard.open === null
-        ? '↑↓←→ move  ·  Enter open  ·  1-9 box  ·  t/T period  ·  c compare  ·  v versions  ·  p project  ·  Tab threads  ·  r refresh  ·  q quit'
+        ? '↑↓←→ move  ·  Enter open  ·  0-9 box  ·  o optimize  ·  t/T period  ·  c compare  ·  v versions  ·  p project  ·  Tab threads  ·  r refresh  ·  q quit'
         : dashboardListHint(dashboardRowInView(state))
   } else if (state.tab === 'overview') {
     body = renderOverviewLines(state, width, c)
@@ -1872,27 +1883,39 @@ export function renderTuiFrame(
 
 const HINT_SEP = '  ·  '
 
-/** The opened dashboard list's hints, with the row actions the selected row offers. */
+/** The opened dashboard list's hints: only the keys the selected row acts on. */
 function dashboardListHint(row: ReturnType<typeof dashboardRowInView>): string {
   const acts = row?.prompt
     ? row.dismissKey
       ? ROW_ACTION_HINT
       : 'p copy agent prompt  ·  a ask claude'
     : null
-  return acts
-    ? `↑↓ move  ·  → details  ·  ${acts}  ·  Enter open session  ·  ← back  ·  q quit`
-    : '↑↓ move  ·  → details  ·  Enter open session  ·  ← back  ·  t/T period  ·  p project  ·  q quit'
+  return [
+    '↑↓ move',
+    row ? '→ details' : null,
+    acts,
+    row?.sessionId ? 'Enter open session' : null,
+    '← back',
+    acts ? null : 't/T period',
+    'q quit',
+  ]
+    .filter(Boolean)
+    .join(HINT_SEP)
 }
 
-/** Key hints a narrow footer drops, in this order, so the ones left (and `q quit`) aren't cut. */
+/**
+ * Key hints a narrow footer drops, in this order. When dropping all of them is not enough,
+ * `fitHints` drops from the end, keeping `q quit` last.
+ */
 const OPTIONAL_HINTS = [
-  '1-9 box',
+  '0-9 box',
   '1-4 section',
   'g/G top/end',
   'r refresh',
   'Tab threads',
   'Tab overview',
   'Tab dashboard',
+  'o optimize',
   'PgUp/PgDn scroll',
   'p project',
   'v versions',
@@ -1901,13 +1924,19 @@ const OPTIONAL_HINTS = [
   'a ask claude',
 ]
 
-function fitHints(hint: string, room: number): string {
+/** Fits `hint` into `room` columns by dropping whole hints; `q quit` is always kept. */
+export function fitHints(hint: string, room: number): string {
   let parts = hint.split(HINT_SEP)
+  const fits = () => stringWidth(parts.join(HINT_SEP)) <= room
   for (const drop of OPTIONAL_HINTS) {
-    if (parts.join(HINT_SEP).length <= room) break
+    if (fits()) break
     parts = parts.filter((p) => p !== drop)
   }
-  return parts.join(HINT_SEP)
+  const quit = parts.at(-1) === 'q quit' ? parts.pop() : undefined
+  while (parts.length > 1 && stringWidth([...parts, quit].filter(Boolean).join(HINT_SEP)) > room) {
+    parts.pop()
+  }
+  return [...parts, quit].filter(Boolean).join(HINT_SEP)
 }
 
 const PERIOD_TABS: Record<SessionPeriod, string> = {

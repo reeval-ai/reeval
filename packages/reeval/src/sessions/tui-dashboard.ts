@@ -55,6 +55,15 @@ export const DASHBOARD_BOXES: readonly DashboardBoxId[] = [
   'specs',
 ]
 
+/**
+ * The key that selects the box at `index` on the grid: `1`-`9`, then `0` for the tenth.
+ * Boxes after the tenth have no key and are reached with the arrows.
+ */
+export function dashboardBoxKey(index: number): string | null {
+  if (index >= 0 && index < 9) return String(index + 1)
+  return index === 9 ? '0' : null
+}
+
 /** Terminal width from which the grid shows two boxes per row. */
 export const DASHBOARD_TWO_COLUMN_WIDTH = 110
 /** Rows each box shows in the grid; the full list is one Enter away. */
@@ -507,6 +516,7 @@ function contextBox(r: SessionsReport): DashboardBox {
       detail: findingDetail(f),
       sessionId: null,
       prompt: f.agentPrompt,
+      wrapDetail: true,
     })),
     empty: 'No context findings.',
   }
@@ -539,6 +549,7 @@ function optimizeBox(r: SessionsReport): DashboardBox {
       detail: findingDetail(f),
       sessionId: null,
       prompt: f.agentPrompt,
+      wrapDetail: true,
     })),
     empty: 'No findings.',
   }
@@ -777,10 +788,9 @@ export function reduceDashboardKey(
       next >= 0 && next < DASHBOARD_BOXES.length
         ? to({ ...state, box: DASHBOARD_BOXES[next] as DashboardBoxId })
         : same
-    const digit = Number(key.input)
-    if (Number.isInteger(digit) && digit >= 1 && digit <= DASHBOARD_BOXES.length) {
-      return go(digit - 1)
-    }
+    const keyed = DASHBOARD_BOXES.findIndex((_, i) => dashboardBoxKey(i) === key.input)
+    if (keyed >= 0) return go(keyed)
+    if (key.input === 'o') return go(DASHBOARD_BOXES.indexOf('optimize'))
     if (key.downArrow || key.input === 'j') return go(idx + cols)
     if (key.upArrow || key.input === 'k') return go(idx - cols)
     const right = key.rightArrow || key.input === 'l'
@@ -958,7 +968,8 @@ export function renderDashboardBox(
 ): string[] {
   const inner = Math.max(10, width - 4)
   const border = selected ? (s: string) => c.brand(s) : (s: string) => c.dim(s)
-  const label = fit(` ${index + 1} ${box.title} `, Math.max(0, width - 3))
+  const boxKey = dashboardBoxKey(index)
+  const label = fit(` ${boxKey ? `${boxKey} ` : ''}${box.title} `, Math.max(0, width - 3))
   const top = `${border('╭─')}${selected ? c.bold(c.brand(label)) : c.bold(label)}${border('─'.repeat(Math.max(0, width - 3 - cols(label))))}${border('╮')}`
   const line = (content: string) => `${border('│')} ${fit(content, inner)} ${border('│')}`
   const out = [top, line(c.dim(box.summary))]

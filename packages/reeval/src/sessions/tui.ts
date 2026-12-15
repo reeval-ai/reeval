@@ -6,7 +6,7 @@ import { Box, render, Text, useApp, useInput, useStdout } from 'ink'
 import { createElement as h, useCallback, useEffect, useRef, useState } from 'react'
 import { redactSecrets } from '../redact.ts'
 import { colors, depthOf } from '../ui/colors.ts'
-import { copyToClipboard, onPath, osc52 } from './clipboard.ts'
+import { copyPromptNotice, copyToClipboard, onPath, osc52 } from './clipboard.ts'
 import { dismissFriction } from './friction.ts'
 import { resolveRepoRoot, sessionsDbPath } from './paths.ts'
 import { type SessionsScope, sameScope } from './period.ts'
@@ -86,13 +86,14 @@ type AppProps = {
 }
 
 /** Copies a prompt; what happened, for the footer. */
-function copyPrompt(prompt: string, terminal: NodeJS.WriteStream): string {
+function copyPrompt(prompt: string, terminal: NodeJS.WriteStream, canLaunch: boolean): string {
   const tool = copyToClipboard(prompt)
-  if (tool) return `Agent prompt copied (${tool}). Paste it into your agent.`
-  try {
-    terminal.write(osc52(prompt))
-  } catch {}
-  return 'Agent prompt sent to the terminal clipboard (OSC 52). If nothing pastes, press a to open claude with it.'
+  if (!tool) {
+    try {
+      terminal.write(osc52(prompt))
+    } catch {}
+  }
+  return copyPromptNotice(tool, canLaunch)
 }
 
 /** The dashboard opened on its Optimize list, first finding selected. */
@@ -187,13 +188,13 @@ function SessionsTuiApp({ initial, optimize, builder, dbPath, launch, terminal }
     let notice: string | null = null
     let quit = false
     if (act.type === 'copyPrompt') {
-      notice = copyPrompt(act.prompt, terminal)
+      notice = copyPrompt(act.prompt, terminal, onPath('claude'))
     } else if (act.type === 'launchAgent') {
       if (onPath('claude')) {
         launch.current = { prompt: act.prompt, cwd: actRepo }
         quit = true
       } else {
-        notice = `claude is not on PATH. ${copyPrompt(act.prompt, terminal)}`
+        notice = `claude is not on PATH. ${copyPrompt(act.prompt, terminal, false)}`
       }
     } else {
       try {
