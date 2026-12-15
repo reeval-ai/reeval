@@ -42,9 +42,9 @@
     "test": "node --test --experimental-strip-types --no-warnings test/*.test.ts"
   },
   "dependencies": {
-    "@ai-sdk/harness": "1.0.200",
+    "@ai-sdk/harness": "1.0.209",
     "@ai-sdk/provider": "4.0.40",
-    "@ai-sdk/provider-utils": "5.0.87",
+    "@ai-sdk/provider-utils": "5.0.92",
     "zod": "4.6.7"
   }
 }

@@ -1,16 +1,16 @@
 diff --git a/dist/bridge/index.mjs b/dist/bridge/index.mjs
-index 9ea98c50674b93e866978752387558a94ae70fe4..900398f319ab2e943e2f566002924b10a29a7743 100644
+index 8108b927a6193835d0c6d4eb9b45aeaceb688340..99e9ca33402be09842999734063f1f8ff4bb6988 100644
 --- a/dist/bridge/index.mjs
 +++ b/dist/bridge/index.mjs
 @@ -1,5 +1,6 @@
-+// Modified by Invertase with patches/@ai-sdk__harness-claude-code@1.0.204.patch; see THIRD_PARTY_NOTICES.md.
++// Modified by Invertase with patches/@ai-sdk__harness-claude-code@1.0.213.patch; see THIRD_PARTY_NOTICES.md.
  import { appendFile, lstat, mkdir, readdir, realpath, stat, writeFile } from "node:fs/promises";
 -import { existsSync, readFileSync } from "node:fs";
 +import { existsSync, readFileSync, realpathSync } from "node:fs";
  import { createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
  import { argv, env, pid, stdout } from "node:process";
  import { WebSocketServer } from "ws";
-@@ -1004,7 +1005,8 @@ function createEmitStreamEvent({ state, emit, emitWarning, emitTerminalError, on
+@@ -1013,7 +1014,8 @@ function createEmitStreamEvent({ state, emit, emitWarning, emitTerminalError, on
  	let streamStarted = false;
  	return (msg) => {
  		const type = msg.type;
@@ -20,7 +20,7 @@ index 9ea98c50674b93e866978752387558a94ae70fe4..900398f319ab2e943e2f566002924b10
  			const initModel = type === "system" && msg.subtype === "init" && typeof msg.model === "string" ? msg.model : void 0;
  			emit({
  				type: "stream-start",
-@@ -1481,9 +1483,13 @@ function parseMcpToolResult(content) {
+@@ -1487,9 +1489,13 @@ function parseMcpToolResult(content) {
  		return content;
  	}
  }
@@ -34,7 +34,7 @@ index 9ea98c50674b93e866978752387558a94ae70fe4..900398f319ab2e943e2f566002924b10
  	return {
  		inputTokens: {
  			total: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0),
-@@ -1491,7 +1497,11 @@ function mapUsage(usage) {
+@@ -1497,7 +1503,11 @@ function mapUsage(usage) {
  			cacheRead: u.cache_read_input_tokens ?? 0,
  			cacheWrite: u.cache_creation_input_tokens ?? 0
  		},
@@ -47,7 +47,7 @@ index 9ea98c50674b93e866978752387558a94ae70fe4..900398f319ab2e943e2f566002924b10
  			total: u.output_tokens ?? 0,
  			text: u.output_tokens ?? 0
  		}
-@@ -2289,9 +2299,36 @@ async function runTurn(start, turn) {
+@@ -2292,9 +2302,36 @@ async function runTurn(start, turn) {
  		approvalRequestedToolUseIds: streamEventState.approvalRequestedToolUseIds,
  		emittedToolCallIds: streamEventState.emittedToolCallIds
  	});
@@ -85,7 +85,7 @@ index 9ea98c50674b93e866978752387558a94ae70fe4..900398f319ab2e943e2f566002924b10
  	};
  	const modelOverrides = createGatewayModelOverrides(start.model, sdkEnv);
  	const deferredToolUseIds = /* @__PURE__ */ new Set();
-@@ -2340,7 +2377,7 @@ async function runTurn(start, turn) {
+@@ -2343,7 +2380,7 @@ async function runTurn(start, turn) {
  			...skillsOption ? { skills: skillsOption } : {},
  			...nativeTools !== void 0 ? { tools: nativeTools } : {},
  			...inactiveNativeTools.length > 0 ? { disallowedTools: inactiveNativeTools } : {},
@@ -94,7 +94,7 @@ index 9ea98c50674b93e866978752387558a94ae70fe4..900398f319ab2e943e2f566002924b10
  			thinking: start.thinking,
  			...start.effort !== void 0 ? { effort: start.effort } : {},
  			...start.responseFormat?.type === "json" && start.responseFormat.schema != null ? { outputFormat: {
-@@ -2349,11 +2386,15 @@ async function runTurn(start, turn) {
+@@ -2352,11 +2389,15 @@ async function runTurn(start, turn) {
  			} } : {},
  			includePartialMessages: true,
  			hooks: {
@@ -115,7 +115,7 @@ index 9ea98c50674b93e866978752387558a94ae70fe4..900398f319ab2e943e2f566002924b10
  				PostCompact: [{ hooks: [async (input) => {
  					if (typeof input?.compact_summary === "string") compaction.onSummary(input.compact_summary);
  					return {};
-@@ -2361,6 +2402,11 @@ async function runTurn(start, turn) {
+@@ -2364,6 +2405,11 @@ async function runTurn(start, turn) {
  			},
  			...start.resumeSessionId ?? lastClaudeSessionId ? { resume: start.resumeSessionId ?? lastClaudeSessionId } : start.continue === true || !turn.firstTurn ? { continue: true } : {},
  			...permissionOptions,
@@ -127,7 +127,7 @@ index 9ea98c50674b93e866978752387558a94ae70fe4..900398f319ab2e943e2f566002924b10
  			...Object.keys(settings).length > 0 ? { settings } : {},
  			mcpServers,
  			...Object.keys(toolAliases).length > 0 ? { toolAliases } : {},
-@@ -2383,6 +2429,7 @@ async function runTurn(start, turn) {
+@@ -2386,6 +2432,7 @@ async function runTurn(start, turn) {
  	};
  	let turnUsage;
  	let totalCostUsd;
@@ -135,7 +135,7 @@ index 9ea98c50674b93e866978752387558a94ae70fe4..900398f319ab2e943e2f566002924b10
  	let deferredDecision;
  	const requestDeferredApproval = (call) => {
  		for (const droppedToolUseId of deferredToolUseIds) {
-@@ -2491,7 +2538,10 @@ async function runTurn(start, turn) {
+@@ -2494,7 +2541,10 @@ async function runTurn(start, turn) {
  			if (type === "result" && msg.terminal_reason === "tool_deferred" && msg.deferred_tool_use?.id != null) {
  				const harnessUsage = mapUsage(msg.usage ?? msg.message?.usage);
  				if (harnessUsage) turnUsage = addUsage(turnUsage, harnessUsage);
@@ -147,7 +147,7 @@ index 9ea98c50674b93e866978752387558a94ae70fe4..900398f319ab2e943e2f566002924b10
  				deferredToolUseId = msg.deferred_tool_use.id;
  				requestDeferredApproval({
  					toolUseId: msg.deferred_tool_use.id,
-@@ -2512,7 +2562,10 @@ async function runTurn(start, turn) {
+@@ -2515,7 +2565,10 @@ async function runTurn(start, turn) {
  					}
  					const harnessUsage = mapUsage(msg.usage ?? msg.message?.usage);
  					if (harnessUsage) turnUsage = addUsage(turnUsage, harnessUsage);
@@ -159,7 +159,7 @@ index 9ea98c50674b93e866978752387558a94ae70fe4..900398f319ab2e943e2f566002924b10
  					if (start.responseFormat?.type === "json" && msg.structured_output !== void 0) {
  						const id = randomUUID();
  						emit({
-@@ -2573,6 +2626,7 @@ async function runTurn(start, turn) {
+@@ -2576,6 +2629,7 @@ async function runTurn(start, turn) {
  		totalUsage: turnUsage ?? streamEventState.stepUsage ?? defaultUsage(),
  		...totalCostUsd !== void 0 || lastClaudeSessionId !== void 0 ? { harnessMetadata: { "claude-code": {
  			...totalCostUsd !== void 0 ? { costUsd: totalCostUsd } : {},
@@ -168,10 +168,10 @@ index 9ea98c50674b93e866978752387558a94ae70fe4..900398f319ab2e943e2f566002924b10
  		} } } : {}
  	});
 diff --git a/src/bridge/create-emit-stream-event.ts b/src/bridge/create-emit-stream-event.ts
-index 24193c29a9eae499d40168abb6bc60747f64bb68..65787cd66b200b39c5a07aba3ff0cb6ba482b99f 100644
+index e9148e7a1fa37af29153b8e44cb85bac0ae68e57..4751f2834b4b9fbb2e4b779264d709f1b580fa83 100644
 --- a/src/bridge/create-emit-stream-event.ts
 +++ b/src/bridge/create-emit-stream-event.ts
-@@ -209,9 +209,16 @@ export function createEmitStreamEvent({
+@@ -210,9 +210,16 @@ export function createEmitStreamEvent({
       * forwards them (e.g. `queued` and `started` for the prompt) straight to
       * the output stream, independently of the engine that yields
       * `system`/`init` at the start of each turn, so they can arrive before
@@ -190,7 +190,7 @@ index 24193c29a9eae499d40168abb6bc60747f64bb68..65787cd66b200b39c5a07aba3ff0cb6b
        const initModel =
          type === 'system' &&
          msg.subtype === 'init' &&
-@@ -967,7 +974,14 @@ export function mapUsage(usage: unknown): Record<string, unknown> | undefined {
+@@ -966,7 +973,14 @@ export function mapUsage(usage: unknown): Record<string, unknown> | undefined {
      cache_creation_input_tokens?: number;
      cache_read_input_tokens?: number;
      output_tokens?: number;
@@ -205,7 +205,7 @@ index 24193c29a9eae499d40168abb6bc60747f64bb68..65787cd66b200b39c5a07aba3ff0cb6b
    return {
      inputTokens: {
        total:
-@@ -978,10 +992,17 @@ export function mapUsage(usage: unknown): Record<string, unknown> | undefined {
+@@ -977,10 +991,17 @@ export function mapUsage(usage: unknown): Record<string, unknown> | undefined {
        cacheRead: u.cache_read_input_tokens ?? 0,
        cacheWrite: u.cache_creation_input_tokens ?? 0,
      },
@@ -228,7 +228,7 @@ index 24193c29a9eae499d40168abb6bc60747f64bb68..65787cd66b200b39c5a07aba3ff0cb6b
  }
  
 diff --git a/src/bridge/index.ts b/src/bridge/index.ts
-index 6843522686aaa13d15a901b74795c2f92a1fb446..62f20f05118959b7f3a9a23a549218386be0194b 100644
+index 7d6906305ca73057757d2740570350771dd5408c..dde34e0db62114b13311bcfc07a1b720f4d79e0a 100644
 --- a/src/bridge/index.ts
 +++ b/src/bridge/index.ts
 @@ -16,6 +16,8 @@ import {
