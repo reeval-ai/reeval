@@ -1489,8 +1489,9 @@ describe("replay: Codex's format holds every item, status and failure codex exec
         status: 'failed',
       }),
       item('reasoning', { text: 'thinking' }),
+      item('agent_message', { text: 'checking', phase: 'commentary' }),
       item('todo_list', { items: [{ text: 'a', completed: false }] }),
-      item('web_search', { query: 'q', action: { type: 'search', query: 'q' } }),
+      item('web_search', { call_id: 'ws', query: 'q', action: { type: 'search', query: 'q' } }),
       item('collab_tool_call', {
         tool: 'spawn_agent',
         sender_thread_id: 'a',
