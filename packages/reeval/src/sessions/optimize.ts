@@ -176,9 +176,12 @@ export type OptimizeSummary = {
    */
   usd: number | null
   timeMs: number
-  /** 100 less 15, 7 or 3 points per high, medium or low finding, the penalty capped at 80. */
-  score: number
-  grade: 'A' | 'B' | 'C' | 'D' | 'F'
+  /**
+   * 100 less 15, 7 or 3 points per high, medium or low finding, the penalty capped at 80. Null
+   * with no sessions in the window, which leave nothing to grade.
+   */
+  score: number | null
+  grade: 'A' | 'B' | 'C' | 'D' | 'F' | null
 }
 
 export type OptimizeReport = {
@@ -1065,7 +1068,7 @@ function frictionRules(input: OptimizeInput): Draft[] {
         ...base,
         group: 'fix-now',
         title: `\`${program}\` not found in agent shells: ${times}`,
-        detail: `${fps}${sig}.${local ? ` It is in node_modules/.bin, so it needs \`${exec}\`.` : ''}`,
+        detail: `${fps}.${local ? ` It is in node_modules/.bin, so it needs \`${exec}\`.` : ''}`,
         fixKind: 'mechanical',
         fix: local
           ? `Add to AGENTS.md: "Run ${program} through \`${exec} ${program}\`", or add a package script for it.`
@@ -1079,7 +1082,7 @@ function frictionRules(input: OptimizeInput): Draft[] {
         ...base,
         group: 'fyi',
         title: `\`${f.fingerprint}\` refused by harness policy: ${times}`,
-        detail: `The harness itself refused the call${sig}: a hook, the auto mode classifier or a blocked pattern. No allowlist entry changes that.`,
+        detail: `The harness itself refused the call: a hook, the auto mode classifier or a blocked pattern. No allowlist entry changes that.`,
         fixKind: 'mechanical',
         fix: 'Nothing to allowlist. If agents keep trying it, say in AGENTS.md what to do instead; otherwise dismiss it.',
         agentPrompt: null,
@@ -1095,7 +1098,7 @@ function frictionRules(input: OptimizeInput): Draft[] {
         ...base,
         group: 'fix-now',
         title: `\`${f.fingerprint}\` blocked by permissions: ${times}`,
-        detail: `A permission rule, a sandbox or the user refused the call${sig}, and agents kept trying it.`,
+        detail: `A permission rule, a sandbox or the user refused the call, and agents kept trying it.`,
         fixKind: 'mechanical',
         fix: `${allow} If it must stay blocked, add it to permissions.deny and say in AGENTS.md what to run instead.`,
         agentPrompt: null,
@@ -1106,7 +1109,7 @@ function frictionRules(input: OptimizeInput): Draft[] {
     return {
       ...base,
       group: 'habits',
-      title: what,
+      title: `\`${f.fingerprint}\` ${times}`,
       detail: `Seen on ${plural(f.days, 'day')}, last ${f.lastSeen.slice(0, 16).replace('T', ' ')}.${f.kind === 'tool' ? ' A tool call, not a shell command.' : ''}`,
       fixKind: 'judgment',
       fix: f.hint,
@@ -1451,11 +1454,14 @@ function gradeOf(score: number): OptimizeSummary['grade'] {
   return 'F'
 }
 
-/** Orders findings: group, then severity, then USD where priced, then time lost. */
+/**
+ * Orders findings: severity, then group, then USD where priced, then time lost. Severity leads, so
+ * a cheap fix-now finding never ranks above an expensive habit.
+ */
 export function compareFindings(a: Finding, b: Finding): number {
   return (
-    GROUP_ORDER[a.group] - GROUP_ORDER[b.group] ||
     SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
+    GROUP_ORDER[a.group] - GROUP_ORDER[b.group] ||
     (b.cost.usd ?? -1) - (a.cost.usd ?? -1) ||
     (b.cost.timeMs ?? -1) - (a.cost.timeMs ?? -1) ||
     (b.cost.tokens ?? -1) - (a.cost.tokens ?? -1) ||
@@ -1529,7 +1535,7 @@ export function computeOptimize(input: OptimizeInput): OptimizeReport {
       penalty += SEVERITY_PENALTY[f.severity]
     }
   }
-  const score = 100 - Math.min(80, penalty)
+  const score = input.sessions.length ? 100 - Math.min(80, penalty) : null
   return {
     findings,
     summary: {
@@ -1540,7 +1546,7 @@ export function computeOptimize(input: OptimizeInput): OptimizeReport {
       usd: roundUsd(usd),
       timeMs,
       score,
-      grade: gradeOf(score),
+      grade: score === null ? null : gradeOf(score),
     },
   }
 }
@@ -1566,72 +1572,4 @@ export function formatFindingCost(cost: FindingCost): string {
   }
   if (cost.timeMs !== null) parts.push(`${est}${formatDuration(cost.timeMs)}`)
   return parts.join(' · ')
-}
-
-/** Plain-text report for `reeval sessions optimize --plain`. */
-export function formatOptimizeReport(
-  r: OptimizeReport,
-  header: { repoRoot: string; window: string; sessions: number },
-): string {
-  const s = r.summary
-  const lines = [
-    `reeval sessions optimize: ${header.repoRoot}`,
-    `${header.window}, ${plural(header.sessions, 'session')}`,
-    '',
-  ]
-  if (!r.findings.length) {
-    lines.push(
-      header.sessions
-        ? 'No findings. Nothing in these sessions points at a fix.'
-        : 'No sessions recorded in this window.',
-    )
-    return lines.join('\n')
-  }
-  const totals = [
-    s.usd !== null ? `~$${s.usd.toFixed(2)}` : null,
-    s.timeMs ? `${formatDuration(s.timeMs)} active time` : null,
-  ].filter(Boolean)
-  lines.push(
-    `Setup grade ${s.grade} (${s.score}/100)  ·  ${plural(s.findings, 'finding')}${totals.length ? ` accounting for ${totals.join(' and ')}` : ''}  ·  ${s.measured} measured, ${s.estimated} estimated`,
-  )
-  for (const group of ['fix-now', 'habits', 'fyi'] as const) {
-    const list = r.findings.filter((f) => f.group === group)
-    if (!list.length) continue
-    lines.push('', `${GROUP_TITLES[group]} (${list.length})`)
-    for (const f of list) {
-      const cost = formatFindingCost(f.cost)
-      lines.push(
-        '',
-        `  [${f.severity}] ${f.title}`,
-        `    id: ${f.id}${cost ? `  ·  ${cost} (${f.cost.basis})` : ''}`,
-      )
-      lines.push(`    ${f.detail}`)
-      for (const file of f.files.slice(0, 5)) {
-        const fc = formatFindingCost({
-          tokens: file.tokens,
-          usd: file.usd,
-          timeMs: null,
-          basis: f.cost.basis,
-        })
-        lines.push(`    · ${file.path}${fc ? `  ${fc}` : ''}${file.note ? `  (${file.note})` : ''}`)
-      }
-      if (f.files.length > 5) lines.push(`    · +${f.files.length - 5} more`)
-      for (const c of f.commands.slice(0, 2)) lines.push(`    $ ${c}`)
-      if (f.sessionCount) {
-        const ids = f.sessions
-          .slice(0, 3)
-          .map((x) => `${x.sessionId.slice(0, 8)}${x.turn !== null ? `#${x.turn}` : ''}`)
-        lines.push(
-          `    sessions (${f.sessionCount}): ${ids.join(', ')}${f.sessionCount > 3 ? ', …' : ''}`,
-        )
-      }
-      lines.push(`    fix: ${f.fix}`)
-      if (f.agentPrompt) {
-        lines.push(
-          `    agent prompt: reeval sessions optimize --json | jq -r '.findings[] | select(.id == "${f.id}") | .agentPrompt'`,
-        )
-      }
-    }
-  }
-  return lines.join('\n')
 }

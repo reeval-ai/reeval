@@ -798,7 +798,9 @@ export function buildSessionsReport(options: {
         }
 
         if (isRealToolEvent && e.tool) {
-          const toolName = normalizeToolDisplayName(e.tool, e.type)
+          // One row for shell calls, whichever harness named the tool (`Bash`, `run_terminal_cmd`).
+          const toolName =
+            e.type === 'shell_exec' ? 'shell' : normalizeToolDisplayName(e.tool, e.type)
           const tEntry = toolStats.get(toolName) ?? {
             calls: 0,
             errors: 0,

@@ -13,15 +13,17 @@ import {
   thrashTotal,
   YIELD_CATEGORIES,
 } from './branches.ts'
+import { findingLines } from './finding-view.ts'
 import {
   type DismissReason,
   frictionAgentPrompt,
   frictionDetailLines,
   frictionGuidance,
   frictionRowKey,
+  frictionShown,
 } from './friction.ts'
 import type { OneShotRate } from './one-shot.ts'
-import { type Finding, type FindingCost, formatFindingCost, GROUP_TITLES } from './optimize.ts'
+import { type FindingCost, GROUP_TITLES } from './optimize.ts'
 import { localDate, localDateTime } from './period.ts'
 import { type CostTotalSource, costSourceNote, totalCostSource } from './pricing.ts'
 import { checkTally, type SessionsReport } from './report.ts'
@@ -260,7 +262,12 @@ function frictionBox(r: SessionsReport): DashboardBox {
     numeric: [true, true, false, false],
     rows: items.map((f) => ({
       key: frictionRowKey(f),
-      cells: [formatNum(f.failures), formatNum(f.sessions), f.fingerprint, f.errorSig ?? '—'],
+      cells: [
+        formatNum(f.failures),
+        formatNum(f.sessions),
+        f.fingerprint,
+        frictionShown(f).error[0] ?? '—',
+      ],
       detail: [
         ...frictionDetailLines(f, findings),
         `${f.failureKind ? `Kind: ${f.failureKind}  ·  ` : ''}seen on ${plural(f.days, 'day')}, last ${f.lastSeen.slice(0, 16).replace('T', ' ')}  ·  sessions: ${f.sessionIds.map(shortId).join(', ')}`,
@@ -461,35 +468,6 @@ function primaryCost(cost: FindingCost): string {
   return '—'
 }
 
-/** Lines an opened finding shows: what happened, its files, sessions, fix and agent prompt. */
-function findingDetail(f: Finding): string[] {
-  const cost = formatFindingCost(f.cost)
-  const lines = [
-    `${f.severity} · ${cost ? `${cost} (${f.cost.basis})` : f.cost.basis} · ${f.id}`,
-    f.detail,
-  ]
-  for (const file of f.files) {
-    const fc = formatFindingCost({
-      tokens: file.tokens,
-      usd: file.usd,
-      timeMs: null,
-      basis: f.cost.basis,
-    })
-    lines.push(`  ${file.path}${fc ? `  ${fc}` : ''}${file.note ? `  (${file.note})` : ''}`)
-  }
-  for (const c of f.commands) lines.push(`  $ ${c}`)
-  for (const x of f.sessions) {
-    const turn = x.turn !== null ? ` turn ${x.turn}` : ''
-    lines.push(`  ${shortId(x.sessionId)}${turn}  ${x.transcriptPath ?? ''}`)
-  }
-  if (f.sessionCount > f.sessions.length) {
-    lines.push(`  +${plural(f.sessionCount - f.sessions.length, 'more session')}`)
-  }
-  lines.push(`Fix: ${f.fix}`)
-  if (f.agentPrompt) lines.push('Agent prompt:', ...f.agentPrompt.split('\n').map((l) => `  ${l}`))
-  return lines
-}
-
 function contextBox(r: SessionsReport): DashboardBox {
   const ct = r.contextTokens
   const eager = [ct.medianEagerClaude, ct.medianEagerCursor].filter((n): n is number => n !== null)
@@ -513,7 +491,7 @@ function contextBox(r: SessionsReport): DashboardBox {
         f.cost.tokens === null ? '—' : `~${compactNum(f.cost.tokens)}`,
         f.title,
       ],
-      detail: findingDetail(f),
+      detail: findingLines(f, { friction: r.insights.friction, prompt: 'inline' }),
       sessionId: null,
       prompt: f.agentPrompt,
       wrapDetail: true,
@@ -531,7 +509,7 @@ function optimizeBox(r: SessionsReport): DashboardBox {
     title: 'Optimize',
     summary: r.optimize.findings.length
       ? [
-          `grade ${s.grade}`,
+          s.grade ? `grade ${s.grade}` : null,
           ...(['fix-now', 'habits', 'fyi'] as const)
             .filter((g) => s.byGroup[g] > 0)
             .map((g) => `${s.byGroup[g]} ${GROUP_TITLES[g].toLowerCase()}`),
@@ -546,7 +524,7 @@ function optimizeBox(r: SessionsReport): DashboardBox {
     rows: r.optimize.findings.map((f) => ({
       key: f.id,
       cells: [GROUP_SHORT[f.group], primaryCost(f.cost), f.title],
-      detail: findingDetail(f),
+      detail: findingLines(f, { friction: r.insights.friction, prompt: 'inline' }),
       sessionId: null,
       prompt: f.agentPrompt,
       wrapDetail: true,

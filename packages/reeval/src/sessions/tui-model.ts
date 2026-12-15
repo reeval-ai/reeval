@@ -1922,6 +1922,8 @@ const OPTIONAL_HINTS = [
   'c compare',
   'Enter open session',
   'a ask claude',
+  '→ details',
+  '↑↓ move',
 ]
 
 /** Fits `hint` into `room` columns by dropping whole hints; `q quit` is always kept. */

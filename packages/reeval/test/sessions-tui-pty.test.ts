@@ -140,8 +140,13 @@ async function quit(run: PtyRun): Promise<void> {
 function focusedBox(screen: Screen): number | null {
   const focused: number[] = []
   for (const [i, title] of BOX_TITLES.entries()) {
-    const at = screen.find(`${i + 1} ${title}`)
-    if (at && /(^|;)38;/.test(screen.attrAt(at.row, at.col))) focused.push(i + 1)
+    // Boxes 1-9 are labeled by their key, the tenth `0`, and later ones by title alone.
+    const label = i < 9 ? `${i + 1} ${title}` : i === 9 ? `0 ${title}` : `╭─ ${title}`
+    const at = screen.find(label)
+    const col = at && label.startsWith('╭') ? at.col + 3 : at?.col
+    if (at && col !== undefined && /(^|;)38;/.test(screen.attrAt(at.row, col))) {
+      focused.push(i + 1)
+    }
   }
   assert.ok(focused.length <= 1, `more than one box looks focused: ${focused}`)
   return focused[0] ?? null
@@ -238,7 +243,7 @@ describe('reeval sessions in a terminal', { skip, concurrency: false }, () => {
     await quit(run)
   })
 
-  test('digits 1-9 focus their box', async () => {
+  test('digits 1-9 focus their box, and 0 and o focus Optimize', async () => {
     const run = await startTui(h, repo, { cols: 140, rows: 60 })
     assert.equal(focusedBox(run.screen), 1)
     for (const n of [7, 3, 9, 6, 2, 8, 5, 4, 1]) {
@@ -246,7 +251,9 @@ describe('reeval sessions in a terminal', { skip, concurrency: false }, () => {
       assert.equal(focusedBox(run.screen), n, `after ${n}:\n${run.screen.text()}`)
     }
     await press(run, '0')
-    assert.equal(focusedBox(run.screen), 1, '0 does nothing')
+    assert.equal(focusedBox(run.screen), 10, '0 focuses Optimize')
+    await press(run, '1', 'o')
+    assert.equal(focusedBox(run.screen), 10, 'o focuses Optimize')
     await quit(run)
   })
 

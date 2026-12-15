@@ -583,7 +583,7 @@ describe('token findings', () => {
 })
 
 describe('ranking', () => {
-  test('orders by group, then severity, then cost', () => {
+  test('orders by severity, then group, then cost', () => {
     const r = run({
       sessions: [session({ sessionId: 'a', turns: 2_000 })],
       files: [
@@ -595,17 +595,27 @@ describe('ranking', () => {
       },
     })
     const ids = r.findings.map((f) => f.id)
-    assert.deepEqual(ids.slice(0, 2), ['oversized-rules:CLAUDE.md', 'oversized-rules:AGENTS.md'])
-    assert.equal(ids[ids.length - 1], 'eager-context')
+    const rank = { high: 0, medium: 1, low: 2 } as const
+    const severities = r.findings.map((f) => rank[f.severity])
+    assert.deepEqual(
+      severities,
+      [...severities].sort((a, b) => a - b),
+      ids.join(', '),
+    )
+    assert.equal(ids[0], 'oversized-rules:CLAUDE.md')
     assert.equal(byId(r.findings, 'oversized-rules:CLAUDE.md').severity, 'high')
+    // A cheap fix-now finding no longer ranks above a costlier FYI one.
+    assert.equal(byId(r.findings, 'eager-context').severity, 'high')
+    assert.ok(ids.indexOf('eager-context') < ids.indexOf('oversized-rules:AGENTS.md'))
     assert.ok(r.summary.usd !== null && r.summary.usd > 0)
     assert.equal(r.summary.byGroup['fix-now'], 2)
   })
 
-  test('no sessions, no findings, grade A', () => {
+  test('no sessions, no findings and no grade', () => {
     const r = run({ sessions: [] })
     assert.deepEqual(r.findings, [])
-    assert.equal(r.summary.grade, 'A')
+    assert.equal(r.summary.grade, null)
+    assert.equal(r.summary.score, null)
   })
 })
 
@@ -781,7 +791,38 @@ describe('reeval sessions optimize', () => {
     const text = out.join('\n')
     assert.match(text, /Setup grade [A-F]/)
     assert.match(text, /^Fix now \(\d+\)$/m)
-    assert.match(text, /fix: Split CLAUDE\.md/)
+    assert.match(text, /Fix: Split CLAUDE\.md/)
+  })
+
+  test('--prompt prints one finding’s agent prompt, and an unknown id is an error', async () => {
+    const repo = recordedRepo()
+    const json: string[] = []
+    await sessionsCommand({ json: true }, ['optimize'], { out: (s) => json.push(s), cwd: repo })
+    const failure = JSON.parse(json.join('\n')).findings.find(
+      (f: Finding) => f.rule === 'recurring-failure',
+    )
+    const out: string[] = []
+    await sessionsCommand({ prompt: failure.id, harness: 'claude-code' }, ['optimize'], {
+      out: (s) => out.push(s),
+      cwd: repo,
+    })
+    assert.equal(out.join('\n'), failure.agentPrompt)
+    await assert.rejects(
+      sessionsCommand({ prompt: 'nope' }, ['optimize'], { out: () => {}, cwd: repo }),
+      /No finding "nope" in this window/,
+    )
+  })
+
+  test('--json in a repo with no sessions has no grade', async () => {
+    const out: string[] = []
+    await sessionsCommand({ json: true }, ['optimize'], {
+      out: (s) => out.push(s),
+      cwd: makeRepo(),
+    })
+    const json = JSON.parse(out.join('\n'))
+    assert.equal(json.totalSessions, 0)
+    assert.equal(json.summary.grade, null)
+    assert.equal(json.summary.score, null)
   })
 
   test('rejects --compare', async () => {

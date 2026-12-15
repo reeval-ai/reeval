@@ -754,7 +754,8 @@ function sessionTurnSummaries(
         const start = s.harness === 'cursor' ? ts - d : ts
         if (d > 0 && Number.isFinite(start)) intervals.push([start, start + d])
         if (d > 0 && (!slowest || d > slowest.durationMs)) {
-          slowest = { label: callLabel(e), durationMs: d }
+          // Capped like the turn's tool time: a call can't outlast the turn's active time.
+          slowest = { label: callLabel(e), durationMs: Math.min(d, t.activeMs) }
         }
       }
       const toolMs = Math.min(coveredMs(intervals), t.activeMs)

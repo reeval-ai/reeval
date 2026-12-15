@@ -1691,7 +1691,7 @@ describe('RNFB real-agent dogfood regressions', () => {
 
     const report = buildSessionsReport({ cwd: repo })
     assert.equal(report.slowToolCalls.length, 1)
-    assert.equal(report.slowToolCalls[0]?.tool, 'bash')
+    assert.equal(report.slowToolCalls[0]?.tool, 'shell')
     assert.equal(report.slowToolCalls[0]?.label, 'sleep')
     assert.ok((report.slowToolCalls[0]?.durationMs ?? 0) >= 11_000)
   })

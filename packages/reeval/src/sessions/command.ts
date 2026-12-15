@@ -30,7 +30,8 @@ import { listRepoRoots, listSessions, openSessionsDb } from './db.ts'
 import { evidenceDbPath, readEvidenceMode, transcriptRetentionWarning } from './evidence.ts'
 import { formatEvidence, readEvidence } from './evidence-view.ts'
 import { buildSessionsExport, exportHashKey, readExportHashPaths } from './export.ts'
-import { formatOptimizeReport, readPackageScripts } from './optimize.ts'
+import { formatOptimizeReport } from './finding-view.ts'
+import { readPackageScripts } from './optimize.ts'
 import { resolveCheckout, resolveRepoRoot, sessionsDbPath } from './paths.ts'
 import {
   comparePeriods,
@@ -254,6 +255,7 @@ async function runSessionsView(
   if (compare && versions) throw new UsageError('--compare and --versions are two views; use one')
   if (optimize && compare) throw new UsageError('reeval sessions optimize takes no --compare')
   if (optimize && versions) throw new UsageError('reeval sessions optimize takes no --versions')
+  const promptId = optimize ? flags.prompt : undefined
   const scope: SessionsScope =
     flags.since !== undefined
       ? { sinceMs: sinceMs(flags.since), sinceLabel: flags.since }
@@ -284,7 +286,7 @@ async function runSessionsView(
   pruneExpiredSessions(dbPath, retention)
   // The TUI opens on the prices already on disk; a printed report waits up to 2s for fresh ones.
   const pricesRefreshed = refreshSessionPrices()
-  if (shouldUseSessionsTui(flags, isTTY)) {
+  if (promptId === undefined && shouldUseSessionsTui(flags, isTTY)) {
     const launch = io.launchTui ?? (await import('./tui.ts')).runSessionsTui
     return launch({
       cwd: io.cwd,
@@ -351,6 +353,17 @@ async function runSessionsView(
   }
 
   const report = reportFor(current)
+  if (promptId !== undefined) {
+    const finding = report.optimize.findings.find((f) => f.id === promptId)
+    if (!finding) {
+      throw new UsageError(
+        `No finding "${promptId}" in this window. Run reeval sessions optimize --json for the ids, with the same --harness, --period or --since.`,
+      )
+    }
+    if (!finding.agentPrompt) throw new UsageError(`Finding "${promptId}" has no agent prompt`)
+    io.out(finding.agentPrompt)
+    return 0
+  }
   if (optimize) {
     const window = 'sinceLabel' in scope ? `Last ${scope.sinceLabel}` : periodLabel(scope.period)
     io.out(
@@ -371,6 +384,8 @@ async function runSessionsView(
             repoRoot: report.repoRoot,
             window,
             sessions: report.totalSessions,
+            friction: report.insights.friction,
+            scope: { harness: flags.harness, period: flags.period, since: flags.since },
           }),
     )
     return 0
