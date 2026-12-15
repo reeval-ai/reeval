@@ -8,15 +8,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { osc52 } from '../src/sessions/clipboard.ts'
+import {
+  dismissFinding,
+  findingDismissalsPath,
+  readFindingDismissals,
+} from '../src/sessions/dismissals.ts'
 import { findingPrompt } from '../src/sessions/finding-prompt.ts'
 import {
-  dismissFriction,
   errorExcerpt,
   frictionDetailLines,
-  frictionDismissalsPath,
+  frictionFinding,
   frictionGuidance,
   frictionRowKey,
-  readFrictionDismissals,
 } from '../src/sessions/friction.ts'
 import { profilesOf } from '../src/sessions/harness-profile.ts'
 import type { FrictionItem } from '../src/sessions/insights.ts'
@@ -444,12 +447,15 @@ describe('row actions in the TUI', () => {
 })
 
 describe('dismissals', () => {
-  test('hide an item, from optimize too, until it fails again', () => {
+  test('hide a friction item with its finding, until it fails again', () => {
     const repo = moduleRepo()
-    const item = snapshotOf(repo).report.insights.friction[0] as FrictionItem
-    dismissFriction(dbPath, repo, frictionRowKey(item), 'fixed', '2026-12-03T00:00:00Z')
-    assert.equal(readFrictionDismissals(dbPath, repo).get(frictionRowKey(item))?.reason, 'fixed')
-    assert.equal(readFileSync(frictionDismissalsPath(dbPath)).length > 0, true)
+    const before = snapshotOf(repo).report
+    const item = before.insights.friction[0] as FrictionItem
+    const finding = frictionFinding(item, before.optimize.findings)
+    assert.ok(finding)
+    dismissFinding(dbPath, repo, finding.id, 'fixed', '2026-12-03T00:00:00Z')
+    assert.equal(readFindingDismissals(dbPath, repo).get(finding.id)?.reason, 'fixed')
+    assert.equal(readFileSync(findingDismissalsPath(dbPath)).length > 0, true)
 
     let report = snapshotOf(repo).report
     assert.equal(report.insights.friction.length, 0)
@@ -471,5 +477,25 @@ describe('dismissals', () => {
     report = snapshotOf(repo).report
     assert.equal(report.insights.friction.length, 1, 'back once it recurs')
     assert.equal(report.insights.frictionDismissed, 0)
+    assert.ok(report.optimize.findings.some((f) => f.id === finding.id))
+    assert.deepEqual(report.optimize.dismissed, [])
+  })
+
+  test('f on an Optimize row dismisses its finding, which no friction row covers', () => {
+    const repo = moduleRepo()
+    let st = createInitialTuiState(snapshotOf(repo))
+    st = reduceTuiKey(st, { input: 'o', columns: 140 })
+    st = reduceTuiKey(st, { input: '', return: true, columns: 140 })
+    const row = st.dashboard.row
+    assert.ok(row)
+    st = reduceTuiKey(st, { input: 'x', columns: 140 })
+    assert.deepEqual(st.pendingAct, { type: 'dismiss', key: row, reason: 'not-a-problem' })
+    dismissFinding(dbPath, repo, row, 'not-a-problem')
+    const report = snapshotOf(repo).report
+    assert.ok(!report.optimize.findings.some((f) => f.id === row))
+    assert.deepEqual(
+      report.optimize.dismissed.map((d) => d.id),
+      [row],
+    )
   })
 })

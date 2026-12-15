@@ -11,6 +11,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { Price } from '../prices.ts'
 import { formatDuration, plural } from '../text.ts'
 import { isFailed, isToolEvent, parseCommand } from './calls.ts'
+import type { FindingDismissal } from './dismissals.ts'
 import { listSliceTurns, openEvidenceDb } from './evidence.ts'
 import { findingPrompt } from './finding-prompt.ts'
 import { frictionGuidance } from './guidance.ts'
@@ -211,6 +212,14 @@ export type OptimizeSummary = {
 export type OptimizeReport = {
   findings: Finding[]
   summary: OptimizeSummary
+  /** Findings left out because the user dismissed them and they haven't happened since. */
+  dismissed: DismissedFinding[]
+}
+
+export type DismissedFinding = FindingDismissal & {
+  id: string
+  /** For a friction finding, the `frictionKey` of each friction item it merges. */
+  frictionKeys?: string[]
 }
 
 export type McpServer = { name: string; configPath: string; harness: SessionHarness }
@@ -238,6 +247,8 @@ export type OptimizeInput = {
   snapshotFiles: readonly ContextFileSnapshot[]
   pricer: SessionPricer
   env: OptimizeEnvironment
+  /** The repository's dismissed findings, by id. */
+  dismissals?: ReadonlyMap<string, FindingDismissal>
 }
 
 export const emptyOptimizeEnvironment = (): OptimizeEnvironment => ({
@@ -448,6 +459,31 @@ const eagerFor = (f: ContextFileSnapshot, harness: SessionHarness): number =>
     : harness === 'cursor'
       ? f.eagerTokensCursor
       : f.eagerTokensClaude
+
+/**
+ * Whether a dismissed finding happened again since it was dismissed: a friction finding failed
+ * again, a session behind it started later, or, for a finding with no sessions marked fixed, any
+ * session started later and it is still found. One marked not a problem with no sessions stays
+ * hidden.
+ */
+function recurred(
+  input: OptimizeInput,
+  d: FindingDismissal,
+  refs: ReadonlyArray<{ sessionId: string }>,
+  frictionKeys: readonly string[] | undefined,
+  startedAt: ReadonlyMap<string, number>,
+): boolean {
+  const at = Date.parse(d.at)
+  if (frictionKeys?.length) {
+    return input.insights.friction.some(
+      (i) =>
+        frictionKeys.includes(frictionKey(i.kind, i.fingerprint, i.errorSig)) &&
+        Date.parse(i.lastSeen) > at,
+    )
+  }
+  if (refs.length) return refs.some((r) => (startedAt.get(r.sessionId) ?? 0) > at)
+  return d.reason === 'fixed' && [...startedAt.values()].some((t) => t > at)
+}
 
 /** The harnesses of the sessions behind `refs`; with none, every harness with sessions here. */
 function harnessesOf(
@@ -1508,9 +1544,20 @@ export function computeOptimize(input: OptimizeInput): OptimizeReport {
   const seen = new Set<string>()
   const findings: Finding[] = []
   const asks = new Map<string, string | null>()
+  const dismissed: DismissedFinding[] = []
+  const startedAt = new Map(input.sessions.map((s) => [s.sessionId, Date.parse(s.startedAt)]))
   for (const { refs: r, ask, ...d } of drafts) {
     if (seen.has(d.id)) continue
     seen.add(d.id)
+    const dismissal = input.dismissals?.get(d.id)
+    if (dismissal && !recurred(input, dismissal, r, d.frictionKeys, startedAt)) {
+      dismissed.push({
+        id: d.id,
+        ...dismissal,
+        ...(d.frictionKeys ? { frictionKeys: d.frictionKeys } : {}),
+      })
+      continue
+    }
     asks.set(d.id, ask ?? null)
     const { sessions, count } = refs.list(r)
     findings.push({
@@ -1569,6 +1616,7 @@ export function computeOptimize(input: OptimizeInput): OptimizeReport {
       score,
       grade: score === null ? null : gradeOf(score),
     },
+    dismissed,
   }
 }
 

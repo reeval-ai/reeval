@@ -135,6 +135,7 @@ export function formatOptimizeReport(
       s.grade && s.score !== null ? `Setup grade ${s.grade} (${s.score}/100)` : null,
       `${plural(s.findings, 'finding')}${totals.length ? ` accounting for ${totals.join(' and ')}` : ''}`,
       `${s.measured} measured, ${s.estimated} estimated`,
+      r.dismissed.length ? `${r.dismissed.length} dismissed` : null,
     ]
       .filter(Boolean)
       .join('  ·  '),

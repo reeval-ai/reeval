@@ -109,6 +109,7 @@ export const FLAGS = {
   oracle: { type: 'string', optional: true },
   harness: { type: 'string' },
   prompt: { type: 'string' },
+  reason: { type: 'string' },
   spec: { type: 'string' },
   'no-interactive': { type: 'boolean' },
   markdown: { type: 'boolean' },
@@ -859,6 +860,18 @@ export const COMMANDS: Record<string, CommandSpec> = {
           },
           { flags: '--plain', help: 'Print the findings as text instead of the live TUI' },
           { flags: '--no-interactive', help: 'Print the findings as text instead of the live TUI' },
+          { flags: '--json', help: 'Output as JSON' },
+        ],
+      },
+      dismiss: {
+        flags: ['reason', 'json'],
+        positionals: 1,
+        usage: 'sessions dismiss <finding-id> --reason fixed|not-a-problem',
+        summary: 'Hide a finding until it happens again',
+        description:
+          'Mark a finding from reeval sessions optimize fixed or not a problem in this repository. It stays hidden, in the dashboard and in optimize, until it happens again: a failure after now, or a later session behind it',
+        options: [
+          { flags: '--reason <reason>', help: 'fixed or not-a-problem' },
           { flags: '--json', help: 'Output as JSON' },
         ],
       },

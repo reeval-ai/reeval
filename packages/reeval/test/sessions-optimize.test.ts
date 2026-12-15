@@ -880,6 +880,35 @@ describe('reeval sessions optimize', () => {
     )
   })
 
+  test('reeval sessions dismiss hides a finding by id, as the agent prompts say', async () => {
+    const repo = recordedRepo()
+    const optimize = async () => {
+      const out: string[] = []
+      await sessionsCommand({ json: true }, ['optimize'], { out: (s) => out.push(s), cwd: repo })
+      return JSON.parse(out.join('\n'))
+    }
+    const before = await optimize()
+    const failure = before.findings.find((f: Finding) => f.rule === 'recurring-failure')
+    assert.match(failure.agentPrompt, /reeval sessions dismiss '.*' --reason not-a-problem/)
+    await assert.rejects(
+      sessionsCommand({ reason: 'meh' }, ['dismiss', failure.id], { out: () => {}, cwd: repo }),
+      /--reason must be one of fixed, not-a-problem/,
+    )
+    const out: string[] = []
+    await sessionsCommand({ reason: 'not-a-problem' }, ['dismiss', failure.id], {
+      out: (s) => out.push(s),
+      cwd: repo,
+    })
+    assert.match(out.join('\n'), /hides it until it happens again/)
+    const after = await optimize()
+    assert.ok(!after.findings.some((f: Finding) => f.id === failure.id))
+    assert.deepEqual(
+      after.dismissed.map((d: { id: string }) => d.id),
+      [failure.id],
+    )
+    assert.equal(after.summary.findings, before.summary.findings - 1)
+  })
+
   test('--json in a repo with no sessions has no grade', async () => {
     const out: string[] = []
     await sessionsCommand({ json: true }, ['optimize'], {

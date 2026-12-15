@@ -19,17 +19,13 @@ import {
   summarizeCursorUsage,
 } from './cursor-usage.ts'
 import { listSessions, openSessionsDb, readLatestSnapshotHash, readSnapshotFiles } from './db.ts'
+import { readFindingDismissals } from './dismissals.ts'
 import { configuredEvidenceMode, evidenceDbPath } from './evidence.ts'
-import {
-  attachFrictionEvidence,
-  frictionDetailLines,
-  frictionMarkdownLines,
-  isDismissed,
-  readFrictionDismissals,
-} from './friction.ts'
+import { attachFrictionEvidence, frictionDetailLines, frictionMarkdownLines } from './friction.ts'
 import {
   computeSessionsInsights,
   FAILURE_KIND_LABELS,
+  frictionKey,
   MIN_TURNS_FOR_RELATIVE,
   type SessionsInsights,
 } from './insights.ts'
@@ -1065,21 +1061,14 @@ export function buildSessionsReport(options: {
       turnsBySession,
       agentsBySession,
     })
-    // Dismissed friction stays hidden, from optimize too, until it fails again.
-    const dismissals = readFrictionDismissals(dbPath, repoRoot)
-    const friction = computed.friction.filter((f) => !isDismissed(f, dismissals))
-    const insights: SessionsInsights = {
-      ...computed,
-      friction,
-      frictionDismissed: computed.friction.length - friction.length,
-    }
     const optimize = computeOptimize({
       repoRoot,
       sessions,
       eventsBySession,
       turnsBySession,
-      insights,
+      insights: computed,
       snapshotFiles,
+      dismissals: readFindingDismissals(dbPath, repoRoot),
       pricer: loadSessionPricer(options.env),
       env: loadOptimizeEnvironment(
         db,
@@ -1088,6 +1077,16 @@ export function buildSessionsReport(options: {
         evidenceDbPath(dbPath),
       ),
     })
+    // A dismissed finding's friction items stay hidden with it, until it happens again.
+    const hiddenKeys = new Set(optimize.dismissed.flatMap((d) => d.frictionKeys ?? []))
+    const friction = computed.friction.filter(
+      (f) => !hiddenKeys.has(frictionKey(f.kind, f.fingerprint, f.errorSig)),
+    )
+    const insights: SessionsInsights = {
+      ...computed,
+      friction,
+      frictionDismissed: computed.friction.length - friction.length,
+    }
 
     return {
       repoRoot,

@@ -525,6 +525,8 @@ Options:
 
 Commands:
   optimize                  Rank what costs agents tokens, time and retries, with a fix for each
+  dismiss <finding-id> --reason fixed|not-a-problem
+                            Hide a finding until it happens again
   evidence <session>[#turn]
                             Print the evidence behind a session's flagged turns, or one turn
   export --dry-run          Print the allowlisted session fields an export would send off this machine
@@ -604,6 +606,22 @@ Options:
 ```
 
 [//]: # (/generated:cli-help:sessions-optimize)
+
+## `reeval sessions dismiss`
+
+[//]: # (generated:cli-help:sessions-dismiss)
+
+```text
+Usage: reeval sessions dismiss <finding-id> --reason fixed|not-a-problem [options]
+
+Mark a finding from reeval sessions optimize fixed or not a problem in this repository. It stays hidden, in the dashboard and in optimize, until it happens again: a failure after now, or a later session behind it
+
+Options:
+  --reason <reason>         fixed or not-a-problem
+  --json                    Output as JSON
+```
+
+[//]: # (/generated:cli-help:sessions-dismiss)
 
 ## `reeval sessions evidence`
 

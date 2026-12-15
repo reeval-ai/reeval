@@ -27,6 +27,7 @@ import {
   writeCursorUsageSyncState,
 } from './cursor-usage.ts'
 import { listRepoRoots, listSessions, openSessionsDb } from './db.ts'
+import { DISMISS_REASONS, type DismissReason, dismissFinding } from './dismissals.ts'
 import { evidenceDbPath, readEvidenceMode, transcriptRetentionWarning } from './evidence.ts'
 import { formatEvidence, readEvidence } from './evidence-view.ts'
 import { buildSessionsExport, exportHashKey, readExportHashPaths } from './export.ts'
@@ -121,13 +122,14 @@ export async function sessionsCommand(
   if (sub === 'optimize') return runSessionsView(flags, io, { optimize: true })
   if (sub === 'export') return runExport(flags, io)
   if (sub === 'evidence') return runEvidence(flags, rest, io)
+  if (sub === 'dismiss') return runDismiss(flags, rest, io)
   if (sub === 'uninstall') return runUninstall(flags, io)
   if (sub === 'cursor-usage') return runCursorUsage(flags, rest, io)
   if (sub === 'to-eval') return runToEval(flags, rest, io)
   // Hooks an older reeval installed still call this; sessions are read from disk instead.
   if (sub === '_hook') return 0
   throw new UsageError(
-    `Unknown command "sessions ${sub}". Use reeval sessions, or reeval sessions optimize, evidence, export, uninstall, cursor-usage or to-eval.`,
+    `Unknown command "sessions ${sub}". Use reeval sessions, or reeval sessions optimize, dismiss, evidence, export, uninstall, cursor-usage or to-eval.`,
   )
 }
 
@@ -154,6 +156,26 @@ function scopeOf(flags: Flags): SessionsScope {
   return flags.since !== undefined
     ? { sinceMs: sinceMs(flags.since), sinceLabel: flags.since }
     : { period: flags.period !== undefined ? parseSessionPeriod(flags.period) : 'all' }
+}
+
+async function runDismiss(flags: Flags, args: string[], io: SessionsIo): Promise<number> {
+  const [id] = args
+  const reason = flags.reason
+  if (!id || !reason) {
+    throw new UsageError('Usage: reeval sessions dismiss <finding-id> --reason fixed|not-a-problem')
+  }
+  if (!DISMISS_REASONS.includes(reason as DismissReason)) {
+    throw new UsageError(`--reason must be one of ${DISMISS_REASONS.join(', ')} (got ${reason})`)
+  }
+  const repoRoot = resolveRepoRoot(io.cwd)
+  const at = new Date().toISOString()
+  dismissFinding(io.dbPath ?? sessionsDbPath(), repoRoot, id, reason as DismissReason, at)
+  io.out(
+    flags.json
+      ? JSON.stringify({ repoRoot, id, reason, at }, null, 2)
+      : `Dismissed ${id} as ${reason === 'fixed' ? 'fixed' : 'not a problem'}. reeval sessions hides it until it happens again.`,
+  )
+  return 0
 }
 
 async function runEvidence(flags: Flags, args: string[], io: SessionsIo): Promise<number> {

@@ -13,14 +13,9 @@ import {
   thrashTotal,
   YIELD_CATEGORIES,
 } from './branches.ts'
+import type { DismissReason } from './dismissals.ts'
 import { findingLines } from './finding-view.ts'
-import {
-  type DismissReason,
-  frictionDetailLines,
-  frictionFinding,
-  frictionRowKey,
-  frictionShown,
-} from './friction.ts'
+import { frictionDetailLines, frictionFinding, frictionRowKey, frictionShown } from './friction.ts'
 import type { OneShotRate } from './one-shot.ts'
 import { type FindingCost, GROUP_TITLES } from './optimize.ts'
 import { localDate, localDateTime } from './period.ts'
@@ -238,6 +233,10 @@ function sessionsBox(r: SessionsReport): DashboardBox {
   }
 }
 
+/** A row's `dismissKey`, when it maps to a finding. */
+const dismissKeyOf = (id: string | undefined): { dismissKey?: string } =>
+  id ? { dismissKey: id } : {}
+
 /** Key hints under an opened row that can be acted on. */
 export const ROW_ACTION_HINT =
   'p copy agent prompt  ·  a ask claude  ·  f fixed  ·  x not a problem'
@@ -274,7 +273,7 @@ function frictionBox(r: SessionsReport): DashboardBox {
       ],
       sessionId: f.sessionIds[0] ?? null,
       prompt: frictionFinding(f, findings)?.agentPrompt ?? null,
-      dismissKey: frictionRowKey(f),
+      ...dismissKeyOf(frictionFinding(f, findings)?.id),
       wrapDetail: true,
     })),
     empty: dismissed
@@ -493,6 +492,7 @@ function contextBox(r: SessionsReport): DashboardBox {
       detail: findingLines(f, { friction: r.insights.friction, prompt: 'inline' }),
       sessionId: null,
       prompt: f.agentPrompt,
+      dismissKey: f.id,
       wrapDetail: true,
     })),
     empty: 'No context findings.',
@@ -514,6 +514,7 @@ function optimizeBox(r: SessionsReport): DashboardBox {
             .map((g) => `${s.byGroup[g]} ${GROUP_TITLES[g].toLowerCase()}`),
           s.usd !== null ? `~$${s.usd.toFixed(2)}` : null,
           s.timeMs ? shortDuration(s.timeMs) : null,
+          r.optimize.dismissed.length ? `${r.optimize.dismissed.length} dismissed` : null,
         ]
           .filter(Boolean)
           .join('  ·  ')
@@ -526,6 +527,7 @@ function optimizeBox(r: SessionsReport): DashboardBox {
       detail: findingLines(f, { friction: r.insights.friction, prompt: 'inline' }),
       sessionId: null,
       prompt: f.agentPrompt,
+      dismissKey: f.id,
       wrapDetail: true,
     })),
     empty: 'No findings.',

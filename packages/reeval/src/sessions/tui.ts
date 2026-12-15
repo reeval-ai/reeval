@@ -7,7 +7,7 @@ import { createElement as h, useCallback, useEffect, useRef, useState } from 're
 import { redactSecrets } from '../redact.ts'
 import { colors, depthOf } from '../ui/colors.ts'
 import { copyPromptNotice, copyToClipboard, onPath, osc52 } from './clipboard.ts'
-import { dismissFriction } from './friction.ts'
+import { dismissFinding } from './dismissals.ts'
 import { resolveRepoRoot, sessionsDbPath } from './paths.ts'
 import { type SessionsScope, sameScope } from './period.ts'
 import { configuredRetention, type RetentionInfo } from './retention.ts'
@@ -198,8 +198,8 @@ function SessionsTuiApp({ initial, optimize, builder, dbPath, launch, terminal }
       }
     } else {
       try {
-        dismissFriction(dbPath, actRepo, act.key, act.reason)
-        notice = `Marked ${act.reason === 'fixed' ? 'fixed' : 'not a problem'}: hidden until it fails again.`
+        dismissFinding(dbPath, actRepo, act.key, act.reason)
+        notice = `Marked ${act.reason === 'fixed' ? 'fixed' : 'not a problem'}: hidden until it happens again.`
         void refresh(true)
       } catch (error) {
         notice = `Could not save the dismissal: ${(error as Error).message}`
