@@ -550,7 +550,7 @@ importers:
         specifier: 1.0.213
         version: 1.0.213(patch_hash=7a2190598b25474142e85d4909b2fcea9d87b5c176c5dff267baa81b16030cb9)(zod@4.6.7)
       '@reeval/harness-antigravity':
-        specifier: workspace:0.1.20
+        specifier: workspace:0.1.21
         version: link:../harness-antigravity
       '@reeval/harness-codex':
         specifier: workspace:0.1.15
@@ -889,7 +889,7 @@ importers:
         specifier: workspace:*
         version: link:../agents
       '@reeval/harness-antigravity':
-        specifier: workspace:0.1.20
+        specifier: workspace:0.1.21
         version: link:../harness-antigravity
       '@reeval/harness-codex':
         specifier: workspace:0.1.15

@@ -1,16 +1,16 @@
 import type { HarnessV1Bootstrap } from '@ai-sdk/harness'
 
 /** The CLI build the bootstrap installs. Bump it with every checksum from the release. */
-export const ANTIGRAVITY_CLI_VERSION = '1.5.27'
+export const ANTIGRAVITY_CLI_VERSION = '1.5.31'
 
 /**
  * The sha256 of each release asset the bootstrap installs: Linux's for each arch, and macOS's
  * for Apple Silicon (a Tart VM), from the release assets' `digest`.
  */
 export const ANTIGRAVITY_CLI_SHA256 = {
-  x64: '7265b9b1ce68fce4e5b29e12bcfbb2c67a04c675d5b1f7698ed6d693e93422d2',
-  arm64: 'bd48b7c4d813475221540ed0dc6e1b7bdc5403f7a7542dab0a7f420bd44ae54d',
-  'darwin-arm64': '911dbc2c047cda9bf7fd70e383fe4d6f6ca57d051d17104a1b357ed70ba4ac18',
+  x64: '5aa8b7ef5fe9c5d008bfceeb9db6ad9519f5a4be4b32d15711e5991e9138d076',
+  arm64: '821aa8ed33fc494b53f178b1a77b6fb9e9bbb4fd3f9e41ea32fb6ded19be4d08',
+  'darwin-arm64': '34752db78cee0e846f225385ed9d8d5db021a06c106758638b778fdccdd65d51',
 } as const
 
 /** Relative to the harness state directory, `$HOME/.ai-sdk-harness`. */

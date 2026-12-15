@@ -49,7 +49,7 @@ export const HARNESS_PACKAGES: Record<
   },
   antigravity: {
     name: '@reeval/harness-antigravity',
-    version: '0.1.20',
+    version: '0.1.21',
   },
   opencode: {
     name: '@reeval/harness-opencode',
