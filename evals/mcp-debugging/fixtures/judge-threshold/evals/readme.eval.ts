@@ -1,4 +1,4 @@
-import { defineEval, regression } from 'reeval'
+import { allPass, defineEval } from 'reeval'
 import { hasFile, judge } from 'reeval/graders'
 
 export default defineEval({
@@ -10,7 +10,8 @@ export default defineEval({
       score: { fully: 1, mostly: 0.8, 'not at all': 0 },
     }),
   ],
-  target: regression(0.95),
+  gate: allPass(),
+  minScore: 0.95,
   task: async (c) => {
     await c.send('Write README.md explaining how to add a note with notes.js.')
   },

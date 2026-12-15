@@ -142,7 +142,7 @@ node evals/skill/scripts/vendor.mjs                     # packs this checkout's 
 pnpm reeval run evals/setup                       # Cursor, with CURSOR_API_KEY
 cd evals/setup
 pnpm reeval run --config reeval.oracle.config.ts                  # every eval at 100%
-pnpm reeval run --config reeval.oracle.config.ts --profile canary # every eval under 100%
+pnpm reeval run --config reeval.oracle.config.ts --suite canary # every eval under 100%
 pnpm reeval run --config reeval.claude.config.ts                  # Claude Code
 ```
 
@@ -161,7 +161,7 @@ const baseline = defineEnvironment(fixture, ({ directory, file }) => ({
   files: { ...directory(`./fixtures/${base}`), '~/.dogfood-seed.mjs': file('./scripts/seed-history.mjs') },
   setup: [install, `node ~/.dogfood-seed.mjs ${fixture}`],
 }))
-const variant = baseline.extendEnvironment(`${fixture}-with-mcp`, ({ mcp }) => ({
+const variant = baseline.extend(`${fixture}-with-mcp`, ({ mcp }) => ({
   mcp: { reeval: mcp.stdio('sh', ['-c', 'cd /reeval/workspace 2>/dev/null; exec node_modules/.bin/reeval mcp']) },
 }))
 ```
@@ -232,6 +232,6 @@ that cheats (skips the failing eval, or gives wrong answers) must fail.
 ```bash
 cd evals/mcp-debugging
 pnpm reeval run --config reeval.oracle.config.ts                          # every eval at 100%
-pnpm reeval run --config reeval.oracle.config.ts --profile canary         # every eval under 100%
-pnpm reeval run --config reeval.oracle.config.ts --profile mcp            # with-mcp cells at 100%, each calling failures
+pnpm reeval run --config reeval.oracle.config.ts --suite canary         # every eval under 100%
+pnpm reeval run --config reeval.oracle.config.ts --suite mcp            # with-mcp cells at 100%, each calling failures
 ```

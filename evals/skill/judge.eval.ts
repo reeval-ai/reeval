@@ -28,8 +28,8 @@ export default defineEval({
     }),
     defineGrader('fails-the-run-on-a-miss', {
       grade: (c) => {
-        const target = planOf(c)?.evals[0]?.target
-        return target?.kind === 'regression' || target?.blocking === true
+        const planned = planOf(c)?.evals[0]
+        return planned?.gated === true && planned.gates.length > 0
       },
     }),
     hasFile(source, /README\.md/, { name: 'checks-readme-md-deterministically' }),

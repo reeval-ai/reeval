@@ -1,6 +1,6 @@
 import { defineConfig } from 'reeval'
 import { fakeAgent } from 'reeval/agent'
-import { fakeAnalysis, fakeJudge } from 'reeval/judge'
+import { fakeExplain, fakeJudge } from 'reeval/judge'
 import { fakeSandbox } from 'reeval/sandbox'
 
 export default defineConfig({
@@ -10,5 +10,5 @@ export default defineConfig({
   }),
   sandbox: fakeSandbox(),
   judge: { model: fakeJudge({ score: 0.9 }) },
-  analysis: { model: fakeAnalysis({ vote: 'tie' }) },
+  explain: { model: fakeExplain({ vote: 'tie' }) },
 })

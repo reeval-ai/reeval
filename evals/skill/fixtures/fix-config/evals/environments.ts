@@ -2,6 +2,6 @@ import { defineEnvironment } from 'reeval'
 
 export const plain = defineEnvironment('plain', {})
 
-export const withDocs = plain.extendEnvironment('with-docs', ({ file }) => ({
+export const withDocs = plain.extend('with-docs', ({ file }) => ({
   files: { 'docs/api.md': file('../docs/api.md') },
 }))
