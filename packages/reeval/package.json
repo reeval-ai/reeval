@@ -228,7 +228,7 @@
     "@reeval/agents": "workspace:*",
     "@reeval/harness-antigravity": "workspace:0.1.21",
     "@reeval/harness-codex": "workspace:0.1.16",
-    "@reeval/harness-cursor-sdk": "workspace:0.1.10",
+    "@reeval/harness-cursor-sdk": "workspace:0.1.11",
     "@reeval/harness-fx": "workspace:0.1.18",
     "@reeval/harness-goose": "workspace:0.1.20",
     "@reeval/harness-grok-build": "workspace:0.1.16",
