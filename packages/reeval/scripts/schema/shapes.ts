@@ -185,6 +185,13 @@ export type PlanShape = { name: string; file: string; type: string; where: strin
 
 export const PLAN_SHAPES: PlanShape[] = [
   {
+    name: 'sessions-export',
+    file: 'src/contract/sessions-export.ts',
+    type: 'SessionsExport',
+    where:
+      'What reeval sessions export sends off the machine: the allowlist, so a new field fails here until added deliberately',
+  },
+  {
     name: 'declaration',
     file: 'src/declaration.ts',
     type: 'DeclarationTree',

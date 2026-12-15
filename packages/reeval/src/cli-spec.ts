@@ -857,6 +857,23 @@ export const COMMANDS: Record<string, CommandSpec> = {
           { flags: '--json', help: 'Output as JSON' },
         ],
       },
+      export: {
+        flags: ['dry-run', 'since', 'period', 'harness'],
+        positionals: 0,
+        usage: 'sessions export --dry-run',
+        summary: 'Print the allowlisted session fields an export would send off this machine',
+        description:
+          'Print, as JSON, the only session fields reeval would ever send off this machine: counts, durations, tokens, cost, models, tool names, programs, failure kinds, turn reactions, prompt-shape buckets and repo-relative paths. Never prompts, replies, errors, commands or absolute paths; branch names are hashed. Set sessions.exportHashPaths: true in config.yaml to hash paths and skill names too. Reads new transcripts into the local store first, like reeval sessions',
+        options: [
+          { flags: '--dry-run', help: 'Print what would be sent (required: nothing is sent yet)' },
+          { flags: '--since <duration>', help: 'Only sessions in the last duration, e.g. 7d' },
+          {
+            flags: '--period <name>',
+            help: 'Only sessions started in today, 7d, 30d, month (local days) or all (default)',
+          },
+          { flags: '--harness <name>', help: 'Only claude-code or cursor' },
+        ],
+      },
       uninstall: {
         flags: ['dry-run', 'json'],
         positionals: 0,
