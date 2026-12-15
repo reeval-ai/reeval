@@ -12,12 +12,14 @@ import {
   dismissFriction,
   errorExcerpt,
   frictionAgentPrompt,
+  frictionDetailLines,
   frictionDismissalsPath,
   frictionGuidance,
   frictionRowKey,
   readFrictionDismissals,
 } from '../src/sessions/friction.ts'
 import type { FrictionItem } from '../src/sessions/insights.ts'
+import type { Finding } from '../src/sessions/optimize.ts'
 import { formatSessionsMarkdown, formatSessionsReport } from '../src/sessions/report.ts'
 import {
   buildDashboardBoxes,
@@ -266,6 +268,34 @@ describe('guidance', () => {
       ['.claude/settings.json', '.claude/settings.json + AGENTS.md', 'dismiss'],
     )
     assert.match(g.options[0]?.change ?? '', /"Bash\(gh pr merge:\*\)" to permissions\.allow/)
+  })
+
+  test("denied leaves out optimize's permission fix, which the options already state", () => {
+    const finding = {
+      id: 'permission-denied:gh pr merge <arg>',
+      rule: 'permission-denied',
+      fixKind: 'mechanical',
+      fix: 'If it is safe, add "Bash(gh pr merge:*)" to permissions.allow in .claude/settings.json.',
+      frictionKeys: [`shell\u0000${base.fingerprint}\u0000${base.errorSig}`],
+    } as unknown as Finding
+    const g = frictionGuidance(base, [finding])
+    assert.equal(g.mechanical, null)
+    assert.ok(!frictionDetailLines(base, [finding]).some((l) => l.startsWith('Fix:')))
+    // Another kind keeps a mechanical fix, which names what the generic options can't.
+    const notFound = {
+      ...base,
+      fingerprint: 'tsx <arg>',
+      errorSig: 'tsx: command not found',
+      failureKind: 'not_found' as const,
+    }
+    const cnf = {
+      ...finding,
+      id: 'command-not-found:tsx',
+      rule: 'command-not-found',
+      fix: 'Add to AGENTS.md: "Run tsx through `pnpm exec tsx`".',
+      frictionKeys: [`shell\u0000tsx <arg>\u0000tsx: command not found`],
+    } as unknown as Finding
+    assert.equal(frictionGuidance(notFound, [cnf]).mechanical, cnf.fix)
   })
 
   test('check_failed says it is usually the task, shell_syntax offers the global file', () => {

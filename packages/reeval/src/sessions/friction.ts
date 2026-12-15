@@ -224,7 +224,8 @@ export function frictionGuidance(
       const rule = shell ? permissionRuleFor(item.fingerprint) : item.fingerprint
       return {
         cause: 'The harness, a hook, a sandbox or the user refused the call.',
-        mechanical,
+        // Optimize's permission fix is the first two options below, word for word.
+        mechanical: finding?.rule === 'permission-denied' ? null : mechanical,
         options: [
           {
             target: SETTINGS,
