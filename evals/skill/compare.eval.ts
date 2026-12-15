@@ -9,10 +9,10 @@ const task =
   PREAMBLE +
   'evals/landing.eval.ts builds a landing page and screenshots it as `home`. Turn it into a ' +
   'skill comparison: the baseline has no skill, the variant gets the design skill in ' +
-  "skills/design, 2 trials per cell. Add a question asking which environment's landing page follows " +
-  "the design guidelines more closely, and let the question see each side's `home` " +
-  'screenshot. Keep the existing grader. `npx reeval run --dry-run` must plan it and it must ' +
-  "typecheck with `npx tsc -p .`; you don't need to run it."
+  "skills/design, 2 trials per cell. Add a pairwise question asking which environment's landing " +
+  'page follows the design guidelines more closely. Keep the existing capture and grader. ' +
+  '`npx reeval run --dry-run` must plan it and it must typecheck with `npx tsc -p .`; you ' +
+  "don't need to run it."
 
 const question = (c: Parameters<typeof planOf>[0]) => planOf(c)?.evals[0]?.questions[0]
 
@@ -37,12 +37,8 @@ export default defineEval({
       grade: (c) => /design/i.test(question(c)?.question ?? ''),
     }),
     defineGrader('pairs-the-two-environments', {
-      grade: (c) => question(c)?.across.includes('environment') ?? false,
+      grade: (c) => question(c)?.pairwise === true,
     }),
-    defineGrader('the-question-sees-screenshots', {
-      grade: (c) => question(c)?.shows.includes('artifacts') ?? false,
-    }),
-    hasFile(source, /artifacts:\s*(\[\s*['"`]home['"`]|true)/, { name: 'the-home-screenshot' }),
     hasFile(source, /capture\(/, { name: 'keeps-the-capture' }),
     hasFile(source, /skills\/design/, { name: 'uses-the-design-skill' }),
   ],

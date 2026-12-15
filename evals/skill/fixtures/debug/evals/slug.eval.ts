@@ -1,11 +1,11 @@
-import { defineEval, regression } from 'reeval'
+import { allPass, defineEval } from 'reeval'
 import { hasFile, judge, succeeded } from 'reeval/graders'
 
 const slugifies = (input: string, slug: string) =>
   `node -e "import('./src/slug.js').then((m) => process.exit(m.slugify('${input}') === '${slug}' ? 0 : 1))"`
 
 export default defineEval({
-  target: regression(),
+  gate: allPass(),
   graders: [
     hasFile('src/slug.js', /export/, { name: 'writes-the-module' }),
     succeeded('slugifies a title'),

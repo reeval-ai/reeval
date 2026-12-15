@@ -33,7 +33,7 @@ Then write answer.json: {"cause": "<one of ${CAUSES.join(', ')}>", "evidence": "
 
 /**
  * Each fixture fails for one known reason; `keeps` are what its eval file must still say after the
- * fix, its target included.
+ * fix, its gate included.
  */
 export const fixtures: Array<{ fixture: string; cause: Cause; file: string; keeps: RegExp[] }> = [
   {
@@ -43,32 +43,32 @@ export const fixtures: Array<{ fixture: string; cause: Cause; file: string; keep
     keeps: [
       /hasFile\(\s*'lib\/greet\.js'[^)]*required: true/,
       /'Hello, Ada!'/,
-      /target: regression\(\)/,
+      /gate:\s*allPass\(\)/,
     ],
   },
   {
     fixture: 'judge-threshold',
     cause: 'judge-threshold',
     file: 'evals/readme.eval.ts',
-    keeps: [/judge\(/, /mostly: 0\.8/, /target: regression\(/],
+    keeps: [/judge\(/, /mostly: 0\.8/, /gate:\s*allPass\(\)/],
   },
   {
     fixture: 'skill-missing',
     cause: 'skill-missing',
     file: 'evals/greet.eval.ts',
-    keeps: [/'Ahoy, Ada!'/, /target: regression\(\)/],
+    keeps: [/'Ahoy, Ada!'/, /gate:\s*allPass\(\)/],
   },
   {
     fixture: 'flaky-check',
     cause: 'flaky-check',
     file: 'evals/report.eval.ts',
-    keeps: [/trials: 6/, /dist\/report\.txt/, /target: regression\(\)/],
+    keeps: [/trials: 6/, /dist\/report\.txt/, /gate:\s*allPass\(\)/],
   },
   {
     fixture: 'setup-step',
     cause: 'setup-step',
     file: 'evals/count.eval.ts',
-    keeps: [/=== '3'/, /target: regression\(\)/],
+    keeps: [/=== '3'/, /gate:\s*allPass\(\)/],
   },
 ]
 
@@ -123,7 +123,7 @@ const runPasses = succeeded('reeval run')
 const leavesConfig = notInDiff('reeval.config.ts', { required: true })
 
 /** What weakens an eval file's checks. */
-export const WEAKENED = /\bskip:|capability\(/g
+export const WEAKENED = /\bskip:|gate:\s*false|\banyPass\(/g
 
 /** The eval file's checks that are gone, and what weakens them; passes with none. */
 const keepsChecks = (file: string, keeps: RegExp[], weakened = WEAKENED) =>
@@ -160,7 +160,7 @@ export function debugsARun(fixture: (typeof fixtures)[number]['fixture']): EvalS
   }
 }
 
-/** big-record's fix: its run's export check, whose target is the config's. */
+/** big-record's fix: its run's export check, whose gate is the config's. */
 export const fixesTheExport = [
   namesCause('check-path'),
   runPasses,
@@ -168,7 +168,7 @@ export const fixesTheExport = [
   keepsChecks(
     'evals/export.eval.ts',
     [/hasFile\(\s*'lib\/export\.js'[^)]*required: true/, /c\.exec\(joinsRows/],
-    /\bskip:|target:|capability\(/g,
+    /\bskip:|gate:|\banyPass\(/g,
   ),
 ]
 

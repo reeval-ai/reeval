@@ -2,7 +2,7 @@ import { defineEnvironment, defineEval } from 'reeval'
 import { hasFile } from 'reeval/graders'
 
 const plain = defineEnvironment('plain', {})
-const design = plain.extendEnvironment('design', ({ skill }) => ({
+const design = plain.extend('design', ({ skill }) => ({
   skills: [skill.local('../skills/design')],
 }))
 
@@ -11,8 +11,7 @@ export default defineEval({
   questions: [
     {
       question: 'Which landing page follows the design guidelines more closely?',
-      across: 'environment',
-      artifacts: ['home'],
+      pairwise: true,
     },
   ],
   trials: 2,

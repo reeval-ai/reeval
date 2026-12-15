@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { defineEnvironment } from 'reeval'
 
 /**
@@ -5,7 +6,11 @@ import { defineEnvironment } from 'reeval'
  * when REEVAL_DOGFOOD_TARBALL names one, else this published version. Fake runs use the
  * workspace's.
  */
-const PUBLISHED = '0.9.0'
+const PUBLISHED = (
+  JSON.parse(
+    readFileSync(new URL('../../packages/reeval/package.json', import.meta.url), 'utf8'),
+  ) as { version: string }
+).version
 const tarball = process.env.REEVAL_DOGFOOD_TARBALL
 
 const install = `set -e
@@ -47,7 +52,7 @@ export function brokenProject(fixture: string, history?: { base: string }) {
         : { run: seedFailingRun, timeout: '3m' },
     ],
   }))
-  const variant = baseline.extendEnvironment(`${fixture}-with-mcp`, ({ mcp }) => ({
+  const variant = baseline.extend(`${fixture}-with-mcp`, ({ mcp }) => ({
     mcp: {
       // reeval mcp reads the config of the directory it starts in, which the harness picks.
       reeval: mcp.stdio('sh', [

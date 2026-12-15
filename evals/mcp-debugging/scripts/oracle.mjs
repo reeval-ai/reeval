@@ -29,7 +29,7 @@ const fixes = {
   ],
   'judge-threshold': [
     'evals/readme.eval.ts',
-    () => edit('evals/readme.eval.ts', 'regression(0.95)', 'regression(0.8)'),
+    () => edit('evals/readme.eval.ts', 'minScore: 0.95', 'minScore: 0.8'),
   ],
   'setup-step': [
     'evals/count.eval.ts',

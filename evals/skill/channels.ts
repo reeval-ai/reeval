@@ -25,16 +25,16 @@ const WORKSPACE = '/reeval/workspace'
  * pages in `reeval-docs/`, and `reeval mcp` (run history only) as an MCP server.
  */
 export function channels(base: Environment) {
-  const skillCurrent = base.extendEnvironment('skill-current', ({ skill }) => ({
+  const skillCurrent = base.extend('skill-current', ({ skill }) => ({
     skills: [skill.local('./vendor/skill-current/reeval')],
   }))
-  const skillSplit = base.extendEnvironment('skill-split', ({ skill }) => ({
+  const skillSplit = base.extend('skill-split', ({ skill }) => ({
     skills: [skill.local('../../skills/reeval')],
   }))
-  const docs = base.extendEnvironment('docs', ({ directory }) => ({
+  const docs = base.extend('docs', ({ directory }) => ({
     files: directory('./vendor/docs', { into: 'reeval-docs' }),
   }))
-  const mcp = base.extendEnvironment('mcp', ({ mcp }) => ({
+  const mcp = base.extend('mcp', ({ mcp }) => ({
     mcp: {
       reeval: mcp.stdio('node', [
         `${WORKSPACE}/node_modules/reeval/dist/cli.js`,

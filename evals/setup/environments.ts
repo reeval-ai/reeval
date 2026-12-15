@@ -59,10 +59,10 @@ function start(target: Target): Environment {
  */
 export function environments(target: Target) {
   const base = start(target)
-  const baseline = base.extendEnvironment(`${target}-reeval-skill`, ({ skill }) => ({
+  const baseline = base.extend(`${target}-reeval-skill`, ({ skill }) => ({
     skills: [skill.local('../../skills/reeval')],
   }))
-  const variant = base.extendEnvironment(`${target}-setup`, ({ skill }) => ({
+  const variant = base.extend(`${target}-setup`, ({ skill }) => ({
     skills: [skill.local('../../skills/reeval'), skill.local('../../skills/setup')],
   }))
   return { baseline: baseline, variants: [variant] }

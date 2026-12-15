@@ -10,7 +10,7 @@ if [ -d skills/supabase-postgres-best-practices ]; then
   cat > evals/environments.ts <<'EOF'
 import { defineEnvironment } from 'reeval'
 export const plain = defineEnvironment('plain', { files: { '.gitignore': 'node_modules/\n' } })
-export const withSkill = plain.extendEnvironment('with-postgres-skill', ({ skill }) => ({
+export const withSkill = plain.extend('with-postgres-skill', ({ skill }) => ({
   skills: [skill.local('../skills/supabase-postgres-best-practices')],
 }))
 EOF
@@ -31,7 +31,7 @@ elif [ -d skills/firestore-rules-creation ]; then
 import { defineEnvironment, defineEval } from 'reeval'
 import { hasFile } from 'reeval/graders'
 const plain = defineEnvironment('plain', {})
-const withSkill = plain.extendEnvironment('with-rules-skill', ({ skill }) => ({
+const withSkill = plain.extend('with-rules-skill', ({ skill }) => ({
   skills: [skill.local('../skills/firestore-rules-creation')],
 }))
 export default defineEval({
@@ -49,7 +49,7 @@ export const repo = defineEnvironment('firebase-tools', ({ directory }) => ({
   files: directory('..', { glob: ['!.env*', '!.reeval/', '!evals/', '!reeval.config.*', '!GEMINI.md'] }),
   setup: [{ run: 'npm ci --no-audit --no-fund --ignore-scripts', timeout: '10m' }],
 }))
-export const withRules = repo.extendEnvironment('with-gemini-md', ({ file }) => ({
+export const withRules = repo.extend('with-gemini-md', ({ file }) => ({
   rules: file('../GEMINI.md'),
 }))
 EOF

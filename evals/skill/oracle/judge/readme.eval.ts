@@ -1,8 +1,8 @@
-import { defineEval, regression } from 'reeval'
+import { allPass, defineEval } from 'reeval'
 import { hasFile, judge } from 'reeval/graders'
 
 export default defineEval({
-  target: regression(),
+  gate: allPass(),
   graders: [
     hasFile('README.md', /--help/, { name: 'writes-readme-md' }),
     judge('Does README.md explain how to install the CLI and how to run it?', {

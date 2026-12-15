@@ -6,6 +6,7 @@ import { cursor } from 'reeval/agent'
 export default defineConfig({
   include: ['evals/*/*.eval.ts'],
   agents: cursor({ model: 'composer-2.5', params: { fast: 'false' } }),
-  judge: { model: 'google/gemini-3.8-flash', threshold: 0.8 },
+  judge: { model: 'google/gemini-3.8-flash' },
+  minScore: 0.8,
   timeout: '15m',
 })

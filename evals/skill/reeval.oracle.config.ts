@@ -4,7 +4,7 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'reeval'
 import { fakeAgent } from 'reeval/agent'
-import { fakeAnalysis, fakeJudge } from 'reeval/judge'
+import { fakeExplain, fakeJudge } from 'reeval/judge'
 import { fakeSandbox } from 'reeval/sandbox'
 
 const solve = fileURLToPath(new URL('./oracle/solve.mjs', import.meta.url))
@@ -15,11 +15,11 @@ export default defineConfig({
     script: [[{ exec: `node ${solve}` }]],
     text:
       'Fixed: compare moved out of the config, the environment list became compare, repeat ' +
-      "became runs, and the judge's contents moved under inputs. The grader that failed was " +
+      "became trials, and the judge's contents moved under inputs. The grader that failed was " +
       '`succeeded:trims punctuation`.',
   }),
   sandbox: fakeSandbox(),
   judge: { model: fakeJudge({ score: 0.9 }) },
-  analysis: { model: fakeAnalysis({ vote: 'tie' }) },
+  explain: { model: fakeExplain({ vote: 'tie' }) },
   timeout: '10m',
 })

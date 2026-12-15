@@ -4,10 +4,12 @@ import type { GraderContext, TrialContext } from 'reeval'
 type Plan = {
   totals: { evals: number; cells: number; trials: number }
   evals: {
-    target: { kind: string; blocking?: boolean }
+    minScore: number
+    gated: boolean
+    gates: { kind: string }[]
     cells: { role: string; environment: string }[]
     graders: { name: string; kind: string }[]
-    questions: { question: string; across: string[]; shows: string[] }[]
+    questions: { question: string; pairwise?: true; model: string | null }[]
   }[]
 }
 
@@ -21,20 +23,24 @@ export async function dryRun(c: TrialContext) {
   try {
     if (r.exitCode === 0) {
       const { totals, evals } = JSON.parse(r.stdout) as Omit<Plan, 'evals'> & {
-        evals: (Omit<Plan['evals'][number], 'questions'> & {
+        evals: (Omit<Plan['evals'][number], 'gates' | 'graders' | 'questions'> & {
+          gates?: Plan['evals'][0]['gates']
+          graders?: Plan['evals'][0]['graders']
           questions?: Plan['evals'][0]['questions']
         })[]
       }
       plan = {
         totals: { evals: totals.evals, cells: totals.cells, trials: totals.trials },
         evals: evals.map((e) => ({
-          target: e.target,
+          minScore: e.minScore,
+          gated: e.gated,
+          gates: (e.gates ?? []).map(({ kind }) => ({ kind })),
           cells: e.cells.map(({ role, environment }) => ({ role, environment })),
-          graders: e.graders.map(({ name, kind }) => ({ name, kind })),
-          questions: (e.questions ?? []).map(({ question, across, shows }) => ({
+          graders: (e.graders ?? []).map(({ name, kind }) => ({ name, kind })),
+          questions: (e.questions ?? []).map(({ question, pairwise, model }) => ({
             question,
-            across,
-            shows,
+            ...(pairwise ? { pairwise } : {}),
+            model: model ?? null,
           })),
         })),
       }

@@ -1,4 +1,4 @@
-import { defineEnvironment, defineEval, regression } from 'reeval'
+import { allPass, defineEnvironment, defineEval } from 'reeval'
 import { observed } from 'reeval/graders'
 
 const fixtures = defineEnvironment('user-fixtures', ({ file }) => ({
@@ -9,7 +9,7 @@ const fixtures = defineEnvironment('user-fixtures', ({ file }) => ({
 export default defineEval({
   environment: fixtures,
   graders: [observed<string>('count', (count) => count === '3')],
-  target: regression(),
+  gate: allPass(),
   task: async (c) => {
     await c.send('Write count.js, which prints how many users data/users.json has.')
     const run = await c.exec('node count.js')
