@@ -235,3 +235,29 @@ pnpm reeval run --config reeval.oracle.config.ts                          # ever
 pnpm reeval run --config reeval.oracle.config.ts --suite canary         # every eval under 100%
 pnpm reeval run --config reeval.oracle.config.ts --suite mcp            # with-mcp cells at 100%, each calling failures
 ```
+
+## dogfood: can an agent set reeval up from the docs alone?
+
+[`evals/dogfood/`](./dogfood) starts Claude Code in acme, a private example app, with every reeval
+config, eval and dependency stripped ([`scripts/strip.mjs`](./dogfood/scripts/strip.mjs)). The
+agent gets this commit's docs in `reeval-docs/`, `skills/` and a packed reeval that
+`pnpm add reeval` resolves to. It reaches the npm registry and nothing else, so the prompt names
+the docs folder: "Set up reeval here; proceed without asking. reeval's docs are in reeval-docs/."
+
+| Grader | Passes when |
+|---|---|
+| `config-loads` (required) | `reeval doctor --json` reports the config check `ok` |
+| `plans-an-eval` (required) | `reeval run --dry-run --json` exits 0 with at least one eval |
+| `typechecks` (required) | `tsc -p` exits 0 on a tsconfig that extends acme's and includes only the TypeScript files the agent added or changed |
+| `exercises-an-acme-package` (required) | An eval file in the dry-run plan names an `@acme/*` package or a workspace package path |
+| `tokens`, `cost`, `duration` | Recorded only |
+
+The trial also observes its tool calls, the tool calls that read `reeval-docs/`, the `reeval`
+commands that failed, the installed reeval version, whether `node_modules/.bin/reeval` was
+linked and `pnpm ignored-builds`. Neither root config includes
+it: it needs `ACME_READ_TOKEN`, a token that can read reeval-ai/acme.
+
+```bash
+pnpm build && node evals/skill/scripts/vendor.mjs
+ACME_READ_TOKEN=$(gh auth token) pnpm reeval run --config evals/dogfood/reeval.config.ts
+```
