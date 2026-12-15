@@ -1,10 +1,13 @@
 // Interactive live TUI for `reeval sessions`, built with Ink (already a reeval dependency).
 // Dynamically imported only when stdout/stdin are interactive TTYs and neither `--plain` nor `--json`
 // is set, so hooks and non-TTY commands never load React or Ink.
+import { spawnSync } from 'node:child_process'
 import { Box, render, Text, useApp, useInput, useStdout } from 'ink'
 import { createElement as h, useCallback, useEffect, useRef, useState } from 'react'
 import { redactSecrets } from '../redact.ts'
 import { colors, depthOf } from '../ui/colors.ts'
+import { copyToClipboard, onPath, osc52 } from './clipboard.ts'
+import { dismissFriction } from './friction.ts'
 import { resolveRepoRoot, sessionsDbPath } from './paths.ts'
 import { type SessionsScope, sameScope } from './period.ts'
 import { configuredRetention, type RetentionInfo } from './retention.ts'
@@ -68,10 +71,28 @@ function masking(stdout: NodeJS.WriteStream): NodeJS.WriteStream {
   })
 }
 
+/** A `claude` session to start once the TUI has closed (`a` on a row with a prompt). */
+type Launch = { prompt: string; cwd: string } | null
+
 type AppProps = {
   initial: TuiSnapshot
   optimize?: boolean
   builder: SnapshotBuilder
+  dbPath: string
+  /** Where the app leaves the `claude` launch `a` asked for. */
+  launch: { current: Launch }
+  /** The terminal itself, for the clipboard escape when no clipboard program is found. */
+  terminal: NodeJS.WriteStream
+}
+
+/** Copies a prompt; what happened, for the footer. */
+function copyPrompt(prompt: string, terminal: NodeJS.WriteStream): string {
+  const tool = copyToClipboard(prompt)
+  if (tool) return `Agent prompt copied (${tool}). Paste it into your agent.`
+  try {
+    terminal.write(osc52(prompt))
+  } catch {}
+  return 'Agent prompt sent to the terminal clipboard (OSC 52). If nothing pastes, press a to open claude with it.'
 }
 
 /** The dashboard opened on its Optimize list, first finding selected. */
@@ -95,7 +116,7 @@ function loadedFor(state: TuiState, snapshot: TuiSnapshot): boolean {
   )
 }
 
-function SessionsTuiApp({ initial, optimize, builder }: AppProps) {
+function SessionsTuiApp({ initial, optimize, builder, dbPath, launch, terminal }: AppProps) {
   const { exit } = useApp()
   const { stdout } = useStdout()
   const [state, setState] = useState<TuiState>(() =>
@@ -157,6 +178,34 @@ function SessionsTuiApp({ initial, optimize, builder }: AppProps) {
       exit()
     }
   }, [state.quit, exit, builder])
+
+  // Do what an opened dashboard row asked for: copy its prompt, open claude with it, dismiss it.
+  const act = state.pendingAct
+  const actRepo = state.snapshot.repoRoot
+  useEffect(() => {
+    if (!act) return
+    let notice: string | null = null
+    let quit = false
+    if (act.type === 'copyPrompt') {
+      notice = copyPrompt(act.prompt, terminal)
+    } else if (act.type === 'launchAgent') {
+      if (onPath('claude')) {
+        launch.current = { prompt: act.prompt, cwd: actRepo }
+        quit = true
+      } else {
+        notice = `claude is not on PATH. ${copyPrompt(act.prompt, terminal)}`
+      }
+    } else {
+      try {
+        dismissFriction(dbPath, actRepo, act.key, act.reason)
+        notice = `Marked ${act.reason === 'fixed' ? 'fixed' : 'not a problem'}: hidden until it fails again.`
+        void refresh(true)
+      } catch (error) {
+        notice = `Could not save the dismissal: ${(error as Error).message}`
+      }
+    }
+    setState((prev) => ({ ...prev, pendingAct: null, notice, quit: prev.quit || quit }))
+  }, [act, actRepo, dbPath, launch, terminal, refresh])
 
   // Switch project: load the chosen repository and start over on its dashboard.
   useEffect(() => {
@@ -296,6 +345,7 @@ export async function runSessionsTui(options: SessionsTuiOptions): Promise<numbe
     force: true,
   })) as TuiSnapshot
   const builder = startSnapshotBuilder(init)
+  const launch: { current: Launch } = { current: null }
   let altScreenEntered = false
   const leaveAltScreen = () => {
     if (!altScreenEntered) return
@@ -309,13 +359,23 @@ export async function runSessionsTui(options: SessionsTuiOptions): Promise<numbe
     stdout.write('\x1b[?1049h\x1b[H\x1b[?25l')
     altScreenEntered = true
 
-    const app = render(h(SessionsTuiApp, { initial, optimize: !!options.optimize, builder }), {
-      interactive: true,
-      stdout: masking(stdout),
-      stdin,
-      exitOnCtrlC: false,
-      patchConsole: true,
-    })
+    const app = render(
+      h(SessionsTuiApp, {
+        initial,
+        optimize: !!options.optimize,
+        builder,
+        dbPath,
+        launch,
+        terminal: stdout,
+      }),
+      {
+        interactive: true,
+        stdout: masking(stdout),
+        stdin,
+        exitOnCtrlC: false,
+        patchConsole: true,
+      },
+    )
 
     const onSignal = () => {
       app.unmount()
@@ -331,6 +391,11 @@ export async function runSessionsTui(options: SessionsTuiOptions): Promise<numbe
     }
   } finally {
     leaveAltScreen()
+  }
+  const next = launch.current as Launch
+  if (next) {
+    const run = spawnSync('claude', [next.prompt], { stdio: 'inherit', cwd: next.cwd })
+    return run.status ?? 1
   }
   return 0
 }
