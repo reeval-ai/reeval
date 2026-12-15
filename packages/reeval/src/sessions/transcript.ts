@@ -2,7 +2,13 @@
 // Resilient to unknown/drift row types and duplicate streamed `requestId` chunks.
 // Strictly metadata-only: never extracts or returns prompt text, assistant prose, or file contents.
 import { existsSync, readFileSync } from 'node:fs'
-import { countFailedCalls } from './calls.ts'
+import {
+  classifyFailure,
+  correctionRule,
+  countFailedCalls,
+  promptShape,
+  relativeCwd,
+} from './calls.ts'
 import {
   normalizeSessionPath,
   sanitizeCommand,
@@ -13,7 +19,7 @@ import {
   summarizeToolDetail,
 } from './paths.ts'
 import { addModelUsage } from './pricing.ts'
-import type { ModelUsage, NormalizedEvent, SessionTurnRecord } from './types.ts'
+import type { FailureKind, ModelUsage, NormalizedEvent, SessionTurnRecord } from './types.ts'
 
 export type ParsedTranscript = {
   model: string | null
@@ -369,11 +375,23 @@ export function parseTranscriptJsonl(
     ok: boolean | null
     exitCode: number | null
     errorSig: string | null
+    /** The raw result text of a failed call, read for its failure kind and then dropped. */
+    errorText: string | null
+    rejected: boolean
+    /** The user stopped the call (Esc), which isn't a rejection. */
+    interrupted: boolean
+    /** The `cwd` of the row that made the call. */
+    cwd: string | null
   }
   type TimelineItem =
     | { kind: 'turn_start'; ts: string; turn: number }
     | { kind: 'tool'; tool: PendingTool }
   const timelineItems: TimelineItem[] = []
+  // Per turn: whether the user interrupted it, the calls they rejected, and its prompt (read for
+  // its shape and whether the next one corrects it, never stored).
+  const turnInterrupted = new Set<number>()
+  const turnRejected = new Map<number, number>()
+  const turnPrompts = new Map<number, string>()
   const toolById = new Map<string, PendingTool>()
 
   for (const line of raw.split('\n')) {
@@ -393,7 +411,8 @@ export function parseTranscriptJsonl(
     const rawTs = asString(row.timestamp) ?? asString(row.ts)
     const ts = rawTs ?? new Date().toISOString()
     const rowMs = rawTs ? Date.parse(rawTs) : Number.NaN
-    if (cwd === null) cwd = asString(row.cwd) ?? null
+    const rowCwd = asString(row.cwd) ?? null
+    if (cwd === null) cwd = rowCwd
     const branch = asString(row.gitBranch)
     if (branch) {
       firstGitBranch ??= branch
@@ -463,8 +482,21 @@ export function parseTranscriptJsonl(
       let hasToolResult = false
       let hasNonToolContent = false
       let firstPromptText: string | null = null
+      // Every text block, for the prompt's signals: the first can be a block the harness injected.
+      const promptTexts: string[] = []
       const closing = new Map<string, CallOutcome>()
       const finished: PendingTool[] = []
+      // A call the user stopped gets the same "doesn't want to proceed" result as one they
+      // rejected; the interrupt marker in the same row tells them apart.
+      const rowInterrupted =
+        Array.isArray(content) &&
+        content.some(
+          (b) =>
+            isObj(b) &&
+            b.type === 'text' &&
+            typeof b.text === 'string' &&
+            b.text.trimStart().startsWith(INTERRUPT_MARKER),
+        )
       if (Array.isArray(content)) {
         for (const block of content) {
           if (!isObj(block)) continue
@@ -486,6 +518,13 @@ export function parseTranscriptJsonl(
               if (code !== null) target.exitCode = code
               if (isError || (code !== null && code !== 0)) {
                 target.errorSig = scrubErrorSignature(text)
+                target.errorText = text.slice(0, 4_000)
+                const refused = isError && REJECTED_RESULT.test(text.trimStart())
+                target.interrupted = refused && rowInterrupted
+                target.rejected = refused && !rowInterrupted
+                if (target.rejected) {
+                  turnRejected.set(target.turn, (turnRejected.get(target.turn) ?? 0) + 1)
+                }
               }
               if (
                 target.durationMs === null &&
@@ -498,6 +537,8 @@ export function parseTranscriptJsonl(
             }
           } else {
             hasNonToolContent = true
+            if (block.type === 'text' && typeof block.text === 'string')
+              promptTexts.push(block.text)
             if (
               firstPromptText === null &&
               block.type === 'text' &&
@@ -510,11 +551,14 @@ export function parseTranscriptJsonl(
       } else if (typeof content === 'string' && content.trim().length > 0) {
         hasNonToolContent = true
         firstPromptText = content
+        promptTexts.push(content)
       }
       const interrupted = firstPromptText?.trimStart().startsWith(INTERRUPT_MARKER) === true
+      if (interrupted && turns > 0) turnInterrupted.add(turns)
       if (hasNonToolContent && !hasToolResult && !interrupted) {
         flushTurnDuration()
         turns++
+        if (promptTexts.length) turnPrompts.set(turns, promptTexts.join('\n'))
         timelineItems.push({ kind: 'turn_start', ts, turn: turns })
         if (rawTs) turnStarts.set(turns, rawTs)
         if (title === null && firstPromptText !== null) {
@@ -609,6 +653,10 @@ export function parseTranscriptJsonl(
             ok: true,
             exitCode: null,
             errorSig: null,
+            errorText: null,
+            rejected: false,
+            interrupted: false,
+            cwd: rowCwd,
           }
           timelineItems.push({ kind: 'tool', tool: entry })
           toolById.set(id, entry)
@@ -648,6 +696,10 @@ export function parseTranscriptJsonl(
       continue
     }
     const t = item.tool
+    const failed = t.ok === false || (t.exitCode !== null && t.exitCode !== 0)
+    const program = SHELL_TOOLS.has(t.tool.toLowerCase())
+      ? summarizeShellProgram(sanitizeCommand(extractCommandFromInput(t.input) ?? ''))
+      : undefined
     const normalized = normalizeToolCall({
       tool: t.tool,
       input: t.input,
@@ -658,6 +710,18 @@ export function parseTranscriptJsonl(
       exitCode: t.exitCode,
       ...(t.errorSig ? { errorSig: t.errorSig } : {}),
       ...(t.durationMs !== null ? { durationMs: t.durationMs } : {}),
+      ...(failed
+        ? {
+            failureKind: classifyFailure({
+              harness: 'claude-code',
+              text: t.errorText,
+              rejected: t.rejected,
+              interrupted: t.interrupted,
+              ...(program !== undefined ? { program, shell: true } : {}),
+            }),
+          }
+        : {}),
+      ...(t.cwd !== null ? { cwd: relativeCwd(root, t.cwd) } : {}),
     })
     events.push(...normalized)
   }
@@ -674,6 +738,9 @@ export function parseTranscriptJsonl(
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      interrupted: turnInterrupted.has(turn),
+      rejectedCalls: turnRejected.get(turn) ?? 0,
+      ...turnSignals(turnPrompts, turn),
     })
   }
   for (const [key, u] of usageByRequest) {
@@ -731,6 +798,9 @@ export function normalizeToolCall(args: {
   exitCode?: number | null
   errorSig?: string
   durationMs?: number
+  failureKind?: FailureKind
+  /** For a shell call, its directory relative to the checkout (see `relativeCwd`). */
+  cwd?: string | undefined
 }): NormalizedEvent[] {
   const lower = args.tool.toLowerCase()
   const base = {
@@ -740,6 +810,7 @@ export function normalizeToolCall(args: {
     ...(args.ok !== undefined ? { ok: args.ok } : {}),
     ...(args.errorSig ? { errorSig: args.errorSig } : {}),
     ...(args.durationMs !== undefined ? { durationMs: args.durationMs } : {}),
+    ...(args.failureKind ? { failureKind: args.failureKind } : {}),
   }
 
   if (SKILL_TOOLS.has(lower)) {
@@ -819,6 +890,7 @@ export function normalizeToolCall(args: {
         command,
         program,
         ...(args.exitCode !== undefined ? { exitCode: args.exitCode } : {}),
+        ...(args.cwd !== undefined ? { cwd: args.cwd } : {}),
       },
     ]
   }
@@ -827,4 +899,23 @@ export function normalizeToolCall(args: {
   // with a short redacted summary string and never file contents or raw output.
   const detail = summarizeToolDetail(args.tool, args.input, args.repoRoot)
   return [{ ...base, type: 'tool_call', ...(detail ? { detail } : {}) }]
+}
+
+/**
+ * A turn's prompt signals: its shape, and whether the next turn's prompt corrects it. Absent when
+ * its prompt wasn't read.
+ */
+export function turnSignals(
+  prompts: ReadonlyMap<number, string>,
+  turn: number,
+): Partial<SessionTurnRecord> {
+  const prompt = prompts.get(turn)
+  if (prompt === undefined) return {}
+  const next = prompts.get(turn + 1)
+  const rule = next === undefined ? null : correctionRule(prompt, next)
+  return {
+    ...promptShape(prompt),
+    ...(next !== undefined ? { corrected: rule !== null } : {}),
+    ...(rule ? { correctedRule: rule } : {}),
+  }
 }

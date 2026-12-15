@@ -7,18 +7,22 @@ import { UsageError } from '../errors.ts'
 import { ownRequire } from '../root.ts'
 import { sessionsDbPath } from './paths.ts'
 import { estimateSessionCostUsd, loadSessionPricer, type SessionPricer } from './pricing.ts'
-import type {
-  ContextFileKind,
-  ContextFileSnapshot,
-  ContextSnapshot,
-  ModelUsage,
-  NormalizedEvent,
-  SessionAgentRecord,
-  SessionEventType,
-  SessionHarness,
-  SessionRecord,
-  SessionSubagentUsage,
-  SessionTurnRecord,
+import {
+  type ContextFileKind,
+  type ContextFileSnapshot,
+  type ContextSnapshot,
+  type CorrectionRule,
+  FAILURE_KINDS,
+  type FailureKind,
+  type ModelUsage,
+  type NormalizedEvent,
+  type PromptLength,
+  type SessionAgentRecord,
+  type SessionEventType,
+  type SessionHarness,
+  type SessionRecord,
+  type SessionSubagentUsage,
+  type SessionTurnRecord,
 } from './types.ts'
 
 const SESSIONS_DB_SCHEMA_VERSION = '1'
@@ -30,6 +34,25 @@ const SQLITE_NODE = '22.16.0'
  * measured by older ones are measured again the next time they're read.
  */
 export const SESSION_TIME_RULES = 1
+
+/** Columns added for the signals derived at scan time, as `[name, type]`. */
+const EVENT_SIGNAL_COLUMNS = [
+  ['failure_kind', 'TEXT'],
+  ['cwd', 'TEXT'],
+] as const
+const TURN_SIGNAL_COLUMNS = [
+  ['interrupted', 'INTEGER'],
+  ['rejected_calls', 'INTEGER'],
+  ['corrected', 'INTEGER'],
+  ['corrected_rule', 'TEXT'],
+  ['prompt_length', 'TEXT'],
+  ['prompt_names_path', 'INTEGER'],
+  ['prompt_links_issue', 'INTEGER'],
+] as const
+
+const bit = (v: boolean | undefined): number | null => (v === undefined ? null : v ? 1 : 0)
+const optBool = (v: unknown): boolean | undefined =>
+  v === null || v === undefined ? undefined : Number(v) === 1
 
 function nodeAtLeast(version: string, min = SQLITE_NODE): boolean {
   const [a = 0, b = 0, c = 0] = version.replace(/^v/, '').split('.').map(Number)
@@ -172,7 +195,9 @@ CREATE TABLE IF NOT EXISTS events (
   is_lazy_doc INTEGER NOT NULL DEFAULT 0,
   duration_ms INTEGER,
   agent_id TEXT,
-  error_sig TEXT
+  error_sig TEXT,
+  failure_kind TEXT,
+  cwd TEXT
 );
 
 CREATE TABLE IF NOT EXISTS session_turns (
@@ -185,6 +210,13 @@ CREATE TABLE IF NOT EXISTS session_turns (
   output_tokens INTEGER NOT NULL DEFAULT 0,
   cache_read_tokens INTEGER NOT NULL DEFAULT 0,
   cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+  interrupted INTEGER,
+  rejected_calls INTEGER,
+  corrected INTEGER,
+  corrected_rule TEXT,
+  prompt_length TEXT,
+  prompt_names_path INTEGER,
+  prompt_links_issue INTEGER,
   PRIMARY KEY (session_id, turn)
 );
 
@@ -246,8 +278,13 @@ function isSessionsSchemaCurrent(db: DatabaseSync): boolean {
       'usage_source',
     ]) &&
     hasAll('session_agents', ['tokens_reported']) &&
-    hasAll('events', ['detail', 'agent_id', 'error_sig']) &&
-    hasAll('session_turns', ['active_ms'])
+    hasAll('events', [
+      'detail',
+      'agent_id',
+      'error_sig',
+      ...EVENT_SIGNAL_COLUMNS.map(([c]) => c),
+    ]) &&
+    hasAll('session_turns', ['active_ms', ...TURN_SIGNAL_COLUMNS.map(([c]) => c)])
   )
 }
 
@@ -309,6 +346,19 @@ export function openSessionsDb(dbPath = sessionsDbPath()): DatabaseSync {
     }
     if (!eventCols.some((c) => c.name === 'error_sig')) {
       db.exec('ALTER TABLE events ADD COLUMN error_sig TEXT')
+    }
+    for (const [name, type] of EVENT_SIGNAL_COLUMNS) {
+      if (!eventCols.some((c) => c.name === name)) {
+        db.exec(`ALTER TABLE events ADD COLUMN ${name} ${type}`)
+      }
+    }
+    const turnCols = db.prepare('PRAGMA table_info(session_turns)').all() as Array<{
+      name?: string
+    }>
+    for (const [name, type] of TURN_SIGNAL_COLUMNS) {
+      if (!turnCols.some((c) => c.name === name)) {
+        db.exec(`ALTER TABLE session_turns ADD COLUMN ${name} ${type}`)
+      }
     }
     db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
       'schema_version',
@@ -523,6 +573,10 @@ function rowToEvent(r: Record<string, unknown>): NormalizedEvent {
     ...(r.exit_code !== null && r.exit_code !== undefined ? { exitCode: Number(r.exit_code) } : {}),
     ...(r.ok !== null && r.ok !== undefined ? { ok: Number(r.ok) === 1 } : {}),
     ...(typeof r.error_sig === 'string' ? { errorSig: r.error_sig } : {}),
+    ...(typeof r.failure_kind === 'string' && FAILURE_KINDS.includes(r.failure_kind as FailureKind)
+      ? { failureKind: r.failure_kind as FailureKind }
+      : {}),
+    ...(typeof r.cwd === 'string' ? { cwd: r.cwd } : {}),
     ...(typeof r.skill_name === 'string' ? { skillName: r.skill_name } : {}),
     ...(typeof r.load_reason === 'string' ? { loadReason: r.load_reason } : {}),
     ...(typeof r.line_offset === 'number' ? { lineOffset: r.line_offset } : {}),
@@ -735,8 +789,8 @@ export function upsertSessionWithEvents(
       `INSERT INTO events (
         session_id, repo_root, seq, type, ts, turn, path, tool, command, program, detail,
         exit_code, ok, skill_name, load_reason, line_offset, line_limit,
-        est_tokens, is_lazy_doc, duration_ms, agent_id, error_sig
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        est_tokens, is_lazy_doc, duration_ms, agent_id, error_sig, failure_kind, cwd
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     for (let i = 0; i < events.length; i++) {
       const e = events[i] as NormalizedEvent
@@ -763,6 +817,8 @@ export function upsertSessionWithEvents(
         e.durationMs ?? null,
         e.agentId ?? null,
         e.errorSig ?? null,
+        e.failureKind ?? null,
+        e.cwd ?? null,
       )
     }
     if (turns?.length) {
@@ -770,8 +826,10 @@ export function upsertSessionWithEvents(
       const insertTurn = db.prepare(
         `INSERT INTO session_turns (
           session_id, repo_root, turn, started_at, active_ms,
-          input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+          interrupted, rejected_calls, corrected, corrected_rule,
+          prompt_length, prompt_names_path, prompt_links_issue
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       for (const t of turns) {
         insertTurn.run(
@@ -784,6 +842,13 @@ export function upsertSessionWithEvents(
           t.outputTokens,
           t.cacheReadTokens,
           t.cacheWriteTokens,
+          bit(t.interrupted),
+          t.rejectedCalls ?? null,
+          bit(t.corrected),
+          t.correctedRule ?? null,
+          t.promptLength ?? null,
+          bit(t.promptNamesPath),
+          bit(t.promptLinksIssue),
         )
       }
     }
@@ -1009,6 +1074,7 @@ export function listTurnsForSessions(
       outputTokens: Number(r.output_tokens ?? 0),
       cacheReadTokens: Number(r.cache_read_tokens ?? 0),
       cacheWriteTokens: Number(r.cache_write_tokens ?? 0),
+      ...optionalTurnSignals(r),
     })
   }
   return out
@@ -1087,4 +1153,26 @@ export function listSessionWorktrees(db: DatabaseSync, repoRoot: string): string
     )
     .all(repoRoot) as Array<{ worktree_path: string }>
   return rows.map((r) => r.worktree_path)
+}
+
+const CORRECTION_RULES: readonly CorrectionRule[] = ['negation', 'revert', 'repeat']
+const PROMPT_LENGTHS: readonly PromptLength[] = ['xs', 's', 'm', 'l', 'xl']
+
+/** A `session_turns` row's derived signals, leaving out the ones it doesn't have. */
+function optionalTurnSignals(r: Record<string, unknown>): Partial<SessionTurnRecord> {
+  const out: Partial<SessionTurnRecord> = {}
+  const interrupted = optBool(r.interrupted)
+  if (interrupted !== undefined) out.interrupted = interrupted
+  if (typeof r.rejected_calls === 'number') out.rejectedCalls = r.rejected_calls
+  const corrected = optBool(r.corrected)
+  if (corrected !== undefined) out.corrected = corrected
+  const rule = CORRECTION_RULES.find((x) => x === r.corrected_rule)
+  if (rule) out.correctedRule = rule
+  const length = PROMPT_LENGTHS.find((x) => x === r.prompt_length)
+  if (length) out.promptLength = length
+  const namesPath = optBool(r.prompt_names_path)
+  if (namesPath !== undefined) out.promptNamesPath = namesPath
+  const linksIssue = optBool(r.prompt_links_issue)
+  if (linksIssue !== undefined) out.promptLinksIssue = linksIssue
+  return out
 }

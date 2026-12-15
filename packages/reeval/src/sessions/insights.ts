@@ -2,15 +2,17 @@
 // sessions), thrash (retry loops, edit/fail cycles, unchanged re-reads), long turns, and token
 // usage. Pure functions over stored metadata, so heuristics can change without re-recording.
 import { isFailed, isToolEvent, parseCommand } from './calls.ts'
-import { computeOneShot, type OneShotInsights } from './one-shot.ts'
+import { computeOneShot, isReadOnlyShell, type OneShotInsights } from './one-shot.ts'
 import { type CostTotalSource, totalCostSource } from './pricing.ts'
 import { memoBySession } from './session-data.ts'
-import type {
-  NormalizedEvent,
-  SessionAgentRecord,
-  SessionCostSource,
-  SessionRecord,
-  SessionTurnRecord,
+import {
+  FAILURE_KINDS,
+  type FailureKind,
+  type NormalizedEvent,
+  type SessionAgentRecord,
+  type SessionCostSource,
+  type SessionRecord,
+  type SessionTurnRecord,
 } from './types.ts'
 
 /** A long turn needs at least this many recorded turns to use the repo's own baseline. */
@@ -39,6 +41,11 @@ export type FrictionItem = {
   fingerprint: string
   /** Scrubbed error template shared by the failures; null when none was captured. */
   errorSig: string | null
+  /**
+   * The kind most of the failures were; null when none was classified (sessions recorded before
+   * kinds were).
+   */
+  failureKind: FailureKind | null
   failures: number
   sessions: number
   /** Distinct calendar days (UTC) the failure was seen on. */
@@ -49,6 +56,24 @@ export type FrictionItem = {
   /** Most recent first, capped. */
   sessionIds: string[]
   hint: string
+}
+
+export type FailureKindItem = {
+  /** Null for failures in sessions recorded before kinds were classified. */
+  kind: FailureKind | null
+  failures: number
+  sessions: number
+}
+
+/** How each failure kind reads in a sentence ("12 of these were permission denials"). */
+export const FAILURE_KIND_LABELS: Record<FailureKind, string> = {
+  denied: 'permission denials',
+  not_found: 'not found (file, command or directory)',
+  shell_syntax: 'shell syntax errors',
+  check_failed: 'failed checks (tests, types, lint, build)',
+  timeout: 'timeouts',
+  tool_error: 'tool errors',
+  other: 'other failures',
 }
 
 export type ThrashKind = 'retry_loop' | 'edit_fail_cycle' | 'reread'
@@ -145,6 +170,8 @@ export type SessionsInsights = {
     turnsSampled: number
   }
   friction: FrictionItem[]
+  /** Every failed call, recurring or not, by its kind; most failures first. */
+  failureKinds: FailureKindItem[]
   thrash: ThrashItem[]
   longTurns: LongTurnItem[]
   tokens: TokenInsights
@@ -277,7 +304,21 @@ function median(values: readonly number[]): number | null {
 
 const dayOf = (ts: string): string => ts.slice(0, 10)
 
-function frictionHint(kind: FrictionItem['kind'], fingerprint: string, sig: string | null): string {
+function frictionHint(
+  kind: FrictionItem['kind'],
+  fingerprint: string,
+  sig: string | null,
+  failureKind: FailureKind | null,
+): string {
+  if (failureKind === 'denied') {
+    return 'Refused by the harness, a hook, a sandbox or the user. Allowlist it if it is safe, or tell the agent what to run instead.'
+  }
+  if (failureKind === 'check_failed') {
+    return `\`${fingerprint}\` ran and failed. If agents keep breaking the same check, document what it checks and how to run it locally before editing.`
+  }
+  if (failureKind === 'timeout') {
+    return `\`${fingerprint}\` keeps timing out. Give agents a faster or narrower variant, or a longer timeout.`
+  }
   const s = sig?.toLowerCase() ?? ''
   if (/command not found|not recognized|no such file or directory.*(bin|exec)|enoent/.test(s)) {
     return 'The tool is missing or not on PATH in agent shells. Document the setup, or point the agent at the right binary.'
@@ -323,11 +364,51 @@ function sessionFailures(
   )
 }
 
+/**
+ * How friction groups failures, shared with optimize so their counts line up. Not by failure kind:
+ * sessions recorded before kinds were classified have none, and would split a group in two.
+ */
+export const frictionKey = (
+  kind: FrictionItem['kind'],
+  fingerprint: string,
+  errorSig: string | null,
+): string => `${kind}\u0000${fingerprint}\u0000${errorSig ?? ''}`
+
+/** The kind most of a group's classified failures had; ties go to the first in `FAILURE_KINDS`. */
+function mostCommonKind(kinds: ReadonlyMap<FailureKind, number>): FailureKind | null {
+  let best: FailureKind | null = null
+  for (const k of FAILURE_KINDS) {
+    const n = kinds.get(k) ?? 0
+    if (n > 0 && (best === null || n > (kinds.get(best) ?? 0))) best = k
+  }
+  return best
+}
+
+function computeFailureKinds(input: InsightsInput): FailureKindItem[] {
+  const acc = new Map<FailureKind | null, { failures: number; sessions: Set<string> }>()
+  for (const s of input.sessions) {
+    for (const { e } of sessionFailures(
+      s.sessionId,
+      input.eventsBySession.get(s.sessionId) ?? [],
+    )) {
+      const kind = e.failureKind ?? null
+      const a = acc.get(kind) ?? { failures: 0, sessions: new Set<string>() }
+      a.failures++
+      a.sessions.add(s.sessionId)
+      acc.set(kind, a)
+    }
+  }
+  return [...acc.entries()]
+    .map(([kind, a]) => ({ kind, failures: a.failures, sessions: a.sessions.size }))
+    .sort((a, b) => b.failures - a.failures || String(a.kind).localeCompare(String(b.kind)))
+}
+
 function computeFriction(input: InsightsInput): FrictionItem[] {
   type Acc = {
     kind: FrictionItem['kind']
     fingerprint: string
     errorSig: string | null
+    kinds: Map<FailureKind, number>
     failures: number
     sessions: Map<string, string>
     days: Set<string>
@@ -341,11 +422,12 @@ function computeFriction(input: InsightsInput): FrictionItem[] {
       input.eventsBySession.get(s.sessionId) ?? [],
     )) {
       const errorSig = e.errorSig ?? null
-      const key = `${kind}\u0000${fingerprint}\u0000${errorSig ?? ''}`
+      const key = frictionKey(kind, fingerprint, errorSig)
       const acc = groups.get(key) ?? {
         kind,
         fingerprint,
         errorSig,
+        kinds: new Map<FailureKind, number>(),
         failures: 0,
         sessions: new Map<string, string>(),
         days: new Set<string>(),
@@ -353,6 +435,7 @@ function computeFriction(input: InsightsInput): FrictionItem[] {
         sampleCommand: null,
       }
       acc.failures++
+      if (e.failureKind) acc.kinds.set(e.failureKind, (acc.kinds.get(e.failureKind) ?? 0) + 1)
       const prev = acc.sessions.get(s.sessionId)
       if (!prev || e.ts > prev) acc.sessions.set(s.sessionId, e.ts)
       acc.days.add(dayOf(e.ts))
@@ -366,10 +449,12 @@ function computeFriction(input: InsightsInput): FrictionItem[] {
   }
   return [...groups.values()]
     .filter((g) => g.sessions.size >= FRICTION_MIN_SESSIONS || g.failures >= FRICTION_MIN_FAILURES)
+    .map((g) => ({ ...g, failureKind: mostCommonKind(g.kinds) }))
     .map((g) => ({
       kind: g.kind,
       fingerprint: g.fingerprint,
       errorSig: g.errorSig,
+      failureKind: g.failureKind,
       failures: g.failures,
       sessions: g.sessions.size,
       days: g.days.size,
@@ -379,7 +464,7 @@ function computeFriction(input: InsightsInput): FrictionItem[] {
         .sort((a, b) => b[1].localeCompare(a[1]))
         .slice(0, 10)
         .map(([id]) => id),
-      hint: frictionHint(g.kind, g.fingerprint, g.errorSig),
+      hint: frictionHint(g.kind, g.fingerprint, g.errorSig, g.failureKind),
     }))
     .sort(
       (a, b) =>
@@ -405,6 +490,17 @@ export type ThrashHit = {
 
 /** A command line with runs of whitespace collapsed, as retry loops compare commands. */
 export const normalizeCommand = (command: string): string => command.replace(/\s+/g, ' ').trim()
+
+/**
+ * A failure between edits that says the edits didn't work: a check that ran and failed. A refused
+ * call, a missing file or a shell typo says nothing about the edits. A failure recorded before
+ * kinds were classified still counts, unless it was a read-only command.
+ */
+function failsEditCycle(e: NormalizedEvent): boolean {
+  if (!isFailed(e)) return false
+  if (e.failureKind !== undefined) return e.failureKind === 'check_failed'
+  return e.type === 'shell_exec' && !isReadOnlyShell(e)
+}
 
 /** Thrash in one agent's events (the main agent or one subagent). */
 function findAgentThrash(events: readonly NormalizedEvent[], hits: ThrashHit[]): void {
@@ -450,9 +546,9 @@ function findAgentThrash(events: readonly NormalizedEvent[], hits: ThrashHit[]):
         const st = edits.get(e.path) ?? { count: 0, failsBetween: 0, pending: false }
         if (st.pending) st.failsBetween++
         st.count++
-        st.pending = isFailed(e)
+        st.pending = isFailed(e) && e.failureKind !== 'denied'
         edits.set(e.path, st)
-      } else if (isFailed(e)) {
+      } else if (failsEditCycle(e)) {
         for (const st of edits.values()) st.pending = true
       }
     }
@@ -790,6 +886,7 @@ export function computeSessionsInsights(input: InsightsInput): SessionsInsights 
   return {
     thresholds,
     friction: computeFriction(input),
+    failureKinds: computeFailureKinds(input),
     thrash: computeThrash(input),
     longTurns,
     tokens: computeTokens(input),

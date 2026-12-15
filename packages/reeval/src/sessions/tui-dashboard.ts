@@ -230,6 +230,7 @@ function frictionBox(r: SessionsReport): DashboardBox {
       cells: [formatNum(f.failures), formatNum(f.sessions), f.fingerprint, f.errorSig ?? '—'],
       detail: [
         f.hint,
+        ...(f.failureKind ? [`Kind: ${f.failureKind}`] : []),
         ...(f.errorSig ? [`Error: ${f.errorSig}`] : []),
         ...(f.sampleCommand ? [`Last: ${f.sampleCommand}`] : []),
         `Seen on ${plural(f.days, 'day')}, last ${f.lastSeen.slice(0, 16).replace('T', ' ')}`,

@@ -80,7 +80,53 @@ export type NormalizedEvent = {
   durationMs?: number
   /** The subagent that produced the event; absent for the session's main agent. */
   agentId?: string
+  /**
+   * For a failed call, what kind of failure it was, classified at scan time from the raw error
+   * (see `classifyFailure`); absent for calls that didn't fail and for hook-recorded sessions.
+   */
+  failureKind?: FailureKind
+  /**
+   * For `shell_exec`, the directory the command ran in, relative to the session's checkout (`.`
+   * for its root); absent when the harness didn't say or it ran outside the checkout.
+   */
+  cwd?: string
 }
+
+/**
+ * What a failed call ran into: `denied`, the harness, a hook, a sandbox or the user refused it;
+ * `not_found`, a missing file, command or directory; `shell_syntax`, the shell couldn't run the
+ * line (a glob with no match, a parse error); `check_failed`, a test, typecheck, lint or build ran
+ * and failed; `timeout`, it ran out of time; `tool_error`, the tool itself errored (bad input, an
+ * MCP server's error); `other`, none of these.
+ */
+export type FailureKind =
+  | 'denied'
+  | 'not_found'
+  | 'shell_syntax'
+  | 'check_failed'
+  | 'timeout'
+  | 'tool_error'
+  | 'other'
+
+export const FAILURE_KINDS: readonly FailureKind[] = [
+  'denied',
+  'not_found',
+  'shell_syntax',
+  'check_failed',
+  'timeout',
+  'tool_error',
+  'other',
+]
+
+/** A user prompt's length in characters: `xs` < 40, `s` < 200, `m` < 1,000, `l` < 4,000, `xl` beyond. */
+export type PromptLength = 'xs' | 's' | 'm' | 'l' | 'xl'
+
+/**
+ * The rule that read a prompt as a correction of the turn before it: `negation`, it opens with
+ * "no", "nope", "don't", "stop" or "wrong"; `revert`, it asks to revert or undo; `repeat`, it
+ * repeats the previous prompt nearly word for word.
+ */
+export type CorrectionRule = 'negation' | 'revert' | 'repeat'
 
 /**
  * One subagent a session's agent spawned (Claude Code's Agent/Task tool, a nested subagent, or a
@@ -225,4 +271,20 @@ export type SessionTurnRecord = {
   outputTokens: number
   cacheReadTokens: number
   cacheWriteTokens: number
+  /** The user stopped the turn before the agent finished; absent when the harness doesn't say. */
+  interrupted?: boolean
+  /** Calls in the turn the user rejected at their permission prompt. */
+  rejectedCalls?: number
+  /**
+   * The next prompt reads as a correction of this turn, by the rule in `correctedRule`; absent
+   * for the last turn and when the prompt text wasn't read.
+   */
+  corrected?: boolean
+  correctedRule?: CorrectionRule
+  /** The shape of the turn's prompt, as buckets only; absent when the prompt text wasn't read. */
+  promptLength?: PromptLength
+  /** The prompt names a file or path. */
+  promptNamesPath?: boolean
+  /** The prompt links an issue or pull request (a URL, `#123` or `ABC-123`). */
+  promptLinksIssue?: boolean
 }

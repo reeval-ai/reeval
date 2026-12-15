@@ -20,7 +20,7 @@ import type { ContextSnapshot, NormalizedEvent } from './types.ts'
  * The version of the rules a scan reads sessions by, part of every stored fingerprint. Raise it
  * when they change, so every session is read again by the new ones.
  */
-const SCAN_RULES = 4
+const SCAN_RULES = 5
 
 export type ScanResult = {
   /** Sessions read and stored. */

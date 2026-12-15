@@ -11,14 +11,16 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { attributeReadTokens, simulateCursorRuleLoads } from './build.ts'
-import { countFailedCalls } from './calls.ts'
+import { classifyFailure, countFailedCalls, relativeCwd } from './calls.ts'
 import { cursorStateDbPath } from './cursor-usage.ts'
 import { loadSqlite, readSnapshotFiles, saveScanSource, upsertSessionWithEvents } from './db.ts'
 import {
   resolveCheckout,
   safeRealpath,
+  sanitizeCommand,
   sanitizeSessionTitle,
   scrubErrorSignature,
+  summarizeShellProgram,
 } from './paths.ts'
 import { addModelUsage } from './pricing.ts'
 import {
@@ -33,7 +35,12 @@ import {
   snapshotAt,
 } from './scan-context.ts'
 import { snapshotLazyTokensForHarness } from './snapshot.ts'
-import { normalizeToolCall, parseTranscriptJsonl, TURN_IDLE_GAP_MS } from './transcript.ts'
+import {
+  normalizeToolCall,
+  parseTranscriptJsonl,
+  TURN_IDLE_GAP_MS,
+  turnSignals,
+} from './transcript.ts'
 import type {
   ModelUsage,
   NormalizedEvent,
@@ -119,6 +126,8 @@ type Bubble = {
   completedMs: number | null
   turnDurationMs: number | null
   model: string | null
+  /** A user message's text, read for its shape and whether it corrects the turn before; never stored. */
+  text: string | null
   tool: {
     name: string
     callId: string | null
@@ -127,6 +136,10 @@ type Bubble = {
     error: string | null
     exitCode: number | null
     rejected: boolean
+    /** The user stopped the call (its `status` says so, or `notInterrupted: false` on its result). */
+    interrupted: boolean
+    /** The start of a terminal call's output, read for its failure kind; never stored. */
+    output: string | null
     startedMs: number | null
     subagentId: string | null
     background: boolean
@@ -236,6 +249,8 @@ function readBubbles(store: Store, id: string): Bubble[] {
          json_extract(value, '$.completedAtMs') AS completedAtMs,
          json_extract(value, '$.turnDurationMs') AS turnDurationMs,
          json_extract(value, '$.modelInfo.modelName') AS model,
+         CASE WHEN json_extract(value, '$.type') = 1
+           THEN substr(json_extract(value, '$.text'), 1, 4000) END AS text,
          json_extract(value, '$.toolFormerData.name') AS toolName,
          json_extract(value, '$.toolFormerData.toolCallId') AS toolCallId,
          json_extract(value, '$.toolFormerData.params') AS params,
@@ -245,6 +260,10 @@ function readBubbles(store: Store, id: string): Bubble[] {
            THEN json_extract(json_extract(value, '$.toolFormerData.result'), '$.exitCode') END AS exitCode,
          CASE WHEN json_valid(json_extract(value, '$.toolFormerData.result'))
            THEN json_extract(json_extract(value, '$.toolFormerData.result'), '$.rejected') END AS rejected,
+         CASE WHEN json_valid(json_extract(value, '$.toolFormerData.result'))
+           THEN json_extract(json_extract(value, '$.toolFormerData.result'), '$.notInterrupted') END AS notInterrupted,
+         CASE WHEN json_valid(json_extract(value, '$.toolFormerData.result'))
+           THEN substr(json_extract(json_extract(value, '$.toolFormerData.result'), '$.output'), 1, 4000) END AS output,
          CASE WHEN json_valid(json_extract(value, '$.toolFormerData.result'))
            THEN json_extract(json_extract(value, '$.toolFormerData.result'), '$.isBackground') END AS background,
          json_extract(value, '$.toolFormerData.additionalData.startedAtMs') AS toolStartedAtMs,
@@ -265,6 +284,7 @@ function readBubbles(store: Store, id: string): Bubble[] {
       completedMs: num(r.completedAtMs),
       turnDurationMs: num(r.turnDurationMs),
       model: str(r.model),
+      text: typeof r.text === 'string' ? r.text : null,
       tool: toolName
         ? {
             name: toolName,
@@ -274,6 +294,9 @@ function readBubbles(store: Store, id: string): Bubble[] {
             error: str(r.error),
             exitCode: num(r.exitCode),
             rejected: r.rejected === 1 || r.rejected === true,
+            interrupted:
+              str(r.status) === 'cancelled' || r.notInterrupted === 0 || r.notInterrupted === false,
+            output: typeof r.output === 'string' ? r.output : null,
             startedMs: num(r.toolStartedAtMs),
             subagentId: str(r.subagentId),
             background: r.background === 1 || r.background === true,
@@ -590,6 +613,7 @@ function readTurns(
   let lastMs: number | null = null
   let waiting = false
   let current: SessionTurnRecord | null = null
+  const prompts = new Map<number, string>()
   const firstMs = bubbles[0]?.createdMs ?? 0
   let endMs = firstMs
   for (const b of bubbles) {
@@ -603,7 +627,10 @@ function readTurns(
         outputTokens: 0,
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
+        interrupted: false,
+        rejectedCalls: 0,
       }
+      if (b.text !== null) prompts.set(turn, b.text)
       turns.push(current)
       events.push({ type: 'turn_start', ts: current.startedAt as string, turn })
       lastMs = b.createdMs
@@ -645,9 +672,15 @@ function readTurns(
         ? b.completedMs - callStart
         : undefined
     const turnNo = turnOffset ?? Math.max(turn, 1)
+    if (current && agentId === null) {
+      if (b.tool.rejected) current.rejectedCalls = (current.rejectedCalls ?? 0) + 1
+      if (b.tool.interrupted) current.interrupted = true
+    }
+    const failed = ok === false || (b.tool.exitCode !== null && b.tool.exitCode !== 0)
+    const params = cursorToolInput(tool, b.tool.params)
     const normalized = normalizeToolCall({
       tool,
-      input: cursorToolInput(tool, b.tool.params),
+      input: params,
       repoRoot: worktree,
       ts,
       turn: turnNo,
@@ -657,6 +690,24 @@ function readTurns(
         ? { errorSig: scrubErrorSignature(b.tool.error) ?? undefined }
         : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),
+      ...(failed
+        ? {
+            failureKind: classifyFailure({
+              harness: 'cursor',
+              text: b.tool.error,
+              output: b.tool.output,
+              rejected: b.tool.rejected,
+              interrupted: b.tool.interrupted && !b.tool.rejected,
+              ...(tool === 'Shell'
+                ? {
+                    program: summarizeShellProgram(sanitizeCommand(str(params.command) ?? '')),
+                    shell: true,
+                  }
+                : {}),
+            }),
+          }
+        : {}),
+      ...(tool === 'Shell' ? { cwd: relativeCwd(worktree, str(b.tool.params.cwd)) } : {}),
     })
     for (const e of normalized) events.push(agentId ? { ...e, agentId } : e)
     if (tool === 'Task' && b.tool.subagentId) {
@@ -671,6 +722,7 @@ function readTurns(
     }
   }
   const toolErrors = countFailedCalls(events)
+  for (const t of turns) Object.assign(t, turnSignals(prompts, t.turn))
   return { events, turns, toolCalls, toolErrors, firstMs, lastMs: endMs, spawnTurn, spawns }
 }
 

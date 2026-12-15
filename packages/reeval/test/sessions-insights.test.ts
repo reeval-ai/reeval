@@ -358,6 +358,12 @@ describe('transcript per-turn capture and error signatures', () => {
         outputTokens: 12,
         cacheReadTokens: 1000,
         cacheWriteTokens: 0,
+        interrupted: false,
+        rejectedCalls: 0,
+        promptLength: 'xs',
+        promptNamesPath: false,
+        promptLinksIssue: false,
+        corrected: false,
       },
       {
         turn: 2,
@@ -367,6 +373,11 @@ describe('transcript per-turn capture and error signatures', () => {
         outputTokens: 500,
         cacheReadTokens: 0,
         cacheWriteTokens: 50,
+        interrupted: false,
+        rejectedCalls: 0,
+        promptLength: 'xs',
+        promptNamesPath: false,
+        promptLinksIssue: false,
       },
     ])
     // Per-turn totals match the session totals.
