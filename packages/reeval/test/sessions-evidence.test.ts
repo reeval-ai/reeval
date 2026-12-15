@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { listSessionEvents, listTurnsForSessions, openSessionsDb } from '../src/sessions/db.ts'
 import {
   capRepoEvidence,
+  cutSlices,
   EVIDENCE_ITEM_CHARS,
   type EvidenceSlice,
   evidenceDbPath,
@@ -394,7 +395,7 @@ describe('evidence safety', () => {
     assert.match(masked, /tokens: 12345 used/)
   })
 
-  test('a subagent’s failures and loops don’t flag the turn whose slice copies none of them', () => {
+  test('a subagent’s failure flags its turn, and the slice lists it as the subagent’s', () => {
     const sub: NormalizedEvent = {
       type: 'shell_exec',
       ts: 'x',
@@ -405,13 +406,33 @@ describe('evidence safety', () => {
       exitCode: 1,
       failureKind: 'check_failed',
       agentId: 'agent-1',
+      entryRef: 'toolu_sub',
     }
-    const flags = flaggedTurns(
-      [sub],
-      [],
-      [{ kind: 'retry_loop', target: 'x', repeats: 3, turn: 1, agentId: 'agent-1' }],
-    )
-    assert.equal(flags.size, 0)
+    assert.deepEqual(Object.fromEntries(flaggedTurns([sub], [], [])), {
+      1: ['failure:check_failed'],
+    })
+    const [slice] = cutSlices({
+      sessionId: 's',
+      repoRoot: '/r',
+      transcriptPath: null,
+      endedAt: 'x',
+      events: [sub],
+      turns: [],
+      thrash: [],
+      text: new Map(),
+      // Its raw text is in the subagent's transcript, never taken from the main one.
+      errors: new Map([['toolu_sub', 'should not be copied']]),
+    })
+    assert.deepEqual(slice?.calls, [
+      {
+        tool: 'Bash',
+        command: 'pnpm test',
+        error: null,
+        failureKind: 'check_failed',
+        entryRef: 'toolu_sub',
+        agentId: 'agent-1',
+      },
+    ])
   })
 
   test('a scan drops slices whose session is no longer stored', () => {

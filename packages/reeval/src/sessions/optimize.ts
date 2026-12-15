@@ -1,7 +1,7 @@
 // `reeval sessions optimize`: ranked findings over recorded session metadata. Each finding says
 // what happened, which sessions show it, what it cost (tokens, USD, active time; measured or
 // estimated) and how to fix it. Fixes that need judgment carry a ready prompt for an agent, with
-// the transcripts to read, since reeval stores no prompts, replies or tool output. Pure functions
+// the evidence to read: the command that prints each turn's evidence slice, and its transcript. Pure functions
 // over stored metadata, like `insights.ts`; `loadOptimizeEnvironment` reads the few things on disk
 // the rules compare against (package scripts, MCP config, transcript paths).
 import { createHash } from 'node:crypto'
@@ -11,6 +11,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { Price } from '../prices.ts'
 import { formatDuration, plural } from '../text.ts'
 import { isFailed, isToolEvent, parseCommand } from './calls.ts'
+import { listSliceTurns, openEvidenceDb } from './evidence.ts'
 import {
   type FrictionItem,
   fingerprintCommand,
@@ -114,6 +115,26 @@ export type FindingFile = {
   note?: string
 }
 
+/** Where an agent reads the evidence behind one of a finding's sessions. */
+export type FindingEvidence = {
+  sessionId: string
+  /** The turn; null when the finding spans the session. */
+  turn: number | null
+  /**
+   * The command that prints it: `reeval sessions evidence <session>#<turn>`, or with no turn, the
+   * session's flagged turns.
+   */
+  command: string
+  /**
+   * A slice of the turn (for a whole-session finding, of any of its flagged turns) was copied when
+   * it was read, so it outlives the transcript.
+   */
+  stored: boolean
+  /** The turn's prompt's place in the transcript (`sessions.evidence`); null when not kept. */
+  entryRef: string | null
+  transcriptPath: string | null
+}
+
 export type Finding = {
   /** Stable across runs for the same rule and target, e.g. `oversized-rules:CLAUDE.md`. */
   id: string
@@ -137,6 +158,8 @@ export type Finding = {
   fix: string
   /** For a judgment fix, a prompt to hand an agent, with the evidence attached. */
   agentPrompt: string | null
+  /** The evidence behind each of `sessions`, for an agent to read before acting on it. */
+  evidence: FindingEvidence[]
 }
 
 export type OptimizeSummary = {
@@ -172,6 +195,8 @@ export type OptimizeEnvironment = {
   binNames: ReadonlySet<string>
   packageManager: 'pnpm' | 'npm' | 'yarn' | 'bun' | null
   mcpServers: readonly McpServer[]
+  /** Turns with a stored evidence slice, as `<sessionId>#<turn>`. */
+  evidenceTurns: ReadonlySet<string>
 }
 
 export type OptimizeInput = {
@@ -191,6 +216,7 @@ export const emptyOptimizeEnvironment = (): OptimizeEnvironment => ({
   binNames: new Set(),
   packageManager: null,
   mcpServers: [],
+  evidenceTurns: new Set(),
 })
 
 // --- Loading -----------------------------------------------------------------------------------
@@ -320,6 +346,7 @@ export function loadOptimizeEnvironment(
   db: DatabaseSync,
   repoRoot: string,
   sessionIds: readonly string[],
+  evidencePath?: string,
 ): OptimizeEnvironment {
   return {
     transcriptPaths: readTranscriptPaths(db, sessionIds),
@@ -327,6 +354,22 @@ export function loadOptimizeEnvironment(
     binNames: readBinNames(repoRoot),
     packageManager: detectPackageManager(repoRoot),
     mcpServers: readMcpServers(repoRoot),
+    evidenceTurns: evidencePath ? readEvidenceTurns(evidencePath, repoRoot) : new Set(),
+  }
+}
+
+/** The repository's turns with a stored evidence slice, as `<sessionId>#<turn>`. */
+function readEvidenceTurns(path: string, repoRoot: string): Set<string> {
+  if (!existsSync(path)) return new Set()
+  try {
+    const db = openEvidenceDb(path)
+    try {
+      return new Set(listSliceTurns(db, repoRoot).map((t) => `${t.sessionId}#${t.turn}`))
+    } finally {
+      db.close()
+    }
+  } catch {
+    return new Set()
   }
 }
 
@@ -408,11 +451,15 @@ class SessionRefs {
   }
 }
 
+/** The command that prints a session's (or one turn's) evidence. */
+export const evidenceCommand = (sessionId: string, turn: number | null): string =>
+  `reeval sessions evidence ${sessionId}${turn !== null ? `#${turn}` : ''}`
+
 function evidenceLines(sessions: readonly FindingSession[]): string[] {
   return sessions.map((s) => {
     const where = s.turn !== null ? `turn ${s.turn}` : 'whole session'
     const file = s.transcriptPath ?? '(transcript path unknown)'
-    return `- ${s.harness} session ${s.sessionId}, ${where}: ${file}`
+    return `- ${s.harness} session ${s.sessionId}, ${where}: \`${evidenceCommand(s.sessionId, s.turn)}\` (transcript: ${file})`
   })
 }
 
@@ -426,10 +473,11 @@ function agentPrompt(
   return [
     `In ${repoRoot}, reeval sessions found: ${what}`,
     '',
-    'reeval keeps metadata only, so the cause is in the raw transcripts. Read these (turn N is the Nth prompt the user sent in that session):',
+    'Read the evidence for each session below with the command shown (turn N is the Nth prompt the user sent in that session). It prints the turn’s prompt, the agent’s last reply and its failing calls with their errors, from a copy reeval kept or from the transcript while it exists. Open the raw transcript only if that is not enough.',
     ...evidenceLines(sessions),
     '',
     ask,
+    'Confirm the finding against the evidence first, and dismiss it if the evidence shows normal work.',
     'Propose the smallest change to AGENTS.md, CLAUDE.md, a rule, a skill or a script that would prevent it, and say which sessions it would have helped. Do not change code for the original tasks.',
   ].join('\n')
 }
@@ -440,7 +488,7 @@ type Shared = {
   thrash: ReadonlyMap<string, readonly ThrashHit[]>
 }
 
-type Draft = Omit<Finding, 'severity' | 'sessions' | 'sessionCount'> & {
+type Draft = Omit<Finding, 'severity' | 'sessions' | 'sessionCount' | 'evidence'> & {
   refs: Array<{ sessionId: string; turn: number | null }>
   /** Builds the prompt once the capped sessions are known. */
   prompt?: (sessions: readonly FindingSession[]) => string
@@ -1351,6 +1399,24 @@ export function compareFindings(a: Finding, b: Finding): number {
   )
 }
 
+function findingEvidence(input: OptimizeInput, s: FindingSession): FindingEvidence {
+  const turn =
+    s.turn === null
+      ? undefined
+      : input.turnsBySession.get(s.sessionId)?.find((t) => t.turn === s.turn)
+  return {
+    sessionId: s.sessionId,
+    turn: s.turn,
+    command: evidenceCommand(s.sessionId, s.turn),
+    stored:
+      s.turn !== null
+        ? input.env.evidenceTurns.has(`${s.sessionId}#${s.turn}`)
+        : [...input.env.evidenceTurns].some((t) => t.startsWith(`${s.sessionId}#`)),
+    entryRef: turn?.entryRef ?? null,
+    transcriptPath: s.transcriptPath,
+  }
+}
+
 /** Every finding over the sessions, ranked, with a summary. */
 export function computeOptimize(input: OptimizeInput): OptimizeReport {
   const refs = new SessionRefs(input.sessions, input.env.transcriptPaths)
@@ -1382,6 +1448,7 @@ export function computeOptimize(input: OptimizeInput): OptimizeReport {
       sessions,
       sessionCount: count,
       agentPrompt: prompt ? prompt(sessions) : d.agentPrompt,
+      evidence: sessions.map((x) => findingEvidence(input, x)),
     })
   }
   findings.sort(compareFindings)

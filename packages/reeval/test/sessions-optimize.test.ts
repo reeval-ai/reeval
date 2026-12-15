@@ -434,7 +434,10 @@ describe('friction findings', () => {
     assert.equal(f.fixKind, 'judgment')
     assert.equal(f.cost.timeMs, 3_000)
     assert.equal(f.cost.basis, 'measured')
-    assert.match(f.agentPrompt ?? '', /session s0, turn 3: \/t\/s0\.jsonl/)
+    assert.match(
+      f.agentPrompt ?? '',
+      /session s0, turn 3: `reeval sessions evidence s0#3` \(transcript: \/t\/s0\.jsonl\)/,
+    )
   })
 })
 
@@ -751,6 +754,9 @@ describe('reeval sessions optimize', () => {
     assert.equal(failure.sessionCount, 2)
     assert.match(failure.sessions[0].transcriptPath, /sess-bbbb\.jsonl$/)
     assert.match(failure.agentPrompt, /sess-bbbb\.jsonl/)
+    assert.equal(failure.evidence.length, failure.sessions.length)
+    assert.match(failure.evidence[0].command, /^reeval sessions evidence sess-bbbb/)
+    assert.equal(typeof failure.evidence[0].stored, 'boolean')
     assert.ok(['A', 'B', 'C', 'D', 'F'].includes(json.summary.grade))
   })
 

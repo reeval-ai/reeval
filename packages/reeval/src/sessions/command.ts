@@ -1,5 +1,5 @@
-// CLI command handler for `reeval sessions` and its subcommands (`optimize`, `export`,
-// `uninstall`, `cursor-usage`, `to-eval`).
+// CLI command handler for `reeval sessions` and its subcommands (`optimize`, `evidence`,
+// `export`, `uninstall`, `cursor-usage`, `to-eval`).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -28,6 +28,7 @@ import {
 } from './cursor-usage.ts'
 import { listRepoRoots, listSessions, openSessionsDb } from './db.ts'
 import { evidenceDbPath, readEvidenceMode, transcriptRetentionWarning } from './evidence.ts'
+import { formatEvidence, readEvidence } from './evidence-view.ts'
 import { buildSessionsExport, exportHashKey, readExportHashPaths } from './export.ts'
 import { formatOptimizeReport, readPackageScripts } from './optimize.ts'
 import { resolveCheckout, resolveRepoRoot, sessionsDbPath } from './paths.ts'
@@ -118,13 +119,14 @@ export async function sessionsCommand(
   if (!sub) return runSessionsView(flags, io)
   if (sub === 'optimize') return runSessionsView(flags, io, { optimize: true })
   if (sub === 'export') return runExport(flags, io)
+  if (sub === 'evidence') return runEvidence(flags, rest, io)
   if (sub === 'uninstall') return runUninstall(flags, io)
   if (sub === 'cursor-usage') return runCursorUsage(flags, rest, io)
   if (sub === 'to-eval') return runToEval(flags, rest, io)
   // Hooks an older reeval installed still call this; sessions are read from disk instead.
   if (sub === '_hook') return 0
   throw new UsageError(
-    `Unknown command "sessions ${sub}". Use reeval sessions, or reeval sessions optimize, export, uninstall, cursor-usage or to-eval.`,
+    `Unknown command "sessions ${sub}". Use reeval sessions, or reeval sessions optimize, evidence, export, uninstall, cursor-usage or to-eval.`,
   )
 }
 
@@ -151,6 +153,23 @@ function scopeOf(flags: Flags): SessionsScope {
   return flags.since !== undefined
     ? { sinceMs: sinceMs(flags.since), sinceLabel: flags.since }
     : { period: flags.period !== undefined ? parseSessionPeriod(flags.period) : 'all' }
+}
+
+async function runEvidence(flags: Flags, args: string[], io: SessionsIo): Promise<number> {
+  const [ref] = args
+  if (!ref) throw new UsageError('Usage: reeval sessions evidence <session>[#turn]')
+  const dbPath = io.dbPath ?? sessionsDbPath()
+  if (!existsSync(dbPath)) {
+    throw new UsageError('No sessions recorded yet. Run reeval sessions first.')
+  }
+  const db = openSessionsDb(dbPath)
+  try {
+    const report = readEvidence(db, dbPath, resolveRepoRoot(io.cwd), ref, readEvidenceMode())
+    io.out(flags.json ? JSON.stringify(report, null, 2) : formatEvidence(report))
+  } finally {
+    db.close()
+  }
+  return 0
 }
 
 async function runExport(flags: Flags, io: SessionsIo): Promise<number> {

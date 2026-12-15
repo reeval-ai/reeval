@@ -3,7 +3,7 @@
 // user rejected none of its calls, and the next prompt didn't correct it. An edit
 // turn nothing checked is counted but left out of the rate, since otherwise not testing would score
 // as one-shot. Each turn also gets a task type, classified from metadata only (tool names, programs
-// run, file kinds), since reeval never stores prompt text. Computed at read time from stored
+// run, file kinds), never prompt text. Computed at read time from stored
 // events, so the rules can change without re-recording.
 import { isFailed, parseCommand } from './calls.ts'
 import { summarizeShellProgram } from './paths.ts'

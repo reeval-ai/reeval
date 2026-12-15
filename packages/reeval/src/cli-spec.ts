@@ -857,6 +857,15 @@ export const COMMANDS: Record<string, CommandSpec> = {
           { flags: '--json', help: 'Output as JSON' },
         ],
       },
+      evidence: {
+        flags: ['json'],
+        positionals: 1,
+        usage: 'sessions evidence <session>[#turn]',
+        summary: "Print the evidence behind a session's flagged turns, or one turn",
+        description:
+          "Print a turn's prompt, the agent's last reply and its failing calls with their errors (clipped, credentials masked): the copy reeval kept of a flagged turn, or else read from the transcript while it exists. A session id or a unique prefix of one; with no #turn, every flagged turn",
+        options: [{ flags: '--json', help: 'Output as JSON' }],
+      },
       export: {
         flags: ['dry-run', 'since', 'period', 'harness'],
         positionals: 0,

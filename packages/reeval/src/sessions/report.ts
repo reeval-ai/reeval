@@ -19,6 +19,7 @@ import {
   summarizeCursorUsage,
 } from './cursor-usage.ts'
 import { listSessions, openSessionsDb, readLatestSnapshotHash, readSnapshotFiles } from './db.ts'
+import { evidenceDbPath } from './evidence.ts'
 import {
   computeSessionsInsights,
   FAILURE_KIND_LABELS,
@@ -1066,6 +1067,7 @@ export function buildSessionsReport(options: {
         db,
         repoRoot,
         sessions.map((s) => s.sessionId),
+        evidenceDbPath(dbPath),
       ),
     })
 

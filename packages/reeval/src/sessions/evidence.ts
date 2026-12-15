@@ -48,6 +48,11 @@ export type EvidenceCall = {
   failureKind: FailureKind | null
   /** Its pointer into the transcript. */
   entryRef: string | null
+  /**
+   * The subagent that made it; null for the main agent. A subagent's call has no `error`: its raw
+   * text is in the subagent's own transcript.
+   */
+  agentId: string | null
 }
 
 /** A flagged turn's copied evidence. */
@@ -110,9 +115,8 @@ export const EVIDENCE_LONG_TURN_MS = 15 * 60_000
 
 /**
  * Why each of a session's turns is flagged: a thrash hit in it, a failed call of a kind other than
- * `other`, a correction or interrupt, or a turn at least {@link EVIDENCE_LONG_TURN_MS} long. Only
- * the main agent's calls and loops count, since a slice copies only its calls; a subagent's are in
- * its own transcript.
+ * `other` (a subagent's included), a correction or interrupt, or a turn at least
+ * {@link EVIDENCE_LONG_TURN_MS} long.
  */
 export function flaggedTurns(
   events: readonly NormalizedEvent[],
@@ -126,9 +130,9 @@ export function flaggedTurns(
     set.add(reason)
     out.set(turn, set)
   }
-  for (const hit of thrash) if (!hit.agentId) add(hit.turn, 'thrash')
+  for (const hit of thrash) add(hit.turn, 'thrash')
   for (const e of events) {
-    if (e.agentId || !isToolEvent(e) || !isFailed(e)) continue
+    if (!isToolEvent(e) || !isFailed(e)) continue
     if (!e.failureKind || e.failureKind === 'other') continue
     add(e.turn, `failure:${e.failureKind}`)
   }
@@ -140,7 +144,10 @@ export function flaggedTurns(
   return new Map([...out].map(([turn, set]) => [turn, [...set].sort()]))
 }
 
-/** The slices of a session's flagged turns, from the raw text its parse held in memory. */
+/**
+ * The slices of a session's flagged turns (or of the one turn `only` names), from the raw text its
+ * parse held in memory.
+ */
 export function cutSlices(args: {
   sessionId: string
   repoRoot: string
@@ -151,20 +158,28 @@ export function cutSlices(args: {
   thrash: readonly ThrashHit[]
   text: ReadonlyMap<number, TurnText>
   errors: RawErrors
+  /** Cut this turn whether or not it is flagged, and no other. */
+  only?: number
 }): EvidenceSlice[] {
   const slices: EvidenceSlice[] = []
-  for (const [turn, reasons] of flaggedTurns(args.events, args.turns, args.thrash)) {
+  const flags = flaggedTurns(args.events, args.turns, args.thrash)
+  const cut =
+    args.only === undefined
+      ? flags
+      : new Map([[args.only, flags.get(args.only) ?? []]] as Array<[number, EvidenceReason[]]>)
+  for (const [turn, reasons] of cut) {
     const text = args.text.get(turn)
     const calls = args.events
-      .filter((e) => e.turn === turn && !e.agentId && isToolEvent(e) && isFailed(e))
+      .filter((e) => e.turn === turn && isToolEvent(e) && isFailed(e))
       .slice(0, EVIDENCE_MAX_CALLS)
       .map(
         (e): EvidenceCall => ({
           tool: e.tool ?? 'unknown',
           command: e.command ?? null,
-          error: evidenceText(e.entryRef ? args.errors.get(e.entryRef) : null),
+          error: evidenceText(!e.agentId && e.entryRef ? args.errors.get(e.entryRef) : null),
           failureKind: e.failureKind ?? null,
           entryRef: e.entryRef ?? null,
+          agentId: e.agentId ?? null,
         }),
       )
     slices.push({
@@ -338,6 +353,17 @@ function rowToSlice(r: Record<string, unknown>): EvidenceSlice {
     calls: JSON.parse(String(r.calls)) as EvidenceCall[],
     endedAt: String(r.ended_at),
   }
+}
+
+/** The turns of a repository's sessions that have a slice. */
+export function listSliceTurns(
+  db: DatabaseSync,
+  repoRoot: string,
+): Array<{ sessionId: string; turn: number }> {
+  const rows = db
+    .prepare('SELECT session_id, turn FROM evidence WHERE repo_root = ?')
+    .all(repoRoot) as Array<{ session_id: string; turn: number }>
+  return rows.map((r) => ({ sessionId: r.session_id, turn: Number(r.turn) }))
 }
 
 /** A session's slices, in turn order; only `turn`'s when given. */

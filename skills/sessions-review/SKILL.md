@@ -10,10 +10,11 @@ description: >
 # Review agent sessions
 
 `reeval sessions` records metadata from Claude Code and Cursor sessions: tool calls, timings,
-tokens, and a scrubbed error template for each failure. It never stores prompts, replies, file
-contents or tool output, so every finding is a symptom. Your job is the diagnosis: confirm each
-symptom against the session's calls, trace it to the context file, missing doc or slow command
-behind it, and propose the edit.
+tokens, a scrubbed error template and a kind for each failure, and how the user reacted to each
+turn. For flagged turns it also keeps a local copy of the prompt, the agent's last reply and the
+failing calls' errors, clipped and with credentials masked; `reeval sessions evidence` prints it.
+Every finding is a symptom. Your job is the diagnosis: read its evidence, confirm or dismiss it,
+trace it to the context file, missing doc or slow command behind it, and propose the edit.
 
 ## 1. Pull the findings, then the report
 
@@ -29,16 +30,18 @@ in this repository yet: come back after some real work.
 `.findings[]` is your worklist, already ranked: `group` (`fix-now`, `habits`, `fyi`), then
 `severity`, then cost. Each finding has a stable `id`, a `rule`, `title`, `detail`, `cost`
 (`tokens`, `usd`, `timeMs`, and `basis`: `measured` or `estimated`), `files`, `commands`, and
-`sessions` with the `turn` and the `transcriptPath` to read. `fixKind: mechanical` findings state
-the whole `fix`; confirm it against the repo and write the edit. `fixKind: judgment` findings
-carry an `agentPrompt`: follow it, reading the named turns in the transcripts, to find the cause.
+`sessions` with the `turn` and the `transcriptPath`, and `evidence`: for each of those sessions,
+the `command` that prints its evidence and whether a copy was `stored`. `fixKind: mechanical`
+findings state the whole `fix`; confirm it against the repo and draft the edit. `fixKind: judgment`
+findings carry an `agentPrompt`: follow it, reading the evidence of the named turns, to find the
+cause.
 
 The report holds the numbers behind the findings. It is large, so read the parts you need with
 `jq`:
 
 | Path | Holds |
 |---|---|
-| `.insights.friction[]` | A failure seen in 2+ sessions or 3+ times: `fingerprint` (the command with arguments as `<arg>`, or the tool name), `errorSig`, `failures`, `sessions`, `days`, `sampleCommand`, `sessionIds`, `hint` |
+| `.insights.friction[]` | A failure seen in 2+ sessions or 3+ times: `fingerprint` (the command with arguments as `<arg>`, or the tool name), `errorSig`, `failureKind` (`denied`, `not_found`, `shell_syntax`, `check_failed`, `timeout`, `tool_error`, `other`), `failures`, `sessions`, `days`, `sampleCommand`, `sessionIds`, `hint` |
 | `.insights.thrash[]` | Loops: `retry_loop` (the exact same command rerun after failing), `edit_fail_cycle` (a file edited between failures), `reread` (the same part of an unchanged file read 3+ times); `target`, `sessions`, `occurrences`, `maxRepeats`, `sessionIds`, `hint` |
 | `.insights.oneShot` | Share of checked edit turns where no file needed touching again after a check: `ratePct` (over `editTurns - uncheckedTurns`), `editTurns`, `uncheckedTurns` (no check after the edits, left out of the rate), `oneShotTurns`, `byModel` (`mixedModelTurns` left out), `byTaskType`, `sessions`, `retriedTurns` |
 | `.insights.longTurns[]` | Turns past `.insights.thresholds.longTurnMs`: `activeMs`, `toolMs` vs `modelMs`, `slowest` call, `tokens` |
@@ -63,15 +66,23 @@ Read the repo's agent context first: `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`,
 scripts in `package.json` (or the build files).
 
 Then go through every finding in `.findings[]`, and any friction or thrash item it doesn't
-cover. The matching behind them is heuristic, so before diagnosing one, open the calls around it
-in a session it names:
+cover. The matching behind them is heuristic, so before diagnosing one, read the evidence of each
+session it names, with the command in its `evidence[]`:
+
+```bash
+npx reeval sessions evidence <session-id>#<turn>
+```
+
+It prints the turn's prompt, the agent's last reply and the failing calls with their errors,
+from the copy reeval kept or from the transcript while it exists. Open the raw transcript only
+when that isn't enough. To see every call around it:
 
 ```bash
 npx reeval sessions --json -v --since 14d \
   | jq --arg id "<session-id>" '.sessions[] | select(.sessionId == $id) | .events[]'
 ```
 
-Dismiss what the calls show is normal work: different test files run one after another, a long
+Dismiss what the evidence shows is normal work: different test files run one after another, a long
 file read in pages, a search that legitimately came up empty. Merge items that share a command
 or file (friction and a `retry_loop` on `pnpm test <arg>`) into one finding. Then find the cause:
 
@@ -103,8 +114,8 @@ Keep the order of `.findings[]`, and cite each by its `id`. For each finding giv
 - **Cause**: what in the repo produces it, with the file and line.
 - **Fix**: the exact edit, as a diff.
 
-Every finding appears, fixed or dismissed with its reason. Apply edits only
-when the user says to.
+Every finding appears, fixed or dismissed with its reason. Propose the smallest edit that would
+have prevented it, and apply edits only after the user approves them.
 
 ## 4. Prove the fix
 

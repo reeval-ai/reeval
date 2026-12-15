@@ -525,6 +525,8 @@ Options:
 
 Commands:
   optimize                  Rank what costs agents tokens, time and retries, with a fix for each
+  evidence <session>[#turn]
+                            Print the evidence behind a session's flagged turns, or one turn
   export --dry-run          Print the allowlisted session fields an export would send off this machine
   uninstall                 Remove the Claude Code and Cursor hooks an older reeval sessions init installed
   cursor-usage [csv]        Import Cursor's billed usage export to check recorded Cursor usage against
@@ -601,6 +603,21 @@ Options:
 ```
 
 [//]: # (/generated:cli-help:sessions-optimize)
+
+## `reeval sessions evidence`
+
+[//]: # (generated:cli-help:sessions-evidence)
+
+```text
+Usage: reeval sessions evidence <session>[#turn] [options]
+
+Print a turn's prompt, the agent's last reply and its failing calls with their errors (clipped, credentials masked): the copy reeval kept of a flagged turn, or else read from the transcript while it exists. A session id or a unique prefix of one; with no #turn, every flagged turn
+
+Options:
+  --json                    Output as JSON
+```
+
+[//]: # (/generated:cli-help:sessions-evidence)
 
 ## `reeval sessions export`
 
