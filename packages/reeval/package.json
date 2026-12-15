@@ -174,7 +174,7 @@
     "@opentelemetry/exporter-logs-otlp-http": "0.301.2",
     "@opentelemetry/exporter-logs-otlp-proto": "0.301.2",
     "@opentelemetry/exporter-metrics-otlp-http": "0.301.2",
-    "@opentelemetry/exporter-metrics-otlp-proto": "0.301.2",
+    "@opentelemetry/exporter-metrics-otlp-proto": "0.302.0",
     "@opentelemetry/exporter-trace-otlp-http": "0.301.2",
     "@opentelemetry/exporter-trace-otlp-proto": "0.301.2",
     "@opentelemetry/otlp-exporter-base": "0.301.2",
