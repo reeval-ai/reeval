@@ -221,15 +221,17 @@ export function frictionGuidance(
   const shell = item.kind === 'shell'
   switch (item.failureKind) {
     case 'denied': {
-      const rule = shell ? permissionRuleFor(item.fingerprint) : item.fingerprint
+      const rule = shell ? permissionRuleFor(item.fingerprint, item.errorSig) : item.fingerprint
       return {
-        cause: 'The harness, a hook, a sandbox or the user refused the call.',
+        cause: 'A permission rule, a sandbox or the user refused the call.',
         // Optimize's permission fix is the first two options below, word for word.
         mechanical: finding?.rule === 'permission-denied' ? null : mechanical,
         options: [
           {
             target: SETTINGS,
-            change: `If it is safe, add "${rule}" to permissions.allow (or Cursor's allowlist).`,
+            change: rule
+              ? `If it is safe, add "${rule}" to permissions.allow (or Cursor's allowlist).`
+              : `No allowlist rule is narrower than the program for ${fp}: approve it when asked, or add a package script for it.`,
           },
           {
             target: `${SETTINGS} + ${AGENTS}`,
@@ -239,6 +241,19 @@ export function frictionGuidance(
         ],
       }
     }
+    case 'policy':
+      return {
+        cause:
+          'The harness itself refused the call (a hook, the auto mode classifier or a blocked pattern). No allowlist entry changes that.',
+        mechanical: null,
+        options: [
+          { target: DISMISS, change: 'If the refusal was right, mark it not a problem.' },
+          {
+            target: AGENTS,
+            change: `If agents keep trying ${fp}, say what to do instead.`,
+          },
+        ],
+      }
     case 'not_found':
       return {
         cause:

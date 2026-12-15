@@ -84,8 +84,12 @@ type FailurePatterns = ReadonlyArray<readonly [FailureKind, RegExp]>
 const HARNESS_PATTERNS: Record<SessionHarness, FailurePatterns> = {
   'claude-code': [
     [
+      'policy',
+      /^(?:pre ?tool ?use:\S+ hook error:|<tool_use_error>\s*blocked: sleep\b|the server-side auto mode classifier|permission for this action was denied by the claude code auto mode classifier)/i,
+    ],
+    [
       'denied',
-      /^(?:the user doesn['’]t want to (?:proceed|take this action)|permission (?:for this (?:command|action|tool use)|to use \S+) (?:was|has been) denied|pre ?tool ?use:\S+ hook error:|<tool_use_error>\s*blocked\b|the server-side auto mode classifier)/i,
+      /^(?:the user doesn['’]t want to (?:proceed|take this action)|permission (?:for this (?:command|action|tool use)|to use \S+) (?:was|has been) denied|<tool_use_error>\s*blocked\b)/i,
     ],
     ['timeout', /^(?:exit code \d+\s*)?command timed out\b/i],
     [

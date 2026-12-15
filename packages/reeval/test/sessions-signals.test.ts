@@ -136,18 +136,28 @@ describe('classifyFailure', () => {
     extra: { program?: string; shell?: boolean; output?: string } = {},
   ) => classifyFailure({ harness: 'cursor', text, ...extra })
 
-  test('reads Claude Code’s denials, rejections, hooks and sandbox refusals as denied', () => {
+  test('reads Claude Code’s denials, rejections and sandbox refusals as denied', () => {
     for (const text of [
       "The user doesn't want to proceed with this tool use. The tool use was rejected",
       'Permission for this command was denied by a built-in Claude Code safety check',
-      'Permission for this action was denied by the Claude Code auto mode classifier',
-      'PreToolUse:Bash hook error: [npx block-no-verify@1.1.2]: BLOCKED: --no-verify',
-      '<tool_use_error>Blocked: sleep 60 followed by: cat out.txt',
+      'Permission to use Bash has been denied.',
     ]) {
       assert.equal(claude(text, { shell: true }), 'denied', text)
     }
     assert.equal(claude('touch: /etc/x: Operation not permitted', { shell: true }), 'denied')
     assert.equal(classifyFailure({ harness: 'claude-code', text: '', rejected: true }), 'denied')
+  })
+
+  test('reads hooks, the auto mode classifier and blocked patterns as harness policy', () => {
+    for (const text of [
+      'Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Destructive or Unwanted Actions].',
+      "The server-side auto mode classifier gave no verdict for mcp__x__archive: a hook changed this call's input",
+      'PreToolUse:Bash hook error: [npx block-no-verify@1.1.2]: BLOCKED: --no-verify',
+      'PreToolUse:mcp__ccd_turn__update_plan hook error: Not shown: you are a subagent. Do not call update_plan again',
+      '<tool_use_error>Blocked: sleep 60 followed by: cat out.txt. To wait for a condition, use Monitor',
+    ]) {
+      assert.equal(claude(text, { shell: true }), 'policy', text)
+    }
   })
 
   test('only the start of the error is the harness’s; what a command printed is not', () => {
@@ -703,7 +713,20 @@ describe('optimize uses the signals', () => {
     const findings = run({ a: [denied(), denied()], b: [denied()] })
     const f = findings.find((x) => x.rule === 'permission-denied')
     assert.ok(f, findings.map((x) => x.id).join(', '))
-    assert.match(f.fix, /Bash\(git push:\*\)/)
+    assert.match(f.fix, /Bash\(git push \*\)/)
+  })
+
+  test('harness policy refusals are an FYI finding with nothing to allowlist', () => {
+    const blocked = () => shell('sleep 60 ; cat out.txt', { ok: false, failureKind: 'policy' })
+    const findings = run({ a: [blocked(), blocked()], b: [blocked()] })
+    assert.equal(
+      findings.some((x) => x.rule === 'permission-denied'),
+      false,
+    )
+    const f = findings.find((x) => x.rule === 'harness-policy')
+    assert.ok(f, findings.map((x) => x.id).join(', '))
+    assert.equal(f.group, 'fyi')
+    assert.doesNotMatch(f.fix, /permissions\.allow|Bash\(/)
   })
 
   test('a command not found from one directory and working from another is a wrong-cwd finding', () => {

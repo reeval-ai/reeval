@@ -267,7 +267,7 @@ describe('guidance', () => {
       g.options.map((o) => o.target),
       ['.claude/settings.json', '.claude/settings.json + AGENTS.md', 'dismiss'],
     )
-    assert.match(g.options[0]?.change ?? '', /"Bash\(gh pr merge:\*\)" to permissions\.allow/)
+    assert.match(g.options[0]?.change ?? '', /"Bash\(gh pr merge \*\)" to permissions\.allow/)
   })
 
   test("denied leaves out optimize's permission fix, which the options already state", () => {
@@ -275,7 +275,7 @@ describe('guidance', () => {
       id: 'permission-denied:gh pr merge <arg>',
       rule: 'permission-denied',
       fixKind: 'mechanical',
-      fix: 'If it is safe, add "Bash(gh pr merge:*)" to permissions.allow in .claude/settings.json.',
+      fix: 'If it is safe, add "Bash(gh pr merge *)" to permissions.allow in .claude/settings.json.',
       frictionKeys: [`shell\u0000${base.fingerprint}\u0000${base.errorSig}`],
     } as unknown as Finding
     const g = frictionGuidance(base, [finding])

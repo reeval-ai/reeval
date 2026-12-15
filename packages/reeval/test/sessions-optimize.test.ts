@@ -416,7 +416,7 @@ describe('friction findings', () => {
       },
     })
     const f = byId(r.findings, 'permission-denied:gh pr merge <arg> --squash')
-    assert.match(f.fix, /"Bash\(gh pr merge:\*\)"/)
+    assert.match(f.fix, /"Bash\(gh pr merge \*\)"/)
   })
 
   test('hands other recurring failures to an agent with the transcripts to read', () => {
@@ -632,8 +632,22 @@ describe('helpers', () => {
   })
 
   test('permissionRuleFor keeps the command words before the first argument', () => {
-    assert.equal(permissionRuleFor('gh pr merge <arg> --squash'), 'Bash(gh pr merge:*)')
-    assert.equal(permissionRuleFor('pnpm lint'), 'Bash(pnpm lint:*)')
+    assert.equal(permissionRuleFor('gh pr merge <arg> --squash'), 'Bash(gh pr merge *)')
+    assert.equal(permissionRuleFor('pnpm lint'), 'Bash(pnpm lint *)')
+    assert.equal(permissionRuleFor('cat <arg>'), 'Bash(cat *)')
+  })
+
+  test('permissionRuleFor skips setup segments and never allows a whole program by accident', () => {
+    // A flag before the subcommand leaves only the program, which would allow all of git.
+    assert.equal(permissionRuleFor('git -C <arg> push <arg>'), null)
+    assert.equal(permissionRuleFor('pnpm --filter <arg> build'), null)
+    assert.equal(permissionRuleFor('sleep <arg> ; cat <arg>'), 'Bash(cat *)')
+    assert.equal(permissionRuleFor('export <arg> ; pnpm test'), 'Bash(pnpm test *)')
+    // The segment the error names wins over the first one.
+    assert.equal(
+      permissionRuleFor('gh pr view <arg> ; pnpm lint', 'pnpm lint: permission denied'),
+      'Bash(pnpm lint *)',
+    )
   })
 
   test('isFullTestSuite spots whole-suite runs only', () => {

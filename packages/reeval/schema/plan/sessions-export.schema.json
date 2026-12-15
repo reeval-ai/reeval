@@ -85,6 +85,7 @@
                 "denied",
                 "not_found",
                 "other",
+                "policy",
                 "shell_syntax",
                 "timeout",
                 "tool_error"

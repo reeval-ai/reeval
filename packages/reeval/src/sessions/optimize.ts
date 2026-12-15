@@ -76,6 +76,7 @@ export type FindingRule =
   | 'wrong-script'
   | 'command-not-found'
   | 'permission-denied'
+  | 'harness-policy'
   | 'wrong-cwd'
   | 'recurring-failure'
   | 'retry-loop'
@@ -866,15 +867,49 @@ const MISSING_SCRIPT_RE =
   /ERR_PNPM_NO_SCRIPT|\bmissing (?:script|<value>)(?::|\s*$)|\bcommand (?:<str>|"[^"]*"|'[^']*') not found|couldn'?t find a (?:script|<value>)|(?:\bscript|<value>) not found:? (?:<str>|"|')|command not found|is not recognized as/i
 const HARNESS_DENIED_RE = /permission to use|requires approval|not allowed|was blocked|denied by/i
 
-/** The Claude Code permission rule matching a command fingerprint: `Bash(gh pr view:*)`. */
-export function permissionRuleFor(fingerprint: string): string {
-  const first = fingerprint.split(' ; ')[0] ?? fingerprint
-  const words: string[] = []
-  for (const w of first.split(' ')) {
-    if (w === '<arg>' || w.startsWith('-')) break
-    words.push(w)
+/** Programs that only set up or wait for the command after them; never the one refused. */
+const SETUP_PROGRAMS = new Set(['cd', 'export', 'sleep', 'echo', 'true', 'set', 'source', '.'])
+
+/**
+ * The command prefix an allowlist entry for a fingerprint should name: the program and the
+ * subcommand words before its first argument or flag (`gh pr view`). Of several `;` segments it
+ * takes the one whose program the error names, else the first that isn't setup (`cd`, `sleep`).
+ * Null when no prefix is narrow enough: a flag before the subcommand (`git -C <arg> push`) would
+ * leave only the program, which allows every subcommand.
+ */
+export function commandPrefixFor(
+  fingerprint: string,
+  errorSig: string | null = null,
+): string | null {
+  const segments = fingerprint
+    .split(' ; ')
+    .map((seg) => seg.split(' '))
+    .filter((words) => words[0] && !SETUP_PROGRAMS.has(words[0]))
+  const named = errorSig
+    ? segments.find((words) =>
+        new RegExp(`(?:^|[\\s:/])${escapeRe(words[0] as string)}\\b`).test(errorSig),
+      )
+    : undefined
+  const seg = named ?? segments[0]
+  if (!seg) return null
+  const prefix: string[] = []
+  for (const w of seg) {
+    if (w === '<arg>' || w.startsWith('-') || w.endsWith('…')) break
+    prefix.push(w)
   }
-  return `Bash(${words.join(' ') || first}:*)`
+  const narrow = prefix.length > 1 || prefix.length === seg.length || seg[1] === '<arg>'
+  return narrow ? prefix.join(' ') : null
+}
+
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** The Claude Code permission rule for a fingerprint, `Bash(gh pr view *)`; null when none is narrow. */
+export function permissionRuleFor(
+  fingerprint: string,
+  errorSig: string | null = null,
+): string | null {
+  const prefix = commandPrefixFor(fingerprint, errorSig)
+  return prefix ? `Bash(${prefix} *)` : null
 }
 
 type Ref = { sessionId: string; turn: number | null }
@@ -882,7 +917,12 @@ type Ref = { sessionId: string; turn: number | null }
 /** One friction finding's target, merged over the friction items that map to it. */
 type FrictionGroup = {
   id: string
-  rule: 'wrong-script' | 'command-not-found' | 'permission-denied' | 'recurring-failure'
+  rule:
+    | 'wrong-script'
+    | 'command-not-found'
+    | 'permission-denied'
+    | 'harness-policy'
+    | 'recurring-failure'
   first: FrictionItem
   run: { pm: string; script: string } | null
   failures: number
@@ -938,6 +978,9 @@ function frictionRules(input: OptimizeInput): Draft[] {
     ) {
       rule = 'command-not-found'
       id = `command-not-found:${f.fingerprint.split(' ')[0] ?? f.fingerprint}`
+    } else if (f.failureKind === 'policy') {
+      rule = 'harness-policy'
+      id = `harness-policy:${f.fingerprint}`
     } else if (
       f.failureKind === 'denied' ||
       (f.failureKind === null && f.errorSig && HARNESS_DENIED_RE.test(f.errorSig))
@@ -1031,15 +1074,30 @@ function frictionRules(input: OptimizeInput): Draft[] {
       }
     }
 
+    if (g.rule === 'harness-policy') {
+      return {
+        ...base,
+        group: 'fyi',
+        title: `\`${f.fingerprint}\` refused by harness policy: ${times}`,
+        detail: `The harness itself refused the call${sig}: a hook, the auto mode classifier or a blocked pattern. No allowlist entry changes that.`,
+        fixKind: 'mechanical',
+        fix: 'Nothing to allowlist. If agents keep trying it, say in AGENTS.md what to do instead; otherwise dismiss it.',
+        agentPrompt: null,
+      }
+    }
+
     if (g.rule === 'permission-denied') {
-      const rule = f.kind === 'shell' ? permissionRuleFor(f.fingerprint) : f.fingerprint
+      const rule = f.kind === 'shell' ? permissionRuleFor(f.fingerprint, f.errorSig) : f.fingerprint
+      const allow = rule
+        ? `If it is safe, add "${rule}" to permissions.allow in .claude/settings.json (or Cursor's allowlist).`
+        : `No allowlist rule is narrower than the program for \`${f.fingerprint}\`: approve it when asked, or give agents a package script to run instead.`
       return {
         ...base,
         group: 'fix-now',
         title: `\`${f.fingerprint}\` blocked by permissions: ${times}`,
-        detail: `The harness, a hook, a sandbox or the user refused the call${sig}, and agents kept trying it.`,
+        detail: `A permission rule, a sandbox or the user refused the call${sig}, and agents kept trying it.`,
         fixKind: 'mechanical',
-        fix: `If it is safe, add "${rule}" to permissions.allow in .claude/settings.json (or Cursor's allowlist). If not, add it to permissions.deny and say in AGENTS.md what to run instead.`,
+        fix: `${allow} If it must stay blocked, add it to permissions.deny and say in AGENTS.md what to run instead.`,
         agentPrompt: null,
       }
     }
@@ -1466,7 +1524,10 @@ export function computeOptimize(input: OptimizeInput): OptimizeReport {
     byGroup[f.group]++
     if (f.rule !== 'eager-context') usd = addUsd(usd, f.cost.usd)
     timeMs += f.cost.timeMs ?? 0
-    if (f.rule !== 'eager-context') penalty += SEVERITY_PENALTY[f.severity]
+    // The eager bill sums the other context findings; harness policy is nothing the repo can fix.
+    if (f.rule !== 'eager-context' && f.rule !== 'harness-policy') {
+      penalty += SEVERITY_PENALTY[f.severity]
+    }
   }
   const score = 100 - Math.min(80, penalty)
   return {
