@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { osc52 } from '../src/sessions/clipboard.ts'
 import {
   dismissFriction,
+  errorExcerpt,
   frictionAgentPrompt,
   frictionDismissalsPath,
   frictionGuidance,
@@ -67,8 +68,22 @@ function makeRepo(): string {
   return dir
 }
 
+/** Node's output for a missing module: a code frame above the message. */
 const MODULE_ERROR = (repo: string) =>
-  `Exit code 1\nnode:internal/modules/esm/resolve:265\nError [ERR_MODULE_NOT_FOUND]: Cannot find module '${repo}/scripts/lib/util.mjs' imported from ${repo}/scripts/gen.mjs\n    at finalizeResolution (node:internal/modules/esm/resolve:265:11)\nNode.js v24.0.0`
+  [
+    'Exit code 1',
+    'node:internal/modules/esm/resolve:272',
+    '    throw new ERR_MODULE_NOT_FOUND(',
+    '          ^',
+    '',
+    `Error [ERR_MODULE_NOT_FOUND]: Cannot find module '${repo}/scripts/lib/util.mjs' imported from ${repo}/scripts/gen.mjs`,
+    '    at finalizeResolution (node:internal/modules/esm/resolve:272:11)',
+    '    at moduleResolve (node:internal/modules/esm/resolve:851:10)',
+    '    at defaultResolve (node:internal/modules/esm/resolve:975:11)',
+    '    at nextResolve (node:internal/modules/esm/hooks:748:28)',
+    '',
+    'Node.js v24.22.3',
+  ].join('\n')
 
 /** One session whose single turn runs `command` and gets `error` back. */
 function recordFailure(
@@ -172,7 +187,8 @@ describe('friction detail', () => {
     assert.match(text, /Ran: node scripts\/gen\.mjs/)
     assert.match(text, /Error \[ERR_MODULE_NOT_FOUND\]: Cannot find module\s/)
     assert.match(text, /'[^']*\/scripts\/lib\/util\.mjs' imported from/)
-    assert.match(text, /node:internal\/modules\/esm\/resolve:265/)
+    assert.match(text, /at finalizeResolution/)
+    assert.doesNotMatch(text, /throw new ERR_MODULE_NOT_FOUND/, 'the code frame is skipped')
     assert.match(text, /Prompt: "regenerate the fixtures \(sess-2222\)" \(sess-222 turn 1\)/)
     assert.match(text, /Likely cause: A missing dependency or script/)
     assert.match(text, /1\. AGENTS\.md: /)
@@ -214,12 +230,12 @@ describe('friction detail', () => {
     const report = snapshotOf(repo).report
     const plain = formatSessionsReport(report)
     assert.match(plain, /1\. node gen\.mjs \[not_found\]/)
-    assert.match(plain, /Error: Exit code 1/)
+    assert.match(plain, /Error: Error \[ERR_MODULE_NOT_FOUND\]: Cannot find module/)
     assert.match(plain, /Cannot find module '.*lib\/util\.mjs'/)
     assert.match(plain, /Options:/)
     const md = formatSessionsMarkdown(report)
     assert.match(md, /### 1\. `node gen\.mjs`/)
-    assert.match(md, /````text\n {2}Exit code 1/)
+    assert.match(md, /````text\n {2}Error \[ERR_MODULE_NOT_FOUND\]/)
     assert.match(md, /- \*\*Likely cause:\*\*/)
   })
 })
@@ -283,6 +299,21 @@ describe('guidance', () => {
       '              seven',
     ])
     assert.deepEqual(wrapLine('short', 24), ['short'])
+  })
+
+  test('the error excerpt starts at the line its template came from', () => {
+    const text = MODULE_ERROR('/repo')
+    const lines = errorExcerpt(
+      text,
+      'Error [<value>]: Cannot find module <str> imported from <path>',
+    )
+    assert.equal(lines.length, 4)
+    assert.match(lines[0] ?? '', /^Error \[ERR_MODULE_NOT_FOUND\]: Cannot find module '\/repo/)
+    assert.match(lines[1] ?? '', /at finalizeResolution/)
+    // No template: the first line that reads as an error, past `Exit code 1`.
+    assert.match(errorExcerpt(text, null)[0] ?? '', /^Error \[ERR_MODULE_NOT_FOUND\]/)
+    // Nothing reads as an error: from the top.
+    assert.deepEqual(errorExcerpt('one\ntwo', null), ['one', 'two'])
   })
 
   test('osc52 base64-encodes the text', () => {

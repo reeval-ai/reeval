@@ -16,6 +16,7 @@ import {
 } from './evidence.ts'
 import { type FrictionItem, fingerprintCommand, frictionKey } from './insights.ts'
 import { evidenceCommand, type Finding, permissionRuleFor } from './optimize.ts'
+import { scrubErrorSignature } from './paths.ts'
 
 /** The newest kept evidence for one of a friction item's failures. */
 export type FrictionEvidence = {
@@ -131,22 +132,34 @@ export type FrictionShown = {
   evidenceCommand: string | null
 }
 
+/**
+ * The lines of an error worth showing: from the line its scrubbed template was taken from (else
+ * the first line that reads as an error) on, so a code frame or `Exit code 1` printed above the
+ * message does not use up the room.
+ */
+export function errorExcerpt(
+  text: string,
+  errorSig: string | null,
+  max: number = FRICTION_ERROR_LINES,
+): string[] {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim())
+  let at = errorSig ? lines.findIndex((l) => scrubErrorSignature(l) === errorSig) : -1
+  if (at < 0) at = lines.findIndex((l) => scrubErrorSignature(l) !== null)
+  return lines.slice(Math.max(0, at), Math.max(0, at) + max)
+}
+
 /** What failed, from the item's kept evidence, else its scrubbed template. */
 export function frictionShown(item: FrictionItem): FrictionShown {
   const ev = item.evidence
   if (ev) {
-    const lines = (ev.error ?? '')
-      .split('\n')
-      .map((l) => l.trimEnd())
-      .filter((l) => l.trim())
+    const lines = errorExcerpt(ev.error ?? '', item.errorSig)
     const prompt = ev.prompt?.split('\n').find((l) => l.trim())
     return {
       ran: ev.command ?? (ev.tool !== item.fingerprint ? ev.tool : item.fingerprint),
-      error: lines.length
-        ? lines.slice(0, FRICTION_ERROR_LINES).map((l) => clip(l, 240))
-        : item.errorSig
-          ? [item.errorSig]
-          : [],
+      error: lines.length ? lines.map((l) => clip(l, 240)) : item.errorSig ? [item.errorSig] : [],
       kept: lines.length > 0,
       prompt: prompt ? clip(prompt.trim(), 160) : null,
       where: `${ev.sessionId.slice(0, 8)} turn ${ev.turn}${ev.agentId ? ` (subagent ${ev.agentId})` : ''}`,
