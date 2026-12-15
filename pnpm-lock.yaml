@@ -595,7 +595,7 @@ importers:
     dependencies:
       '@ai-sdk/harness':
         specifier: 1.0.200
-        version: 1.0.200(ws@8.23.1)(zod@4.6.7)
+        version: 1.0.200(ws@8.23.2)(zod@4.6.7)
       '@ai-sdk/provider':
         specifier: 4.0.40
         version: 4.0.40
@@ -610,7 +610,7 @@ importers:
     dependencies:
       '@ai-sdk/harness':
         specifier: 1.0.200
-        version: 1.0.200(ws@8.23.1)(zod@4.6.7)
+        version: 1.0.200(ws@8.23.2)(zod@4.6.7)
       '@ai-sdk/provider':
         specifier: 4.0.40
         version: 4.0.40
@@ -625,7 +625,7 @@ importers:
     dependencies:
       '@ai-sdk/harness':
         specifier: 1.0.200
-        version: 1.0.200(ws@8.23.1)(zod@4.6.7)
+        version: 1.0.200(ws@8.23.2)(zod@4.6.7)
       '@ai-sdk/provider':
         specifier: 4.0.40
         version: 4.0.40
@@ -658,7 +658,7 @@ importers:
     dependencies:
       '@ai-sdk/harness':
         specifier: 1.0.200
-        version: 1.0.200(ws@8.23.1)(zod@4.6.7)
+        version: 1.0.200(ws@8.23.2)(zod@4.6.7)
       '@ai-sdk/harness-acp':
         specifier: 1.0.140
         version: 1.0.140(zod@4.6.7)
@@ -676,7 +676,7 @@ importers:
     dependencies:
       '@ai-sdk/harness':
         specifier: 1.0.200
-        version: 1.0.200(ws@8.23.1)(zod@4.6.7)
+        version: 1.0.200(ws@8.23.2)(zod@4.6.7)
       '@ai-sdk/harness-acp':
         specifier: 1.0.140
         version: 1.0.140(zod@4.6.7)
@@ -694,7 +694,7 @@ importers:
     dependencies:
       '@ai-sdk/harness':
         specifier: 1.0.200
-        version: 1.0.200(ws@8.23.1)(zod@4.6.7)
+        version: 1.0.200(ws@8.23.2)(zod@4.6.7)
       '@ai-sdk/harness-acp':
         specifier: 1.0.140
         version: 1.0.140(zod@4.6.7)
@@ -712,7 +712,7 @@ importers:
     dependencies:
       '@ai-sdk/harness':
         specifier: 1.0.200
-        version: 1.0.200(ws@8.23.1)(zod@4.6.7)
+        version: 1.0.200(ws@8.23.2)(zod@4.6.7)
       '@ai-sdk/provider':
         specifier: 4.0.40
         version: 4.0.40
@@ -739,7 +739,7 @@ importers:
         version: 5.0.152(zod@4.6.7)
       '@ai-sdk/harness':
         specifier: 1.0.200
-        version: 1.0.200(ws@8.23.1)(zod@4.6.7)
+        version: 1.0.200(ws@8.23.2)(zod@4.6.7)
       '@ai-sdk/harness-acp':
         specifier: 1.0.140
         version: 1.0.140(zod@4.6.7)
@@ -864,8 +864,8 @@ importers:
         specifier: 0.2.17
         version: 0.2.17
       ws:
-        specifier: 8.23.1
-        version: 8.23.1
+        specifier: 8.23.2
+        version: 8.23.2
       yaml:
         specifier: 2.9.1
         version: 2.9.1
@@ -943,13 +943,13 @@ importers:
     dependencies:
       '@ai-sdk/harness':
         specifier: 1.0.200
-        version: 1.0.200(ws@8.23.1)(zod@4.6.7)
+        version: 1.0.200(ws@8.23.2)(zod@4.6.7)
       '@balena/dockerignore':
         specifier: 1.0.2
         version: 1.0.2
       ws:
-        specifier: 8.23.1
-        version: 8.23.1
+        specifier: 8.23.2
+        version: 8.23.2
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -3347,6 +3347,18 @@ packages:
       utf-8-validate:
         optional: true
 
+  ws@8.23.2:
+    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   xdg-app-paths@5.1.0:
     resolution: {integrity: sha512-RAQ3WkPf4KTU1A8RtFx3gWywzVKe00tfOPFfl2NDGqbIFENQO4kqAJp7mhQjNj/33W5x5hiWWUdyfPq/5SU3QA==}
     engines: {node: '>=6'}
@@ -3481,14 +3493,14 @@ snapshots:
     optionalDependencies:
       ws: 8.22.1
 
-  '@ai-sdk/harness@1.0.200(ws@8.23.1)(zod@4.6.7)':
+  '@ai-sdk/harness@1.0.200(ws@8.23.2)(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.40
       '@ai-sdk/provider-utils': 5.0.87(zod@4.6.7)
       ai: 7.0.188(zod@4.6.7)
       zod: 4.6.7
     optionalDependencies:
-      ws: 8.23.1
+      ws: 8.23.2
 
   '@ai-sdk/openai-compatible@3.0.98(zod@4.6.7)':
     dependencies:
@@ -5714,6 +5726,8 @@ snapshots:
   ws@8.22.1: {}
 
   ws@8.23.1: {}
+
+  ws@8.23.2: {}
 
   xdg-app-paths@5.1.0:
     dependencies:
