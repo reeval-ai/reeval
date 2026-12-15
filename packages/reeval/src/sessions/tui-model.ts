@@ -49,10 +49,13 @@ import { snapshotContext } from './snapshot.ts'
 import type { LoadedSessionSpec, SessionSpecLoadError } from './spec-load.ts'
 import {
   buildDashboardBoxes,
+  type DashboardAct,
   type DashboardState,
   initialDashboardState,
+  ROW_ACTION_HINT,
   reduceDashboardKey,
   renderDashboardLines,
+  selectedRow,
 } from './tui-dashboard.ts'
 import type {
   ContextFileSnapshot,
@@ -238,6 +241,10 @@ export type TuiState = {
   requestedRepoRoot: string | null
   /** A thread opened from the dashboard returns there when closed. */
   returnToDashboard: boolean
+  /** What an opened dashboard row asked for (copy a prompt, dismiss), for the app to do. */
+  pendingAct: DashboardAct | null
+  /** One line the footer shows until the next key: what the last action did. */
+  notice: string | null
   quit: boolean
 }
 
@@ -1191,6 +1198,8 @@ export function createInitialTuiState(
     projectPicker: null,
     requestedRepoRoot: null,
     returnToDashboard: false,
+    pendingAct: null,
+    notice: null,
     quit: false,
   }
 }
@@ -1281,13 +1290,22 @@ function reduceProjectPicker(state: TuiState, cursor: string, key: TuiKeyEvent):
   return state
 }
 
+/** The opened dashboard row under the cursor, when the dashboard list is what is shown. */
+function dashboardRowInView(state: TuiState) {
+  if (state.tab !== 'dashboard' || state.compare || state.versions || state.projectPicker !== null)
+    return undefined
+  return selectedRow(state.dashboard, buildDashboardBoxes(state.snapshot.report))
+}
+
 /** Pure keyboard state reducer for the live TUI (aligned with `reeval run` arrow conventions). */
-export function reduceTuiKey(state: TuiState, key: TuiKeyEvent): TuiState {
+export function reduceTuiKey(prev: TuiState, key: TuiKeyEvent): TuiState {
+  const state = prev.notice ? { ...prev, notice: null } : prev
   if (key.ctrl && key.input.toLowerCase() === 'c') {
     return { ...state, quit: true }
   }
   if (state.projectPicker !== null) return reduceProjectPicker(state, state.projectPicker, key)
-  if (!state.searchActive && key.input === 'p') {
+  // On an opened row with a prompt, `p` copies it instead of opening the project switcher.
+  if (!state.searchActive && key.input === 'p' && !dashboardRowInView(state)?.prompt) {
     return { ...state, projectPicker: state.snapshot.repoRoot }
   }
   if (!state.searchActive && (key.input === 't' || key.input === 'T')) {
@@ -1387,6 +1405,7 @@ function reduceTuiKeyInner(state: TuiState, key: TuiKeyEvent): TuiState {
       buildDashboardBoxes(state.snapshot.report),
       key,
     )
+    if (action.kind === 'act') return { ...state, pendingAct: action.act }
     if (action.kind === 'openSession') {
       if (!findThreadById(state.snapshot, action.sessionId)) return state
       return {
@@ -1816,7 +1835,7 @@ export function renderTuiFrame(
     footerHint =
       state.dashboard.open === null
         ? '↑↓←→ move  ·  Enter open  ·  1-9 box  ·  t/T period  ·  c compare  ·  v versions  ·  p project  ·  Tab threads  ·  r refresh  ·  q quit'
-        : '↑↓ move  ·  → details  ·  Enter open session  ·  ← back  ·  t/T period  ·  p project  ·  q quit'
+        : dashboardListHint(dashboardRowInView(state))
   } else if (state.tab === 'overview') {
     body = renderOverviewLines(state, width, c)
     footerHint =
@@ -1844,6 +1863,7 @@ export function renderTuiFrame(
 
   const footer = [
     c.dim('─'.repeat(Math.min(width, 120))),
+    ...(state.notice ? [`  ${c.teal(state.notice)}`] : []),
     `  ${c.dim(fitHints(footerHint, width - 2))}`,
   ]
 
@@ -1851,6 +1871,18 @@ export function renderTuiFrame(
 }
 
 const HINT_SEP = '  ·  '
+
+/** The opened dashboard list's hints, with the row actions the selected row offers. */
+function dashboardListHint(row: ReturnType<typeof dashboardRowInView>): string {
+  const acts = row?.prompt
+    ? row.dismissKey
+      ? ROW_ACTION_HINT
+      : 'p copy agent prompt  ·  a ask claude'
+    : null
+  return acts
+    ? `↑↓ move  ·  → details  ·  ${acts}  ·  Enter open session  ·  ← back  ·  q quit`
+    : '↑↓ move  ·  → details  ·  Enter open session  ·  ← back  ·  t/T period  ·  p project  ·  q quit'
+}
 
 /** Key hints a narrow footer drops, in this order, so the ones left (and `q quit`) aren't cut. */
 const OPTIONAL_HINTS = [
@@ -1865,6 +1897,8 @@ const OPTIONAL_HINTS = [
   'p project',
   'v versions',
   'c compare',
+  'Enter open session',
+  'a ask claude',
 ]
 
 function fitHints(hint: string, room: number): string {

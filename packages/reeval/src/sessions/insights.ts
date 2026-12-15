@@ -2,6 +2,7 @@
 // sessions), thrash (retry loops, edit/fail cycles, unchanged re-reads), long turns, and token
 // usage. Pure functions over stored metadata, so heuristics can change without re-recording.
 import { isFailed, isToolEvent, parseCommand } from './calls.ts'
+import type { FrictionEvidence } from './friction.ts'
 import { computeOneShot, isReadOnlyShell, type OneShotInsights } from './one-shot.ts'
 import { type CostTotalSource, totalCostSource } from './pricing.ts'
 import { memoBySession } from './session-data.ts'
@@ -55,8 +56,30 @@ export type FrictionItem = {
   sampleCommand: string | null
   /** Most recent first, capped. */
   sessionIds: string[]
+  /**
+   * Where the newest failures are, most recent first, capped at {@link FRICTION_REF_CAP}: pointers
+   * only, for finding their evidence slices.
+   */
+  refs: FrictionRef[]
   hint: string
+  /**
+   * The newest kept evidence for one of the failures: raw text, masked and clipped. Read from the
+   * local evidence database when a report is built; never stored in `sessions.db` or exported.
+   */
+  evidence?: FrictionEvidence | null
 }
+
+/** One failing call behind a friction item. */
+export type FrictionRef = {
+  sessionId: string
+  /** The user turn (1-based) it ran in; null when unknown. */
+  turn: number | null
+  /** The call's pointer into its transcript; null with `sessions.evidence: off`. */
+  entryRef: string | null
+}
+
+/** A friction item keeps pointers to this many of its newest failures. */
+export const FRICTION_REF_CAP = 5
 
 export type FailureKindItem = {
   /** Null for failures in sessions recorded before kinds were classified. */
@@ -170,6 +193,11 @@ export type SessionsInsights = {
     turnsSampled: number
   }
   friction: FrictionItem[]
+  /**
+   * Friction items left out because they were dismissed (marked fixed or not a problem) and have
+   * not failed again since.
+   */
+  frictionDismissed: number
   /** Every failed call, recurring or not, by its kind; most failures first. */
   failureKinds: FailureKindItem[]
   thrash: ThrashItem[]
@@ -414,6 +442,7 @@ function computeFriction(input: InsightsInput): FrictionItem[] {
     days: Set<string>
     lastSeen: string
     sampleCommand: string | null
+    refs: Array<FrictionRef & { ts: string }>
   }
   const groups = new Map<string, Acc>()
   for (const s of input.sessions) {
@@ -433,8 +462,15 @@ function computeFriction(input: InsightsInput): FrictionItem[] {
         days: new Set<string>(),
         lastSeen: e.ts,
         sampleCommand: null,
+        refs: [],
       }
       acc.failures++
+      acc.refs.push({
+        sessionId: s.sessionId,
+        turn: e.turn ?? null,
+        entryRef: e.entryRef ?? null,
+        ts: e.ts,
+      })
       if (e.failureKind) acc.kinds.set(e.failureKind, (acc.kinds.get(e.failureKind) ?? 0) + 1)
       const prev = acc.sessions.get(s.sessionId)
       if (!prev || e.ts > prev) acc.sessions.set(s.sessionId, e.ts)
@@ -464,6 +500,10 @@ function computeFriction(input: InsightsInput): FrictionItem[] {
         .sort((a, b) => b[1].localeCompare(a[1]))
         .slice(0, 10)
         .map(([id]) => id),
+      refs: g.refs
+        .sort((a, b) => b.ts.localeCompare(a.ts))
+        .slice(0, FRICTION_REF_CAP)
+        .map(({ ts: _, ...r }) => r),
       hint: frictionHint(g.kind, g.fingerprint, g.errorSig, g.failureKind),
     }))
     .sort(
@@ -886,6 +926,7 @@ export function computeSessionsInsights(input: InsightsInput): SessionsInsights 
   return {
     thresholds,
     friction: computeFriction(input),
+    frictionDismissed: 0,
     failureKinds: computeFailureKinds(input),
     thrash: computeThrash(input),
     longTurns,

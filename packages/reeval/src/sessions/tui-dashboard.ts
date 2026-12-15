@@ -13,6 +13,13 @@ import {
   thrashTotal,
   YIELD_CATEGORIES,
 } from './branches.ts'
+import {
+  type DismissReason,
+  frictionAgentPrompt,
+  frictionDetailLines,
+  frictionGuidance,
+  frictionRowKey,
+} from './friction.ts'
 import type { OneShotRate } from './one-shot.ts'
 import { type Finding, type FindingCost, formatFindingCost, GROUP_TITLES } from './optimize.ts'
 import { localDate, localDateTime } from './period.ts'
@@ -64,6 +71,12 @@ export type DashboardRow = {
   sessionId: string | null
   /** Optional 0..1 share drawn as a bar in the box. */
   share?: number
+  /** A prompt to hand an agent: `p` copies it, `a` opens `claude` with it. */
+  prompt?: string | null
+  /** The key `f` (fixed) and `x` (not a problem) dismiss the row by. */
+  dismissKey?: string
+  /** Wrap the detail lines to the width instead of cutting them. */
+  wrapDetail?: boolean
 }
 
 export type DashboardTable = {
@@ -215,30 +228,43 @@ function sessionsBox(r: SessionsReport): DashboardBox {
   }
 }
 
+/** Key hints under an opened row that can be acted on. */
+export const ROW_ACTION_HINT =
+  'p copy agent prompt  ·  a ask claude  ·  f fixed  ·  x not a problem'
+
 function frictionBox(r: SessionsReport): DashboardBox {
   const items = r.insights.friction
+  const findings = r.optimize.findings
+  const dismissed = r.insights.frictionDismissed
   return {
     id: 'friction',
     title: 'Friction',
-    summary: items.length
-      ? `${plural(items.length, 'failure')} recurring across sessions`
-      : 'the same failure recurring across sessions',
+    summary: [
+      items.length
+        ? `${plural(items.length, 'failure')} recurring across sessions`
+        : 'the same failure recurring across sessions',
+      dismissed ? `${dismissed} dismissed` : null,
+    ]
+      .filter(Boolean)
+      .join('  ·  '),
     headers: ['Fails', 'Sess', 'Command / tool', 'Error'],
     numeric: [true, true, false, false],
     rows: items.map((f) => ({
-      key: `${f.kind}:${f.fingerprint}:${f.errorSig ?? ''}`,
+      key: frictionRowKey(f),
       cells: [formatNum(f.failures), formatNum(f.sessions), f.fingerprint, f.errorSig ?? '—'],
       detail: [
-        f.hint,
-        ...(f.failureKind ? [`Kind: ${f.failureKind}`] : []),
-        ...(f.errorSig ? [`Error: ${f.errorSig}`] : []),
-        ...(f.sampleCommand ? [`Last: ${f.sampleCommand}`] : []),
-        `Seen on ${plural(f.days, 'day')}, last ${f.lastSeen.slice(0, 16).replace('T', ' ')}`,
-        `Sessions: ${f.sessionIds.map(shortId).join(', ')}`,
+        ...frictionDetailLines(f, findings),
+        `${f.failureKind ? `Kind: ${f.failureKind}  ·  ` : ''}seen on ${plural(f.days, 'day')}, last ${f.lastSeen.slice(0, 16).replace('T', ' ')}  ·  sessions: ${f.sessionIds.map(shortId).join(', ')}`,
+        ROW_ACTION_HINT,
       ],
       sessionId: f.sessionIds[0] ?? null,
+      prompt: frictionAgentPrompt(r.repoRoot, f, frictionGuidance(f, findings)),
+      dismissKey: frictionRowKey(f),
+      wrapDetail: true,
     })),
-    empty: 'No failure has recurred.',
+    empty: dismissed
+      ? `No failure has recurred since ${plural(dismissed, 'item')} were dismissed.`
+      : 'No failure has recurred.',
   }
 }
 
@@ -480,6 +506,7 @@ function contextBox(r: SessionsReport): DashboardBox {
       ],
       detail: findingDetail(f),
       sessionId: null,
+      prompt: f.agentPrompt,
     })),
     empty: 'No context findings.',
   }
@@ -511,6 +538,7 @@ function optimizeBox(r: SessionsReport): DashboardBox {
       cells: [GROUP_SHORT[f.group], primaryCost(f.cost), f.title],
       detail: findingDetail(f),
       sessionId: null,
+      prompt: f.agentPrompt,
     })),
     empty: 'No findings.',
   }
@@ -713,9 +741,26 @@ export type DashboardKey = {
   columns?: number
 }
 
+/** Something an opened row asks the app to do outside the TUI's state. */
+export type DashboardAct =
+  | { type: 'copyPrompt'; prompt: string }
+  | { type: 'launchAgent'; prompt: string }
+  | { type: 'dismiss'; key: string; reason: DismissReason }
+
 export type DashboardAction =
   | { kind: 'state'; state: DashboardState }
   | { kind: 'openSession'; sessionId: string }
+  | { kind: 'act'; act: DashboardAct }
+
+/** The selected row of the opened list; undefined on the grid. */
+export function selectedRow(
+  state: DashboardState,
+  boxes: readonly DashboardBox[],
+): DashboardRow | undefined {
+  if (state.open === null) return undefined
+  const box = boxes.find((b) => b.id === state.open)
+  return box ? listOf(box).rows[selectedRowIndex(box, state)] : undefined
+}
 
 /** Moves around the grid and the opened box's list. */
 export function reduceDashboardKey(
@@ -776,6 +821,22 @@ export function reduceDashboardKey(
     return to({ ...state, row: current.key, expanded })
   }
   if (key.rightArrow || key.input === ' ' || key.input === 'l') return toggle()
+  if (current?.prompt && key.input === 'p') {
+    return { kind: 'act', act: { type: 'copyPrompt', prompt: current.prompt } }
+  }
+  if (current?.prompt && key.input === 'a') {
+    return { kind: 'act', act: { type: 'launchAgent', prompt: current.prompt } }
+  }
+  if (current?.dismissKey && (key.input === 'f' || key.input === 'x')) {
+    return {
+      kind: 'act',
+      act: {
+        type: 'dismiss',
+        key: current.dismissKey,
+        reason: key.input === 'f' ? 'fixed' : 'not-a-problem',
+      },
+    }
+  }
   if (key.return) {
     return current?.sessionId ? { kind: 'openSession', sessionId: current.sessionId } : toggle()
   }
@@ -801,6 +862,30 @@ function fit(text: string, width: number): string {
     used += sw
   }
   return `${out}…${' '.repeat(Math.max(0, width - used - 1))}`
+}
+
+/**
+ * `text` wrapped at spaces to `width` columns, continuation lines indented like the first line's
+ * text after its leading spaces and any `Label: ` prefix. A word longer than the width is cut.
+ */
+export function wrapLine(text: string, width: number): string[] {
+  if (width <= 0 || cols(text) <= width) return [text]
+  const lead = /^(\s*(?:\d+\.\s|[A-Z][\w ]{0,14}:\s)?)/.exec(text)?.[1] ?? ''
+  const indent = ' '.repeat(Math.min(cols(lead), Math.floor(width / 2)))
+  const out: string[] = []
+  let line = ''
+  for (const word of text.slice(lead.length).split(/( +)/)) {
+    if (!word) continue
+    const head = out.length ? indent : lead
+    if (cols(head + line + word) > width && line.trim()) {
+      out.push(head + line.trimEnd())
+      line = word.trim() ? word : ''
+    } else {
+      line += word
+    }
+  }
+  if (line.trim()) out.push((out.length ? indent : lead) + line.trimEnd())
+  return out
 }
 
 function fitStart(text: string, width: number): string {
@@ -972,7 +1057,12 @@ function renderDashboardList(
     const cells = renderRowCells(table, r.cells, widths)
     lines.push({ text: `  ${ptr}${caret} ${sel ? c.bold(cells) : cells}`, itemId })
     if (exp) {
-      for (const d of r.detail) lines.push({ text: `       ${c.muted(fit(d, inner - 4))}`, itemId })
+      const room = inner - 4
+      for (const d of r.detail) {
+        for (const part of r.wrapDetail ? wrapLine(d, room) : [d]) {
+          lines.push({ text: `       ${c.muted(fit(part, room))}`, itemId })
+        }
+      }
     }
   })
   return lines
