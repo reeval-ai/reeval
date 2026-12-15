@@ -16,6 +16,7 @@ import {
   type ScanContext,
   type ScanResult,
   snapshotAt,
+  storeEvidence,
 } from './scan-context.ts'
 import { snapshotLazyTokensForHarness } from './snapshot.ts'
 import { foldSubagentTokensIntoTurns } from './subagents.ts'
@@ -136,7 +137,7 @@ function scanClaudeTranscript(
     result.expired++
     return
   }
-  const print = fingerprint(files)
+  const print = fingerprint(files, ctx.evidence.mode)
   if (isUnchanged(ctx, t.path, t.sessionId, print)) {
     result.unchanged++
     return
@@ -169,10 +170,19 @@ function scanClaudeTranscript(
     return
   }
   const built = buildClaudeSession(ctx, t.sessionId, worktree, parsed, subagents)
+  const { events, turns, saved } = storeEvidence(ctx, {
+    sessionId: t.sessionId,
+    transcriptPath: t.path,
+    endedAt: built.session.endedAt ?? built.session.startedAt,
+    events: built.events,
+    turns: built.turns,
+    text: parsed.turnText,
+    errors: parsed.rawErrors,
+  })
   // A rescan replaces the stored session whole, rather than merging into it.
   replaceStoredSession(ctx, t.sessionId, result)
-  upsertSessionWithEvents(ctx.db, built.session, built.events, built.agents, undefined, built.turns)
-  remember(t.sessionId)
+  upsertSessionWithEvents(ctx.db, built.session, events, built.agents, undefined, turns)
+  if (saved) remember(t.sessionId)
   result.read++
 }
 

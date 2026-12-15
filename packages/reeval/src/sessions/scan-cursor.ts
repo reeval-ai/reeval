@@ -11,14 +11,17 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { attributeReadTokens, simulateCursorRuleLoads } from './build.ts'
-import { countFailedCalls } from './calls.ts'
+import { classifyFailure, countFailedCalls, relativeCwd } from './calls.ts'
 import { cursorStateDbPath } from './cursor-usage.ts'
 import { loadSqlite, readSnapshotFiles, saveScanSource, upsertSessionWithEvents } from './db.ts'
+import type { TurnText } from './evidence.ts'
 import {
   resolveCheckout,
   safeRealpath,
+  sanitizeCommand,
   sanitizeSessionTitle,
   scrubErrorSignature,
+  summarizeShellProgram,
 } from './paths.ts'
 import { addModelUsage } from './pricing.ts'
 import {
@@ -31,9 +34,15 @@ import {
   type ScanContext,
   type ScanResult,
   snapshotAt,
+  storeEvidence,
 } from './scan-context.ts'
 import { snapshotLazyTokensForHarness } from './snapshot.ts'
-import { normalizeToolCall, parseTranscriptJsonl, TURN_IDLE_GAP_MS } from './transcript.ts'
+import {
+  normalizeToolCall,
+  parseTranscriptJsonl,
+  TURN_IDLE_GAP_MS,
+  turnSignals,
+} from './transcript.ts'
 import type {
   ModelUsage,
   NormalizedEvent,
@@ -119,6 +128,11 @@ type Bubble = {
   completedMs: number | null
   turnDurationMs: number | null
   model: string | null
+  /**
+   * A message's text: a user's, read for its shape and whether it corrects the turn before; an
+   * agent's, for a flagged turn's evidence slice. Never stored in the sessions database.
+   */
+  text: string | null
   tool: {
     name: string
     callId: string | null
@@ -127,6 +141,10 @@ type Bubble = {
     error: string | null
     exitCode: number | null
     rejected: boolean
+    /** The user stopped the call (its `status` says so, or `notInterrupted: false` on its result). */
+    interrupted: boolean
+    /** The start of a terminal call's output, read for its failure kind; never stored. */
+    output: string | null
     startedMs: number | null
     subagentId: string | null
     background: boolean
@@ -135,6 +153,8 @@ type Bubble = {
 
 type Store = {
   db: DatabaseSync
+  /** The store's file, where evidence pointers point. */
+  path: string
   headers: Map<string, Header>
 }
 
@@ -188,7 +208,7 @@ function openStore(path: string): Store | null {
     db.close()
     return null
   }
-  return { db, headers }
+  return { db, path, headers }
 }
 
 function readComposerData(store: Store, id: string): ComposerData {
@@ -236,6 +256,7 @@ function readBubbles(store: Store, id: string): Bubble[] {
          json_extract(value, '$.completedAtMs') AS completedAtMs,
          json_extract(value, '$.turnDurationMs') AS turnDurationMs,
          json_extract(value, '$.modelInfo.modelName') AS model,
+         substr(json_extract(value, '$.text'), 1, 12000) AS text,
          json_extract(value, '$.toolFormerData.name') AS toolName,
          json_extract(value, '$.toolFormerData.toolCallId') AS toolCallId,
          json_extract(value, '$.toolFormerData.params') AS params,
@@ -245,6 +266,10 @@ function readBubbles(store: Store, id: string): Bubble[] {
            THEN json_extract(json_extract(value, '$.toolFormerData.result'), '$.exitCode') END AS exitCode,
          CASE WHEN json_valid(json_extract(value, '$.toolFormerData.result'))
            THEN json_extract(json_extract(value, '$.toolFormerData.result'), '$.rejected') END AS rejected,
+         CASE WHEN json_valid(json_extract(value, '$.toolFormerData.result'))
+           THEN json_extract(json_extract(value, '$.toolFormerData.result'), '$.notInterrupted') END AS notInterrupted,
+         CASE WHEN json_valid(json_extract(value, '$.toolFormerData.result'))
+           THEN substr(json_extract(json_extract(value, '$.toolFormerData.result'), '$.output'), 1, 12000) END AS output,
          CASE WHEN json_valid(json_extract(value, '$.toolFormerData.result'))
            THEN json_extract(json_extract(value, '$.toolFormerData.result'), '$.isBackground') END AS background,
          json_extract(value, '$.toolFormerData.additionalData.startedAtMs') AS toolStartedAtMs,
@@ -265,6 +290,7 @@ function readBubbles(store: Store, id: string): Bubble[] {
       completedMs: num(r.completedAtMs),
       turnDurationMs: num(r.turnDurationMs),
       model: str(r.model),
+      text: typeof r.text === 'string' ? r.text : null,
       tool: toolName
         ? {
             name: toolName,
@@ -274,6 +300,9 @@ function readBubbles(store: Store, id: string): Bubble[] {
             error: str(r.error),
             exitCode: num(r.exitCode),
             rejected: r.rejected === 1 || r.rejected === true,
+            interrupted:
+              str(r.status) === 'cancelled' || r.notInterrupted === 0 || r.notInterrupted === false,
+            output: typeof r.output === 'string' ? r.output : null,
             startedMs: num(r.toolStartedAtMs),
             subagentId: str(r.subagentId),
             background: r.background === 1 || r.background === true,
@@ -504,7 +533,7 @@ function scanComposer(
     return true
   }
   const path = `cursor:${header.id}`
-  const print = `${fingerprint([])}|${header.lastUpdatedAt}|${family
+  const print = `${fingerprint([], ctx.evidence.mode)}|${header.lastUpdatedAt}|${family
     .map((f) => f.header.lastUpdatedAt)
     .join(',')}|${usage.stamp}`
   if (isUnchanged(ctx, path, header.id, print)) {
@@ -539,11 +568,48 @@ function scanComposer(
     subBubbles,
     usageRows: usage.of(header.id),
   })
+  const { text, errors } = cursorTurnText(bubbles)
+  const { events, turns, saved } = storeEvidence(ctx, {
+    sessionId: header.id,
+    transcriptPath: store.path,
+    endedAt: built.session.endedAt ?? built.session.startedAt,
+    events: built.events,
+    turns: built.turns,
+    text,
+    errors,
+  })
   replaceStoredSession(ctx, header.id, result)
-  upsertSessionWithEvents(ctx.db, built.session, built.events, built.agents, undefined, built.turns)
-  remember()
+  upsertSessionWithEvents(ctx.db, built.session, events, built.agents, undefined, turns)
+  if (saved) remember()
   result.read++
   return true
+}
+
+/**
+ * The main conversation's turns' prompts and last replies, and its failed calls' raw errors by
+ * bubble id, numbered as `readTurns` numbers turns; held in memory for evidence slices.
+ */
+function cursorTurnText(bubbles: readonly Bubble[]): {
+  text: Map<number, TurnText>
+  errors: Map<string, string>
+} {
+  const text = new Map<number, TurnText>()
+  const errors = new Map<string, string>()
+  let turn = 0
+  for (const b of bubbles) {
+    if (b.type === 1) {
+      turn++
+      text.set(turn, { prompt: b.text, entryRef: b.id, reply: null })
+      continue
+    }
+    const current = text.get(Math.max(turn, 1))
+    if (current && b.text) current.reply = b.text
+    const failed =
+      !!b.tool && (b.tool.status === 'error' || b.tool.rejected || (b.tool.exitCode ?? 0) !== 0)
+    const raw = failed ? (b.tool?.error ?? b.tool?.output) : null
+    if (raw) errors.set(b.id, raw)
+  }
+  return { text, errors }
 }
 
 function simpleHash(text: string): string {
@@ -590,6 +656,7 @@ function readTurns(
   let lastMs: number | null = null
   let waiting = false
   let current: SessionTurnRecord | null = null
+  const prompts = new Map<number, string>()
   const firstMs = bubbles[0]?.createdMs ?? 0
   let endMs = firstMs
   for (const b of bubbles) {
@@ -603,7 +670,11 @@ function readTurns(
         outputTokens: 0,
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
+        interrupted: false,
+        rejectedCalls: 0,
+        entryRef: b.id,
       }
+      if (b.text !== null) prompts.set(turn, b.text)
       turns.push(current)
       events.push({ type: 'turn_start', ts: current.startedAt as string, turn })
       lastMs = b.createdMs
@@ -645,9 +716,15 @@ function readTurns(
         ? b.completedMs - callStart
         : undefined
     const turnNo = turnOffset ?? Math.max(turn, 1)
+    if (current && agentId === null) {
+      if (b.tool.rejected) current.rejectedCalls = (current.rejectedCalls ?? 0) + 1
+      if (b.tool.interrupted) current.interrupted = true
+    }
+    const failed = ok === false || (b.tool.exitCode !== null && b.tool.exitCode !== 0)
+    const params = cursorToolInput(tool, b.tool.params)
     const normalized = normalizeToolCall({
       tool,
-      input: cursorToolInput(tool, b.tool.params),
+      input: params,
       repoRoot: worktree,
       ts,
       turn: turnNo,
@@ -657,6 +734,25 @@ function readTurns(
         ? { errorSig: scrubErrorSignature(b.tool.error) ?? undefined }
         : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),
+      ...(failed
+        ? {
+            failureKind: classifyFailure({
+              harness: 'cursor',
+              text: b.tool.error,
+              output: b.tool.output,
+              rejected: b.tool.rejected,
+              interrupted: b.tool.interrupted && !b.tool.rejected,
+              ...(tool === 'Shell'
+                ? {
+                    program: summarizeShellProgram(sanitizeCommand(str(params.command) ?? '')),
+                    shell: true,
+                  }
+                : {}),
+            }),
+          }
+        : {}),
+      ...(tool === 'Shell' ? { cwd: relativeCwd(worktree, str(b.tool.params.cwd)) } : {}),
+      entryRef: b.id,
     })
     for (const e of normalized) events.push(agentId ? { ...e, agentId } : e)
     if (tool === 'Task' && b.tool.subagentId) {
@@ -671,6 +767,7 @@ function readTurns(
     }
   }
   const toolErrors = countFailedCalls(events)
+  for (const t of turns) Object.assign(t, turnSignals(prompts, t.turn))
   return { events, turns, toolCalls, toolErrors, firstMs, lastMs: endMs, spawnTurn, spawns }
 }
 
@@ -924,7 +1021,7 @@ function scanCursorTranscript(
     result.expired++
     return
   }
-  const print = fingerprint([file])
+  const print = fingerprint([file], ctx.evidence.mode)
   if (isUnchanged(ctx, file, id, print)) {
     result.unchanged++
     return
@@ -991,8 +1088,17 @@ function scanCursorTranscript(
     usageSource: 'none',
     updatedAt: endedAt,
   }
+  const kept = storeEvidence(ctx, {
+    sessionId: id,
+    transcriptPath: file,
+    endedAt,
+    events,
+    turns: parsed.turnStats,
+    text: parsed.turnText,
+    errors: parsed.rawErrors,
+  })
   replaceStoredSession(ctx, id, result)
-  upsertSessionWithEvents(ctx.db, session, events, [], undefined, [])
-  remember()
+  upsertSessionWithEvents(ctx.db, session, kept.events, [], undefined, [])
+  if (kept.saved) remember()
   result.read++
 }

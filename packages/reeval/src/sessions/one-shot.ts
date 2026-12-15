@@ -1,8 +1,9 @@
 // One-shot rate of checked edit turns: of the turns that edited files and then ran a check, the
-// share where no file had to be touched again once a check had run after its previous edit. An edit
+// share where no file had to be touched again once a check had run after its previous edit, the
+// user rejected none of its calls, and the next prompt didn't correct it. An edit
 // turn nothing checked is counted but left out of the rate, since otherwise not testing would score
 // as one-shot. Each turn also gets a task type, classified from metadata only (tool names, programs
-// run, file kinds), since reeval never stores prompt text. Computed at read time from stored
+// run, file kinds), never prompt text. Computed at read time from stored
 // events, so the rules can change without re-recording.
 import { isFailed, parseCommand } from './calls.ts'
 import { summarizeShellProgram } from './paths.ts'
@@ -61,6 +62,10 @@ export type TurnOneShot = {
   retriedFiles: string[]
   /** Models of the agents that made the turn's edits; more than one is a mixed-model turn. */
   models: string[]
+  /** Calls in the turn the user rejected; 0 when the harness didn't say. */
+  rejectedCalls: number
+  /** The next prompt read as a correction of the turn (see `correctionRule`). */
+  corrected: boolean
 }
 
 export type OneShotRate = {
@@ -330,8 +335,9 @@ export function analyzeSessionTurns(
   session: Pick<SessionRecord, 'model'>,
   events: readonly NormalizedEvent[],
   agents: readonly Pick<SessionAgentRecord, 'agentId' | 'model'>[] = [],
-  turns: readonly Pick<SessionTurnRecord, 'turn'>[] = [],
+  turns: readonly Pick<SessionTurnRecord, 'turn' | 'rejectedCalls' | 'corrected'>[] = [],
 ): TurnOneShot[] {
+  const reactions = new Map(turns.map((t) => [t.turn, t]))
   const mainModel = session.model ?? UNKNOWN_MODEL
   const agentModel = new Map(agents.map((a) => [a.agentId, a.model ?? mainModel]))
   const byTurn = new Map<number, NormalizedEvent[]>()
@@ -376,6 +382,8 @@ export function analyzeSessionTurns(
         retries,
         retriedFiles: [...retriedFiles].sort(),
         models: [...models].sort(),
+        rejectedCalls: reactions.get(turn)?.rejectedCalls ?? 0,
+        corrected: reactions.get(turn)?.corrected === true,
       }
     })
 }
@@ -395,8 +403,15 @@ const rate = ({ edit, unchecked, oneShot }: Counts): OneShotRate => {
 const count = (c: Counts, t: TurnOneShot): void => {
   c.edit++
   if (!t.checked) c.unchecked++
-  else if (t.retries === 0) c.oneShot++
+  else if (isOneShot(t)) c.oneShot++
 }
+
+/**
+ * A checked edit turn is one-shot when no file had to be touched again after a check, the user
+ * rejected none of its calls, and the next prompt didn't correct it.
+ */
+export const isOneShot = (t: TurnOneShot): boolean =>
+  t.retries === 0 && t.rejectedCalls === 0 && !t.corrected
 
 export type OneShotInput = {
   sessions: readonly SessionRecord[]

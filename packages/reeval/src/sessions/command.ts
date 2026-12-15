@@ -1,7 +1,8 @@
-// CLI command handler for `reeval sessions` and its subcommands (`optimize`, `uninstall`,
-// `cursor-usage`, `to-eval`).
-import { existsSync, readFileSync } from 'node:fs'
-import { basename, resolve } from 'node:path'
+// CLI command handler for `reeval sessions` and its subcommands (`optimize`, `evidence`,
+// `export`, `uninstall`, `cursor-usage`, `to-eval`).
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
 import type { Flags } from '../cli-spec.ts'
 import { UsageError } from '../errors.ts'
 import { fromCwd } from '../ids.ts'
@@ -25,8 +26,11 @@ import {
   summarizeCursorUsage,
   writeCursorUsageSyncState,
 } from './cursor-usage.ts'
-import { listRepoRoots, openSessionsDb } from './db.ts'
-import { formatOptimizeReport } from './optimize.ts'
+import { listRepoRoots, listSessions, openSessionsDb } from './db.ts'
+import { evidenceDbPath, readEvidenceMode, transcriptRetentionWarning } from './evidence.ts'
+import { formatEvidence, readEvidence } from './evidence-view.ts'
+import { buildSessionsExport, exportHashKey, readExportHashPaths } from './export.ts'
+import { formatOptimizeReport, readPackageScripts } from './optimize.ts'
 import { resolveCheckout, resolveRepoRoot, sessionsDbPath } from './paths.ts'
 import {
   comparePeriods,
@@ -48,6 +52,8 @@ import {
   retentionInfo,
 } from './retention.ts'
 import { scanSessions } from './scan.ts'
+import { claudeProjectsDirs } from './scan-claude.ts'
+import { loadSessionData } from './session-data.ts'
 import { loadSessionSpecs, selectSessionSpecs, specLoadWarnings } from './spec-load.ts'
 import { generateSessionEval } from './to-eval.ts'
 import { isSessionHarness, SESSION_HARNESSES, type SessionHarness } from './types.ts'
@@ -112,14 +118,111 @@ export async function sessionsCommand(
   const [sub, ...rest] = args
   if (!sub) return runSessionsView(flags, io)
   if (sub === 'optimize') return runSessionsView(flags, io, { optimize: true })
+  if (sub === 'export') return runExport(flags, io)
+  if (sub === 'evidence') return runEvidence(flags, rest, io)
   if (sub === 'uninstall') return runUninstall(flags, io)
   if (sub === 'cursor-usage') return runCursorUsage(flags, rest, io)
   if (sub === 'to-eval') return runToEval(flags, rest, io)
   // Hooks an older reeval installed still call this; sessions are read from disk instead.
   if (sub === '_hook') return 0
   throw new UsageError(
-    `Unknown command "sessions ${sub}". Use reeval sessions, or reeval sessions optimize, uninstall, cursor-usage or to-eval.`,
+    `Unknown command "sessions ${sub}". Use reeval sessions, or reeval sessions optimize, evidence, export, uninstall, cursor-usage or to-eval.`,
   )
+}
+
+/**
+ * `warning`, the first time it is this exact text: a marker beside the sessions database keeps
+ * it from repeating on every run until the settings behind it change.
+ */
+function onceWarning(warning: string | null, dbPath: string): string | null {
+  if (!warning) return null
+  const marker = join(dirname(dbPath), 'retention-warning.txt')
+  try {
+    if (existsSync(marker) && readFileSync(marker, 'utf8') === warning) return null
+    mkdirSync(dirname(marker), { recursive: true })
+    writeFileSync(marker, warning)
+  } catch {}
+  return warning
+}
+
+/** Parses the window flags `reeval sessions` and its views share. */
+function scopeOf(flags: Flags): SessionsScope {
+  if (flags.since !== undefined && flags.period !== undefined) {
+    throw new UsageError('--since and --period both set the window; use one')
+  }
+  return flags.since !== undefined
+    ? { sinceMs: sinceMs(flags.since), sinceLabel: flags.since }
+    : { period: flags.period !== undefined ? parseSessionPeriod(flags.period) : 'all' }
+}
+
+async function runEvidence(flags: Flags, args: string[], io: SessionsIo): Promise<number> {
+  const [ref] = args
+  if (!ref) throw new UsageError('Usage: reeval sessions evidence <session>[#turn]')
+  const dbPath = io.dbPath ?? sessionsDbPath()
+  if (!existsSync(dbPath)) {
+    throw new UsageError('No sessions recorded yet. Run reeval sessions first.')
+  }
+  const db = openSessionsDb(dbPath)
+  try {
+    const report = readEvidence(db, dbPath, resolveRepoRoot(io.cwd), ref, readEvidenceMode())
+    io.out(flags.json ? JSON.stringify(report, null, 2) : formatEvidence(report))
+  } finally {
+    db.close()
+  }
+  return 0
+}
+
+async function runExport(flags: Flags, io: SessionsIo): Promise<number> {
+  if (!flags['dry-run']) {
+    throw new UsageError(
+      'Nothing sends sessions anywhere yet. Use reeval sessions export --dry-run to see what would be sent.',
+    )
+  }
+  let harness: SessionHarness | undefined
+  if (flags.harness !== undefined) {
+    if (!isSessionHarness(flags.harness)) {
+      throw new UsageError(
+        `--harness must be one of ${SESSION_HARNESSES.join(', ')} (got ${flags.harness})`,
+      )
+    }
+    harness = flags.harness
+  }
+  const window = scopeWindow(scopeOf(flags))
+  const hashPaths = readExportHashPaths()
+  const repoRoot = resolveRepoRoot(io.cwd)
+  const dbPath = io.dbPath ?? sessionsDbPath()
+  const retention = retentionInfo(readRetentionDays())
+  pruneExpiredSessions(dbPath, retention)
+  scanSessions(repoRoot, {
+    dbPath,
+    cutoffMs: retention.cutoff === null ? null : Date.parse(retention.cutoff),
+  })
+  const db = openSessionsDb(dbPath)
+  try {
+    const sessions = listSessions(db, repoRoot, {
+      ...(window.from ? { sinceIso: window.from } : {}),
+      ...(harness ? { harness } : {}),
+    })
+    const { eventsBySession, turnsBySession } = loadSessionData(db, sessions)
+    const hashKey = exportHashKey()
+    io.out(
+      JSON.stringify(
+        buildSessionsExport({
+          sessions,
+          eventsBySession,
+          turnsBySession,
+          hashPaths,
+          hashKey,
+          scripts: new Set(readPackageScripts(repoRoot).keys()),
+        }),
+        null,
+        2,
+      ),
+    )
+  } finally {
+    db.close()
+  }
+  return 0
 }
 
 async function runUninstall(flags: Flags, io: SessionsIo): Promise<number> {
@@ -199,6 +302,15 @@ async function runSessionsView(
   }
 
   await pricesRefreshed
+  const warning = onceWarning(
+    claudeProjectsDirs(process.env, process.env.HOME ?? homedir())
+      .map((projects) =>
+        transcriptRetentionWarning(dirname(projects), retention.days, readEvidenceMode()),
+      )
+      .find((w) => w !== null) ?? null,
+    dbPath,
+  )
+  if (warning) io.err?.(warning)
   const current = scopeWindow(scope, now)
   const reportFor = (window: typeof current) =>
     buildSessionsReport({
@@ -398,7 +510,7 @@ function pruneExpiredSessions(dbPath: string, retention: RetentionInfo): void {
   if (!retention.cutoff || !existsSync(dbPath)) return
   const db = openSessionsDb(dbPath)
   try {
-    applyRetention(db, retention)
+    applyRetention(db, retention, evidenceDbPath(dbPath))
   } finally {
     db.close()
   }

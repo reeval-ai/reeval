@@ -12,15 +12,23 @@ import {
   listSessionWorktrees,
   saveContextSnapshot,
 } from './db.ts'
+import {
+  cutSlices,
+  type EvidenceMode,
+  type RawErrors,
+  saveSlices,
+  type TurnText,
+} from './evidence.ts'
+import { findSessionThrash } from './insights.ts'
 import { type GitCheckout, resolveCheckout, safeRealpath } from './paths.ts'
 import { snapshotCommit } from './snapshot.ts'
-import type { ContextSnapshot, NormalizedEvent } from './types.ts'
+import type { ContextSnapshot, NormalizedEvent, SessionTurnRecord } from './types.ts'
 
 /**
  * The version of the rules a scan reads sessions by, part of every stored fingerprint. Raise it
  * when they change, so every session is read again by the new ones.
  */
-const SCAN_RULES = 4
+const SCAN_RULES = 5
 
 export type ScanResult = {
   /** Sessions read and stored. */
@@ -49,6 +57,8 @@ export type ScanContext = {
   hookSessionIds: Set<string>
   /** Sessions that ended before this time are not read: retention has deleted them. */
   cutoffMs: number | null
+  /** What `sessions.evidence` keeps, and the evidence database flagged turns' slices go to. */
+  evidence: { mode: EvidenceMode; db: DatabaseSync | null }
 }
 
 export function scanContext(
@@ -56,6 +66,7 @@ export function scanContext(
   repoRoot: string,
   cutoffMs: number | null = null,
   bundle: readonly string[] = [],
+  evidence: ScanContext['evidence'] = { mode: 'off', db: null },
 ): ScanContext {
   const checkout = resolveCheckout(repoRoot)
   const checkouts = new Set([repoRoot, ...listGitWorktrees(repoRoot)])
@@ -70,6 +81,7 @@ export function scanContext(
     commitsAt: new Map(),
     hookSessionIds: new Set(listHookSessionIds(db, repoRoot)),
     cutoffMs,
+    evidence,
   }
 }
 
@@ -150,8 +162,9 @@ export function snapshotAt(
 }
 
 /** The fingerprint of `paths` as they are now: their sizes and mtimes, under the scan rules. */
-export function fingerprint(paths: readonly string[]): string {
-  const parts = [`r${SCAN_RULES}`]
+export function fingerprint(paths: readonly string[], evidence: EvidenceMode = 'off'): string {
+  // The evidence mode is part of it, so changing `sessions.evidence` reads every session again.
+  const parts = [`r${SCAN_RULES}`, `e${evidence}`]
   for (const path of paths) {
     try {
       const st = statSync(path)
@@ -240,4 +253,53 @@ export function replaceStoredSession(
 ): void {
   if (ctx.hookSessionIds.delete(sessionId)) result.hookReplaced++
   deleteSessions(ctx.db, [sessionId])
+}
+
+/**
+ * Applies `sessions.evidence` to a session about to be stored: with `off`, its events and turns
+ * lose their pointers; with `flagged`, its flagged turns' slices are cut from the raw text the parse
+ * held and saved to the evidence database. Returns the events and turns to store, and whether the
+ * slices were saved: when not, the caller leaves the session to be read again next scan.
+ */
+export function storeEvidence(
+  ctx: ScanContext,
+  args: {
+    sessionId: string
+    transcriptPath: string
+    endedAt: string
+    events: NormalizedEvent[]
+    turns: SessionTurnRecord[]
+    text: ReadonlyMap<number, TurnText>
+    errors: RawErrors
+  },
+): { events: NormalizedEvent[]; turns: SessionTurnRecord[]; saved: boolean } {
+  if (ctx.evidence.mode === 'off') {
+    return {
+      events: args.events.map(({ entryRef: _, ...e }) => e),
+      turns: args.turns.map(({ entryRef: _, ...t }) => t),
+      saved: true,
+    }
+  }
+  let saved = true
+  if (ctx.evidence.mode === 'flagged') {
+    try {
+      if (!ctx.evidence.db) throw new Error('no evidence database')
+      const slices = cutSlices({
+        sessionId: args.sessionId,
+        repoRoot: ctx.repoRoot,
+        transcriptPath: args.transcriptPath,
+        endedAt: args.endedAt,
+        events: args.events,
+        turns: args.turns,
+        thrash: findSessionThrash(args.events),
+        text: args.text,
+        errors: args.errors,
+      })
+      saveSlices(ctx.evidence.db, args.sessionId, ctx.repoRoot, slices)
+    } catch {
+      // The session is stored without its slices, and read again next scan.
+      saved = false
+    }
+  }
+  return { events: args.events, turns: args.turns, saved }
 }

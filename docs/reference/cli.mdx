@@ -493,7 +493,7 @@ For more information about the tools and resources, see [the history MCP server]
 
 ## `reeval sessions`
 
-A session's cost is the one its harness recorded, or else an estimate from its tokens at list prices, shown as `~$` (`costSource` in `--json`). Totals that add both say "part estimated from tokens". `reeval sessions` reads sessions from the transcripts Claude Code and Cursor keep on disk and stores only tokens and recorded costs, estimating the rest each time it reads them, so a price change reaches every session. Cursor keeps no token counts on disk, so a Cursor session's tokens and cost come from the rows of its usage export (`reeval sessions cursor-usage`) made during it, and are unknown without one. It keeps sessions for 90 days and deletes older ones, which it doesn't read again: set `sessions.retentionDays` in `config.yaml` in reeval's config folder (`~/.config/reeval/` by default), `0` to keep everything.
+A session's cost is the one its harness recorded, or else an estimate from its tokens at list prices, shown as `~$` (`costSource` in `--json`). Totals that add both say "part estimated from tokens". `reeval sessions` reads sessions from the transcripts Claude Code and Cursor keep on disk and stores only tokens and recorded costs, estimating the rest each time it reads them, so a price change reaches every session. Cursor keeps no token counts on disk, so a Cursor session's tokens and cost come from the rows of its usage export (`reeval sessions cursor-usage`) made during it, and are unknown without one. It keeps sessions for 90 days and deletes older ones, which it doesn't read again: set `sessions.retentionDays` in `config.yaml` in reeval's config folder (`~/.config/reeval/` by default), `0` to keep everything. For turns it flags (a classified failure such as a failed check, a denial or a missing file, a correction, an interrupt, a loop, or a turn over 15 minutes), it also copies the prompt, the last reply and the failing calls' errors, each clipped and with credentials masked, to `evidence.db` beside the sessions database; set `sessions.evidence` to `pointers` to keep only pointers into the transcripts, or `off` to keep neither.
 
 | Price source, in order | What it is |
 |---|---|
@@ -525,6 +525,9 @@ Options:
 
 Commands:
   optimize                  Rank what costs agents tokens, time and retries, with a fix for each
+  evidence <session>[#turn]
+                            Print the evidence behind a session's flagged turns, or one turn
+  export --dry-run          Print the allowlisted session fields an export would send off this machine
   uninstall                 Remove the Claude Code and Cursor hooks an older reeval sessions init installed
   cursor-usage [csv]        Import Cursor's billed usage export to check recorded Cursor usage against
   to-eval <session-id>      Scaffold a deterministic eval skeleton from a session
@@ -579,7 +582,7 @@ export default defineSessionSpec({
 })
 ```
 
-A check's `pass` takes the functions of `{{ pkg }}/graders/match` over what was stored: shell commands without heredoc bodies, repo-relative edits, reads and skill loads. No prompts, replies or tool output are stored. A session is in the first slice its edits in the repository match, `read-only` when it edited none, or `unclassified`. `required` checks count as omissions, and only for sessions that edited the repository and then ran a validation command or `git commit`. `forbidden` and `unnecessary` checks count as commissions on every session in their slices. `script('typecheck')` matches `pnpm typecheck`, `pnpm --filter x typecheck` and `npm run typecheck`. `bundle` lists docs read on demand, and the report counts the tokens sessions read from them.
+A check's `pass` takes the functions of `{{ pkg }}/graders/match` over what was stored: shell commands without heredoc bodies, repo-relative edits, reads and skill loads. Checks see no prompts, replies or tool output. A session is in the first slice its edits in the repository match, `read-only` when it edited none, or `unclassified`. `required` checks count as omissions, and only for sessions that edited the repository and then ran a validation command or `git commit`. `forbidden` and `unnecessary` checks count as commissions on every session in their slices. `script('typecheck')` matches `pnpm typecheck`, `pnpm --filter x typecheck` and `npm run typecheck`. `bundle` lists docs read on demand, and the report counts the tokens sessions read from them.
 
 ## `reeval sessions optimize`
 
@@ -600,6 +603,39 @@ Options:
 ```
 
 [//]: # (/generated:cli-help:sessions-optimize)
+
+## `reeval sessions evidence`
+
+[//]: # (generated:cli-help:sessions-evidence)
+
+```text
+Usage: reeval sessions evidence <session>[#turn] [options]
+
+Print a turn's prompt, the agent's last reply and its failing calls with their errors (clipped, credentials masked): the copy reeval kept of a flagged turn, or else read from the transcript while it exists. A session id or a unique prefix of one; with no #turn, every flagged turn
+
+Options:
+  --json                    Output as JSON
+```
+
+[//]: # (/generated:cli-help:sessions-evidence)
+
+## `reeval sessions export`
+
+[//]: # (generated:cli-help:sessions-export)
+
+```text
+Usage: reeval sessions export --dry-run [options]
+
+Print, as JSON, the only session fields reeval would ever send off this machine: counts, durations, tokens, cost, models, tool names, programs, failure kinds, turn reactions, prompt-shape buckets and repo-relative paths. Never prompts, replies, errors, commands or absolute paths; branch names are hashed. Set sessions.exportHashPaths: true in config.yaml to hash paths and skill names too. Reads new transcripts into the local store first, like reeval sessions
+
+Options:
+  --dry-run                 Print what would be sent (required: nothing is sent yet)
+  --since <duration>        Only sessions in the last duration, e.g. 7d
+  --period <name>           Only sessions started in today, 7d, 30d, month (local days) or all (default)
+  --harness <name>          Only claude-code or cursor
+```
+
+[//]: # (/generated:cli-help:sessions-export)
 
 ## `reeval sessions uninstall`
 

@@ -19,8 +19,10 @@ import {
   summarizeCursorUsage,
 } from './cursor-usage.ts'
 import { listSessions, openSessionsDb, readLatestSnapshotHash, readSnapshotFiles } from './db.ts'
+import { evidenceDbPath } from './evidence.ts'
 import {
   computeSessionsInsights,
+  FAILURE_KIND_LABELS,
   MIN_TURNS_FOR_RELATIVE,
   type SessionsInsights,
 } from './insights.ts'
@@ -1065,6 +1067,7 @@ export function buildSessionsReport(options: {
         db,
         repoRoot,
         sessions.map((s) => s.sessionId),
+        evidenceDbPath(dbPath),
       ),
     })
 
@@ -1373,20 +1376,37 @@ function oneShotTableRows(i: SessionsInsights, code: (s: string) => string): str
 const ONE_SHOT_HEADERS = ['By', 'Name', 'Rate', 'One-shot', 'Checked', 'Unchecked']
 const ONE_SHOT_ALIGN: TableAlign[] = ['left', 'left', 'right', 'right', 'right', 'right']
 
+/**
+ * Every failed call by kind, in a sentence: "Of 40 failed calls, 12 were permission denials, 9
+ * failed checks …". Null with no classified failures.
+ */
+export function failureKindsLine(i: Pick<SessionsInsights, 'failureKinds'>): string | null {
+  if (!i.failureKinds.some((k) => k.kind !== null)) return null
+  const total = i.failureKinds.reduce((n, k) => n + k.failures, 0)
+  const parts = i.failureKinds.map(
+    (k) =>
+      `${formatNum(k.failures)} ${k.kind ? FAILURE_KIND_LABELS[k.kind] : 'not classified (recorded before kinds were)'}`,
+  )
+  return `Of ${plural(total, 'failed call')}: ${parts.join(', ')}.`
+}
+
 function insightsPlainLines(i: SessionsInsights): string[] {
   const lines: string[] = []
+  const kinds = failureKindsLine(i)
+  if (kinds) lines.push('', 'Failed calls by kind', kinds)
   if (i.friction.length > 0) {
     lines.push('', 'Friction (the same failure recurring)')
     lines.push(
       ...renderPlainTable(
-        ['Fails', 'Sessions', 'Command / tool', 'Error'],
+        ['Fails', 'Sessions', 'Kind', 'Command / tool', 'Error'],
         i.friction.map((f) => [
           formatNum(f.failures),
           formatNum(f.sessions),
+          f.failureKind ?? '—',
           clipText(f.fingerprint, 48),
           clipText(f.errorSig ?? '—', 60),
         ]),
-        ['right', 'right', 'left', 'left'],
+        ['right', 'right', 'left', 'left', 'left'],
       ),
     )
   }
@@ -1462,19 +1482,22 @@ function insightsPlainLines(i: SessionsInsights): string[] {
 
 function insightsMarkdownLines(i: SessionsInsights): string[] {
   const lines: string[] = []
+  const kinds = failureKindsLine(i)
+  if (kinds) lines.push('', '## Failed calls by kind', '', kinds)
   if (i.friction.length > 0) {
     lines.push('', '## Friction (the same failure recurring)', '')
     lines.push(
       ...renderMarkdownTable(
-        ['Fails', 'Sessions', 'Command / tool', 'Error', 'Hint'],
+        ['Fails', 'Sessions', 'Kind', 'Command / tool', 'Error', 'Hint'],
         i.friction.map((f) => [
           formatNum(f.failures),
           formatNum(f.sessions),
+          f.failureKind ?? '—',
           `\`${f.fingerprint}\``,
           f.errorSig ? `\`${f.errorSig}\`` : '—',
           f.hint,
         ]),
-        ['right', 'right', 'left', 'left', 'left'],
+        ['right', 'right', 'left', 'left', 'left', 'left'],
       ),
     )
   }

@@ -90,6 +90,8 @@ export type CursorBubble = {
   /** 1 for the user's message, 2 for the agent's. */
   type: 1 | 2
   createdAt: string
+  /** A user message's text. */
+  text?: string
   completedAtMs?: number
   turnDurationMs?: number
   tool?: {
@@ -178,6 +180,7 @@ export function writeCursorStore(h: SessionsHome, composers: readonly CursorComp
           bubbleId: b.id,
           type: b.type,
           createdAt: b.createdAt,
+          ...(b.text !== undefined ? { text: b.text } : {}),
           tokenCount: { inputTokens: 0, outputTokens: 0 },
           ...(b.completedAtMs !== undefined ? { completedAtMs: b.completedAtMs } : {}),
           ...(b.turnDurationMs !== undefined ? { turnDurationMs: b.turnDurationMs } : {}),

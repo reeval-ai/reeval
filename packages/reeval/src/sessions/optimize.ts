@@ -1,7 +1,7 @@
 // `reeval sessions optimize`: ranked findings over recorded session metadata. Each finding says
 // what happened, which sessions show it, what it cost (tokens, USD, active time; measured or
 // estimated) and how to fix it. Fixes that need judgment carry a ready prompt for an agent, with
-// the transcripts to read, since reeval stores no prompts, replies or tool output. Pure functions
+// the evidence to read: the command that prints each turn's evidence slice, and its transcript. Pure functions
 // over stored metadata, like `insights.ts`; `loadOptimizeEnvironment` reads the few things on disk
 // the rules compare against (package scripts, MCP config, transcript paths).
 import { createHash } from 'node:crypto'
@@ -11,9 +11,11 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { Price } from '../prices.ts'
 import { formatDuration, plural } from '../text.ts'
 import { isFailed, isToolEvent, parseCommand } from './calls.ts'
+import { listSliceTurns, openEvidenceDb } from './evidence.ts'
 import {
   type FrictionItem,
   fingerprintCommand,
+  frictionKey,
   normalizeCommand,
   type SessionsInsights,
   sessionThrash,
@@ -74,6 +76,7 @@ export type FindingRule =
   | 'wrong-script'
   | 'command-not-found'
   | 'permission-denied'
+  | 'wrong-cwd'
   | 'recurring-failure'
   | 'retry-loop'
   | 'edit-fail-cycle'
@@ -112,6 +115,26 @@ export type FindingFile = {
   note?: string
 }
 
+/** Where an agent reads the evidence behind one of a finding's sessions. */
+export type FindingEvidence = {
+  sessionId: string
+  /** The turn; null when the finding spans the session. */
+  turn: number | null
+  /**
+   * The command that prints it: `reeval sessions evidence <session>#<turn>`, or with no turn, the
+   * session's flagged turns.
+   */
+  command: string
+  /**
+   * A slice of the turn (for a whole-session finding, of any of its flagged turns) was copied when
+   * it was read, so it outlives the transcript.
+   */
+  stored: boolean
+  /** The turn's prompt's place in the transcript (`sessions.evidence`); null when not kept. */
+  entryRef: string | null
+  transcriptPath: string | null
+}
+
 export type Finding = {
   /** Stable across runs for the same rule and target, e.g. `oversized-rules:CLAUDE.md`. */
   id: string
@@ -135,6 +158,8 @@ export type Finding = {
   fix: string
   /** For a judgment fix, a prompt to hand an agent, with the evidence attached. */
   agentPrompt: string | null
+  /** The evidence behind each of `sessions`, for an agent to read before acting on it. */
+  evidence: FindingEvidence[]
 }
 
 export type OptimizeSummary = {
@@ -170,6 +195,8 @@ export type OptimizeEnvironment = {
   binNames: ReadonlySet<string>
   packageManager: 'pnpm' | 'npm' | 'yarn' | 'bun' | null
   mcpServers: readonly McpServer[]
+  /** Turns with a stored evidence slice, as `<sessionId>#<turn>`. */
+  evidenceTurns: ReadonlySet<string>
 }
 
 export type OptimizeInput = {
@@ -189,6 +216,7 @@ export const emptyOptimizeEnvironment = (): OptimizeEnvironment => ({
   binNames: new Set(),
   packageManager: null,
   mcpServers: [],
+  evidenceTurns: new Set(),
 })
 
 // --- Loading -----------------------------------------------------------------------------------
@@ -318,6 +346,7 @@ export function loadOptimizeEnvironment(
   db: DatabaseSync,
   repoRoot: string,
   sessionIds: readonly string[],
+  evidencePath?: string,
 ): OptimizeEnvironment {
   return {
     transcriptPaths: readTranscriptPaths(db, sessionIds),
@@ -325,6 +354,22 @@ export function loadOptimizeEnvironment(
     binNames: readBinNames(repoRoot),
     packageManager: detectPackageManager(repoRoot),
     mcpServers: readMcpServers(repoRoot),
+    evidenceTurns: evidencePath ? readEvidenceTurns(evidencePath, repoRoot) : new Set(),
+  }
+}
+
+/** The repository's turns with a stored evidence slice, as `<sessionId>#<turn>`. */
+function readEvidenceTurns(path: string, repoRoot: string): Set<string> {
+  if (!existsSync(path)) return new Set()
+  try {
+    const db = openEvidenceDb(path)
+    try {
+      return new Set(listSliceTurns(db, repoRoot).map((t) => `${t.sessionId}#${t.turn}`))
+    } finally {
+      db.close()
+    }
+  } catch {
+    return new Set()
   }
 }
 
@@ -406,11 +451,15 @@ class SessionRefs {
   }
 }
 
+/** The command that prints a session's (or one turn's) evidence. */
+export const evidenceCommand = (sessionId: string, turn: number | null): string =>
+  `reeval sessions evidence ${sessionId}${turn !== null ? `#${turn}` : ''}`
+
 function evidenceLines(sessions: readonly FindingSession[]): string[] {
   return sessions.map((s) => {
     const where = s.turn !== null ? `turn ${s.turn}` : 'whole session'
     const file = s.transcriptPath ?? '(transcript path unknown)'
-    return `- ${s.harness} session ${s.sessionId}, ${where}: ${file}`
+    return `- ${s.harness} session ${s.sessionId}, ${where}: \`${evidenceCommand(s.sessionId, s.turn)}\` (transcript: ${file})`
   })
 }
 
@@ -424,10 +473,11 @@ function agentPrompt(
   return [
     `In ${repoRoot}, reeval sessions found: ${what}`,
     '',
-    'reeval keeps metadata only, so the cause is in the raw transcripts. Read these (turn N is the Nth prompt the user sent in that session):',
+    'Read the evidence for each session below with the command shown (turn N is the Nth prompt the user sent in that session). It prints the turn’s prompt, the agent’s last reply and its failing calls with their errors, from a copy reeval kept or from the transcript while it exists. Open the raw transcript only if that is not enough.',
     ...evidenceLines(sessions),
     '',
     ask,
+    'Confirm the finding against the evidence first, and dismiss it if the evidence shows normal work.',
     'Propose the smallest change to AGENTS.md, CLAUDE.md, a rule, a skill or a script that would prevent it, and say which sessions it would have helped. Do not change code for the original tasks.',
   ].join('\n')
 }
@@ -438,7 +488,7 @@ type Shared = {
   thrash: ReadonlyMap<string, readonly ThrashHit[]>
 }
 
-type Draft = Omit<Finding, 'severity' | 'sessions' | 'sessionCount'> & {
+type Draft = Omit<Finding, 'severity' | 'sessions' | 'sessionCount' | 'evidence'> & {
   refs: Array<{ sessionId: string; turn: number | null }>
   /** Builds the prompt once the capped sessions are known. */
   prompt?: (sessions: readonly FindingSession[]) => string
@@ -854,7 +904,7 @@ function frictionRules(input: OptimizeInput): Draft[] {
       const kind = e.type === 'shell_exec' ? 'shell' : 'tool'
       const fp =
         kind === 'shell' && e.command ? fingerprintCommand(e.command) : (e.tool ?? 'unknown')
-      const key = `${kind}\u0000${fp}\u0000${e.errorSig ?? ''}`
+      const key = frictionKey(kind, fp, e.errorSig ?? null)
       const acc = failed.get(key) ?? { ms: 0, refs: [] }
       acc.ms += e.durationMs ?? 0
       acc.refs.push({ sessionId: s.sessionId, turn: e.turn ?? null })
@@ -877,17 +927,25 @@ function frictionRules(input: OptimizeInput): Draft[] {
     ) {
       rule = 'wrong-script'
       id = `wrong-script:${run.script}`
-    } else if (f.errorSig && NOT_FOUND_RE.test(f.errorSig) && f.kind === 'shell') {
+    } else if (
+      f.errorSig &&
+      NOT_FOUND_RE.test(f.errorSig) &&
+      f.kind === 'shell' &&
+      (f.failureKind === null || f.failureKind === 'not_found')
+    ) {
       rule = 'command-not-found'
       id = `command-not-found:${f.fingerprint.split(' ')[0] ?? f.fingerprint}`
-    } else if (f.errorSig && HARNESS_DENIED_RE.test(f.errorSig)) {
+    } else if (
+      f.failureKind === 'denied' ||
+      (f.failureKind === null && f.errorSig && HARNESS_DENIED_RE.test(f.errorSig))
+    ) {
       rule = 'permission-denied'
       id = `permission-denied:${f.fingerprint}`
     } else {
       rule = 'recurring-failure'
       id = `recurring-failure:${f.fingerprint}${f.errorSig ? `#${shortHash(f.errorSig)}` : ''}`
     }
-    const calls = failed.get(`${f.kind}\u0000${f.fingerprint}\u0000${f.errorSig ?? ''}`)
+    const calls = failed.get(frictionKey(f.kind, f.fingerprint, f.errorSig))
     const g = groups.get(id) ?? {
       id,
       rule,
@@ -973,7 +1031,7 @@ function frictionRules(input: OptimizeInput): Draft[] {
         ...base,
         group: 'fix-now',
         title: `\`${f.fingerprint}\` blocked by permissions: ${times}`,
-        detail: `The harness refused the call${sig}, and agents kept trying it.`,
+        detail: `The harness, a hook, a sandbox or the user refused the call${sig}, and agents kept trying it.`,
         fixKind: 'mechanical',
         fix: `If it is safe, add "${rule}" to permissions.allow in .claude/settings.json (or Cursor's allowlist). If not, add it to permissions.deny and say in AGENTS.md what to run instead.`,
         agentPrompt: null,
@@ -998,6 +1056,64 @@ function frictionRules(input: OptimizeInput): Draft[] {
         ),
     }
   })
+}
+
+/** A command failing as not found this many times in a directory it works from elsewhere. */
+export const WRONG_CWD_MIN_FAILURES = 2
+
+/**
+ * Commands that fail as not found from one directory and succeed from another: the agent ran them
+ * from the wrong place (a package script run at the root, a path relative to a package).
+ */
+function cwdRules(input: OptimizeInput): Draft[] {
+  type Acc = {
+    okCwds: Map<string, number>
+    bad: Map<string, { failures: number; ms: number; refs: Ref[]; commands: Set<string> }>
+  }
+  const byFp = new Map<string, Acc>()
+  for (const s of input.sessions) {
+    for (const e of input.eventsBySession.get(s.sessionId) ?? []) {
+      if (e.type !== 'shell_exec' || !e.command || e.cwd === undefined || !isToolEvent(e)) continue
+      const fp = fingerprintCommand(e.command)
+      const acc = byFp.get(fp) ?? { okCwds: new Map(), bad: new Map() }
+      byFp.set(fp, acc)
+      if (!isFailed(e)) {
+        acc.okCwds.set(e.cwd, (acc.okCwds.get(e.cwd) ?? 0) + 1)
+      } else if (e.failureKind === 'not_found') {
+        const b = acc.bad.get(e.cwd) ?? { failures: 0, ms: 0, refs: [], commands: new Set() }
+        b.failures++
+        b.ms += e.durationMs ?? 0
+        b.refs.push({ sessionId: s.sessionId, turn: e.turn ?? null })
+        if (b.commands.size < 3) b.commands.add(e.command)
+        acc.bad.set(e.cwd, b)
+      }
+    }
+  }
+  const drafts: Draft[] = []
+  for (const [fp, acc] of byFp) {
+    const good = [...acc.okCwds.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
+    if (good === undefined) continue
+    for (const [cwd, b] of acc.bad) {
+      if (acc.okCwds.has(cwd) || b.failures < WRONG_CWD_MIN_FAILURES) continue
+      const sessions = new Set(b.refs.map((r) => r.sessionId)).size
+      drafts.push({
+        id: `wrong-cwd:${fp}@${cwd}`,
+        rule: 'wrong-cwd',
+        area: 'friction',
+        group: 'fix-now',
+        title: `\`${fp}\` not found when run from \`${cwd}\`: failed ${plural(b.failures, 'time')} in ${plural(sessions, 'session')}`,
+        detail: `It works from \`${good}\`, so agents ran it from the wrong directory.`,
+        cost: { tokens: null, usd: null, timeMs: b.ms || null, basis: 'measured' },
+        refs: b.refs,
+        commands: [...b.commands],
+        files: [],
+        fixKind: 'mechanical',
+        fix: `Add to AGENTS.md: "Run \`${fp}\` from \`${good}\`${good === '.' ? ' (the repo root)' : ''}."`,
+        agentPrompt: null,
+      })
+    }
+  }
+  return drafts
 }
 
 // --- Thrash rules ------------------------------------------------------------------------------
@@ -1283,6 +1399,24 @@ export function compareFindings(a: Finding, b: Finding): number {
   )
 }
 
+function findingEvidence(input: OptimizeInput, s: FindingSession): FindingEvidence {
+  const turn =
+    s.turn === null
+      ? undefined
+      : input.turnsBySession.get(s.sessionId)?.find((t) => t.turn === s.turn)
+  return {
+    sessionId: s.sessionId,
+    turn: s.turn,
+    command: evidenceCommand(s.sessionId, s.turn),
+    stored:
+      s.turn !== null
+        ? input.env.evidenceTurns.has(`${s.sessionId}#${s.turn}`)
+        : [...input.env.evidenceTurns].some((t) => t.startsWith(`${s.sessionId}#`)),
+    entryRef: turn?.entryRef ?? null,
+    transcriptPath: s.transcriptPath,
+  }
+}
+
 /** Every finding over the sessions, ranked, with a summary. */
 export function computeOptimize(input: OptimizeInput): OptimizeReport {
   const refs = new SessionRefs(input.sessions, input.env.transcriptPaths)
@@ -1297,6 +1431,7 @@ export function computeOptimize(input: OptimizeInput): OptimizeReport {
   const drafts = [
     ...contextRules(input, shared),
     ...frictionRules(input),
+    ...cwdRules(input),
     ...thrashRules(input, shared),
     ...timeRules(input),
     ...tokenRules(input),
@@ -1313,6 +1448,7 @@ export function computeOptimize(input: OptimizeInput): OptimizeReport {
       sessions,
       sessionCount: count,
       agentPrompt: prompt ? prompt(sessions) : d.agentPrompt,
+      evidence: sessions.map((x) => findingEvidence(input, x)),
     })
   }
   findings.sort(compareFindings)
