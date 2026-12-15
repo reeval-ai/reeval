@@ -160,6 +160,8 @@ export type Finding = {
   agentPrompt: string | null
   /** The evidence behind each of `sessions`, for an agent to read before acting on it. */
   evidence: FindingEvidence[]
+  /** For a friction finding, the `frictionKey` of each friction item it merges. */
+  frictionKeys?: string[]
 }
 
 export type OptimizeSummary = {
@@ -889,6 +891,7 @@ type FrictionGroup = {
   fingerprints: Set<string>
   sigs: Set<string>
   commands: Set<string>
+  keys: Set<string>
 }
 
 function frictionRules(input: OptimizeInput): Draft[] {
@@ -957,7 +960,9 @@ function frictionRules(input: OptimizeInput): Draft[] {
       fingerprints: new Set<string>(),
       sigs: new Set<string>(),
       commands: new Set<string>(),
+      keys: new Set<string>(),
     }
+    g.keys.add(frictionKey(f.kind, f.fingerprint, f.errorSig))
     g.failures += f.failures
     g.ms += calls?.ms ?? 0
     g.refs.push(...(calls?.refs ?? []))
@@ -985,6 +990,7 @@ function frictionRules(input: OptimizeInput): Draft[] {
       refs: g.refs,
       commands: [...g.commands],
       files: [],
+      frictionKeys: [...g.keys],
     }
 
     if (g.rule === 'wrong-script' && g.run) {

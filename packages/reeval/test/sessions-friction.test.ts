@@ -1,0 +1,372 @@
+// Tests for acting on a friction item: its detail shows the kept evidence (the real command, error
+// and prompt) or falls back to the scrubbed template, a likely cause with fix options, the agent
+// prompt `p` copies, and dismissals that hold until the failure recurs.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, test } from 'node:test'
+import { osc52 } from '../src/sessions/clipboard.ts'
+import {
+  dismissFriction,
+  frictionAgentPrompt,
+  frictionDismissalsPath,
+  frictionGuidance,
+  frictionRowKey,
+  readFrictionDismissals,
+} from '../src/sessions/friction.ts'
+import type { FrictionItem } from '../src/sessions/insights.ts'
+import { formatSessionsMarkdown, formatSessionsReport } from '../src/sessions/report.ts'
+import {
+  buildDashboardBoxes,
+  type DashboardState,
+  renderDashboardLines,
+  wrapLine,
+} from '../src/sessions/tui-dashboard.ts'
+import {
+  createInitialTuiState,
+  loadTuiSnapshot,
+  reduceTuiKey,
+  renderTuiFrame,
+  type TuiState,
+} from '../src/sessions/tui-model.ts'
+import { colors } from '../src/ui/colors.ts'
+import { type SessionsHome, scan, sessionsHome, writeClaudeSession } from './support/sessions.ts'
+
+const dirs: string[] = []
+process.env.XDG_CACHE_HOME = mkdtempSync(join(tmpdir(), 'reeval-sessions-cache-'))
+process.env.REEVAL_SESSIONS_NO_PRICE_FETCH = '1'
+delete process.env.REEVAL_PRICES
+let savedDbEnv: string | undefined
+let dbPath: string
+let h: SessionsHome
+
+beforeEach(() => {
+  savedDbEnv = process.env.REEVAL_SESSIONS_DB
+  const dbDir = mkdtempSync(join(tmpdir(), 'reeval-friction-db-'))
+  dirs.push(dbDir)
+  dbPath = join(dbDir, 'sessions.db')
+  process.env.REEVAL_SESSIONS_DB = dbPath
+  h = sessionsHome()
+  dirs.push(h.home)
+  h.env.REEVAL_SESSIONS_DB = dbPath
+})
+
+afterEach(() => {
+  if (savedDbEnv === undefined) delete process.env.REEVAL_SESSIONS_DB
+  else process.env.REEVAL_SESSIONS_DB = savedDbEnv
+  while (dirs.length) rmSync(dirs.pop() as string, { recursive: true, force: true })
+})
+
+function makeRepo(): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'reeval-friction-repo-')))
+  dirs.push(dir)
+  writeFileSync(join(dir, 'AGENTS.md'), '# Agents\n')
+  execFileSync('git', ['init', '-b', 'main'], { cwd: dir, stdio: 'ignore' })
+  return dir
+}
+
+const MODULE_ERROR = (repo: string) =>
+  `Exit code 1\nnode:internal/modules/esm/resolve:265\nError [ERR_MODULE_NOT_FOUND]: Cannot find module '${repo}/scripts/lib/util.mjs' imported from ${repo}/scripts/gen.mjs\n    at finalizeResolution (node:internal/modules/esm/resolve:265:11)\nNode.js v24.0.0`
+
+/** One session whose single turn runs `command` and gets `error` back. */
+function recordFailure(
+  repo: string,
+  id: string,
+  when: string,
+  command: string,
+  error: string,
+  prompt = `regenerate the fixtures (${id})`,
+): void {
+  const at = (s: number) => new Date(Date.parse(when) + s * 1000).toISOString()
+  const rows = [
+    { type: 'user', timestamp: at(0), message: { role: 'user', content: prompt } },
+    {
+      type: 'assistant',
+      requestId: `${id}-r1`,
+      timestamp: at(5),
+      message: {
+        role: 'assistant',
+        model: 'claude-opus-5-5',
+        usage: { input_tokens: 1000, output_tokens: 200 },
+        content: [{ type: 'tool_use', id: `${id}-a`, name: 'Bash', input: { command } }],
+      },
+    },
+    {
+      type: 'user',
+      timestamp: at(9),
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: `${id}-a`, is_error: true, content: error }],
+      },
+    },
+    {
+      type: 'assistant',
+      requestId: `${id}-r2`,
+      timestamp: at(12),
+      message: {
+        role: 'assistant',
+        usage: { input_tokens: 10, output_tokens: 20 },
+        content: [{ type: 'text', text: 'The generator is missing a helper.' }],
+      },
+    },
+  ]
+  writeClaudeSession(
+    h,
+    repo,
+    id,
+    rows.map((r) => ({ ...r, sessionId: id, cwd: repo })),
+  )
+  scan(repo, h)
+}
+
+/** A repo where `node scripts/gen.mjs` failed with a missing module in two sessions. */
+function moduleRepo(): string {
+  const repo = makeRepo()
+  recordFailure(
+    repo,
+    'sess-1111',
+    '2026-12-01T10:00:00Z',
+    'node scripts/gen.mjs',
+    MODULE_ERROR(repo),
+  )
+  recordFailure(
+    repo,
+    'sess-2222',
+    '2026-12-02T10:00:00Z',
+    'node scripts/gen.mjs',
+    MODULE_ERROR(repo),
+  )
+  return repo
+}
+
+const snapshotOf = (repo: string) => loadTuiSnapshot({ env: h.env, cwd: repo, dbPath })
+
+function expandedFriction(st: TuiState): TuiState {
+  return [{ input: '2' }, { input: '', return: true }, { input: '', rightArrow: true }].reduce(
+    (s, k) => reduceTuiKey(s, { columns: 140, ...k }),
+    st,
+  )
+}
+
+describe('friction detail', () => {
+  test('shows the kept command, error and prompt, with a cause and fix options', () => {
+    const repo = moduleRepo()
+    const snap = snapshotOf(repo)
+    const item = snap.report.insights.friction[0] as FrictionItem
+    assert.equal(item.failureKind, 'not_found')
+    assert.ok(item.errorSig?.includes('<str>'), 'the grouping key stays a template')
+    assert.equal(item.evidence?.sessionId, 'sess-2222', 'the newest failure')
+    assert.equal(item.refs[0]?.turn, 1)
+
+    const state: DashboardState = {
+      box: 'friction',
+      open: 'friction',
+      row: frictionRowKey(item),
+      expanded: new Set([frictionRowKey(item)]),
+    }
+    const text = renderDashboardLines(state, buildDashboardBoxes(snap.report), 160, colors(false))
+      .map((l) => l.text)
+      .join('\n')
+    assert.match(text, /Ran: node scripts\/gen\.mjs/)
+    assert.match(text, /Error \[ERR_MODULE_NOT_FOUND\]: Cannot find module\s/)
+    assert.match(text, /'[^']*\/scripts\/lib\/util\.mjs' imported from/)
+    assert.match(text, /node:internal\/modules\/esm\/resolve:265/)
+    assert.match(text, /Prompt: "regenerate the fixtures \(sess-2222\)" \(sess-222 turn 1\)/)
+    assert.match(text, /Likely cause: A missing dependency or script/)
+    assert.match(text, /1\. AGENTS\.md: /)
+    assert.match(text, /2\. package\.json: /)
+    assert.match(text, /p copy agent prompt/)
+    assert.doesNotMatch(text, /No kept evidence/)
+  })
+
+  test('keeps the raw error out of sessions.db', () => {
+    moduleRepo()
+    const stored = [dbPath, `${dbPath}-wal`]
+      .filter(existsSync)
+      .map((p) => readFileSync(p).toString('latin1'))
+      .join('')
+    assert.ok(stored.length > 0)
+    assert.ok(!stored.includes('lib/util.mjs'))
+    assert.ok(!stored.includes('ERR_MODULE_NOT_FOUND'))
+  })
+
+  test('falls back to the template and the evidence command when nothing was kept', () => {
+    const repo = makeRepo()
+    const error = 'Exit code 1\nGraphQL: Could not resolve to a PullRequest with the number of 9.'
+    recordFailure(repo, 'sess-aaaa', '2026-12-01T10:00:00Z', 'gh pr view 9 --repo a/b', error)
+    recordFailure(repo, 'sess-bbbb', '2026-12-02T10:00:00Z', 'gh pr view 7 --repo a/b', error)
+    const snap = snapshotOf(repo)
+    const item = snap.report.insights.friction[0] as FrictionItem
+    assert.equal(item.evidence, null, 'an unclassified failure keeps no slice')
+    const lines = buildDashboardBoxes(snap.report).find((b) => b.id === 'friction')?.rows[0]
+      ?.detail as string[]
+    assert.ok(lines.some((l) => l.startsWith('Error: GraphQL: Could not resolve')))
+    assert.ok(
+      lines.some((l) => l.includes('Try: reeval sessions evidence sess-bbbb#1')),
+      lines.join('\n'),
+    )
+  })
+
+  test('the plain and markdown reports show the kept text', () => {
+    const repo = moduleRepo()
+    const report = snapshotOf(repo).report
+    const plain = formatSessionsReport(report)
+    assert.match(plain, /1\. node gen\.mjs \[not_found\]/)
+    assert.match(plain, /Error: Exit code 1/)
+    assert.match(plain, /Cannot find module '.*lib\/util\.mjs'/)
+    assert.match(plain, /Options:/)
+    const md = formatSessionsMarkdown(report)
+    assert.match(md, /### 1\. `node gen\.mjs`/)
+    assert.match(md, /````text\n {2}Exit code 1/)
+    assert.match(md, /- \*\*Likely cause:\*\*/)
+  })
+})
+
+describe('guidance', () => {
+  const base: FrictionItem = {
+    kind: 'shell',
+    fingerprint: 'gh pr merge <arg>',
+    errorSig: 'Permission to use Bash with command <str> has been denied.',
+    failureKind: 'denied',
+    failures: 4,
+    sessions: 2,
+    days: 2,
+    lastSeen: '2026-12-02T10:00:00Z',
+    sampleCommand: 'gh pr merge 9',
+    sessionIds: ['sess-2', 'sess-1'],
+    refs: [
+      { sessionId: 'sess-2', turn: 3, entryRef: 'toolu_2' },
+      { sessionId: 'sess-1', turn: 1, entryRef: 'toolu_1' },
+    ],
+    hint: 'Refused by the harness.',
+  }
+
+  test('denied points at settings permissions, a deny rule, or dismissing it', () => {
+    const g = frictionGuidance(base)
+    assert.deepEqual(
+      g.options.map((o) => o.target),
+      ['.claude/settings.json', '.claude/settings.json + AGENTS.md', 'dismiss'],
+    )
+    assert.match(g.options[0]?.change ?? '', /"Bash\(gh pr merge:\*\)" to permissions\.allow/)
+  })
+
+  test('check_failed says it is usually the task, shell_syntax offers the global file', () => {
+    const check = frictionGuidance({
+      ...base,
+      fingerprint: 'pnpm test',
+      failureKind: 'check_failed',
+    })
+    assert.match(check.cause, /usually that is the task itself/i)
+    assert.equal(check.options[0]?.target, 'dismiss')
+    const syntax = frictionGuidance({ ...base, failureKind: 'shell_syntax' })
+    assert.equal(syntax.options[0]?.target, '~/.claude/CLAUDE.md')
+  })
+
+  test('the agent prompt points at the evidence and asks for options before applying one', () => {
+    const prompt = frictionAgentPrompt('/repo', base, frictionGuidance(base))
+    assert.match(prompt, /`reeval sessions evidence sess-2#3`/)
+    assert.match(prompt, /`reeval sessions evidence sess-1#1`/)
+    assert.match(prompt, /Present 2 to 3 fix options, each naming the file it changes/)
+    assert.match(prompt, /~\/\.claude\/CLAUDE\.md for habits that hold across repositories/)
+    assert.match(prompt, /Wait for me to pick one, then apply only that one/)
+    assert.match(prompt, /- \.claude\/settings\.json: If it is safe/)
+    assert.doesNotMatch(prompt, /- dismiss:/)
+  })
+
+  test('wrapLine wraps at spaces and indents continuations under the label', () => {
+    const lines = wrapLine('Likely cause: one two three four five six seven', 30)
+    assert.deepEqual(lines, [
+      'Likely cause: one two three',
+      '              four five six',
+      '              seven',
+    ])
+    assert.deepEqual(wrapLine('short', 24), ['short'])
+  })
+
+  test('osc52 base64-encodes the text', () => {
+    assert.equal(osc52('hi'), '\x1b]52;c;aGk=\x07')
+  })
+})
+
+describe('row actions in the TUI', () => {
+  test('p copies the agent prompt on a friction row instead of opening the project switcher', () => {
+    const repo = moduleRepo()
+    let st = expandedFriction(createInitialTuiState(snapshotOf(repo)))
+    assert.equal(st.dashboard.open, 'friction')
+    st = reduceTuiKey(st, { input: 'p', columns: 140 })
+    assert.equal(st.projectPicker, null)
+    assert.equal(st.pendingAct?.type, 'copyPrompt')
+    const prompt = st.pendingAct?.type === 'copyPrompt' ? st.pendingAct.prompt : ''
+    assert.match(prompt, /reeval sessions evidence sess-2222#1/)
+    assert.match(prompt, /Likely cause: A missing dependency or script/)
+    assert.ok(!prompt.includes('lib/util.mjs'), 'the prompt points at the evidence, not quote it')
+
+    const frame = renderTuiFrame(
+      { ...st, notice: 'Agent prompt copied (pbcopy).' },
+      160,
+      colors(false),
+    )
+    assert.ok(frame.footer.some((l) => l.includes('Agent prompt copied')))
+    assert.ok(frame.footer.some((l) => l.includes('p copy agent prompt')))
+    const next = reduceTuiKey(
+      { ...st, pendingAct: null, notice: 'x' },
+      { input: 'j', columns: 140 },
+    )
+    assert.equal(next.notice, null, 'the notice clears on the next key')
+  })
+
+  test('a asks to launch claude, f and x dismiss', () => {
+    const repo = moduleRepo()
+    const st = expandedFriction(createInitialTuiState(snapshotOf(repo)))
+    assert.equal(reduceTuiKey(st, { input: 'a' }).pendingAct?.type, 'launchAgent')
+    const fixed = reduceTuiKey(st, { input: 'f' }).pendingAct
+    const notProblem = reduceTuiKey(st, { input: 'x' }).pendingAct
+    assert.deepEqual(
+      [
+        fixed?.type === 'dismiss' && fixed.reason,
+        notProblem?.type === 'dismiss' && notProblem.reason,
+      ],
+      ['fixed', 'not-a-problem'],
+    )
+  })
+
+  test('p still opens the project switcher on the grid', () => {
+    const repo = moduleRepo()
+    const st = reduceTuiKey(createInitialTuiState(snapshotOf(repo)), { input: 'p' })
+    assert.equal(st.projectPicker, repo)
+    assert.equal(st.pendingAct, null)
+  })
+})
+
+describe('dismissals', () => {
+  test('hide an item, from optimize too, until it fails again', () => {
+    const repo = moduleRepo()
+    const item = snapshotOf(repo).report.insights.friction[0] as FrictionItem
+    dismissFriction(dbPath, repo, frictionRowKey(item), 'fixed', '2026-12-03T00:00:00Z')
+    assert.equal(readFrictionDismissals(dbPath, repo).get(frictionRowKey(item))?.reason, 'fixed')
+    assert.equal(readFileSync(frictionDismissalsPath(dbPath)).length > 0, true)
+
+    let report = snapshotOf(repo).report
+    assert.equal(report.insights.friction.length, 0)
+    assert.equal(report.insights.frictionDismissed, 1)
+    const key = `shell\u0000${item.fingerprint}\u0000${item.errorSig}`
+    assert.ok(!report.optimize.findings.some((f) => f.frictionKeys?.includes(key)))
+    assert.match(
+      formatSessionsReport(report),
+      /1 dismissed friction item hidden until it fails again/,
+    )
+
+    recordFailure(
+      repo,
+      'sess-3333',
+      '2026-12-04T10:00:00Z',
+      'node scripts/gen.mjs',
+      MODULE_ERROR(repo),
+    )
+    report = snapshotOf(repo).report
+    assert.equal(report.insights.friction.length, 1, 'back once it recurs')
+    assert.equal(report.insights.frictionDismissed, 0)
+  })
+})

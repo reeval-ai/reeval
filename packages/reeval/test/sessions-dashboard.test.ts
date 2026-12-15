@@ -272,7 +272,7 @@ describe('dashboard rendering', () => {
     const text = renderDashboardLines(state, boxes, 120, colors(false)).map((l) => l.text)
     assert.ok(text[0]?.includes('Friction'))
     assert.ok(text.some((l) => l.includes('❯') && l.includes('gh pr view <arg> --repo <arg>')))
-    assert.ok(text.some((l) => l.includes('Sessions: sess-bbb, sess-aaa')))
+    assert.ok(text.some((l) => l.includes('sessions: sess-bbb, sess-aaa')))
   })
 })
 

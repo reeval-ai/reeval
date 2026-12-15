@@ -19,7 +19,14 @@ import {
   summarizeCursorUsage,
 } from './cursor-usage.ts'
 import { listSessions, openSessionsDb, readLatestSnapshotHash, readSnapshotFiles } from './db.ts'
-import { evidenceDbPath } from './evidence.ts'
+import { configuredEvidenceMode, evidenceDbPath } from './evidence.ts'
+import {
+  attachFrictionEvidence,
+  frictionDetailLines,
+  frictionMarkdownLines,
+  isDismissed,
+  readFrictionDismissals,
+} from './friction.ts'
 import {
   computeSessionsInsights,
   FAILURE_KIND_LABELS,
@@ -29,6 +36,7 @@ import {
 import {
   computeOptimize,
   emptyOptimizeEnvironment,
+  type Finding,
   loadOptimizeEnvironment,
   type OptimizeReport,
 } from './optimize.ts'
@@ -1049,12 +1057,20 @@ export function buildSessionsReport(options: {
     )
     const totalActiveMs = durations.reduce((acc, d) => acc + d, 0)
     const activeTimeUnknown = totalSessions - durations.length
-    const insights = computeSessionsInsights({
+    const computed = computeSessionsInsights({
       sessions,
       eventsBySession,
       turnsBySession,
       agentsBySession,
     })
+    // Dismissed friction stays hidden, from optimize too, until it fails again.
+    const dismissals = readFrictionDismissals(dbPath, repoRoot)
+    const friction = computed.friction.filter((f) => !isDismissed(f, dismissals))
+    const insights: SessionsInsights = {
+      ...computed,
+      friction,
+      frictionDismissed: computed.friction.length - friction.length,
+    }
     const optimize = computeOptimize({
       repoRoot,
       sessions,
@@ -1118,7 +1134,10 @@ export function buildSessionsReport(options: {
       outliers,
       totalActiveMs,
       activeTimeUnknown,
-      insights,
+      insights: {
+        ...insights,
+        friction: attachFrictionEvidence(dbPath, friction, configuredEvidenceMode(options.env)),
+      },
       branches: buildBranchesReport({ repoRoot, sessions, eventsBySession }),
       optimize,
       sessions: sessionItems,
@@ -1390,7 +1409,10 @@ export function failureKindsLine(i: Pick<SessionsInsights, 'failureKinds'>): str
   return `Of ${plural(total, 'failed call')}: ${parts.join(', ')}.`
 }
 
-function insightsPlainLines(i: SessionsInsights): string[] {
+/** Friction items the plain and markdown reports detail below their table. */
+const FRICTION_DETAILED = 5
+
+function insightsPlainLines(i: SessionsInsights, findings: readonly Finding[]): string[] {
   const lines: string[] = []
   const kinds = failureKindsLine(i)
   if (kinds) lines.push('', 'Failed calls by kind', kinds)
@@ -1408,6 +1430,16 @@ function insightsPlainLines(i: SessionsInsights): string[] {
         ]),
         ['right', 'right', 'left', 'left', 'left'],
       ),
+    )
+    i.friction.slice(0, FRICTION_DETAILED).forEach((f, n) => {
+      lines.push('', `  ${n + 1}. ${f.fingerprint}${f.failureKind ? ` [${f.failureKind}]` : ''}`)
+      for (const l of frictionDetailLines(f, findings)) lines.push(`     ${l}`)
+    })
+  }
+  if (i.frictionDismissed > 0) {
+    lines.push(
+      '',
+      `${plural(i.frictionDismissed, 'dismissed friction item')} hidden until it fails again.`,
     )
   }
   if (i.thrash.length > 0) {
@@ -1480,7 +1512,7 @@ function insightsPlainLines(i: SessionsInsights): string[] {
   return lines
 }
 
-function insightsMarkdownLines(i: SessionsInsights): string[] {
+function insightsMarkdownLines(i: SessionsInsights, findings: readonly Finding[]): string[] {
   const lines: string[] = []
   const kinds = failureKindsLine(i)
   if (kinds) lines.push('', '## Failed calls by kind', '', kinds)
@@ -1499,6 +1531,16 @@ function insightsMarkdownLines(i: SessionsInsights): string[] {
         ]),
         ['right', 'right', 'left', 'left', 'left', 'left'],
       ),
+    )
+    i.friction.slice(0, FRICTION_DETAILED).forEach((f, n) => {
+      lines.push('', `### ${n + 1}. \`${f.fingerprint}\``, '')
+      lines.push(...frictionMarkdownLines(f, findings))
+    })
+  }
+  if (i.frictionDismissed > 0) {
+    lines.push(
+      '',
+      `${plural(i.frictionDismissed, 'dismissed friction item')} hidden until it fails again.`,
     )
   }
   if (i.thrash.length > 0) {
@@ -1903,7 +1945,7 @@ export function formatSessionsReport(r: SessionsReport, options?: { verbose?: bo
     )
   }
 
-  lines.push(...insightsPlainLines(r.insights))
+  lines.push(...insightsPlainLines(r.insights, r.optimize.findings))
   lines.push(...branchesPlainLines(r))
 
   // Most re-edited files
@@ -2191,7 +2233,7 @@ export function formatSessionsMarkdown(r: SessionsReport, options?: { verbose?: 
     )
   }
 
-  lines.push(...insightsMarkdownLines(r.insights))
+  lines.push(...insightsMarkdownLines(r.insights, r.optimize.findings))
   lines.push(...branchesMarkdownLines(r))
 
   if (r.thrashFiles.length > 0) {
