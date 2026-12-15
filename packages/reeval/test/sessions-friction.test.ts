@@ -8,16 +8,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { osc52 } from '../src/sessions/clipboard.ts'
+import { findingPrompt } from '../src/sessions/finding-prompt.ts'
 import {
   dismissFriction,
   errorExcerpt,
-  frictionAgentPrompt,
   frictionDetailLines,
   frictionDismissalsPath,
   frictionGuidance,
   frictionRowKey,
   readFrictionDismissals,
 } from '../src/sessions/friction.ts'
+import { profilesOf } from '../src/sessions/harness-profile.ts'
 import type { FrictionItem } from '../src/sessions/insights.ts'
 import type { Finding } from '../src/sessions/optimize.ts'
 import { formatSessionsMarkdown, formatSessionsReport } from '../src/sessions/report.ts'
@@ -262,7 +263,7 @@ describe('guidance', () => {
   }
 
   test('denied points at settings permissions, a deny rule, or dismissing it', () => {
-    const g = frictionGuidance(base)
+    const g = frictionGuidance(base, [], ['claude-code'])
     assert.deepEqual(
       g.options.map((o) => o.target),
       ['.claude/settings.json', '.claude/settings.json + AGENTS.md', 'dismiss'],
@@ -274,6 +275,7 @@ describe('guidance', () => {
     const finding = {
       id: 'permission-denied:gh pr merge <arg>',
       rule: 'permission-denied',
+      sessions: [],
       fixKind: 'mechanical',
       fix: 'If it is safe, add "Bash(gh pr merge *)" to permissions.allow in .claude/settings.json.',
       frictionKeys: [`shell\u0000${base.fingerprint}\u0000${base.errorSig}`],
@@ -306,12 +308,25 @@ describe('guidance', () => {
     })
     assert.match(check.cause, /usually that is the task itself/i)
     assert.equal(check.options[0]?.target, 'dismiss')
-    const syntax = frictionGuidance({ ...base, failureKind: 'shell_syntax' })
+    const syntax = frictionGuidance({ ...base, failureKind: 'shell_syntax' }, [], ['claude-code'])
     assert.equal(syntax.options[0]?.target, '~/.claude/CLAUDE.md')
   })
 
   test('the agent prompt points at the evidence and asks for options before applying one', () => {
-    const prompt = frictionAgentPrompt('/repo', base, frictionGuidance(base))
+    const evidence = (id: string, turn: number) =>
+      ({ command: `reeval sessions evidence ${id}#${turn}`, transcriptPath: null }) as never
+    const prompt = findingPrompt({
+      repoRoot: '/repo',
+      id: 'recurring-failure:x',
+      title: 'x failed',
+      detail: 'Seen on 2 days.',
+      fixKind: 'judgment',
+      fix: 'Document it.',
+      evidence: [evidence('sess-2', 3), evidence('sess-1', 1)],
+      profiles: profilesOf(['claude-code']),
+      ask: null,
+      guidance: frictionGuidance(base, [], ['claude-code']),
+    })
     assert.match(prompt, /`reeval sessions evidence sess-2#3`/)
     assert.match(prompt, /`reeval sessions evidence sess-1#1`/)
     assert.match(prompt, /Present 2 to 3 fix options, each naming the file it changes/)
@@ -319,6 +334,33 @@ describe('guidance', () => {
     assert.match(prompt, /Wait for me to pick one, then apply only that one/)
     assert.match(prompt, /- \.claude\/settings\.json: If it is safe/)
     assert.doesNotMatch(prompt, /- dismiss:/)
+    assert.match(prompt, /reeval sessions dismiss recurring-failure:x --reason fixed/)
+  })
+
+  test('a Cursor finding targets Cursor files, never Claude Code ones', () => {
+    const g = frictionGuidance(base, [], ['cursor'])
+    assert.deepEqual(
+      g.options.map((o) => o.target),
+      ['.cursor/permissions.json', '.cursor/permissions.json + AGENTS.md', 'dismiss'],
+    )
+    assert.match(g.options[0]?.change ?? '', /"gh pr merge" to terminalAllowlist/)
+    const prompt = findingPrompt({
+      repoRoot: '/repo',
+      id: 'recurring-failure:x',
+      title: 'x failed',
+      detail: '',
+      fixKind: 'judgment',
+      fix: 'Document it.',
+      evidence: [
+        { command: 'reeval sessions evidence c1#2', transcriptPath: 'cursor:c1' } as never,
+      ],
+      profiles: profilesOf(['cursor']),
+      ask: null,
+      guidance: g,
+    })
+    assert.doesNotMatch(prompt, /\.claude|CLAUDE\.md for/)
+    assert.match(prompt, /Cursor settings, under Rules for habits/)
+    assert.doesNotMatch(prompt, /transcript: cursor:/)
   })
 
   test('wrapLine wraps at spaces and indents continuations under the label', () => {

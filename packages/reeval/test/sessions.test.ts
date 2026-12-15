@@ -439,7 +439,9 @@ describe('context snapshotter', () => {
     assert.ok(skill)
     assert.equal(skill.kind, 'skill')
     assert.equal(skill.skillName, 'validation')
-    assert.ok(skill.eagerTokensClaude > 0, 'skill frontmatter is eager')
+    // Cursor reads .agents/skills; Claude Code reads only .claude/skills.
+    assert.ok(skill.eagerTokensCursor > 0, 'skill frontmatter is eager for Cursor')
+    assert.equal(skill.eagerTokensClaude, 0, 'Claude Code never loads .agents/skills')
     assert.ok(skill.lazyTokens > 0, 'skill body is lazy')
 
     const alwaysRule = snap.files.find((f) => f.path === '.cursor/rules/always.mdc')

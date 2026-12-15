@@ -6,6 +6,7 @@ import { join, posix } from 'node:path'
 import picomatch from 'picomatch'
 import { parse as parseYaml } from 'yaml'
 import { sha256 } from '../ids.ts'
+import { readsSkill } from './harness-profile.ts'
 import { type GitCheckout, readCheckoutHead, resolveCheckout } from './paths.ts'
 import type {
   ContextFileKind,
@@ -350,14 +351,15 @@ function inspectFile(
     const match = /(?:^|\/)(?:\.agents|\.claude|\.cursor)\/skills\/([^/]+)\/SKILL\.md$/i.exec(
       relPath,
     )
+    // A skill's description loads only for a harness that reads its directory.
     return {
       path: relPath,
       kind,
       sha256: fileHash,
       bytes,
       lines,
-      eagerTokensClaude: eager,
-      eagerTokensCursor: eager,
+      eagerTokensClaude: readsSkill('claude-code', relPath) ? eager : 0,
+      eagerTokensCursor: readsSkill('cursor', relPath) ? eager : 0,
       lazyTokens: lazy,
       ...(match?.[1] ? { skillName: match[1] } : {}),
     }

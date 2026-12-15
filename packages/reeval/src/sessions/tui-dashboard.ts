@@ -16,9 +16,8 @@ import {
 import { findingLines } from './finding-view.ts'
 import {
   type DismissReason,
-  frictionAgentPrompt,
   frictionDetailLines,
-  frictionGuidance,
+  frictionFinding,
   frictionRowKey,
   frictionShown,
 } from './friction.ts'
@@ -274,7 +273,7 @@ function frictionBox(r: SessionsReport): DashboardBox {
         ROW_ACTION_HINT,
       ],
       sessionId: f.sessionIds[0] ?? null,
-      prompt: frictionAgentPrompt(r.repoRoot, f, frictionGuidance(f, findings)),
+      prompt: frictionFinding(f, findings)?.agentPrompt ?? null,
       dismissKey: frictionRowKey(f),
       wrapDetail: true,
     })),

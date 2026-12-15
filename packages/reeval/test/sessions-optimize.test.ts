@@ -228,6 +228,73 @@ describe('context findings', () => {
     assert.ok(!read.findings.some((f) => f.id === 'unread-skills'))
   })
 
+  test('skills in a directory Claude Code never reads are not unread, but unloaded', () => {
+    const skill = file({
+      path: '.agents/skills/deploy/SKILL.md',
+      kind: 'skill',
+      skillName: 'deploy',
+      eagerTokensClaude: 100,
+      eagerTokensCursor: 100,
+      lazyTokens: 2_000,
+    })
+    const r = run({ sessions: sessions(UNREAD_MIN_SESSIONS, { turns: 4 }), files: [skill] })
+    assert.ok(!r.findings.some((f) => f.id === 'unread-skills'), 'Claude Code could not load it')
+    const eager = r.findings.find((f) => f.id === 'eager-context')
+    assert.ok(!eager?.files.some((f) => f.path === skill.path), 'no eager cost for Claude Code')
+    const unloaded = byId(r.findings, 'unloaded-skills:.agents/skills')
+    assert.match(unloaded.title, /Claude Code never loads/)
+    assert.match(unloaded.fix, /ln -s \.\.\/\.agents\/skills \.claude\/skills/)
+
+    // Cursor reads .agents/skills, so for Cursor sessions the skill is merely unread.
+    const cursor = run({
+      sessions: sessions(UNREAD_MIN_SESSIONS, { turns: 4, harness: 'cursor' }),
+      files: [skill],
+    })
+    assert.ok(cursor.findings.some((f) => f.id === 'unread-skills'))
+    assert.ok(!cursor.findings.some((f) => f.rule === 'unloaded-skills'))
+  })
+
+  test('a permission fix names the allowlist of each harness behind the finding', () => {
+    const sig = 'permission to use <value> with command <value> has been denied'
+    const denied = (cmd: string) => shell(cmd, { ok: false, errorSig: sig, failureKind: 'denied' })
+    const cursorOnly = run({
+      sessions: sessions(2, { harness: 'cursor' }),
+      events: { s0: [denied('gh pr merge 1')], s1: [denied('gh pr merge 2')] },
+    })
+    const c = byId(cursorOnly.findings, 'permission-denied:gh pr merge <arg>')
+    assert.match(c.fix, /"gh pr merge" to terminalAllowlist in \.cursor\/permissions\.json/)
+    assert.doesNotMatch(c.fix, /\.claude|Bash\(/)
+    assert.deepEqual(
+      c.actions.map((a) => [a.harness, a.target]),
+      [['cursor', '.cursor/permissions.json']],
+    )
+
+    const mixed = run({
+      sessions: [...sessions(1), session({ sessionId: 's1', harness: 'cursor' })],
+      events: { s0: [denied('gh pr merge 1')], s1: [denied('gh pr merge 2')] },
+    })
+    const m = byId(mixed.findings, 'permission-denied:gh pr merge <arg>')
+    assert.match(m.fix, /^Claude Code: If it is safe, add "Bash\(gh pr merge \*\)"/)
+    assert.match(m.fix, /Cursor: If it is safe, add "gh pr merge" to terminalAllowlist/)
+    assert.equal(m.actions.length, 2)
+  })
+
+  test('every finding has an agent prompt; a mechanical one applies its fix as stated', () => {
+    const r = run({
+      sessions: sessions(2),
+      files: [file({ path: 'CLAUDE.md', kind: 'rules', eagerTokensClaude: 5_000 })],
+    })
+    assert.ok(r.findings.length)
+    for (const f of r.findings) assert.ok(f.agentPrompt, f.id)
+    const big = byId(r.findings, 'oversized-rules:CLAUDE.md')
+    assert.match(big.agentPrompt ?? '', /The fix: Split CLAUDE\.md/)
+    assert.match(big.agentPrompt ?? '', /Apply exactly that change/)
+    assert.match(
+      big.agentPrompt ?? '',
+      /reeval sessions dismiss oversized-rules:CLAUDE\.md --reason fixed/,
+    )
+  })
+
   test('prices re-reads of an unchanged file once at the cache-write rate', () => {
     const read = (): NormalizedEvent => ({
       type: 'file_read',
@@ -436,7 +503,7 @@ describe('friction findings', () => {
     assert.equal(f.cost.basis, 'measured')
     assert.match(
       f.agentPrompt ?? '',
-      /session s0, turn 3: `reeval sessions evidence s0#3` \(transcript: \/t\/s0\.jsonl\)/,
+      /- `reeval sessions evidence s0#3` \(transcript: \/t\/s0\.jsonl\)/,
     )
   })
 })
