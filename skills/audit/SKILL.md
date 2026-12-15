@@ -82,15 +82,15 @@ first: don't measure again what a recorded run already answers.
 
 ## 2. Check every claim, and report twice
 
-Most readings come from holding the guidance to the tool, so do that for all of it, in three
+Most readings come from holding the guidance to the tool, so do that for all of it, in four
 passes, before reeval is installed. The first pass is quick and gets its own message. The
-other two take longer and end in the full report.
+others take longer and end in the full report.
 
 1. **Every name, mechanically.** A name is anything the guidance spells that the tool must
    also spell: a flag, config key, command, file path, environment variable, URL or version,
    not an example's own script or package names. Grep each against the code and the manifest,
    from a script file run with `bash`: a loop pasted into zsh stops at the first glob that
-   matches nothing. Request every URL too. One that fails, or that serves another version's
+   matches nothing. Request every URL too, placeholders such as `example.com` aside. One that fails, or that serves another version's
    page, is `stale`, and when several fail the same way, find the one cause (a path prefix, a
    docs branch, a publish job that stopped). When the tool's code lives elsewhere (a hosted
    product, a third-party tool the rules lean on), its public docs, changelog and source are
@@ -108,19 +108,37 @@ other two take longer and end in the full report.
    sends to the shell, a name that shadows a built-in command. The tool runs when it is
    installed, or when this repository is the tool and starts from source (a path dependency,
    `node bin/…`, `cargo run`). Use a throwaway directory outside the project, install nothing
-   globally, and run every example as written, not a sample. Where an example defines a name
+   globally, and run every example as written, not a sample, with the versions and constraints
+   the example itself states, not the ones your machine has. Where an example defines a name
    the tool also has (a script called `test`, a key called `build`), run the tool's own command
-   of that name afterwards, with the flags the guidance gives it elsewhere. Start with the
+   of that name afterwards, with the flags the guidance gives it elsewhere. Then run the pieces
+   together the way a user would have them: one section's setup block with the form another
+   section recommends. Start with the
    examples that paste whole (a config block, a CI snippet) and leave for last the ones that
    need a fixture built by hand (a git history with tags, a registry). After about ten minutes
    of running, stop: what you haven't reached goes under "Not checked", with an offer to run
    it. Only where the tool can't start without a build you would have to set up, read its
    argument parser and config reader in its place, and say so there too.
-3. **Every rule in the sections that give orders** (guidelines, anti-patterns, "never", "always"),
+3. **Every statement about what the tool does,** wherever it sits: a default, what a flag or
+   key does, which of two things wins, what the tool picks or prints when something is missing,
+   what a version requires. A name that exists (pass 1) says nothing about these, and they are
+   where a careful reader finds the most errors. For each, open the code that implements the
+   behavior, not the line that declares the name, and where the tool runs, run the case: the
+   key left out, both options set, the file missing. Check a statement the project's docs
+   repeat against the code all the same, and when docs and code disagree, say which one you
+   take for the bug.
+4. **Every rule in the sections that give orders** (guidelines, anti-patterns, "never", "always"),
    closely. For each rule: is it true of the tool, does the project's own code follow it, do
    the guidance's own examples follow it, does another skill in the project say the opposite,
    and **what happens when an agent breaks it?** Where the tool runs, break the rule once and
    keep the output: an error that names the fix and a silent pass are different readings.
+
+**Split passes 2 to 4 when you can start helper agents.** After the first message, give each
+skill or rules file to one helper: the way you start the tool, the three passes as its brief,
+and the limits you work under. Keep the history and the cross-file contradictions for yourself.
+A helper returns each reading with its `file:line`, the command and its output; open or rerun
+every one you report as an error, because the report is yours. Without helpers, do the passes
+yourself in this order.
 
 Two questions sort the rules better than any other. The first is that last one: a wrong form
 the tool **rejects with an error that names the fix** costs an agent one retry with or without
@@ -154,7 +172,7 @@ Sort each into one of these. Each is a prediction, not a result:
 Report a reading only when you opened both sides of it, or ran it. A rule you couldn't check
 goes under "Not checked", with why.
 
-The full report closes the turn, after the history and all three passes, with reeval still not
+The full report closes the turn, after the history and all four passes, with reeval still not
 installed and nothing written to the project. It stands alone, so what the first message
 found is repeated in its place:
 
@@ -164,8 +182,11 @@ found is repeated in its place:
    is part of the report.
 3. **Every error the tool proves, with no cap:** each `false`, `stale` and `broken example`
    reading and each contradiction with one right side, one line apiece: the rule's `file:line`,
-   what the tool does, `read` or `ran`. Don't trim this list to keep the reply short. The user
-   can fix these today, and one you leave out stays wrong in every installed copy.
+   what the tool does, `read` or `ran`. A false statement goes here even when the rule also
+   fits a row further down the table, and so does a bug in the tool that an example runs into,
+   on that example's line and named as the tool's. Don't trim this list to keep the reply
+   short. The user can fix these today, and one you leave out stays wrong in every installed
+   copy.
 4. At most seven of the other readings, ordered by what the user would act on first, each with
    the rule's `file:line`, the evidence, and one or two sentences. Merge two readings about
    the same rule; list what the cap left out in one line. A reading already on the tracker
