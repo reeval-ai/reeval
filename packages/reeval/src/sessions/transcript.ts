@@ -9,6 +9,7 @@ import {
   promptShape,
   relativeCwd,
 } from './calls.ts'
+import type { TurnText } from './evidence.ts'
 import {
   normalizeSessionPath,
   sanitizeCommand,
@@ -65,6 +66,10 @@ export type ParsedTranscript = {
   /** The first and last `gitBranch` a row recorded. */
   firstGitBranch: string | null
   lastGitBranch: string | null
+  /** Each turn's raw prompt and last reply, for evidence slices; never stored as is. */
+  turnText: Map<number, TurnText>
+  /** Each failed call's raw error by its `tool_use` id, for evidence slices; never stored as is. */
+  rawErrors: Map<string, string>
 }
 
 export type ParseTranscriptOptions = {
@@ -268,6 +273,8 @@ export function parseTranscriptJsonl(
     customTitle: null,
     firstGitBranch: null,
     lastGitBranch: null,
+    turnText: new Map(),
+    rawErrors: new Map(),
   }
   if (!transcriptPath || !existsSync(transcriptPath)) return empty
 
@@ -392,9 +399,15 @@ export function parseTranscriptJsonl(
   const turnInterrupted = new Set<number>()
   const turnRejected = new Map<number, number>()
   const turnPrompts = new Map<number, string>()
+  // Each turn's prompt, its pointer and the agent's last reply, and each failed call's raw error,
+  // held in memory for evidence slices; never stored here.
+  const turnText = new Map<number, TurnText>()
+  const rawErrors = new Map<string, string>()
   const toolById = new Map<string, PendingTool>()
 
+  let lineNo = 0
   for (const line of raw.split('\n')) {
+    lineNo++
     const trimmed = line.trim()
     if (!trimmed) continue
     let row: unknown
@@ -519,6 +532,8 @@ export function parseTranscriptJsonl(
               if (isError || (code !== null && code !== 0)) {
                 target.errorSig = scrubErrorSignature(text)
                 target.errorText = text.slice(0, 4_000)
+                // Kept past the slice's clip, so a token at the edge is whole when it is masked.
+                rawErrors.set(target.id, text.slice(0, 12_000))
                 const refused = isError && REJECTED_RESULT.test(text.trimStart())
                 target.interrupted = refused && rowInterrupted
                 target.rejected = refused && !rowInterrupted
@@ -559,6 +574,11 @@ export function parseTranscriptJsonl(
         flushTurnDuration()
         turns++
         if (promptTexts.length) turnPrompts.set(turns, promptTexts.join('\n'))
+        turnText.set(turns, {
+          prompt: promptTexts.length ? promptTexts.join('\n') : null,
+          entryRef: asString(row.uuid) ?? `line:${lineNo}`,
+          reply: null,
+        })
         timelineItems.push({ kind: 'turn_start', ts, turn: turns })
         if (rawTs) turnStarts.set(turns, rawTs)
         if (title === null && firstPromptText !== null) {
@@ -621,6 +641,13 @@ export function parseTranscriptJsonl(
 
       const content = message?.content ?? row.content
       if (Array.isArray(content)) {
+        // The turn's latest reply text, kept in memory for its evidence slice.
+        const current = turnText.get(turns)
+        for (const block of content) {
+          if (current && isObj(block) && block.type === 'text' && typeof block.text === 'string') {
+            current.reply = block.text
+          }
+        }
         for (const block of content) {
           if (!isObj(block) || block.type !== 'tool_use') continue
           const name = asString(block.name)
@@ -722,6 +749,7 @@ export function parseTranscriptJsonl(
           }
         : {}),
       ...(t.cwd !== null ? { cwd: relativeCwd(root, t.cwd) } : {}),
+      entryRef: t.id,
     })
     events.push(...normalized)
   }
@@ -741,6 +769,7 @@ export function parseTranscriptJsonl(
       interrupted: turnInterrupted.has(turn),
       rejectedCalls: turnRejected.get(turn) ?? 0,
       ...turnSignals(turnPrompts, turn),
+      ...(turnText.get(turn)?.entryRef ? { entryRef: turnText.get(turn)?.entryRef as string } : {}),
     })
   }
   for (const [key, u] of usageByRequest) {
@@ -784,6 +813,8 @@ export function parseTranscriptJsonl(
     customTitle,
     firstGitBranch,
     lastGitBranch,
+    turnText,
+    rawErrors,
   }
 }
 
@@ -801,6 +832,8 @@ export function normalizeToolCall(args: {
   failureKind?: FailureKind
   /** For a shell call, its directory relative to the checkout (see `relativeCwd`). */
   cwd?: string | undefined
+  /** Where the call is in its transcript (Claude Code's `tool_use` id, Cursor's bubble id). */
+  entryRef?: string
 }): NormalizedEvent[] {
   const lower = args.tool.toLowerCase()
   const base = {
@@ -811,6 +844,7 @@ export function normalizeToolCall(args: {
     ...(args.errorSig ? { errorSig: args.errorSig } : {}),
     ...(args.durationMs !== undefined ? { durationMs: args.durationMs } : {}),
     ...(args.failureKind ? { failureKind: args.failureKind } : {}),
+    ...(args.entryRef ? { entryRef: args.entryRef } : {}),
   }
 
   if (SKILL_TOOLS.has(lower)) {

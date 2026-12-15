@@ -1,7 +1,8 @@
 // CLI command handler for `reeval sessions` and its subcommands (`optimize`, `export`,
 // `uninstall`, `cursor-usage`, `to-eval`).
-import { existsSync, readFileSync } from 'node:fs'
-import { basename, resolve } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
 import type { Flags } from '../cli-spec.ts'
 import { UsageError } from '../errors.ts'
 import { fromCwd } from '../ids.ts'
@@ -26,6 +27,7 @@ import {
   writeCursorUsageSyncState,
 } from './cursor-usage.ts'
 import { listRepoRoots, listSessions, openSessionsDb } from './db.ts'
+import { evidenceDbPath, readEvidenceMode, transcriptRetentionWarning } from './evidence.ts'
 import { buildSessionsExport, exportHashKey, readExportHashPaths } from './export.ts'
 import { formatOptimizeReport, readPackageScripts } from './optimize.ts'
 import { resolveCheckout, resolveRepoRoot, sessionsDbPath } from './paths.ts'
@@ -49,6 +51,7 @@ import {
   retentionInfo,
 } from './retention.ts'
 import { scanSessions } from './scan.ts'
+import { claudeProjectsDirs } from './scan-claude.ts'
 import { loadSessionData } from './session-data.ts'
 import { loadSessionSpecs, selectSessionSpecs, specLoadWarnings } from './spec-load.ts'
 import { generateSessionEval } from './to-eval.ts'
@@ -123,6 +126,21 @@ export async function sessionsCommand(
   throw new UsageError(
     `Unknown command "sessions ${sub}". Use reeval sessions, or reeval sessions optimize, export, uninstall, cursor-usage or to-eval.`,
   )
+}
+
+/**
+ * `warning`, the first time it is this exact text: a marker beside the sessions database keeps
+ * it from repeating on every run until the settings behind it change.
+ */
+function onceWarning(warning: string | null, dbPath: string): string | null {
+  if (!warning) return null
+  const marker = join(dirname(dbPath), 'retention-warning.txt')
+  try {
+    if (existsSync(marker) && readFileSync(marker, 'utf8') === warning) return null
+    mkdirSync(dirname(marker), { recursive: true })
+    writeFileSync(marker, warning)
+  } catch {}
+  return warning
 }
 
 /** Parses the window flags `reeval sessions` and its views share. */
@@ -265,6 +283,15 @@ async function runSessionsView(
   }
 
   await pricesRefreshed
+  const warning = onceWarning(
+    claudeProjectsDirs(process.env, process.env.HOME ?? homedir())
+      .map((projects) =>
+        transcriptRetentionWarning(dirname(projects), retention.days, readEvidenceMode()),
+      )
+      .find((w) => w !== null) ?? null,
+    dbPath,
+  )
+  if (warning) io.err?.(warning)
   const current = scopeWindow(scope, now)
   const reportFor = (window: typeof current) =>
     buildSessionsReport({
@@ -464,7 +491,7 @@ function pruneExpiredSessions(dbPath: string, retention: RetentionInfo): void {
   if (!retention.cutoff || !existsSync(dbPath)) return
   const db = openSessionsDb(dbPath)
   try {
-    applyRetention(db, retention)
+    applyRetention(db, retention, evidenceDbPath(dbPath))
   } finally {
     db.close()
   }

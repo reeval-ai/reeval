@@ -39,6 +39,7 @@ export const SESSION_TIME_RULES = 1
 const EVENT_SIGNAL_COLUMNS = [
   ['failure_kind', 'TEXT'],
   ['cwd', 'TEXT'],
+  ['entry_ref', 'TEXT'],
 ] as const
 const TURN_SIGNAL_COLUMNS = [
   ['interrupted', 'INTEGER'],
@@ -48,6 +49,7 @@ const TURN_SIGNAL_COLUMNS = [
   ['prompt_length', 'TEXT'],
   ['prompt_names_path', 'INTEGER'],
   ['prompt_links_issue', 'INTEGER'],
+  ['entry_ref', 'TEXT'],
 ] as const
 
 const bit = (v: boolean | undefined): number | null => (v === undefined ? null : v ? 1 : 0)
@@ -197,7 +199,8 @@ CREATE TABLE IF NOT EXISTS events (
   agent_id TEXT,
   error_sig TEXT,
   failure_kind TEXT,
-  cwd TEXT
+  cwd TEXT,
+  entry_ref TEXT
 );
 
 CREATE TABLE IF NOT EXISTS session_turns (
@@ -217,6 +220,7 @@ CREATE TABLE IF NOT EXISTS session_turns (
   prompt_length TEXT,
   prompt_names_path INTEGER,
   prompt_links_issue INTEGER,
+  entry_ref TEXT,
   PRIMARY KEY (session_id, turn)
 );
 
@@ -577,6 +581,7 @@ function rowToEvent(r: Record<string, unknown>): NormalizedEvent {
       ? { failureKind: r.failure_kind as FailureKind }
       : {}),
     ...(typeof r.cwd === 'string' ? { cwd: r.cwd } : {}),
+    ...(typeof r.entry_ref === 'string' ? { entryRef: r.entry_ref } : {}),
     ...(typeof r.skill_name === 'string' ? { skillName: r.skill_name } : {}),
     ...(typeof r.load_reason === 'string' ? { loadReason: r.load_reason } : {}),
     ...(typeof r.line_offset === 'number' ? { lineOffset: r.line_offset } : {}),
@@ -789,8 +794,8 @@ export function upsertSessionWithEvents(
       `INSERT INTO events (
         session_id, repo_root, seq, type, ts, turn, path, tool, command, program, detail,
         exit_code, ok, skill_name, load_reason, line_offset, line_limit,
-        est_tokens, is_lazy_doc, duration_ms, agent_id, error_sig, failure_kind, cwd
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        est_tokens, is_lazy_doc, duration_ms, agent_id, error_sig, failure_kind, cwd, entry_ref
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     for (let i = 0; i < events.length; i++) {
       const e = events[i] as NormalizedEvent
@@ -819,6 +824,7 @@ export function upsertSessionWithEvents(
         e.errorSig ?? null,
         e.failureKind ?? null,
         e.cwd ?? null,
+        e.entryRef ?? null,
       )
     }
     if (turns?.length) {
@@ -828,8 +834,8 @@ export function upsertSessionWithEvents(
           session_id, repo_root, turn, started_at, active_ms,
           input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
           interrupted, rejected_calls, corrected, corrected_rule,
-          prompt_length, prompt_names_path, prompt_links_issue
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          prompt_length, prompt_names_path, prompt_links_issue, entry_ref
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       for (const t of turns) {
         insertTurn.run(
@@ -849,6 +855,7 @@ export function upsertSessionWithEvents(
           t.promptLength ?? null,
           bit(t.promptNamesPath),
           bit(t.promptLinksIssue),
+          t.entryRef ?? null,
         )
       }
     }
@@ -1174,5 +1181,6 @@ function optionalTurnSignals(r: Record<string, unknown>): Partial<SessionTurnRec
   if (namesPath !== undefined) out.promptNamesPath = namesPath
   const linksIssue = optBool(r.prompt_links_issue)
   if (linksIssue !== undefined) out.promptLinksIssue = linksIssue
+  if (typeof r.entry_ref === 'string') out.entryRef = r.entry_ref
   return out
 }

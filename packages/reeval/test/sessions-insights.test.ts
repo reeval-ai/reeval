@@ -364,6 +364,7 @@ describe('transcript per-turn capture and error signatures', () => {
         promptNamesPath: false,
         promptLinksIssue: false,
         corrected: false,
+        entryRef: 'line:1',
       },
       {
         turn: 2,
@@ -378,6 +379,7 @@ describe('transcript per-turn capture and error signatures', () => {
         promptLength: 'xs',
         promptNamesPath: false,
         promptLinksIssue: false,
+        entryRef: 'line:4',
       },
     ])
     // Per-turn totals match the session totals.

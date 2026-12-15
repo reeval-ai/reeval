@@ -90,6 +90,11 @@ export type NormalizedEvent = {
    * for its root); absent when the harness didn't say or it ran outside the checkout.
    */
   cwd?: string
+  /**
+   * Where the call is in its transcript: Claude Code's `tool_use` id, Cursor's bubble id. Absent
+   * with `sessions.evidence: off`.
+   */
+  entryRef?: string
 }
 
 /**
@@ -287,4 +292,9 @@ export type SessionTurnRecord = {
   promptNamesPath?: boolean
   /** The prompt links an issue or pull request (a URL, `#123` or `ABC-123`). */
   promptLinksIssue?: boolean
+  /**
+   * Where the turn's prompt is in its transcript: Claude Code's row `uuid` (or `line:N`), Cursor's
+   * bubble id. Absent with `sessions.evidence: off`.
+   */
+  entryRef?: string
 }

@@ -60,7 +60,6 @@ import {
 import type { LoadedSessionSpec, SessionSpecLoadError } from './spec-load.ts'
 import type {
   ContextFileSnapshot,
-  FailureKind,
   NormalizedEvent,
   SessionAgentRecord,
   SessionCostSource,

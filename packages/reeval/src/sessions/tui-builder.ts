@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { COMPILED, DIST_DIR, reevalCommand } from '../root.ts'
 import { openSessionsDb } from './db.ts'
+import { evidenceDbPath } from './evidence.ts'
 import type { SessionsScope } from './period.ts'
 import { applyRetention, type RetentionInfo, retentionInfo } from './retention.ts'
 import { scanSessions } from './scan.ts'
@@ -126,7 +127,7 @@ export class SnapshotBuilds {
     if (!existsSync(this.init.dbPath)) return
     const db = openSessionsDb(this.init.dbPath)
     try {
-      applyRetention(db, retention)
+      applyRetention(db, retention, evidenceDbPath(this.init.dbPath))
     } finally {
       db.close()
     }

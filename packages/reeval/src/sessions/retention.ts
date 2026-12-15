@@ -8,6 +8,7 @@ import { parse as parseYaml } from 'yaml'
 import { UsageError } from '../errors.ts'
 import { configDir } from '../login/credentials.ts'
 import { pruneSessionsBefore } from './db.ts'
+import { openEvidenceDb, pruneEvidenceBefore } from './evidence.ts'
 
 export const DEFAULT_RETENTION_DAYS = 90
 
@@ -78,7 +79,25 @@ export function configuredRetention(
   return retentionInfo(days, nowMs)
 }
 
-/** Deletes the sessions retention no longer keeps; the number deleted. */
-export function applyRetention(db: DatabaseSync, retention: RetentionInfo): number {
-  return retention.cutoff ? pruneSessionsBefore(db, retention.cutoff) : 0
+/**
+ * Deletes the sessions retention no longer keeps, and their evidence slices from the evidence
+ * database at `evidencePath` when it exists; the number of sessions deleted.
+ */
+export function applyRetention(
+  db: DatabaseSync,
+  retention: RetentionInfo,
+  evidencePath?: string,
+): number {
+  if (!retention.cutoff) return 0
+  if (evidencePath && existsSync(evidencePath)) {
+    try {
+      const evidence = openEvidenceDb(evidencePath)
+      try {
+        pruneEvidenceBefore(evidence, retention.cutoff)
+      } finally {
+        evidence.close()
+      }
+    } catch {}
+  }
+  return pruneSessionsBefore(db, retention.cutoff)
 }

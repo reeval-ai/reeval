@@ -1,10 +1,18 @@
 // Reads a repository's Claude Code and Cursor sessions from the files those harnesses keep on disk,
 // so `reeval sessions` needs no hooks and sees sessions from before it was installed. Each file's
-// size and mtime are stored, and an unchanged file is skipped. Metadata only: prompts, file contents
-// and tool output are never stored.
+// size and mtime are stored, and an unchanged file is skipped. The sessions database holds metadata
+// only; flagged turns' prompts, replies and errors go to the separate evidence database
+// (`evidence.ts`), clipped and with credentials masked.
 import { homedir } from 'node:os'
 import type { DatabaseSync } from 'node:sqlite'
 import { openSessionsDb } from './db.ts'
+import {
+  configuredEvidenceMode,
+  evidenceDbPath,
+  openEvidenceDb,
+  removeEvidenceDb,
+  tidyEvidence,
+} from './evidence.ts'
 import { sessionsDbPath } from './paths.ts'
 import { configuredRetention } from './retention.ts'
 import { claudeProjectsDirs, scanClaudeCode } from './scan-claude.ts'
@@ -36,8 +44,10 @@ export function scanSessions(repoRoot: string, options: ScanOptions = {}): ScanR
   const env = options.env ?? process.env
   const home = options.home ?? env.HOME ?? homedir()
   let db: DatabaseSync
+  let evidenceDb: DatabaseSync | null = null
+  const dbPath = options.dbPath ?? sessionsDbPath(env)
   try {
-    db = openSessionsDb(options.dbPath ?? sessionsDbPath(env))
+    db = openSessionsDb(dbPath)
   } catch {
     return result
   }
@@ -45,13 +55,32 @@ export function scanSessions(repoRoot: string, options: ScanOptions = {}): ScanR
     const cutoff =
       options.cutoffMs !== undefined ? options.cutoffMs : configuredRetention(env).cutoff
     const cutoffMs = typeof cutoff === 'string' ? Date.parse(cutoff) : cutoff
-    const ctx = scanContext(db, repoRoot, cutoffMs, options.bundle)
+    const mode = configuredEvidenceMode(env)
+    const evidencePath = evidenceDbPath(dbPath)
+    if (mode === 'flagged') {
+      try {
+        evidenceDb = openEvidenceDb(evidencePath)
+      } catch {}
+    } else if (mode === 'off') {
+      removeEvidenceDb(evidencePath)
+    }
+    const ctx = scanContext(db, repoRoot, cutoffMs, options.bundle, { mode, db: evidenceDb })
     scanClaudeCode(ctx, claudeProjectsDirs(env, home), result)
     scanCursor(ctx, cursorPaths(env, home), result)
+    if (evidenceDb) {
+      try {
+        const rows = db
+          .prepare('SELECT session_id FROM sessions WHERE repo_root = ?')
+          .all(repoRoot) as Array<{ session_id: string }>
+        const stored = new Set(rows.map((r) => r.session_id))
+        tidyEvidence(evidenceDb, repoRoot, stored)
+      } catch {}
+    }
   } catch {
     // A scan that fails part-way keeps what it stored; the rest is read next time.
   } finally {
     db.close()
+    evidenceDb?.close()
   }
   return result
 }
