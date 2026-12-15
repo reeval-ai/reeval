@@ -544,6 +544,7 @@ test('the packed package installs into a clean project and runs reeval', {
   // Nothing that ships imports an @reeval/* package, and every chunk loads with the installed
   // package's dependencies alone. cli.js runs `reeval` or `reeval __worker` by importing the CLI's chunk
   // or the worker's; those run on import, and so do the chunks only they reach, which import them.
+  // `reeval __sessions-builder` imports the sessions builder's chunk and calls what it exports.
   const dist = join(app, 'node_modules', pkg, 'dist')
   const shipped = readdirSync(dist, { recursive: true, encoding: 'utf8' }).map((f) =>
     f.replaceAll(sep, '/'),
@@ -579,16 +580,23 @@ test('the packed package installs into a clean project and runs reeval', {
   )
   const cliChunk = dispatched.find((f) => /^cli-[\w-]+\.js$/.test(f))
   const workerChunk = dispatched.find((f) => /^worker-entry-[\w-]+\.js$/.test(f))
-  assert.ok(cliChunk && workerChunk && dispatched.length === 2, dispatched.join(', '))
+  const builderChunk = dispatched.find((f) => /^tui-builder-[\w-]+\.js$/.test(f))
+  assert.ok(
+    cliChunk && workerChunk && builderChunk && dispatched.length === 3,
+    dispatched.join(', '),
+  )
   const imports = (file: string) =>
     [...source(file).matchAll(/\bfrom\s*"(\.\.?\/[^"]+)"/g)].map((m) =>
       posix.join(posix.dirname(file), m[1] as string),
     )
   const runsOnImport = (file: string, seen = new Set<string>()): boolean =>
-    ['cli.js', ...dispatched].includes(file) ||
+    ['cli.js', cliChunk, workerChunk].includes(file) ||
     imports(file).some((f) => !seen.has(f) && seen.add(f) && runsOnImport(f, seen))
   const chunks = code.filter((f) => f.endsWith('.js') && !runsOnImport(f))
-  assert.ok(chunks.includes('index.js') && chunks.length > 10, chunks.join(', '))
+  assert.ok(
+    chunks.includes('index.js') && chunks.includes(builderChunk) && chunks.length > 10,
+    chunks.join(', '),
+  )
   const loaded = sh(process.execPath, app, [
     '--input-type=module',
     '-e',
@@ -596,8 +604,9 @@ test('the packed package installs into a clean project and runs reeval', {
   ])
   assert.equal(loaded.status, 0, loaded.stderr)
 
-  // What users and reeval's workers load (every export, and the worker's chunk) never reaches the
-  // CLI's chunk, whose import runs the CLI, following import() as well as static imports.
+  // What users, reeval's workers and the sessions builder load (every export, the worker's chunk and
+  // the builder's) never reaches the CLI's chunk, whose import runs the CLI, following import() as
+  // well as static imports.
   const reached = (entry: string, dynamic = true) => {
     const via = new Map<string, string | null>([[entry, null]])
     const pattern = dynamic
@@ -616,6 +625,7 @@ test('the packed package installs into a clean project and runs reeval', {
       (target) => (typeof target === 'string' ? [] : [target.default.replace(/^\.\/dist\//, '')]),
     ),
     workerChunk,
+    builderChunk,
   ]
   assert.ok(entries.includes('agent.js') && entries.includes('view/index.js'), entries.join())
   for (const entry of entries) {
