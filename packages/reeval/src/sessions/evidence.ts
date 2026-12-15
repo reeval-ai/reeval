@@ -204,6 +204,15 @@ export function cutSlices(args: {
 export const evidenceDbPath = (sessionsDb: string): string =>
   join(dirname(sessionsDb), 'evidence.db')
 
+/**
+ * What each table of the evidence database holds, for its schema snapshot (schema/evidence-db.json)
+ * and reference docs. A new table needs an entry here.
+ */
+export const EVIDENCE_DB_TABLES: Record<string, string> = {
+  evidence:
+    "A flagged turn's slice: its masked, clipped prompt, final reply and failing calls, and why it was flagged.",
+}
+
 const EVIDENCE_SQL = `
 CREATE TABLE IF NOT EXISTS evidence (
   session_id TEXT NOT NULL,

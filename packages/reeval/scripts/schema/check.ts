@@ -22,6 +22,7 @@ import { type Change, checkDefaults, compare } from './compat.ts'
 import { CORPUS_DIR, corpus } from './corpus.ts'
 import { generate, type ShapeSchema } from './generate.ts'
 import { protocolDocs } from './protocol.ts'
+import { checkDbStores, dbCorpus, explainDb } from './sessions-db.ts'
 import {
   AGENTS_SHAPES,
   AGENTS_SNAPSHOT_DIR,
@@ -307,8 +308,12 @@ async function main(argv: string[]): Promise<number> {
   }
   const broken = reports.filter((r) => r.breaking.length)
   const misfits = await checkCorpus(current)
-  if (broken.length || misfits.length) {
-    process.stderr.write(`${explain(reports)}${misfits.join('\n')}`)
+  const dbs = checkDbStores()
+  const dbBroken = dbs.filter((r) => r.breaking.length || r.misfits.length)
+  if (broken.length || misfits.length || dbBroken.length) {
+    process.stderr.write(
+      `${explain(reports)}${misfits.join('\n')}${dbBroken.map((r) => explainDb(r.store, r.breaking, r.misfits)).join('')}`,
+    )
     process.stderr.write(
       'The snapshots in packages/reeval/schema/ record what reeval has written. See "Changing what reeval persists" in AGENTS.md.\n',
     )
@@ -319,12 +324,23 @@ async function main(argv: string[]): Promise<number> {
   const plan = stalePlanShapes(current)
   const protocol = protocolDocs()
   const protocolStale = staleProtocolShapes(protocol)
+  const dbStale = dbs.filter((r) => r.stale)
   for (const r of [...reports, ...agentReports]) {
     for (const c of r.changes) process.stdout.write(`  ${r.shape.type}: ${c.message}\n`)
   }
-  if (!stale.length && !plan.length && !protocolStale.length && !agentsStale.length) {
+  for (const r of dbs) {
+    for (const c of r.changes) process.stdout.write(`  ${r.store.name}: ${c.message}\n`)
+  }
+  if (
+    !stale.length &&
+    !plan.length &&
+    !protocolStale.length &&
+    !agentsStale.length &&
+    !dbStale.length
+  ) {
+    const corpus = dbs.reduce((n, r) => n + dbCorpus(r.store.corpus).length, 0)
     process.stdout.write(
-      `✓ ${SHAPES.length} persisted shapes match their snapshots in schema/, and every corpus file reads; ${PLAN_SHAPES.length} plan shapes match schema/plan/; ${PROTOCOL_SHAPES.length} protocol shapes match schema/protocol/; ${AGENTS_SHAPES.length} @reeval/agents shapes match packages/agents/schema/\n`,
+      `✓ ${SHAPES.length} persisted shapes match their snapshots in schema/, and every corpus file reads; ${PLAN_SHAPES.length} plan shapes match schema/plan/; ${PROTOCOL_SHAPES.length} protocol shapes match schema/protocol/; ${AGENTS_SHAPES.length} @reeval/agents shapes match packages/agents/schema/; ${dbs.length} SQLite stores match their snapshots in schema/, and ${corpus} older databases open\n`,
     )
     return 0
   }
@@ -334,6 +350,7 @@ async function main(argv: string[]): Promise<number> {
       ...plan.map((s) => s.type),
       ...protocolStale.map((s) => s.root),
       ...agentsStale.map((r) => r.shape.type),
+      ...dbStale.map((r) => r.store.name),
     ]
     process.stderr.write(
       `✗ ${names.join(', ')} changed compatibly, but schema/ wasn't updated. Run \`pnpm --filter reeval schema:update\` and commit schema/.\n`,
@@ -355,6 +372,7 @@ async function main(argv: string[]): Promise<number> {
       file: snapshotFile(s, PROTOCOL_SNAPSHOT_DIR),
       doc: protocol.get(s.name),
     })),
+    ...dbStale.map((r) => ({ file: r.store.snapshot, doc: r.current })),
   ] as Array<{ file: string; doc: ShapeSchema }>
   writeSnapshots(written)
   for (const { file } of written) process.stdout.write(`updated ${relative(PACKAGE_DIR, file)}\n`)
