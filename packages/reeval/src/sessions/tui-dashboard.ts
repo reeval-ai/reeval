@@ -23,7 +23,7 @@ import { localDate, localDateTime } from './period.ts'
 import { type CostTotalSource, costSourceNote, totalCostSource } from './pricing.ts'
 import { checkTally, type SessionsReport } from './report.ts'
 import type { SpecRate } from './spec.ts'
-import type { SessionCostSource } from './types.ts'
+import { SESSION_HARNESSES, type SessionCostSource, type SessionHarness } from './types.ts'
 
 export type DashboardBoxId =
   | 'sessions'
@@ -81,6 +81,8 @@ export type DashboardRow = {
   prompt?: string | null
   /** The key `f` (fixed) and `x` (not a problem) dismiss the row by. */
   dismissKey?: string
+  /** The harnesses behind the row's finding, most sessions first: `a` starts the first on PATH. */
+  harnesses?: SessionHarness[]
   /** Wrap the detail lines to the width instead of cutting them. */
   wrapDetail?: boolean
 }
@@ -234,13 +236,36 @@ function sessionsBox(r: SessionsReport): DashboardBox {
   }
 }
 
-/** A row's `dismissKey`, when it maps to a finding. */
-const dismissKeyOf = (id: string | undefined): { dismissKey?: string } =>
-  id ? { dismissKey: id } : {}
+/** A friction row's finding keys: what `f`, `x` and `a` act on. */
+const linkKeys = (
+  f: Finding | null,
+  r: SessionsReport,
+): Pick<DashboardRow, 'dismissKey' | 'harnesses'> =>
+  f ? { dismissKey: f.id, harnesses: harnessesOf(f, r) } : {}
 
-/** Key hints under an opened row that can be acted on. */
-export const ROW_ACTION_HINT =
-  'p copy agent prompt  ·  a ask claude  ·  f fixed  ·  x not a problem'
+/** The key hints of an opened row that acts on a finding; `launch` names what `a` opens. */
+export function rowActionHint(row: DashboardRow, launch: string | null): string {
+  return [
+    row.prompt ? 'p copy agent prompt' : null,
+    row.prompt && launch ? `a open in ${launch}` : null,
+    row.dismissKey ? 'f fixed' : null,
+    row.dismissKey ? 'x not a problem' : null,
+  ]
+    .filter(Boolean)
+    .join('  ·  ')
+}
+
+/** A finding's harnesses, most sessions behind it first; with none, the window's, by sessions. */
+function harnessesOf(f: Finding, r: SessionsReport): SessionHarness[] {
+  const count = new Map<SessionHarness, number>()
+  for (const s of f.sessions) count.set(s.harness, (count.get(s.harness) ?? 0) + 1)
+  if (!count.size) {
+    for (const h of SESSION_HARNESSES) {
+      if (r.harnessSplit[h].count) count.set(h, r.harnessSplit[h].count)
+    }
+  }
+  return [...count.entries()].sort((a, b) => b[1] - a[1]).map(([h]) => h)
+}
 
 function frictionBox(r: SessionsReport): DashboardBox {
   const items = r.insights.friction
@@ -270,11 +295,10 @@ function frictionBox(r: SessionsReport): DashboardBox {
       detail: [
         ...frictionDetailLines(f, findings),
         `${f.failureKind ? `Kind: ${f.failureKind}  ·  ` : ''}seen on ${plural(f.days, 'day')}, last ${f.lastSeen.slice(0, 16).replace('T', ' ')}  ·  sessions: ${f.sessionIds.map(shortId).join(', ')}`,
-        ROW_ACTION_HINT,
       ],
       sessionId: f.sessionIds[0] ?? null,
       prompt: frictionFinding(f, findings)?.agentPrompt ?? null,
-      ...dismissKeyOf(frictionFinding(f, findings)?.id),
+      ...linkKeys(frictionFinding(f, findings), r),
       wrapDetail: true,
     })),
     empty: dismissed
@@ -296,12 +320,14 @@ const THRASH_FINDING: Record<ThrashKind, string> = {
  */
 function findingLink(
   f: Finding | undefined,
-): Pick<DashboardRow, 'prompt' | 'dismissKey' | 'wrapDetail'> & { lines: string[] } {
+  r: SessionsReport,
+): Pick<DashboardRow, 'prompt' | 'dismissKey' | 'wrapDetail' | 'harnesses'> & { lines: string[] } {
   if (!f) return { lines: [] }
   return {
-    lines: [`Finding: ${f.title}`, `Fix: ${f.fix}`, ROW_ACTION_HINT],
+    lines: [`Finding: ${f.title}`, `Fix: ${f.fix}`],
     prompt: f.agentPrompt,
     dismissKey: f.id,
+    harnesses: harnessesOf(f, r),
     wrapDetail: true,
   }
 }
@@ -333,6 +359,7 @@ function thrashBox(r: SessionsReport): DashboardBox {
     rows: items.map((t) => {
       const { lines, ...link } = findingLink(
         r.optimize.findings.find((f) => f.id === `${THRASH_FINDING[t.kind]}:${t.target}`),
+        r,
       )
       return {
         key: `${t.kind}:${t.target}`,
@@ -431,6 +458,7 @@ function longTurnsBox(r: SessionsReport): DashboardBox {
     rows: longTurns.map((t) => {
       const { lines, ...link } = findingLink(
         findingFor(r, ['model-heavy-turns', 'slow-command'], t.sessionId, t.turn),
+        r,
       )
       return {
         key: `${t.sessionId}#${t.turn}`,
@@ -487,6 +515,7 @@ function tokensBox(r: SessionsReport): DashboardBox {
     rows: t.topSessions.map((s) => {
       const { lines, ...link } = findingLink(
         findingFor(r, ['compaction', 'low-cache-hit'], s.sessionId),
+        r,
       )
       return {
         key: s.sessionId,
@@ -552,6 +581,7 @@ function contextBox(r: SessionsReport): DashboardBox {
       sessionId: null,
       prompt: f.agentPrompt,
       dismissKey: f.id,
+      harnesses: harnessesOf(f, r),
       wrapDetail: true,
     })),
     empty: 'No context findings.',
@@ -587,6 +617,7 @@ function optimizeBox(r: SessionsReport): DashboardBox {
       sessionId: null,
       prompt: f.agentPrompt,
       dismissKey: f.id,
+      harnesses: harnessesOf(f, r),
       wrapDetail: true,
     })),
     empty: 'No findings.',
@@ -792,8 +823,9 @@ export type DashboardKey = {
 
 /** Something an opened row asks the app to do outside the TUI's state. */
 export type DashboardAct =
-  | { type: 'copyPrompt'; prompt: string }
-  | { type: 'launchAgent'; prompt: string }
+  /** `harness`: the one `a` would start for the row, so the notice can point at it. */
+  | { type: 'copyPrompt'; prompt: string; harness: SessionHarness | null }
+  | { type: 'launchAgent'; prompt: string; harness: SessionHarness }
   | { type: 'dismiss'; key: string; reason: DismissReason }
 
 export type DashboardAction =
@@ -816,6 +848,8 @@ export function reduceDashboardKey(
   state: DashboardState,
   boxes: readonly DashboardBox[],
   key: DashboardKey,
+  /** The harness `a` starts for a row; null when none of its harnesses' CLIs is on PATH. */
+  launchFor: (row: DashboardRow) => SessionHarness | null = () => null,
 ): DashboardAction {
   const same = { kind: 'state', state } as const
   const to = (next: DashboardState): DashboardAction => ({ kind: 'state', state: next })
@@ -870,10 +904,14 @@ export function reduceDashboardKey(
   }
   if (key.rightArrow || key.input === ' ' || key.input === 'l') return toggle()
   if (current?.prompt && key.input === 'p') {
-    return { kind: 'act', act: { type: 'copyPrompt', prompt: current.prompt } }
+    return {
+      kind: 'act',
+      act: { type: 'copyPrompt', prompt: current.prompt, harness: launchFor(current) },
+    }
   }
-  if (current?.prompt && key.input === 'a') {
-    return { kind: 'act', act: { type: 'launchAgent', prompt: current.prompt } }
+  const harness = current?.prompt && key.input === 'a' ? launchFor(current) : null
+  if (current?.prompt && harness) {
+    return { kind: 'act', act: { type: 'launchAgent', prompt: current.prompt, harness } }
   }
   if (current?.dismissKey && (key.input === 'f' || key.input === 'x')) {
     return {

@@ -53,10 +53,10 @@ export function copyToClipboard(
 
 /**
  * The footer notice after copying a prompt: `tool` is the clipboard program used (null when the
- * terminal escape was sent instead). It only suggests `a` when `a` can launch an agent.
+ * terminal escape was sent instead). It suggests `a` only with `launch`, the harness `a` opens.
  */
-export function copyPromptNotice(tool: string | null, canLaunch: boolean): string {
+export function copyPromptNotice(tool: string | null, launch: string | null): string {
   if (tool) return `Agent prompt copied (${tool}). Paste it into your agent.`
   const sent = 'Agent prompt sent to the terminal clipboard (OSC 52).'
-  return canLaunch ? `${sent} If nothing pastes, press a to open claude with it.` : sent
+  return launch ? `${sent} If nothing pastes, press a to open ${launch} with it.` : sent
 }

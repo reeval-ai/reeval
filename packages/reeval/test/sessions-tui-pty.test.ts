@@ -3,7 +3,16 @@
 // and `--plain` for the same store. Runs the built CLI (`pnpm build` first).
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { DASHBOARD_BOXES, DASHBOARD_TWO_COLUMN_WIDTH } from '../src/sessions/tui-dashboard.ts'
@@ -217,6 +226,34 @@ describe('reeval sessions in a terminal', { skip, concurrency: false }, () => {
     assert.ok(json.insights.longTurns.length >= 1, 'the turn with a 9h idle gap is still long')
     assert.equal(json.insights.thresholds.longTurnBasis, 'fixed')
     assert.equal(json.sessions.find((s) => s.sessionId === 'qa-20d-unpriced')?.costUsd, null)
+  })
+
+  test('a on a Claude Code finding starts claude in the repo with its prompt', async () => {
+    const bin = mkdtempSync(join(tmpdir(), 'reeval-fake-claude-'))
+    dirs.push(bin)
+    const log = join(bin, 'log.json')
+    writeFileSync(
+      join(bin, 'claude'),
+      `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2) }))\n`,
+    )
+    chmodSync(join(bin, 'claude'), 0o755)
+    const run = await startTui(
+      h,
+      repo,
+      { cols: 160, rows: 60 },
+      {
+        PATH: `${bin}:${process.env.PATH ?? ''}`,
+      },
+    )
+    const opened = await press(run, '2', KEYS.enter)
+    assert.match(opened, /a open in Claude Code/)
+    run.send('a')
+    assert.equal(await run.exited, 0)
+    const called = JSON.parse(readFileSync(log, 'utf8'))
+    assert.equal(called.cwd, repo)
+    assert.equal(called.argv.length, 1)
+    assert.match(called.argv[0], /reeval sessions found/)
+    assert.match(run.screen.text() + run.raw(), /Claude Code exited/)
   })
 
   for (const cols of [DASHBOARD_TWO_COLUMN_WIDTH - 1, DASHBOARD_TWO_COLUMN_WIDTH, 160]) {

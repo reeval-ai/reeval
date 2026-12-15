@@ -12,6 +12,7 @@ import {
   readLatestSnapshotHash,
   readSnapshotFiles,
 } from './db.ts'
+import { type LaunchBins, launchTarget, profileOf } from './harness-profile.ts'
 import {
   normalizeToolDisplayName,
   resolveRepoRoot,
@@ -53,9 +54,9 @@ import {
   type DashboardAct,
   type DashboardState,
   initialDashboardState,
-  ROW_ACTION_HINT,
   reduceDashboardKey,
   renderDashboardLines,
+  rowActionHint,
   selectedRow,
 } from './tui-dashboard.ts'
 import type {
@@ -247,6 +248,8 @@ export type TuiState = {
   /** One line the footer shows until the next key: what the last action did. */
   notice: string | null
   quit: boolean
+  /** The harness CLIs on PATH that `a` can start; the app finds them, the model never looks. */
+  launchBins: LaunchBins
 }
 
 export type TuiKeyEvent = {
@@ -1202,6 +1205,7 @@ export function createInitialTuiState(
     pendingAct: null,
     notice: null,
     quit: false,
+    launchBins: {},
   }
 }
 
@@ -1415,6 +1419,7 @@ function reduceTuiKeyInner(state: TuiState, key: TuiKeyEvent): TuiState {
       state.dashboard,
       buildDashboardBoxes(state.snapshot.report),
       key,
+      (row) => launchTarget(row.harnesses, state.launchBins),
     )
     if (action.kind === 'act') return { ...state, pendingAct: action.act }
     if (action.kind === 'openSession') {
@@ -1846,7 +1851,7 @@ export function renderTuiFrame(
     footerHint =
       state.dashboard.open === null
         ? '↑↓←→ move  ·  Enter open  ·  0-9 box  ·  o optimize  ·  t/T period  ·  c compare  ·  v versions  ·  p project  ·  Tab threads  ·  r refresh  ·  q quit'
-        : dashboardListHint(dashboardRowInView(state))
+        : dashboardListHint(dashboardRowInView(state), state.launchBins)
   } else if (state.tab === 'overview') {
     body = renderOverviewLines(state, width, c)
     footerHint =
@@ -1884,12 +1889,9 @@ export function renderTuiFrame(
 const HINT_SEP = '  ·  '
 
 /** The opened dashboard list's hints: only the keys the selected row acts on. */
-function dashboardListHint(row: ReturnType<typeof dashboardRowInView>): string {
-  const acts = row?.prompt
-    ? row.dismissKey
-      ? ROW_ACTION_HINT
-      : 'p copy agent prompt  ·  a ask claude'
-    : null
+function dashboardListHint(row: ReturnType<typeof dashboardRowInView>, bins: LaunchBins): string {
+  const target = launchTarget(row?.harnesses, bins)
+  const acts = row ? rowActionHint(row, target ? profileOf(target).label : null) || null : null
   return [
     '↑↓ move',
     row ? '→ details' : null,
@@ -1921,7 +1923,7 @@ const OPTIONAL_HINTS = [
   'v versions',
   'c compare',
   'Enter open session',
-  'a ask claude',
+  'a open in',
   '→ details',
   '↑↓ move',
 ]
@@ -1932,7 +1934,7 @@ export function fitHints(hint: string, room: number): string {
   const fits = () => stringWidth(parts.join(HINT_SEP)) <= room
   for (const drop of OPTIONAL_HINTS) {
     if (fits()) break
-    parts = parts.filter((p) => p !== drop)
+    parts = parts.filter((p) => p !== drop && !p.startsWith(`${drop} `))
   }
   const quit = parts.at(-1) === 'q quit' ? parts.pop() : undefined
   while (parts.length > 1 && stringWidth([...parts, quit].filter(Boolean).join(HINT_SEP)) > room) {

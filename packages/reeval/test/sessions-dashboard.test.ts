@@ -10,6 +10,7 @@ import stringWidth from 'string-width'
 import { ran, searched } from '../src/grade/match.ts'
 import { copyPromptNotice } from '../src/sessions/clipboard.ts'
 import { defineSessionSpec } from '../src/sessions/define.ts'
+import { findLaunchBins } from '../src/sessions/harness-profile.ts'
 import type { Finding } from '../src/sessions/optimize.ts'
 import {
   buildDashboardBoxes,
@@ -17,7 +18,6 @@ import {
   type DashboardState,
   dashboardFocusId,
   initialDashboardState,
-  ROW_ACTION_HINT,
   reduceDashboardKey,
   renderDashboardBox,
   renderDashboardLines,
@@ -606,7 +606,11 @@ describe('opened rows offer only the keys that act on them', () => {
 
     st = press(st, { input: '', downArrow: true }, { input: 'p' })
     assert.equal(st.projectPicker, null)
-    assert.deepEqual(st.pendingAct, { type: 'copyPrompt', prompt: 'Read the transcripts.' })
+    assert.deepEqual(st.pendingAct, {
+      type: 'copyPrompt',
+      prompt: 'Read the transcripts.',
+      harness: null,
+    })
   })
 
   test('finding details wrap instead of cutting the fix', () => {
@@ -669,13 +673,13 @@ describe('opened rows offer only the keys that act on them', () => {
   })
 
   test('the copy notice suggests a only when a can launch an agent', () => {
-    assert.doesNotMatch(copyPromptNotice(null, false), /press a/)
-    assert.match(copyPromptNotice(null, true), /press a/)
-    assert.doesNotMatch(copyPromptNotice('pbcopy', true), /press a/)
+    assert.doesNotMatch(copyPromptNotice(null, null), /press a/)
+    assert.match(copyPromptNotice(null, 'Cursor'), /press a to open Cursor with it/)
+    assert.doesNotMatch(copyPromptNotice('pbcopy', 'Claude Code'), /press a/)
   })
 
   test('a narrow friction footer keeps q quit', () => {
-    const hint = `↑↓ move  ·  → details  ·  ${ROW_ACTION_HINT}  ·  Enter open session  ·  ← back  ·  q quit`
+    const hint = `↑↓ move  ·  → details  ·  p copy agent prompt  ·  a open in Claude Code  ·  f fixed  ·  x not a problem  ·  Enter open session  ·  ← back  ·  q quit`
     for (const room of [40, 78, 98]) {
       const fitted = fitHints(hint, room)
       assert.ok(stringWidth(fitted) <= room, `${room}: ${fitted}`)
@@ -783,5 +787,80 @@ describe('rows that belong to a finding act on it', () => {
       key: 'retry-loop:pnpm test',
       reason: 'fixed',
     })
+  })
+})
+
+describe('a opens the harness that recorded the finding', () => {
+  const finding = (id: string, harness: 'claude-code' | 'cursor'): Finding =>
+    ({
+      id,
+      rule: 'model-heavy-turns',
+      area: 'time',
+      group: 'habits',
+      severity: 'medium',
+      title: id,
+      detail: '',
+      cost: { tokens: null, usd: null, timeMs: null, basis: 'measured' },
+      sessions: [{ sessionId: `${id}-s`, turn: 1, harness, startedAt: '', transcriptPath: null }],
+      sessionCount: 1,
+      files: [],
+      commands: [],
+      fixKind: 'judgment',
+      fix: 'Do the thing.',
+      agentPrompt: `prompt for ${id}`,
+      evidence: [],
+      actions: [],
+    }) as unknown as Finding
+
+  const state = (bins: TuiState['launchBins']): TuiState => {
+    const snap = loadTuiSnapshot({ env: h.env, cwd: recordedRepo() })
+    const report = {
+      ...snap.report,
+      optimize: {
+        ...snap.report.optimize,
+        findings: [finding('cursor-only', 'cursor'), finding('claude-only', 'claude-code')],
+      },
+    }
+    const st = { ...createInitialTuiState({ ...snap, report }), launchBins: bins }
+    return press(st, { input: 'o' }, { input: '', return: true })
+  }
+  const footer = (st: TuiState) =>
+    stripAnsi(renderTuiFrame(st, 200, colors(false)).footer.at(-1) ?? '')
+
+  test('a Cursor-only finding never starts claude, and hides a', () => {
+    const st = state({ 'claude-code': 'claude' })
+    assert.equal(st.dashboard.row, 'cursor-only')
+    assert.doesNotMatch(footer(st), /a open in|ask claude/)
+    assert.equal(press(st, { input: 'a' }).pendingAct, null)
+    assert.deepEqual(press(st, { input: 'p' }).pendingAct, {
+      type: 'copyPrompt',
+      prompt: 'prompt for cursor-only',
+      harness: null,
+    })
+  })
+
+  test('a Claude Code finding starts claude when it is on PATH', () => {
+    const st = press(state({ 'claude-code': 'claude' }), { input: '', downArrow: true })
+    assert.equal(st.dashboard.row, 'claude-only')
+    assert.match(footer(st), /a open in Claude Code/)
+    assert.deepEqual(press(st, { input: 'a' }).pendingAct, {
+      type: 'launchAgent',
+      prompt: 'prompt for claude-only',
+      harness: 'claude-code',
+    })
+    const off = press(state({}), { input: '', downArrow: true })
+    assert.doesNotMatch(footer(off), /a open in/)
+    assert.equal(press(off, { input: 'a' }).pendingAct, null)
+  })
+
+  test('Cursor has no launch command, so findLaunchBins never offers one', () => {
+    assert.deepEqual(
+      findLaunchBins(() => true),
+      { 'claude-code': 'claude' },
+    )
+    assert.deepEqual(
+      findLaunchBins(() => false),
+      {},
+    )
   })
 })

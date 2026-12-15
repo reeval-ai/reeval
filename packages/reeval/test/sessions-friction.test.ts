@@ -199,8 +199,10 @@ describe('friction detail', () => {
     assert.match(text, /Likely cause: A missing dependency or script/)
     assert.match(text, /1\. AGENTS\.md: /)
     assert.match(text, /2\. package\.json: /)
-    assert.match(text, /p copy agent prompt/)
     assert.doesNotMatch(text, /No kept evidence/)
+    const row = buildDashboardBoxes(snap.report).find((b) => b.id === 'friction')?.rows[0]
+    assert.ok(row?.prompt, 'the row copies its finding’s prompt')
+    assert.ok(row?.dismissKey)
   })
 
   test('keeps the raw error out of sessions.db', () => {
@@ -423,10 +425,17 @@ describe('row actions in the TUI', () => {
     assert.equal(next.notice, null, 'the notice clears on the next key')
   })
 
-  test('a asks to launch claude, f and x dismiss', () => {
+  test('a launches the recording harness when its CLI is on PATH, f and x dismiss', () => {
     const repo = moduleRepo()
     const st = expandedFriction(createInitialTuiState(snapshotOf(repo)))
-    assert.equal(reduceTuiKey(st, { input: 'a' }).pendingAct?.type, 'launchAgent')
+    assert.equal(reduceTuiKey(st, { input: 'a' }).pendingAct, null, 'no CLI found, no launch')
+    const withClaude = { ...st, launchBins: { 'claude-code': 'claude' } }
+    assert.deepEqual(reduceTuiKey(withClaude, { input: 'a' }).pendingAct, {
+      type: 'launchAgent',
+      prompt: buildDashboardBoxes(st.snapshot.report).find((b) => b.id === 'friction')?.rows[0]
+        ?.prompt,
+      harness: 'claude-code',
+    })
     const fixed = reduceTuiKey(st, { input: 'f' }).pendingAct
     const notProblem = reduceTuiKey(st, { input: 'x' }).pendingAct
     assert.deepEqual(

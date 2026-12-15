@@ -190,3 +190,24 @@ export function permissionAdvice(
       : 'If it must stay blocked, say in AGENTS.md what to run instead.'
   return { target: perms?.file ?? `${p.label} settings`, allow, deny }
 }
+
+/** Each harness's CLI that `a` can start, by the first of its `launch.bins` on PATH. */
+export type LaunchBins = Partial<Record<SessionHarness, string>>
+
+/** The launch CLIs `onPath` finds, for the harnesses that have one. */
+export function findLaunchBins(onPath: (bin: string) => boolean): LaunchBins {
+  const out: LaunchBins = {}
+  for (const p of Object.values(HARNESS_PROFILES)) {
+    const bin = p.launch?.bins.find((b) => onPath(b))
+    if (bin) out[p.harness] = bin
+  }
+  return out
+}
+
+/** The first of `harnesses` whose CLI is on PATH: the one `a` starts. */
+export function launchTarget(
+  harnesses: readonly SessionHarness[] | undefined,
+  bins: LaunchBins,
+): SessionHarness | null {
+  return harnesses?.find((h) => bins[h] !== undefined) ?? null
+}
