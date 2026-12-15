@@ -16,8 +16,9 @@ import {
 import type { DismissReason } from './dismissals.ts'
 import { findingLines } from './finding-view.ts'
 import { frictionDetailLines, frictionFinding, frictionRowKey, frictionShown } from './friction.ts'
+import type { ThrashKind } from './insights.ts'
 import type { OneShotRate } from './one-shot.ts'
-import { type FindingCost, GROUP_TITLES } from './optimize.ts'
+import { type Finding, type FindingCost, GROUP_TITLES } from './optimize.ts'
 import { localDate, localDateTime } from './period.ts'
 import { type CostTotalSource, costSourceNote, totalCostSource } from './pricing.ts'
 import { checkTally, type SessionsReport } from './report.ts'
@@ -282,6 +283,43 @@ function frictionBox(r: SessionsReport): DashboardBox {
   }
 }
 
+/** A thrash kind's finding id prefix in optimize. */
+const THRASH_FINDING: Record<ThrashKind, string> = {
+  retry_loop: 'retry-loop',
+  edit_fail_cycle: 'edit-fail-cycle',
+  reread: 'reread',
+}
+
+/**
+ * What a row that belongs to a finding adds: the finding's title, fix and keys, so the row offers
+ * the same prompt and dismissal as the finding does in Optimize. Nothing for a row with none.
+ */
+function findingLink(
+  f: Finding | undefined,
+): Pick<DashboardRow, 'prompt' | 'dismissKey' | 'wrapDetail'> & { lines: string[] } {
+  if (!f) return { lines: [] }
+  return {
+    lines: [`Finding: ${f.title}`, `Fix: ${f.fix}`, ROW_ACTION_HINT],
+    prompt: f.agentPrompt,
+    dismissKey: f.id,
+    wrapDetail: true,
+  }
+}
+
+/** The finding behind a session (and turn): the first of `rules` whose sessions include it. */
+function findingFor(
+  r: SessionsReport,
+  rules: readonly Finding['rule'][],
+  sessionId: string,
+  turn?: number,
+): Finding | undefined {
+  return r.optimize.findings.find(
+    (f) =>
+      rules.includes(f.rule) &&
+      f.sessions.some((x) => x.sessionId === sessionId && (turn === undefined || x.turn === turn)),
+  )
+}
+
 function thrashBox(r: SessionsReport): DashboardBox {
   const items = r.insights.thrash
   return {
@@ -292,16 +330,23 @@ function thrashBox(r: SessionsReport): DashboardBox {
       : 'retries, edit/fail cycles and re-reads',
     headers: ['Kind', 'Sess', 'Max', 'Target'],
     numeric: [false, true, true, false],
-    rows: items.map((t) => ({
-      key: `${t.kind}:${t.target}`,
-      cells: [THRASH_LABELS[t.kind], formatNum(t.sessions), `${t.maxRepeats}×`, t.target],
-      detail: [
-        t.hint,
-        `${plural(t.occurrences, 'time')} in ${plural(t.sessions, 'session')}`,
-        `Sessions: ${t.sessionIds.map(shortId).join(', ')}`,
-      ],
-      sessionId: t.sessionIds[0] ?? null,
-    })),
+    rows: items.map((t) => {
+      const { lines, ...link } = findingLink(
+        r.optimize.findings.find((f) => f.id === `${THRASH_FINDING[t.kind]}:${t.target}`),
+      )
+      return {
+        key: `${t.kind}:${t.target}`,
+        cells: [THRASH_LABELS[t.kind], formatNum(t.sessions), `${t.maxRepeats}×`, t.target],
+        detail: [
+          ...(lines.length ? [] : [t.hint]),
+          `${plural(t.occurrences, 'time')} in ${plural(t.sessions, 'session')}`,
+          `Sessions: ${t.sessionIds.map(shortId).join(', ')}`,
+          ...lines,
+        ],
+        sessionId: t.sessionIds[0] ?? null,
+        ...link,
+      }
+    }),
     empty: 'No loops found.',
   }
 }
@@ -383,21 +428,28 @@ function longTurnsBox(r: SessionsReport): DashboardBox {
     summary: `>= ${shortDuration(thresholds.longTurnMs)} (${basis})`,
     headers: ['Active', 'Model', 'Slowest call', 'Turn'],
     numeric: [true, true, false, false],
-    rows: longTurns.map((t) => ({
-      key: `${t.sessionId}#${t.turn}`,
-      cells: [
-        shortDuration(t.activeMs),
-        shortDuration(t.modelMs),
-        t.slowest ? `${t.slowest.label} (${shortDuration(t.slowest.durationMs)})` : '—',
-        `${shortId(t.sessionId)}#${t.turn}`,
-      ],
-      detail: [
-        `Tools ${shortDuration(t.toolMs)} across ${plural(t.toolCalls, 'call')}${t.toolErrors ? `, ${plural(t.toolErrors, 'error')}` : ''}; model ${shortDuration(t.modelMs)}`,
-        t.tokens === null ? 'Tokens unknown' : `${compactNum(t.tokens)} tokens`,
-        ...(t.title ? [`Session: ${t.title}`] : []),
-      ],
-      sessionId: t.sessionId,
-    })),
+    rows: longTurns.map((t) => {
+      const { lines, ...link } = findingLink(
+        findingFor(r, ['model-heavy-turns', 'slow-command'], t.sessionId, t.turn),
+      )
+      return {
+        key: `${t.sessionId}#${t.turn}`,
+        cells: [
+          shortDuration(t.activeMs),
+          shortDuration(t.modelMs),
+          t.slowest ? `${t.slowest.label} (${shortDuration(t.slowest.durationMs)})` : '—',
+          `${shortId(t.sessionId)}#${t.turn}`,
+        ],
+        detail: [
+          `Tools ${shortDuration(t.toolMs)} across ${plural(t.toolCalls, 'call')}${t.toolErrors ? `, ${plural(t.toolErrors, 'error')}` : ''}; model ${shortDuration(t.modelMs)}`,
+          t.tokens === null ? 'Tokens unknown' : `${compactNum(t.tokens)} tokens`,
+          ...(t.title ? [`Session: ${t.title}`] : []),
+          ...lines,
+        ],
+        sessionId: t.sessionId,
+        ...link,
+      }
+    }),
     empty: 'No turn crossed the threshold.',
   }
 }
@@ -432,27 +484,34 @@ function tokensBox(r: SessionsReport): DashboardBox {
       .join('  ·  '),
     headers: ['Cost', 'Tokens', 'Turns', 'Session'],
     numeric: [true, true, true, false],
-    rows: t.topSessions.map((s) => ({
-      key: s.sessionId,
-      cells: [
-        money(s.costUsd, s.costSource),
-        compactNum(s.tokens),
-        formatNum(s.turns),
-        s.title ?? shortId(s.sessionId),
-      ],
-      detail: [
-        `${shortId(s.sessionId)}  ${s.model ?? 'unknown model'}${s.subagentCount ? `  ·  ${plural(s.subagentCount, 'subagent')}` : ''}`,
-        ...t.topTurns
-          .filter((x) => x.sessionId === s.sessionId)
-          .slice(0, 3)
-          .map(
-            (x) =>
-              `Turn ${x.turn}: ${compactNum(x.tokens)} tok (${compactNum(x.outputTokens)} out, ${compactNum(x.cacheReadTokens)} cache read)`,
-          ),
-      ],
-      sessionId: s.sessionId,
-      share: weight(s) / most,
-    })),
+    rows: t.topSessions.map((s) => {
+      const { lines, ...link } = findingLink(
+        findingFor(r, ['compaction', 'low-cache-hit'], s.sessionId),
+      )
+      return {
+        key: s.sessionId,
+        cells: [
+          money(s.costUsd, s.costSource),
+          compactNum(s.tokens),
+          formatNum(s.turns),
+          s.title ?? shortId(s.sessionId),
+        ],
+        detail: [
+          `${shortId(s.sessionId)}  ${s.model ?? 'unknown model'}${s.subagentCount ? `  ·  ${plural(s.subagentCount, 'subagent')}` : ''}`,
+          ...t.topTurns
+            .filter((x) => x.sessionId === s.sessionId)
+            .slice(0, 3)
+            .map(
+              (x) =>
+                `Turn ${x.turn}: ${compactNum(x.tokens)} tok (${compactNum(x.outputTokens)} out, ${compactNum(x.cacheReadTokens)} cache read)`,
+            ),
+          ...lines,
+        ],
+        sessionId: s.sessionId,
+        share: weight(s) / most,
+        ...link,
+      }
+    }),
     empty: 'No token usage recorded.',
   }
 }

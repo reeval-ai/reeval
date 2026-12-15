@@ -687,3 +687,101 @@ describe('opened rows offer only the keys that act on them', () => {
     assert.match(footer, /q quit$/)
   })
 })
+
+describe('rows that belong to a finding act on it', () => {
+  const finding = (over: Partial<Finding>): Finding =>
+    ({
+      rule: 'retry-loop',
+      area: 'thrash',
+      group: 'habits',
+      severity: 'medium',
+      title: 'a finding',
+      detail: '',
+      cost: { tokens: null, usd: null, timeMs: null, basis: 'measured' },
+      sessions: [],
+      sessionCount: 0,
+      files: [],
+      commands: [],
+      fixKind: 'judgment',
+      fix: 'Document what to check before rerunning.',
+      agentPrompt: 'Read the evidence.',
+      evidence: [],
+      actions: [],
+      ...over,
+    }) as Finding
+
+  test('a thrash row links its retry-loop finding, with its prompt and dismissal', () => {
+    const snap = loadTuiSnapshot({ env: h.env, cwd: recordedRepo() })
+    const report = {
+      ...snap.report,
+      insights: {
+        ...snap.report.insights,
+        thrash: [
+          {
+            kind: 'retry_loop' as const,
+            target: 'pnpm test',
+            sessions: 2,
+            occurrences: 3,
+            maxRepeats: 4,
+            sessionIds: ['sess-aaaa'],
+            hint: 'Document what it should check before retrying.',
+          },
+          {
+            kind: 'reread' as const,
+            target: 'docs/a.md',
+            sessions: 1,
+            occurrences: 1,
+            maxRepeats: 3,
+            sessionIds: ['sess-bbbb'],
+            hint: 'A hint.',
+          },
+        ],
+      },
+      optimize: {
+        ...snap.report.optimize,
+        findings: [
+          finding({ id: 'retry-loop:pnpm test', title: '`pnpm test` rerun 4 times' }),
+          finding({
+            id: 'model-heavy-turns',
+            rule: 'model-heavy-turns',
+            sessions: [
+              {
+                sessionId: 'sess-bbbb',
+                turn: 1,
+                harness: 'claude-code',
+                startedAt: '',
+                transcriptPath: null,
+              },
+            ] as Finding['sessions'],
+          }),
+        ],
+      },
+    }
+    const boxes = buildDashboardBoxes(report)
+    const thrash = boxes.find((b) => b.id === 'thrash')
+    const [loop, reread] = thrash?.rows ?? []
+    assert.equal(loop?.prompt, 'Read the evidence.')
+    assert.equal(loop?.dismissKey, 'retry-loop:pnpm test')
+    assert.ok(loop?.detail.includes('Finding: `pnpm test` rerun 4 times'))
+    assert.ok(loop?.detail.includes('Fix: Document what to check before rerunning.'))
+    assert.equal(loop?.sessionId, 'sess-aaaa', 'Enter still opens the session')
+    // A row with no finding keeps its metrics and offers no keys.
+    assert.equal(reread?.prompt, undefined)
+    assert.equal(reread?.dismissKey, undefined)
+
+    const long = boxes.find((b) => b.id === 'longTurns')?.rows ?? []
+    assert.ok(long.length, 'the recorded 190s turns are long')
+    assert.equal(long.find((r) => r.key === 'sess-bbbb#1')?.dismissKey, 'model-heavy-turns')
+    assert.equal(long.find((r) => r.key === 'sess-aaaa#1')?.dismissKey, undefined)
+
+    const st = createInitialTuiState({ ...snap, report })
+    const opened = press(st, { input: '3' }, { input: '', return: true })
+    const footer = stripAnsi(renderTuiFrame(opened, 200, colors(false)).footer.at(-1) ?? '')
+    assert.match(footer, /p copy agent prompt .* f fixed .* x not a problem/)
+    assert.deepEqual(press(opened, { input: 'f' }).pendingAct, {
+      type: 'dismiss',
+      key: 'retry-loop:pnpm test',
+      reason: 'fixed',
+    })
+  })
+})
