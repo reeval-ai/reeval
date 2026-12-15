@@ -61,7 +61,7 @@ export const HARNESS_PACKAGES: Record<
   },
   pi: {
     name: '@reeval/harness-pi',
-    version: '0.2.11',
+    version: '0.2.12',
   },
   codex: {
     name: '@reeval/harness-codex',
