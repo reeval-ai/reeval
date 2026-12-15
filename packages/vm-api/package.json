@@ -53,6 +53,6 @@
   "devDependencies": {
     "@boatdev/sdk": "1.13.2",
     "@daytona/sdk": "2.8.0",
-    "oxc-parser": "0.156.0"
+    "oxc-parser": "0.162.0"
   }
 }
