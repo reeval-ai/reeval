@@ -11,17 +11,17 @@ excluded: —
 image docker · cursor · 1 evals
   base  reeval-sandbox:cursor-0.1.11  (reeval's image: pulled or built when missing or when its key changed)
 image docker · antigravity · 2 evals
-  base  reeval-sandbox:antigravity-0.1.21  (reeval's image: pulled or built when missing or when its key changed)
+  base  reeval-sandbox:antigravity-0.1.22  (reeval's image: pulled or built when missing or when its key changed)
 image docker:tools · cursor · 1 evals
   dockerfile docker/tools/Dockerfile  reeval-dockerfile:tools-6955528a0f283773  (docker build (layer cache), tagged by content hash)
   harness                             reeval-dockerfile:tools-6955528a0f283773  (inherited: FROM ${REEVAL_BASE}, which is reeval-sandbox:cursor-0.1.11)
 image docker:tools · antigravity · 1 evals
-  dockerfile docker/tools/Dockerfile  reeval-dockerfile:tools-a925d5e7e9ac320e  (docker build (layer cache), tagged by content hash)
-  harness                             reeval-dockerfile:tools-a925d5e7e9ac320e  (inherited: FROM ${REEVAL_BASE}, which is reeval-sandbox:antigravity-0.1.21)
+  dockerfile docker/tools/Dockerfile  reeval-dockerfile:tools-aa0526d4281b7f57  (docker build (layer cache), tagged by content hash)
+  harness                             reeval-dockerfile:tools-aa0526d4281b7f57  (inherited: FROM ${REEVAL_BASE}, which is reeval-sandbox:antigravity-0.1.22)
 image docker:tools · claude-code · 1 evals
   dockerfile docker/tools/Dockerfile  reeval-dockerfile:tools-fa765d48d4f777fc  (docker build (layer cache), tagged by content hash)
   harness                             reeval-dockerfile:tools-fa765d48d4f777fc  (inherited: FROM ${REEVAL_BASE}, which is reeval-sandbox:claude-code-1.0.215-patch.d10aee9f)
 image docker:python:3.12-slim · cursor · 1 evals
   from python:3.12-slim  reeval-sandbox:cursor-0.1.11-python-3-12-slim-9607485e  (Node, git and the harness bootstrap on top; reeval image build refreshes a moved tag)
 image docker:python:3.12-slim · antigravity · 1 evals
-  from python:3.12-slim  reeval-sandbox:antigravity-0.1.21-python-3-12-slim-9607485e  (Node, git and the harness bootstrap on top; reeval image build refreshes a moved tag)
+  from python:3.12-slim  reeval-sandbox:antigravity-0.1.22-python-3-12-slim-9607485e  (Node, git and the harness bootstrap on top; reeval image build refreshes a moved tag)
