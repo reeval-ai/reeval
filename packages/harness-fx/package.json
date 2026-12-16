@@ -33,10 +33,10 @@
     "test": "node --test --experimental-strip-types --no-warnings test/*.test.ts"
   },
   "dependencies": {
-    "@ai-sdk/harness": "1.0.209",
-    "@ai-sdk/harness-acp": "1.0.149",
-    "@ai-sdk/provider": "4.0.40",
-    "@ai-sdk/provider-utils": "5.0.92",
+    "@ai-sdk/harness": "1.0.211",
+    "@ai-sdk/harness-acp": "1.0.151",
+    "@ai-sdk/provider": "4.0.41",
+    "@ai-sdk/provider-utils": "5.0.93",
     "zod": "4.6.7"
   }
 }

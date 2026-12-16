@@ -1,9 +1,9 @@
 diff --git a/dist/bridge/index.mjs b/dist/bridge/index.mjs
-index 8108b927a6193835d0c6d4eb9b45aeaceb688340..99e9ca33402be09842999734063f1f8ff4bb6988 100644
+index 120f03a5b291fe19989872b7cbc8430764ffde2c..a45c27282931458d16c853bd8ab637a05af1b65d 100644
 --- a/dist/bridge/index.mjs
 +++ b/dist/bridge/index.mjs
 @@ -1,5 +1,6 @@
-+// Modified by Invertase with patches/@ai-sdk__harness-claude-code@1.0.213.patch; see THIRD_PARTY_NOTICES.md.
++// Modified by Invertase with patches/@ai-sdk__harness-claude-code@1.0.215.patch; see THIRD_PARTY_NOTICES.md.
  import { appendFile, lstat, mkdir, readdir, realpath, stat, writeFile } from "node:fs/promises";
 -import { existsSync, readFileSync } from "node:fs";
 +import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -20,7 +20,7 @@ index 8108b927a6193835d0c6d4eb9b45aeaceb688340..99e9ca33402be09842999734063f1f8f
  			const initModel = type === "system" && msg.subtype === "init" && typeof msg.model === "string" ? msg.model : void 0;
  			emit({
  				type: "stream-start",
-@@ -1487,9 +1489,13 @@ function parseMcpToolResult(content) {
+@@ -1491,9 +1493,13 @@ function parseMcpToolResult(content) {
  		return content;
  	}
  }
@@ -34,7 +34,7 @@ index 8108b927a6193835d0c6d4eb9b45aeaceb688340..99e9ca33402be09842999734063f1f8f
  	return {
  		inputTokens: {
  			total: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0),
-@@ -1497,7 +1503,11 @@ function mapUsage(usage) {
+@@ -1501,7 +1507,11 @@ function mapUsage(usage) {
  			cacheRead: u.cache_read_input_tokens ?? 0,
  			cacheWrite: u.cache_creation_input_tokens ?? 0
  		},
@@ -47,7 +47,7 @@ index 8108b927a6193835d0c6d4eb9b45aeaceb688340..99e9ca33402be09842999734063f1f8f
  			total: u.output_tokens ?? 0,
  			text: u.output_tokens ?? 0
  		}
-@@ -2292,9 +2302,36 @@ async function runTurn(start, turn) {
+@@ -2299,9 +2309,36 @@ async function runTurn(start, turn) {
  		approvalRequestedToolUseIds: streamEventState.approvalRequestedToolUseIds,
  		emittedToolCallIds: streamEventState.emittedToolCallIds
  	});
@@ -85,7 +85,7 @@ index 8108b927a6193835d0c6d4eb9b45aeaceb688340..99e9ca33402be09842999734063f1f8f
  	};
  	const modelOverrides = createGatewayModelOverrides(start.model, sdkEnv);
  	const deferredToolUseIds = /* @__PURE__ */ new Set();
-@@ -2343,7 +2380,7 @@ async function runTurn(start, turn) {
+@@ -2350,7 +2387,7 @@ async function runTurn(start, turn) {
  			...skillsOption ? { skills: skillsOption } : {},
  			...nativeTools !== void 0 ? { tools: nativeTools } : {},
  			...inactiveNativeTools.length > 0 ? { disallowedTools: inactiveNativeTools } : {},
@@ -94,7 +94,7 @@ index 8108b927a6193835d0c6d4eb9b45aeaceb688340..99e9ca33402be09842999734063f1f8f
  			thinking: start.thinking,
  			...start.effort !== void 0 ? { effort: start.effort } : {},
  			...start.responseFormat?.type === "json" && start.responseFormat.schema != null ? { outputFormat: {
-@@ -2352,11 +2389,15 @@ async function runTurn(start, turn) {
+@@ -2359,11 +2396,15 @@ async function runTurn(start, turn) {
  			} } : {},
  			includePartialMessages: true,
  			hooks: {
@@ -115,7 +115,7 @@ index 8108b927a6193835d0c6d4eb9b45aeaceb688340..99e9ca33402be09842999734063f1f8f
  				PostCompact: [{ hooks: [async (input) => {
  					if (typeof input?.compact_summary === "string") compaction.onSummary(input.compact_summary);
  					return {};
-@@ -2364,6 +2405,11 @@ async function runTurn(start, turn) {
+@@ -2371,6 +2412,11 @@ async function runTurn(start, turn) {
  			},
  			...start.resumeSessionId ?? lastClaudeSessionId ? { resume: start.resumeSessionId ?? lastClaudeSessionId } : start.continue === true || !turn.firstTurn ? { continue: true } : {},
  			...permissionOptions,
@@ -127,7 +127,7 @@ index 8108b927a6193835d0c6d4eb9b45aeaceb688340..99e9ca33402be09842999734063f1f8f
  			...Object.keys(settings).length > 0 ? { settings } : {},
  			mcpServers,
  			...Object.keys(toolAliases).length > 0 ? { toolAliases } : {},
-@@ -2386,6 +2432,7 @@ async function runTurn(start, turn) {
+@@ -2393,6 +2439,7 @@ async function runTurn(start, turn) {
  	};
  	let turnUsage;
  	let totalCostUsd;
@@ -135,7 +135,7 @@ index 8108b927a6193835d0c6d4eb9b45aeaceb688340..99e9ca33402be09842999734063f1f8f
  	let deferredDecision;
  	const requestDeferredApproval = (call) => {
  		for (const droppedToolUseId of deferredToolUseIds) {
-@@ -2494,7 +2541,10 @@ async function runTurn(start, turn) {
+@@ -2502,7 +2549,10 @@ async function runTurn(start, turn) {
  			if (type === "result" && msg.terminal_reason === "tool_deferred" && msg.deferred_tool_use?.id != null) {
  				const harnessUsage = mapUsage(msg.usage ?? msg.message?.usage);
  				if (harnessUsage) turnUsage = addUsage(turnUsage, harnessUsage);
@@ -147,7 +147,7 @@ index 8108b927a6193835d0c6d4eb9b45aeaceb688340..99e9ca33402be09842999734063f1f8f
  				deferredToolUseId = msg.deferred_tool_use.id;
  				requestDeferredApproval({
  					toolUseId: msg.deferred_tool_use.id,
-@@ -2515,7 +2565,10 @@ async function runTurn(start, turn) {
+@@ -2523,7 +2573,10 @@ async function runTurn(start, turn) {
  					}
  					const harnessUsage = mapUsage(msg.usage ?? msg.message?.usage);
  					if (harnessUsage) turnUsage = addUsage(turnUsage, harnessUsage);
@@ -159,7 +159,7 @@ index 8108b927a6193835d0c6d4eb9b45aeaceb688340..99e9ca33402be09842999734063f1f8f
  					if (start.responseFormat?.type === "json" && msg.structured_output !== void 0) {
  						const id = randomUUID();
  						emit({
-@@ -2576,6 +2629,7 @@ async function runTurn(start, turn) {
+@@ -2584,6 +2637,7 @@ async function runTurn(start, turn) {
  		totalUsage: turnUsage ?? streamEventState.stepUsage ?? defaultUsage(),
  		...totalCostUsd !== void 0 || lastClaudeSessionId !== void 0 ? { harnessMetadata: { "claude-code": {
  			...totalCostUsd !== void 0 ? { costUsd: totalCostUsd } : {},
@@ -168,10 +168,10 @@ index 8108b927a6193835d0c6d4eb9b45aeaceb688340..99e9ca33402be09842999734063f1f8f
  		} } } : {}
  	});
 diff --git a/src/bridge/create-emit-stream-event.ts b/src/bridge/create-emit-stream-event.ts
-index e9148e7a1fa37af29153b8e44cb85bac0ae68e57..4751f2834b4b9fbb2e4b779264d709f1b580fa83 100644
+index d8044703f28669344c8b654a4a7c919ef39e46ea..72e760340a28bf575ecf215dba41c316b0b60ddc 100644
 --- a/src/bridge/create-emit-stream-event.ts
 +++ b/src/bridge/create-emit-stream-event.ts
-@@ -210,9 +210,16 @@ export function createEmitStreamEvent({
+@@ -219,9 +219,16 @@ export function createEmitStreamEvent({
       * forwards them (e.g. `queued` and `started` for the prompt) straight to
       * the output stream, independently of the engine that yields
       * `system`/`init` at the start of each turn, so they can arrive before
@@ -190,7 +190,7 @@ index e9148e7a1fa37af29153b8e44cb85bac0ae68e57..4751f2834b4b9fbb2e4b779264d709f1
        const initModel =
          type === 'system' &&
          msg.subtype === 'init' &&
-@@ -966,7 +973,14 @@ export function mapUsage(usage: unknown): Record<string, unknown> | undefined {
+@@ -989,7 +996,14 @@ export function mapUsage(usage: unknown): Record<string, unknown> | undefined {
      cache_creation_input_tokens?: number;
      cache_read_input_tokens?: number;
      output_tokens?: number;
@@ -205,7 +205,7 @@ index e9148e7a1fa37af29153b8e44cb85bac0ae68e57..4751f2834b4b9fbb2e4b779264d709f1
    return {
      inputTokens: {
        total:
-@@ -977,10 +991,17 @@ export function mapUsage(usage: unknown): Record<string, unknown> | undefined {
+@@ -1000,10 +1014,17 @@ export function mapUsage(usage: unknown): Record<string, unknown> | undefined {
        cacheRead: u.cache_read_input_tokens ?? 0,
        cacheWrite: u.cache_creation_input_tokens ?? 0,
      },
@@ -228,7 +228,7 @@ index e9148e7a1fa37af29153b8e44cb85bac0ae68e57..4751f2834b4b9fbb2e4b779264d709f1
  }
  
 diff --git a/src/bridge/index.ts b/src/bridge/index.ts
-index 7d6906305ca73057757d2740570350771dd5408c..dde34e0db62114b13311bcfc07a1b720f4d79e0a 100644
+index d3e3f9ffd3c72152edf733867aa8bc28fc084675..98d7832700279b7c13440cd0ef8d92708896e8ca 100644
 --- a/src/bridge/index.ts
 +++ b/src/bridge/index.ts
 @@ -16,6 +16,8 @@ import {
@@ -257,7 +257,7 @@ index 7d6906305ca73057757d2740570350771dd5408c..dde34e0db62114b13311bcfc07a1b720
  async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
    /*
     * The host settles an aborted turn before its query finishes interrupting.
-@@ -919,7 +931,76 @@ async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
+@@ -929,7 +941,76 @@ async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
      approvalRequestedToolUseIds: streamEventState.approvalRequestedToolUseIds,
      emittedToolCallIds: streamEventState.emittedToolCallIds,
    });
@@ -335,7 +335,7 @@ index 7d6906305ca73057757d2740570350771dd5408c..dde34e0db62114b13311bcfc07a1b720
    const modelOverrides = createGatewayModelOverrides(start.model, sdkEnv);
    const deferredToolUseIds = new Set<string>();
    const approvalPreToolUseHook = createApprovalPreToolUseHook({
-@@ -977,9 +1058,12 @@ async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
+@@ -987,9 +1068,12 @@ async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
        ...(inactiveNativeTools.length > 0
          ? { disallowedTools: inactiveNativeTools }
          : {}),
@@ -351,7 +351,7 @@ index 7d6906305ca73057757d2740570350771dd5408c..dde34e0db62114b13311bcfc07a1b720
        thinking: start.thinking,
        ...(start.effort !== undefined ? { effort: start.effort } : {}),
        ...(start.responseFormat?.type === 'json' &&
-@@ -1000,6 +1084,9 @@ async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
+@@ -1010,6 +1094,9 @@ async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
            ...(permissionMode === 'allow-all'
              ? []
              : [{ hooks: [approvalPreToolUseHook] }]),
@@ -361,7 +361,7 @@ index 7d6906305ca73057757d2740570350771dd5408c..dde34e0db62114b13311bcfc07a1b720
            {
              matcher: 'AskUserQuestion',
              hooks: [questionPreToolUseHook],
-@@ -1040,6 +1127,13 @@ async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
+@@ -1050,6 +1137,13 @@ async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
            ? { continue: true }
            : {}),
        ...permissionOptions,
@@ -375,7 +375,7 @@ index 7d6906305ca73057757d2740570350771dd5408c..dde34e0db62114b13311bcfc07a1b720
        ...(Object.keys(settings).length > 0 ? { settings } : {}),
        mcpServers,
        ...(Object.keys(toolAliases).length > 0 ? { toolAliases } : {}),
-@@ -1072,6 +1166,7 @@ async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
+@@ -1082,6 +1176,7 @@ async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
    };
    let turnUsage: Record<string, unknown> | undefined;
    let totalCostUsd: number | undefined;
@@ -383,7 +383,7 @@ index 7d6906305ca73057757d2740570350771dd5408c..dde34e0db62114b13311bcfc07a1b720
  
    /*
     * Claude Code ended the turn at a call that needs host approval. Every other
-@@ -1231,6 +1326,7 @@ async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
+@@ -1243,6 +1338,7 @@ async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
          if (harnessUsage) turnUsage = addUsage(turnUsage, harnessUsage);
          if (typeof msg.total_cost_usd === 'number') {
            totalCostUsd = msg.total_cost_usd;
@@ -391,7 +391,7 @@ index 7d6906305ca73057757d2740570350771dd5408c..dde34e0db62114b13311bcfc07a1b720
          }
          deferredToolUseId = msg.deferred_tool_use.id;
          requestDeferredApproval({
-@@ -1266,6 +1362,7 @@ async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
+@@ -1278,6 +1374,7 @@ async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
            if (harnessUsage) turnUsage = addUsage(turnUsage, harnessUsage);
            if (typeof msg.total_cost_usd === 'number') {
              totalCostUsd = msg.total_cost_usd;
@@ -399,7 +399,7 @@ index 7d6906305ca73057757d2740570350771dd5408c..dde34e0db62114b13311bcfc07a1b720
            }
            if (
              start.responseFormat?.type === 'json' &&
-@@ -1353,6 +1450,7 @@ async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
+@@ -1365,6 +1462,7 @@ async function runTurn(start: StartMessage, turn: BridgeTurn): Promise<void> {
            harnessMetadata: {
              'claude-code': {
                ...(totalCostUsd !== undefined ? { costUsd: totalCostUsd } : {}),

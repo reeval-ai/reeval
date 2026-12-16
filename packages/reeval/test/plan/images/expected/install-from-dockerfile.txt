@@ -2,5 +2,5 @@ no suite · 1 evals · 1 cells · 1 trials
 own-dockerfile  fake/own/docker:docker  baseline  ungated  ×1
 excluded: —
 image docker:docker · cursor · 1 evals
-  dockerfile docker/Dockerfile  reeval-dockerfile:docker-ffcd68464701078e  (docker build (layer cache), tagged by content hash)
-  harness                       reeval-dockerfile:docker-ffcd68464701078e  (inherited: FROM ${REEVAL_BASE}, which is reeval-sandbox:cursor-0.1.11)
+  dockerfile docker/Dockerfile  reeval-dockerfile:docker-75325adfe01dabf2  (docker build (layer cache), tagged by content hash)
+  harness                       reeval-dockerfile:docker-75325adfe01dabf2  (inherited: FROM ${REEVAL_BASE}, which is reeval-sandbox:cursor-0.1.11)

@@ -44,8 +44,8 @@ export const HARNESS_PACKAGES: Record<
   },
   'claude-code': {
     name: '@ai-sdk/harness-claude-code',
-    version: '1.0.213',
-    patch: '7a219059',
+    version: '1.0.215',
+    patch: 'd10aee9f',
   },
   antigravity: {
     name: '@reeval/harness-antigravity',
