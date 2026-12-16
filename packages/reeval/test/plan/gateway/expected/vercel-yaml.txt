@@ -7,4 +7,4 @@ excluded: —
 image docker · claude-code · 1 evals
   base  reeval-sandbox:claude-code-1.0.213-patch.7a219059  (reeval's image: pulled or built when missing or when its key changed)
 image docker · cursor · 2 evals
-  base  reeval-sandbox:cursor-0.1.10  (reeval's image: pulled or built when missing or when its key changed)
+  base  reeval-sandbox:cursor-0.1.11  (reeval's image: pulled or built when missing or when its key changed)
