@@ -178,12 +178,7 @@ export function frictionShown(item: FrictionItem): FrictionShown {
 
 // --- Cause and fix options ---------------------------------------------------------------------
 
-export {
-  type FixOption,
-  type FrictionGuidance,
-  frictionFinding,
-  frictionGuidance,
-} from './guidance.ts'
+export { frictionFinding, frictionGuidance } from './guidance.ts'
 
 // --- Text --------------------------------------------------------------------------------------
 
