@@ -256,6 +256,27 @@ CREATE INDEX IF NOT EXISTS idx_events_session_seq ON events (session_id, seq);
 CREATE INDEX IF NOT EXISTS idx_events_repo_type ON events (repo_root, type);
 `
 
+/**
+ * What each table of the sessions database holds, for its schema snapshot (schema/sessions-db.json)
+ * and reference docs. A new table needs an entry here.
+ */
+export const SESSIONS_DB_TABLES: Record<string, string> = {
+  meta: "The database's own settings, such as `schema_version`.",
+  context_snapshots:
+    "A repository's context files (rules, skills, MCP config, docs) at one point, by content hash.",
+  context_files: 'One file of a context snapshot, with its size and token estimates.',
+  sessions: 'One Claude Code or Cursor session: its repository, model, times, tokens and cost.',
+  scan_sources:
+    'A transcript or store file a scan read, with its fingerprint, so an unchanged one is skipped.',
+  events:
+    'One thing a session did, in order: a file read or edit, a tool call, a shell command, a skill load. Metadata only, never prompts, file contents or tool output.',
+  session_turns: 'One turn of a session: when it started, its active time and its tokens.',
+  session_agents: 'One subagent a session spawned, with its parent, times and tokens.',
+  cursor_usage_rows: "One request from a Cursor usage export (cursor.com's billed usage).",
+  cursor_usage_ranges: 'A time window that stored Cursor usage exports cover.',
+  cursor_usage_state: 'The last Cursor usage download: when it ran and how it ended.',
+}
+
 function isSessionsSchemaCurrent(db: DatabaseSync): boolean {
   try {
     const meta = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as

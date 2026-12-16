@@ -131,7 +131,8 @@ CREATE TABLE IF NOT EXISTS cursor_usage_ranges (start TEXT NOT NULL, end TEXT NO
 CREATE TABLE IF NOT EXISTS cursor_usage_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `
 
-function ensureTables(db: DatabaseSync): void {
+/** Creates the Cursor usage tables in the sessions database when they are missing. */
+export function ensureCursorUsageTables(db: DatabaseSync): void {
   db.exec(SCHEMA_SQL)
 }
 
@@ -373,7 +374,7 @@ export function storeCursorUsage(
   rows: readonly CursorUsageRow[],
   window: { start: number; end: number },
 ): { rows: number; ranges: CursorUsageRange[] } {
-  ensureTables(db)
+  ensureCursorUsageTables(db)
   const start = new Date(window.start).toISOString()
   const end = new Date(window.end).toISOString()
   const inWindow = rows.filter((r) => r.ts >= start && r.ts <= end)
@@ -414,7 +415,7 @@ export function storeCursorUsage(
 
 /** Deletes every stored row, range and the download state. */
 export function removeCursorUsage(db: DatabaseSync): number {
-  ensureTables(db)
+  ensureCursorUsageTables(db)
   const { n } = db.prepare('SELECT COUNT(*) AS n FROM cursor_usage_rows').get() as { n: number }
   db.exec(
     'DELETE FROM cursor_usage_rows; DELETE FROM cursor_usage_ranges; DELETE FROM cursor_usage_state;',
@@ -423,7 +424,7 @@ export function removeCursorUsage(db: DatabaseSync): number {
 }
 
 export function readCursorUsageSyncState(db: DatabaseSync): CursorUsageSyncState | null {
-  ensureTables(db)
+  ensureCursorUsageTables(db)
   const row = db.prepare("SELECT value FROM cursor_usage_state WHERE key = 'sync'").get() as
     | { value?: string }
     | undefined
@@ -436,7 +437,7 @@ export function readCursorUsageSyncState(db: DatabaseSync): CursorUsageSyncState
 }
 
 export function writeCursorUsageSyncState(db: DatabaseSync, state: CursorUsageSyncState): void {
-  ensureTables(db)
+  ensureCursorUsageTables(db)
   db.prepare("INSERT OR REPLACE INTO cursor_usage_state (key, value) VALUES ('sync', ?)").run(
     JSON.stringify(state),
   )
