@@ -1305,6 +1305,44 @@ describe('Cursor per-turn stats', () => {
     assert.equal(longTurn?.toolMs, 900_000)
     assert.equal(longTurn?.slowest?.durationMs, 900_000)
   })
+
+  test('a long turn’s slowest call is capped at the turn’s active time, like its tool time', () => {
+    const repo = makeRepo()
+    const id = 'cursor-overlong'
+    writeCursorStore(h, [
+      {
+        id,
+        folder: repo,
+        createdAt: ms('10:00:00'),
+        lastUpdatedAt: ms('10:05:20'),
+        bubbles: [
+          { id: 'b1', type: 1, createdAt: at('10:00:00') },
+          // Cursor timed the call past the turn's last bubble.
+          {
+            id: 'b2',
+            type: 2,
+            createdAt: at('10:00:10'),
+            completedAtMs: ms('10:15:10'),
+            tool: {
+              name: 'run_terminal_command_v2',
+              params: { command: 'gh run watch' },
+              additionalData: { startedAtMs: ms('10:00:10') },
+            },
+          },
+          // Cursor's own turn time, shorter than the call it timed.
+          { id: 'b3', type: 2, createdAt: at('10:05:20'), turnDurationMs: 320_000 },
+        ],
+      },
+    ])
+    scan(repo, h)
+    const turns = buildSessionsReport({ cwd: repo, env: h.env, verbose: true }).insights.longTurns
+    const turn = turns.find((t) => t.sessionId === id)
+    assert.ok(turn, JSON.stringify(turns))
+    assert.ok(turn.slowest, JSON.stringify(turn))
+    assert.ok(turn.slowest.durationMs <= turn.activeMs, JSON.stringify(turn))
+    assert.equal(turn.activeMs, 320_000)
+    assert.equal(turn.slowest.durationMs, turn.toolMs)
+  })
 })
 
 describe('active time read from a Claude Code transcript', () => {

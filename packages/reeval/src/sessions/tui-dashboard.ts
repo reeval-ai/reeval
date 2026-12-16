@@ -13,20 +13,17 @@ import {
   thrashTotal,
   YIELD_CATEGORIES,
 } from './branches.ts'
-import {
-  type DismissReason,
-  frictionAgentPrompt,
-  frictionDetailLines,
-  frictionGuidance,
-  frictionRowKey,
-} from './friction.ts'
+import type { DismissReason } from './dismissals.ts'
+import { findingLines } from './finding-view.ts'
+import { frictionDetailLines, frictionFinding, frictionRowKey, frictionShown } from './friction.ts'
+import type { ThrashKind } from './insights.ts'
 import type { OneShotRate } from './one-shot.ts'
-import { type Finding, type FindingCost, formatFindingCost, GROUP_TITLES } from './optimize.ts'
+import { type Finding, type FindingCost, GROUP_TITLES } from './optimize.ts'
 import { localDate, localDateTime } from './period.ts'
 import { type CostTotalSource, costSourceNote, totalCostSource } from './pricing.ts'
 import { checkTally, type SessionsReport } from './report.ts'
 import type { SpecRate } from './spec.ts'
-import type { SessionCostSource } from './types.ts'
+import { SESSION_HARNESSES, type SessionCostSource, type SessionHarness } from './types.ts'
 
 export type DashboardBoxId =
   | 'sessions'
@@ -55,6 +52,15 @@ export const DASHBOARD_BOXES: readonly DashboardBoxId[] = [
   'specs',
 ]
 
+/**
+ * The key that selects the box at `index` on the grid: `1`-`9`, then `0` for the tenth.
+ * Boxes after the tenth have no key and are reached with the arrows.
+ */
+export function dashboardBoxKey(index: number): string | null {
+  if (index >= 0 && index < 9) return String(index + 1)
+  return index === 9 ? '0' : null
+}
+
 /** Terminal width from which the grid shows two boxes per row. */
 export const DASHBOARD_TWO_COLUMN_WIDTH = 110
 /** Rows each box shows in the grid; the full list is one Enter away. */
@@ -75,6 +81,8 @@ export type DashboardRow = {
   prompt?: string | null
   /** The key `f` (fixed) and `x` (not a problem) dismiss the row by. */
   dismissKey?: string
+  /** The harnesses behind the row's finding, most sessions first: `a` starts the first on PATH. */
+  harnesses?: SessionHarness[]
   /** Wrap the detail lines to the width instead of cutting them. */
   wrapDetail?: boolean
 }
@@ -228,9 +236,36 @@ function sessionsBox(r: SessionsReport): DashboardBox {
   }
 }
 
-/** Key hints under an opened row that can be acted on. */
-export const ROW_ACTION_HINT =
-  'p copy agent prompt  ·  a ask claude  ·  f fixed  ·  x not a problem'
+/** A friction row's finding keys: what `f`, `x` and `a` act on. */
+const linkKeys = (
+  f: Finding | null,
+  r: SessionsReport,
+): Pick<DashboardRow, 'dismissKey' | 'harnesses'> =>
+  f ? { dismissKey: f.id, harnesses: harnessesOf(f, r) } : {}
+
+/** The key hints of an opened row that acts on a finding; `launch` names what `a` opens. */
+export function rowActionHint(row: DashboardRow, launch: string | null): string {
+  return [
+    row.prompt ? 'p copy agent prompt' : null,
+    row.prompt && launch ? `a open in ${launch}` : null,
+    row.dismissKey ? 'f fixed' : null,
+    row.dismissKey ? 'x not a problem' : null,
+  ]
+    .filter(Boolean)
+    .join('  ·  ')
+}
+
+/** A finding's harnesses, most sessions behind it first; with none, the window's, by sessions. */
+function harnessesOf(f: Finding, r: SessionsReport): SessionHarness[] {
+  const count = new Map<SessionHarness, number>()
+  for (const s of f.sessions) count.set(s.harness, (count.get(s.harness) ?? 0) + 1)
+  if (!count.size) {
+    for (const h of SESSION_HARNESSES) {
+      if (r.harnessSplit[h].count) count.set(h, r.harnessSplit[h].count)
+    }
+  }
+  return [...count.entries()].sort((a, b) => b[1] - a[1]).map(([h]) => h)
+}
 
 function frictionBox(r: SessionsReport): DashboardBox {
   const items = r.insights.friction
@@ -251,21 +286,64 @@ function frictionBox(r: SessionsReport): DashboardBox {
     numeric: [true, true, false, false],
     rows: items.map((f) => ({
       key: frictionRowKey(f),
-      cells: [formatNum(f.failures), formatNum(f.sessions), f.fingerprint, f.errorSig ?? '—'],
+      cells: [
+        formatNum(f.failures),
+        formatNum(f.sessions),
+        f.fingerprint,
+        frictionShown(f).error[0] ?? '—',
+      ],
       detail: [
         ...frictionDetailLines(f, findings),
         `${f.failureKind ? `Kind: ${f.failureKind}  ·  ` : ''}seen on ${plural(f.days, 'day')}, last ${f.lastSeen.slice(0, 16).replace('T', ' ')}  ·  sessions: ${f.sessionIds.map(shortId).join(', ')}`,
-        ROW_ACTION_HINT,
       ],
       sessionId: f.sessionIds[0] ?? null,
-      prompt: frictionAgentPrompt(r.repoRoot, f, frictionGuidance(f, findings)),
-      dismissKey: frictionRowKey(f),
+      prompt: frictionFinding(f, findings)?.agentPrompt ?? null,
+      ...linkKeys(frictionFinding(f, findings), r),
       wrapDetail: true,
     })),
     empty: dismissed
       ? `No failure has recurred since ${plural(dismissed, 'item')} were dismissed.`
       : 'No failure has recurred.',
   }
+}
+
+/** A thrash kind's finding id prefix in optimize. */
+const THRASH_FINDING: Record<ThrashKind, string> = {
+  retry_loop: 'retry-loop',
+  edit_fail_cycle: 'edit-fail-cycle',
+  reread: 'reread',
+}
+
+/**
+ * What a row that belongs to a finding adds: the finding's title, fix and keys, so the row offers
+ * the same prompt and dismissal as the finding does in Optimize. Nothing for a row with none.
+ */
+function findingLink(
+  f: Finding | undefined,
+  r: SessionsReport,
+): Pick<DashboardRow, 'prompt' | 'dismissKey' | 'wrapDetail' | 'harnesses'> & { lines: string[] } {
+  if (!f) return { lines: [] }
+  return {
+    lines: [`Finding: ${f.title}`, `Fix: ${f.fix}`],
+    prompt: f.agentPrompt,
+    dismissKey: f.id,
+    harnesses: harnessesOf(f, r),
+    wrapDetail: true,
+  }
+}
+
+/** The finding behind a session (and turn): the first of `rules` whose sessions include it. */
+function findingFor(
+  r: SessionsReport,
+  rules: readonly Finding['rule'][],
+  sessionId: string,
+  turn?: number,
+): Finding | undefined {
+  return r.optimize.findings.find(
+    (f) =>
+      rules.includes(f.rule) &&
+      f.sessions.some((x) => x.sessionId === sessionId && (turn === undefined || x.turn === turn)),
+  )
 }
 
 function thrashBox(r: SessionsReport): DashboardBox {
@@ -278,16 +356,24 @@ function thrashBox(r: SessionsReport): DashboardBox {
       : 'retries, edit/fail cycles and re-reads',
     headers: ['Kind', 'Sess', 'Max', 'Target'],
     numeric: [false, true, true, false],
-    rows: items.map((t) => ({
-      key: `${t.kind}:${t.target}`,
-      cells: [THRASH_LABELS[t.kind], formatNum(t.sessions), `${t.maxRepeats}×`, t.target],
-      detail: [
-        t.hint,
-        `${plural(t.occurrences, 'time')} in ${plural(t.sessions, 'session')}`,
-        `Sessions: ${t.sessionIds.map(shortId).join(', ')}`,
-      ],
-      sessionId: t.sessionIds[0] ?? null,
-    })),
+    rows: items.map((t) => {
+      const { lines, ...link } = findingLink(
+        r.optimize.findings.find((f) => f.id === `${THRASH_FINDING[t.kind]}:${t.target}`),
+        r,
+      )
+      return {
+        key: `${t.kind}:${t.target}`,
+        cells: [THRASH_LABELS[t.kind], formatNum(t.sessions), `${t.maxRepeats}×`, t.target],
+        detail: [
+          ...(lines.length ? [] : [t.hint]),
+          `${plural(t.occurrences, 'time')} in ${plural(t.sessions, 'session')}`,
+          `Sessions: ${t.sessionIds.map(shortId).join(', ')}`,
+          ...lines,
+        ],
+        sessionId: t.sessionIds[0] ?? null,
+        ...link,
+      }
+    }),
     empty: 'No loops found.',
   }
 }
@@ -369,21 +455,29 @@ function longTurnsBox(r: SessionsReport): DashboardBox {
     summary: `>= ${shortDuration(thresholds.longTurnMs)} (${basis})`,
     headers: ['Active', 'Model', 'Slowest call', 'Turn'],
     numeric: [true, true, false, false],
-    rows: longTurns.map((t) => ({
-      key: `${t.sessionId}#${t.turn}`,
-      cells: [
-        shortDuration(t.activeMs),
-        shortDuration(t.modelMs),
-        t.slowest ? `${t.slowest.label} (${shortDuration(t.slowest.durationMs)})` : '—',
-        `${shortId(t.sessionId)}#${t.turn}`,
-      ],
-      detail: [
-        `Tools ${shortDuration(t.toolMs)} across ${plural(t.toolCalls, 'call')}${t.toolErrors ? `, ${plural(t.toolErrors, 'error')}` : ''}; model ${shortDuration(t.modelMs)}`,
-        t.tokens === null ? 'Tokens unknown' : `${compactNum(t.tokens)} tokens`,
-        ...(t.title ? [`Session: ${t.title}`] : []),
-      ],
-      sessionId: t.sessionId,
-    })),
+    rows: longTurns.map((t) => {
+      const { lines, ...link } = findingLink(
+        findingFor(r, ['model-heavy-turns', 'slow-command'], t.sessionId, t.turn),
+        r,
+      )
+      return {
+        key: `${t.sessionId}#${t.turn}`,
+        cells: [
+          shortDuration(t.activeMs),
+          shortDuration(t.modelMs),
+          t.slowest ? `${t.slowest.label} (${shortDuration(t.slowest.durationMs)})` : '—',
+          `${shortId(t.sessionId)}#${t.turn}`,
+        ],
+        detail: [
+          `Tools ${shortDuration(t.toolMs)} across ${plural(t.toolCalls, 'call')}${t.toolErrors ? `, ${plural(t.toolErrors, 'error')}` : ''}; model ${shortDuration(t.modelMs)}`,
+          t.tokens === null ? 'Tokens unknown' : `${compactNum(t.tokens)} tokens`,
+          ...(t.title ? [`Session: ${t.title}`] : []),
+          ...lines,
+        ],
+        sessionId: t.sessionId,
+        ...link,
+      }
+    }),
     empty: 'No turn crossed the threshold.',
   }
 }
@@ -418,27 +512,35 @@ function tokensBox(r: SessionsReport): DashboardBox {
       .join('  ·  '),
     headers: ['Cost', 'Tokens', 'Turns', 'Session'],
     numeric: [true, true, true, false],
-    rows: t.topSessions.map((s) => ({
-      key: s.sessionId,
-      cells: [
-        money(s.costUsd, s.costSource),
-        compactNum(s.tokens),
-        formatNum(s.turns),
-        s.title ?? shortId(s.sessionId),
-      ],
-      detail: [
-        `${shortId(s.sessionId)}  ${s.model ?? 'unknown model'}${s.subagentCount ? `  ·  ${plural(s.subagentCount, 'subagent')}` : ''}`,
-        ...t.topTurns
-          .filter((x) => x.sessionId === s.sessionId)
-          .slice(0, 3)
-          .map(
-            (x) =>
-              `Turn ${x.turn}: ${compactNum(x.tokens)} tok (${compactNum(x.outputTokens)} out, ${compactNum(x.cacheReadTokens)} cache read)`,
-          ),
-      ],
-      sessionId: s.sessionId,
-      share: weight(s) / most,
-    })),
+    rows: t.topSessions.map((s) => {
+      const { lines, ...link } = findingLink(
+        findingFor(r, ['compaction', 'low-cache-hit'], s.sessionId),
+        r,
+      )
+      return {
+        key: s.sessionId,
+        cells: [
+          money(s.costUsd, s.costSource),
+          compactNum(s.tokens),
+          formatNum(s.turns),
+          s.title ?? shortId(s.sessionId),
+        ],
+        detail: [
+          `${shortId(s.sessionId)}  ${s.model ?? 'unknown model'}${s.subagentCount ? `  ·  ${plural(s.subagentCount, 'subagent')}` : ''}`,
+          ...t.topTurns
+            .filter((x) => x.sessionId === s.sessionId)
+            .slice(0, 3)
+            .map(
+              (x) =>
+                `Turn ${x.turn}: ${compactNum(x.tokens)} tok (${compactNum(x.outputTokens)} out, ${compactNum(x.cacheReadTokens)} cache read)`,
+            ),
+          ...lines,
+        ],
+        sessionId: s.sessionId,
+        share: weight(s) / most,
+        ...link,
+      }
+    }),
     empty: 'No token usage recorded.',
   }
 }
@@ -450,35 +552,6 @@ function primaryCost(cost: FindingCost): string {
   if (cost.timeMs !== null) return `${est}${shortDuration(cost.timeMs)}`
   if (cost.tokens !== null) return `${est}${compactNum(cost.tokens)} tok`
   return '—'
-}
-
-/** Lines an opened finding shows: what happened, its files, sessions, fix and agent prompt. */
-function findingDetail(f: Finding): string[] {
-  const cost = formatFindingCost(f.cost)
-  const lines = [
-    `${f.severity} · ${cost ? `${cost} (${f.cost.basis})` : f.cost.basis} · ${f.id}`,
-    f.detail,
-  ]
-  for (const file of f.files) {
-    const fc = formatFindingCost({
-      tokens: file.tokens,
-      usd: file.usd,
-      timeMs: null,
-      basis: f.cost.basis,
-    })
-    lines.push(`  ${file.path}${fc ? `  ${fc}` : ''}${file.note ? `  (${file.note})` : ''}`)
-  }
-  for (const c of f.commands) lines.push(`  $ ${c}`)
-  for (const x of f.sessions) {
-    const turn = x.turn !== null ? ` turn ${x.turn}` : ''
-    lines.push(`  ${shortId(x.sessionId)}${turn}  ${x.transcriptPath ?? ''}`)
-  }
-  if (f.sessionCount > f.sessions.length) {
-    lines.push(`  +${plural(f.sessionCount - f.sessions.length, 'more session')}`)
-  }
-  lines.push(`Fix: ${f.fix}`)
-  if (f.agentPrompt) lines.push('Agent prompt:', ...f.agentPrompt.split('\n').map((l) => `  ${l}`))
-  return lines
 }
 
 function contextBox(r: SessionsReport): DashboardBox {
@@ -504,9 +577,12 @@ function contextBox(r: SessionsReport): DashboardBox {
         f.cost.tokens === null ? '—' : `~${compactNum(f.cost.tokens)}`,
         f.title,
       ],
-      detail: findingDetail(f),
+      detail: findingLines(f, { friction: r.insights.friction, prompt: 'inline' }),
       sessionId: null,
       prompt: f.agentPrompt,
+      dismissKey: f.id,
+      harnesses: harnessesOf(f, r),
+      wrapDetail: true,
     })),
     empty: 'No context findings.',
   }
@@ -521,12 +597,13 @@ function optimizeBox(r: SessionsReport): DashboardBox {
     title: 'Optimize',
     summary: r.optimize.findings.length
       ? [
-          `grade ${s.grade}`,
+          s.grade ? `grade ${s.grade}` : null,
           ...(['fix-now', 'habits', 'fyi'] as const)
             .filter((g) => s.byGroup[g] > 0)
             .map((g) => `${s.byGroup[g]} ${GROUP_TITLES[g].toLowerCase()}`),
           s.usd !== null ? `~$${s.usd.toFixed(2)}` : null,
           s.timeMs ? shortDuration(s.timeMs) : null,
+          r.optimize.dismissed.length ? `${r.optimize.dismissed.length} dismissed` : null,
         ]
           .filter(Boolean)
           .join('  ·  ')
@@ -536,9 +613,12 @@ function optimizeBox(r: SessionsReport): DashboardBox {
     rows: r.optimize.findings.map((f) => ({
       key: f.id,
       cells: [GROUP_SHORT[f.group], primaryCost(f.cost), f.title],
-      detail: findingDetail(f),
+      detail: findingLines(f, { friction: r.insights.friction, prompt: 'inline' }),
       sessionId: null,
       prompt: f.agentPrompt,
+      dismissKey: f.id,
+      harnesses: harnessesOf(f, r),
+      wrapDetail: true,
     })),
     empty: 'No findings.',
   }
@@ -743,8 +823,9 @@ export type DashboardKey = {
 
 /** Something an opened row asks the app to do outside the TUI's state. */
 export type DashboardAct =
-  | { type: 'copyPrompt'; prompt: string }
-  | { type: 'launchAgent'; prompt: string }
+  /** `harness`: the one `a` would start for the row, so the notice can point at it. */
+  | { type: 'copyPrompt'; prompt: string; harness: SessionHarness | null }
+  | { type: 'launchAgent'; prompt: string; harness: SessionHarness }
   | { type: 'dismiss'; key: string; reason: DismissReason }
 
 export type DashboardAction =
@@ -767,6 +848,8 @@ export function reduceDashboardKey(
   state: DashboardState,
   boxes: readonly DashboardBox[],
   key: DashboardKey,
+  /** The harness `a` starts for a row; null when none of its harnesses' CLIs is on PATH. */
+  launchFor: (row: DashboardRow) => SessionHarness | null = () => null,
 ): DashboardAction {
   const same = { kind: 'state', state } as const
   const to = (next: DashboardState): DashboardAction => ({ kind: 'state', state: next })
@@ -777,10 +860,9 @@ export function reduceDashboardKey(
       next >= 0 && next < DASHBOARD_BOXES.length
         ? to({ ...state, box: DASHBOARD_BOXES[next] as DashboardBoxId })
         : same
-    const digit = Number(key.input)
-    if (Number.isInteger(digit) && digit >= 1 && digit <= DASHBOARD_BOXES.length) {
-      return go(digit - 1)
-    }
+    const keyed = DASHBOARD_BOXES.findIndex((_, i) => dashboardBoxKey(i) === key.input)
+    if (keyed >= 0) return go(keyed)
+    if (key.input === 'o') return go(DASHBOARD_BOXES.indexOf('optimize'))
     if (key.downArrow || key.input === 'j') return go(idx + cols)
     if (key.upArrow || key.input === 'k') return go(idx - cols)
     const right = key.rightArrow || key.input === 'l'
@@ -822,10 +904,14 @@ export function reduceDashboardKey(
   }
   if (key.rightArrow || key.input === ' ' || key.input === 'l') return toggle()
   if (current?.prompt && key.input === 'p') {
-    return { kind: 'act', act: { type: 'copyPrompt', prompt: current.prompt } }
+    return {
+      kind: 'act',
+      act: { type: 'copyPrompt', prompt: current.prompt, harness: launchFor(current) },
+    }
   }
-  if (current?.prompt && key.input === 'a') {
-    return { kind: 'act', act: { type: 'launchAgent', prompt: current.prompt } }
+  const harness = current?.prompt && key.input === 'a' ? launchFor(current) : null
+  if (current?.prompt && harness) {
+    return { kind: 'act', act: { type: 'launchAgent', prompt: current.prompt, harness } }
   }
   if (current?.dismissKey && (key.input === 'f' || key.input === 'x')) {
     return {
@@ -958,7 +1044,8 @@ export function renderDashboardBox(
 ): string[] {
   const inner = Math.max(10, width - 4)
   const border = selected ? (s: string) => c.brand(s) : (s: string) => c.dim(s)
-  const label = fit(` ${index + 1} ${box.title} `, Math.max(0, width - 3))
+  const boxKey = dashboardBoxKey(index)
+  const label = fit(` ${boxKey ? `${boxKey} ` : ''}${box.title} `, Math.max(0, width - 3))
   const top = `${border('╭─')}${selected ? c.bold(c.brand(label)) : c.bold(label)}${border('─'.repeat(Math.max(0, width - 3 - cols(label))))}${border('╮')}`
   const line = (content: string) => `${border('│')} ${fit(content, inner)} ${border('│')}`
   const out = [top, line(c.dim(box.summary))]

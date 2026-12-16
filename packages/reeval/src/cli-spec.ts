@@ -108,6 +108,8 @@ export const FLAGS = {
   questions: { type: 'boolean' },
   oracle: { type: 'string', optional: true },
   harness: { type: 'string' },
+  prompt: { type: 'string' },
+  reason: { type: 'string' },
   spec: { type: 'string' },
   'no-interactive': { type: 'boolean' },
   markdown: { type: 'boolean' },
@@ -839,7 +841,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
     ],
     sub: {
       optimize: {
-        flags: ['since', 'period', 'harness', 'plain', 'no-interactive', 'json'],
+        flags: ['since', 'period', 'harness', 'prompt', 'plain', 'no-interactive', 'json'],
         positionals: 0,
         usage: 'sessions optimize',
         summary: 'Rank what costs agents tokens, time and retries, with a fix for each',
@@ -852,8 +854,24 @@ export const COMMANDS: Record<string, CommandSpec> = {
             help: 'Only sessions started in today, 7d, 30d, month (local days) or all (default)',
           },
           { flags: '--harness <name>', help: 'Only claude-code or cursor' },
+          {
+            flags: '--prompt <id>',
+            help: 'Print only the agent prompt of the finding with this id, for the same window and harness',
+          },
           { flags: '--plain', help: 'Print the findings as text instead of the live TUI' },
           { flags: '--no-interactive', help: 'Print the findings as text instead of the live TUI' },
+          { flags: '--json', help: 'Output as JSON' },
+        ],
+      },
+      dismiss: {
+        flags: ['reason', 'json'],
+        positionals: 1,
+        usage: 'sessions dismiss <finding-id> --reason fixed|not-a-problem',
+        summary: 'Hide a finding until it happens again',
+        description:
+          'Mark a finding from reeval sessions optimize fixed or not a problem in this repository. It stays hidden, in the dashboard and in optimize, until it happens again: a failure after now, or a later session behind it',
+        options: [
+          { flags: '--reason <reason>', help: 'fixed or not-a-problem' },
           { flags: '--json', help: 'Output as JSON' },
         ],
       },

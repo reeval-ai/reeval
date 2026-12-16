@@ -98,7 +98,9 @@ export type NormalizedEvent = {
 }
 
 /**
- * What a failed call ran into: `denied`, the harness, a hook, a sandbox or the user refused it;
+ * What a failed call ran into: `denied`, a permission rule, a sandbox or the user refused it;
+ * `policy`, the harness's own policy refused it (a hook, the auto mode classifier, a blocked
+ * pattern), which no allowlist entry changes;
  * `not_found`, a missing file, command or directory; `shell_syntax`, the shell couldn't run the
  * line (a glob with no match, a parse error); `check_failed`, a test, typecheck, lint or build ran
  * and failed; `timeout`, it ran out of time; `tool_error`, the tool itself errored (bad input, an
@@ -106,6 +108,7 @@ export type NormalizedEvent = {
  */
 export type FailureKind =
   | 'denied'
+  | 'policy'
   | 'not_found'
   | 'shell_syntax'
   | 'check_failed'
@@ -115,6 +118,7 @@ export type FailureKind =
 
 export const FAILURE_KINDS: readonly FailureKind[] = [
   'denied',
+  'policy',
   'not_found',
   'shell_syntax',
   'check_failed',

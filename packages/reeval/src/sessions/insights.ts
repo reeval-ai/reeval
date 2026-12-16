@@ -91,6 +91,7 @@ export type FailureKindItem = {
 /** How each failure kind reads in a sentence ("12 of these were permission denials"). */
 export const FAILURE_KIND_LABELS: Record<FailureKind, string> = {
   denied: 'permission denials',
+  policy: 'refusals by harness policy',
   not_found: 'not found (file, command or directory)',
   shell_syntax: 'shell syntax errors',
   check_failed: 'failed checks (tests, types, lint, build)',
@@ -339,7 +340,10 @@ function frictionHint(
   failureKind: FailureKind | null,
 ): string {
   if (failureKind === 'denied') {
-    return 'Refused by the harness, a hook, a sandbox or the user. Allowlist it if it is safe, or tell the agent what to run instead.'
+    return 'Refused by a permission rule, a sandbox or the user. Allowlist it if it is safe, or tell the agent what to run instead.'
+  }
+  if (failureKind === 'policy') {
+    return 'Refused by the harness itself (a hook, the auto mode classifier or a blocked pattern). No allowlist entry changes that: tell the agent what to do instead, or dismiss it.'
   }
   if (failureKind === 'check_failed') {
     return `\`${fingerprint}\` ran and failed. If agents keep breaking the same check, document what it checks and how to run it locally before editing.`
@@ -586,7 +590,7 @@ function findAgentThrash(events: readonly NormalizedEvent[], hits: ThrashHit[]):
         const st = edits.get(e.path) ?? { count: 0, failsBetween: 0, pending: false }
         if (st.pending) st.failsBetween++
         st.count++
-        st.pending = isFailed(e) && e.failureKind !== 'denied'
+        st.pending = isFailed(e) && e.failureKind !== 'denied' && e.failureKind !== 'policy'
         edits.set(e.path, st)
       } else if (failsEditCycle(e)) {
         for (const st of edits.values()) st.pending = true
@@ -750,7 +754,8 @@ function sessionTurnSummaries(
         const start = s.harness === 'cursor' ? ts - d : ts
         if (d > 0 && Number.isFinite(start)) intervals.push([start, start + d])
         if (d > 0 && (!slowest || d > slowest.durationMs)) {
-          slowest = { label: callLabel(e), durationMs: d }
+          // Capped like the turn's tool time: a call can't outlast the turn's active time.
+          slowest = { label: callLabel(e), durationMs: Math.min(d, t.activeMs) }
         }
       }
       const toolMs = Math.min(coveredMs(intervals), t.activeMs)

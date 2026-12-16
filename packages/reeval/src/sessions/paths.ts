@@ -402,12 +402,37 @@ export function normalizeToolDisplayName(
   return TOOL_DISPLAY_ALIASES[snake] ?? snake
 }
 
+/** A line that ends this way goes on with the next one: an operator, `\` or an opening keyword. */
+const CONTINUES = /(?:&&|\|\||\||;|\(|\{|\\|\b(?:then|do|else|in))\s*$/
+
+/**
+ * One line for a multi-line command: a line break outside quotes that ends a command becomes
+ * ` ; `, so the next command stays its own segment; any other break becomes a space.
+ */
+function foldLines(text: string): string {
+  let out = ''
+  let quote: '"' | "'" | null = null
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] as string
+    if (ch === '\n' && quote === null) {
+      const before = out.trimEnd()
+      if (before.endsWith('\\')) out = before.slice(0, -1)
+      out += before === '' || CONTINUES.test(before) ? ' ' : ' ; '
+      continue
+    }
+    if (quote === null && (ch === '"' || ch === "'")) quote = ch
+    else if (ch === quote && (quote === "'" || text[i - 1] !== '\\')) quote = null
+    out += ch
+  }
+  return out
+}
+
 /**
  * Drops heredoc bodies (file or script text, not commands), redacts secret-looking tokens and
  * clips a shell command before persistence.
  */
 export function sanitizeCommand(command: string): string {
-  const oneLine = withoutHeredocs(command).replace(/\s+/g, ' ').trim()
+  const oneLine = foldLines(withoutHeredocs(command)).replace(/\s+/g, ' ').trim()
   const redacted = redactSecrets(oneLine)
   return redacted.length > MAX_COMMAND_CHARS
     ? `${redacted.slice(0, MAX_COMMAND_CHARS - 1)}…`

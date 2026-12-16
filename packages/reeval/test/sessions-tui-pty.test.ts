@@ -3,7 +3,16 @@
 // and `--plain` for the same store. Runs the built CLI (`pnpm build` first).
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { DASHBOARD_BOXES, DASHBOARD_TWO_COLUMN_WIDTH } from '../src/sessions/tui-dashboard.ts'
@@ -140,8 +149,13 @@ async function quit(run: PtyRun): Promise<void> {
 function focusedBox(screen: Screen): number | null {
   const focused: number[] = []
   for (const [i, title] of BOX_TITLES.entries()) {
-    const at = screen.find(`${i + 1} ${title}`)
-    if (at && /(^|;)38;/.test(screen.attrAt(at.row, at.col))) focused.push(i + 1)
+    // Boxes 1-9 are labeled by their key, the tenth `0`, and later ones by title alone.
+    const label = i < 9 ? `${i + 1} ${title}` : i === 9 ? `0 ${title}` : `╭─ ${title}`
+    const at = screen.find(label)
+    const col = at && label.startsWith('╭') ? at.col + 3 : at?.col
+    if (at && col !== undefined && /(^|;)38;/.test(screen.attrAt(at.row, col))) {
+      focused.push(i + 1)
+    }
   }
   assert.ok(focused.length <= 1, `more than one box looks focused: ${focused}`)
   return focused[0] ?? null
@@ -214,6 +228,34 @@ describe('reeval sessions in a terminal', { skip, concurrency: false }, () => {
     assert.equal(json.sessions.find((s) => s.sessionId === 'qa-20d-unpriced')?.costUsd, null)
   })
 
+  test('a on a Claude Code finding starts claude in the repo with its prompt', async () => {
+    const bin = mkdtempSync(join(tmpdir(), 'reeval-fake-claude-'))
+    dirs.push(bin)
+    const log = join(bin, 'log.json')
+    writeFileSync(
+      join(bin, 'claude'),
+      `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(log)}, JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2) }))\n`,
+    )
+    chmodSync(join(bin, 'claude'), 0o755)
+    const run = await startTui(
+      h,
+      repo,
+      { cols: 160, rows: 60 },
+      {
+        PATH: `${bin}:${process.env.PATH ?? ''}`,
+      },
+    )
+    const opened = await press(run, '2', KEYS.enter)
+    assert.match(opened, /a open in Claude Code/)
+    run.send('a')
+    assert.equal(await run.exited, 0)
+    const called = JSON.parse(readFileSync(log, 'utf8'))
+    assert.equal(called.cwd, repo)
+    assert.equal(called.argv.length, 1)
+    assert.match(called.argv[0], /reeval sessions found/)
+    assert.match(run.screen.text() + run.raw(), /Claude Code exited/)
+  })
+
   for (const cols of [DASHBOARD_TWO_COLUMN_WIDTH - 1, DASHBOARD_TWO_COLUMN_WIDTH, 160]) {
     test(`the grid fits a ${cols}-column terminal`, async () => {
       const run = await startTui(h, repo, { cols, rows: 60 })
@@ -238,7 +280,7 @@ describe('reeval sessions in a terminal', { skip, concurrency: false }, () => {
     await quit(run)
   })
 
-  test('digits 1-9 focus their box', async () => {
+  test('digits 1-9 focus their box, and 0 and o focus Optimize', async () => {
     const run = await startTui(h, repo, { cols: 140, rows: 60 })
     assert.equal(focusedBox(run.screen), 1)
     for (const n of [7, 3, 9, 6, 2, 8, 5, 4, 1]) {
@@ -246,7 +288,9 @@ describe('reeval sessions in a terminal', { skip, concurrency: false }, () => {
       assert.equal(focusedBox(run.screen), n, `after ${n}:\n${run.screen.text()}`)
     }
     await press(run, '0')
-    assert.equal(focusedBox(run.screen), 1, '0 does nothing')
+    assert.equal(focusedBox(run.screen), 10, '0 focuses Optimize')
+    await press(run, '1', 'o')
+    assert.equal(focusedBox(run.screen), 10, 'o focuses Optimize')
     await quit(run)
   })
 

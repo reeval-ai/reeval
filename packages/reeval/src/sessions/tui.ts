@@ -6,8 +6,9 @@ import { Box, render, Text, useApp, useInput, useStdout } from 'ink'
 import { createElement as h, useCallback, useEffect, useRef, useState } from 'react'
 import { redactSecrets } from '../redact.ts'
 import { colors, depthOf } from '../ui/colors.ts'
-import { copyToClipboard, onPath, osc52 } from './clipboard.ts'
-import { dismissFriction } from './friction.ts'
+import { copyPromptNotice, copyToClipboard, onPath, osc52 } from './clipboard.ts'
+import { dismissFinding } from './dismissals.ts'
+import { findLaunchBins, profileOf } from './harness-profile.ts'
 import { resolveRepoRoot, sessionsDbPath } from './paths.ts'
 import { type SessionsScope, sameScope } from './period.ts'
 import { configuredRetention, type RetentionInfo } from './retention.ts'
@@ -71,28 +72,29 @@ function masking(stdout: NodeJS.WriteStream): NodeJS.WriteStream {
   })
 }
 
-/** A `claude` session to start once the TUI has closed (`a` on a row with a prompt). */
-type Launch = { prompt: string; cwd: string } | null
+/** A harness CLI to start once the TUI has closed (`a` on a row with a prompt). */
+type Launch = { bin: string; args: string[]; cwd: string; label: string } | null
 
 type AppProps = {
   initial: TuiSnapshot
   optimize?: boolean
   builder: SnapshotBuilder
   dbPath: string
-  /** Where the app leaves the `claude` launch `a` asked for. */
+  /** Where the app leaves the launch `a` asked for. */
   launch: { current: Launch }
   /** The terminal itself, for the clipboard escape when no clipboard program is found. */
   terminal: NodeJS.WriteStream
 }
 
 /** Copies a prompt; what happened, for the footer. */
-function copyPrompt(prompt: string, terminal: NodeJS.WriteStream): string {
+function copyPrompt(prompt: string, terminal: NodeJS.WriteStream, launch: string | null): string {
   const tool = copyToClipboard(prompt)
-  if (tool) return `Agent prompt copied (${tool}). Paste it into your agent.`
-  try {
-    terminal.write(osc52(prompt))
-  } catch {}
-  return 'Agent prompt sent to the terminal clipboard (OSC 52). If nothing pastes, press a to open claude with it.'
+  if (!tool) {
+    try {
+      terminal.write(osc52(prompt))
+    } catch {}
+  }
+  return copyPromptNotice(tool, launch)
 }
 
 /** The dashboard opened on its Optimize list, first finding selected. */
@@ -119,9 +121,11 @@ function loadedFor(state: TuiState, snapshot: TuiSnapshot): boolean {
 function SessionsTuiApp({ initial, optimize, builder, dbPath, launch, terminal }: AppProps) {
   const { exit } = useApp()
   const { stdout } = useStdout()
-  const [state, setState] = useState<TuiState>(() =>
-    createInitialTuiState(initial, 'dashboard', optimize ? openOptimize(initial) : undefined),
-  )
+  const launchBins = useRef(findLaunchBins((bin) => onPath(bin))).current
+  const [state, setState] = useState<TuiState>(() => ({
+    ...createInitialTuiState(initial, 'dashboard', optimize ? openOptimize(initial) : undefined),
+    launchBins,
+  }))
   const [pulse, setPulse] = useState(0)
   const [repoRoot, setRepoRoot] = useState(initial.repoRoot)
 
@@ -179,7 +183,7 @@ function SessionsTuiApp({ initial, optimize, builder, dbPath, launch, terminal }
     }
   }, [state.quit, exit, builder])
 
-  // Do what an opened dashboard row asked for: copy its prompt, open claude with it, dismiss it.
+  // Do what an opened dashboard row asked for: copy its prompt, open its harness with it, dismiss it.
   const act = state.pendingAct
   const actRepo = state.snapshot.repoRoot
   useEffect(() => {
@@ -187,25 +191,30 @@ function SessionsTuiApp({ initial, optimize, builder, dbPath, launch, terminal }
     let notice: string | null = null
     let quit = false
     if (act.type === 'copyPrompt') {
-      notice = copyPrompt(act.prompt, terminal)
+      notice = copyPrompt(act.prompt, terminal, act.harness && profileOf(act.harness).label)
     } else if (act.type === 'launchAgent') {
-      if (onPath('claude')) {
-        launch.current = { prompt: act.prompt, cwd: actRepo }
+      const profile = profileOf(act.harness)
+      const bin = launchBins[act.harness]
+      if (bin && profile.launch) {
+        launch.current = {
+          bin,
+          args: profile.launch.args(act.prompt),
+          cwd: actRepo,
+          label: profile.label,
+        }
         quit = true
-      } else {
-        notice = `claude is not on PATH. ${copyPrompt(act.prompt, terminal)}`
       }
     } else {
       try {
-        dismissFriction(dbPath, actRepo, act.key, act.reason)
-        notice = `Marked ${act.reason === 'fixed' ? 'fixed' : 'not a problem'}: hidden until it fails again.`
+        dismissFinding(dbPath, actRepo, act.key, act.reason)
+        notice = `Marked ${act.reason === 'fixed' ? 'fixed' : 'not a problem'}: hidden until it happens again.`
         void refresh(true)
       } catch (error) {
         notice = `Could not save the dismissal: ${(error as Error).message}`
       }
     }
     setState((prev) => ({ ...prev, pendingAct: null, notice, quit: prev.quit || quit }))
-  }, [act, actRepo, dbPath, launch, terminal, refresh])
+  }, [act, actRepo, dbPath, launch, launchBins, terminal, refresh])
 
   // Switch project: load the chosen repository and start over on its dashboard.
   useEffect(() => {
@@ -223,7 +232,7 @@ function SessionsTuiApp({ initial, optimize, builder, dbPath, launch, terminal }
       .then((next) => {
         if (!current || !next) return
         setRepoRoot(next.repoRoot)
-        setState(createInitialTuiState(next))
+        setState({ ...createInitialTuiState(next), launchBins })
       })
       .catch(() => {
         if (current) setState((prev) => ({ ...prev, requestedRepoRoot: null }))
@@ -394,7 +403,10 @@ export async function runSessionsTui(options: SessionsTuiOptions): Promise<numbe
   }
   const next = launch.current as Launch
   if (next) {
-    const run = spawnSync('claude', [next.prompt], { stdio: 'inherit', cwd: next.cwd })
+    const run = spawnSync(next.bin, next.args, { stdio: 'inherit', cwd: next.cwd })
+    stdout.write(
+      `\n${next.label} exited. Run reeval sessions optimize to see what is left, or reeval sessions dismiss <id> --reason fixed once a finding is fixed.\n`,
+    )
     return run.status ?? 1
   }
   return 0

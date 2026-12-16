@@ -328,6 +328,6 @@ describe('optimize findings point at their evidence', () => {
       ],
     )
     assert.match(f.agentPrompt ?? '', /`reeval sessions evidence a#1`/)
-    assert.match(f.agentPrompt ?? '', /Confirm the finding against the evidence first/)
+    assert.match(f.agentPrompt ?? '', /Confirm the finding against the evidence/)
   })
 })

@@ -564,7 +564,7 @@ describe('periods in the TUI', () => {
     const frame = renderTuiFrame(createInitialTuiState(snap), 200, colors(false))
     assert.match(
       frame.footer[1] ?? '',
-      /1-9 box {2}· {2}t\/T period {2}· {2}c compare {2}· {2}v versions {2}· {2}p project/,
+      /0-9 box {2}· {2}o optimize {2}· {2}t\/T period {2}· {2}c compare {2}· {2}v versions {2}· {2}p project/,
     )
   })
 
@@ -576,8 +576,8 @@ describe('periods in the TUI', () => {
       footer(100),
       '  ↑↓←→ move  ·  Enter open  ·  t/T period  ·  c compare  ·  v versions  ·  p project  ·  q quit',
     )
-    assert.match(footer(130), /Tab threads {2}· {2}r refresh {2}· {2}q quit$/)
-    assert.doesNotMatch(footer(130), /1-9 box/)
+    assert.match(footer(130), /o optimize {2}·.*Tab threads {2}· {2}q quit$/)
+    assert.doesNotMatch(footer(130), /0-9 box/)
   })
 })
 

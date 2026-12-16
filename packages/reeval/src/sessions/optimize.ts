@@ -6,12 +6,22 @@
 // the rules compare against (package scripts, MCP config, transcript paths).
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Price } from '../prices.ts'
 import { formatDuration, plural } from '../text.ts'
 import { isFailed, isToolEvent, parseCommand } from './calls.ts'
+import type { FindingDismissal } from './dismissals.ts'
 import { listSliceTurns, openEvidenceDb } from './evidence.ts'
+import { findingPrompt } from './finding-prompt.ts'
+import { frictionGuidance } from './guidance.ts'
+import {
+  commandPrefixFor,
+  perHarness,
+  permissionAdvice,
+  profilesOf,
+  readsSkill,
+} from './harness-profile.ts'
 import {
   type FrictionItem,
   fingerprintCommand,
@@ -22,12 +32,13 @@ import {
   type ThrashHit,
 } from './insights.ts'
 import { pricingModelId, type SessionPricer } from './pricing.ts'
-import type {
-  ContextFileSnapshot,
-  NormalizedEvent,
-  SessionHarness,
-  SessionRecord,
-  SessionTurnRecord,
+import {
+  type ContextFileSnapshot,
+  type NormalizedEvent,
+  SESSION_HARNESSES,
+  type SessionHarness,
+  type SessionRecord,
+  type SessionTurnRecord,
 } from './types.ts'
 
 /** A finding costing at least this much USD over the period is high severity. */
@@ -70,12 +81,14 @@ export type FindingRule =
   | 'eager-context'
   | 'oversized-rules'
   | 'unread-skills'
+  | 'unloaded-skills'
   | 'unread-docs'
   | 'reread'
   | 'unused-mcp'
   | 'wrong-script'
   | 'command-not-found'
   | 'permission-denied'
+  | 'harness-policy'
   | 'wrong-cwd'
   | 'recurring-failure'
   | 'retry-loop'
@@ -162,6 +175,19 @@ export type Finding = {
   evidence: FindingEvidence[]
   /** For a friction finding, the `frictionKey` of each friction item it merges. */
   frictionKeys?: string[]
+  /**
+   * A mechanical fix as changes to files: one per harness when the file differs by harness
+   * (`harness` set), or one for every harness (`harness` null). Empty for a judgment fix.
+   */
+  actions: FindingAction[]
+}
+
+export type FindingAction = {
+  /** The harness the change is for; null when it applies to every harness. */
+  harness: SessionHarness | null
+  /** The file or setting it changes. */
+  target: string
+  change: string
 }
 
 export type OptimizeSummary = {
@@ -175,14 +201,25 @@ export type OptimizeSummary = {
    */
   usd: number | null
   timeMs: number
-  /** 100 less 15, 7 or 3 points per high, medium or low finding, the penalty capped at 80. */
-  score: number
-  grade: 'A' | 'B' | 'C' | 'D' | 'F'
+  /**
+   * 100 less 15, 7 or 3 points per high, medium or low finding, the penalty capped at 80. Null
+   * with no sessions in the window, which leave nothing to grade.
+   */
+  score: number | null
+  grade: 'A' | 'B' | 'C' | 'D' | 'F' | null
 }
 
 export type OptimizeReport = {
   findings: Finding[]
   summary: OptimizeSummary
+  /** Findings left out because the user dismissed them and they haven't happened since. */
+  dismissed: DismissedFinding[]
+}
+
+export type DismissedFinding = FindingDismissal & {
+  id: string
+  /** For a friction finding, the `frictionKey` of each friction item it merges. */
+  frictionKeys?: string[]
 }
 
 export type McpServer = { name: string; configPath: string; harness: SessionHarness }
@@ -210,6 +247,8 @@ export type OptimizeInput = {
   snapshotFiles: readonly ContextFileSnapshot[]
   pricer: SessionPricer
   env: OptimizeEnvironment
+  /** The repository's dismissed findings, by id. */
+  dismissals?: ReadonlyMap<string, FindingDismissal>
 }
 
 export const emptyOptimizeEnvironment = (): OptimizeEnvironment => ({
@@ -310,13 +349,12 @@ function detectPackageManager(repoRoot: string): OptimizeEnvironment['packageMan
   return existsSync(join(repoRoot, 'package.json')) ? 'npm' : null
 }
 
-/** MCP servers configured in the repo's `.mcp.json` (Claude Code) and `.cursor/mcp.json`. */
+/** MCP servers configured in each harness's repo MCP config (`.mcp.json`, `.cursor/mcp.json`). */
 export function readMcpServers(repoRoot: string): McpServer[] {
   const out: McpServer[] = []
-  const configs: Array<[string, SessionHarness]> = [
-    ['.mcp.json', 'claude-code'],
-    ['.cursor/mcp.json', 'cursor'],
-  ]
+  const configs = profilesOf(SESSION_HARNESSES).flatMap((p) =>
+    p.mcpConfig.map((path) => [path, p.harness] as const),
+  )
   for (const [configPath, harness] of configs) {
     const json = readJson(join(repoRoot, configPath))
     if (!isRecord(json) || !isRecord(json.mcpServers)) continue
@@ -402,8 +440,13 @@ function severityOf(cost: FindingCost): FindingSeverity {
   return 'low'
 }
 
+/** The target `ln -s` takes for a link at `link` to `target`, both repo-relative. */
+const relativeLink = (link: string, target: string): string =>
+  posix.relative(posix.dirname(link), target)
+
 /** Whether a context file loads for a harness, by the directory it lives in. */
 function loadsFor(f: ContextFileSnapshot, harness: SessionHarness): boolean {
+  if (f.kind === 'skill') return readsSkill(harness, f.path)
   const lower = f.path.toLowerCase()
   if (lower.startsWith('.cursor/') || lower === '.cursorrules') return harness === 'cursor'
   if (lower.startsWith('.claude/') || lower === 'claude.md') return harness === 'claude-code'
@@ -416,6 +459,45 @@ const eagerFor = (f: ContextFileSnapshot, harness: SessionHarness): number =>
     : harness === 'cursor'
       ? f.eagerTokensCursor
       : f.eagerTokensClaude
+
+/**
+ * Whether a dismissed finding happened again since it was dismissed: a friction finding failed
+ * again, a session behind it started later, or, for a finding with no sessions marked fixed, any
+ * session started later and it is still found. One marked not a problem with no sessions stays
+ * hidden.
+ */
+function recurred(
+  input: OptimizeInput,
+  d: FindingDismissal,
+  refs: ReadonlyArray<{ sessionId: string }>,
+  frictionKeys: readonly string[] | undefined,
+  startedAt: ReadonlyMap<string, number>,
+): boolean {
+  const at = Date.parse(d.at)
+  if (frictionKeys?.length) {
+    return input.insights.friction.some(
+      (i) =>
+        frictionKeys.includes(frictionKey(i.kind, i.fingerprint, i.errorSig)) &&
+        Date.parse(i.lastSeen) > at,
+    )
+  }
+  if (refs.length) return refs.some((r) => (startedAt.get(r.sessionId) ?? 0) > at)
+  return d.reason === 'fixed' && [...startedAt.values()].some((t) => t > at)
+}
+
+/** The harnesses of the sessions behind `refs`; with none, every harness with sessions here. */
+function harnessesOf(
+  input: OptimizeInput,
+  refs: ReadonlyArray<{ sessionId: string }>,
+): SessionHarness[] {
+  const byId = new Map(input.sessions.map((s) => [s.sessionId, s.harness]))
+  const found = new Set<SessionHarness>()
+  for (const r of refs) {
+    const h = byId.get(r.sessionId)
+    if (h) found.add(h)
+  }
+  return [...(found.size ? found : new Set(input.sessions.map((s) => s.harness)))]
+}
 
 class SessionRefs {
   private readonly byId: Map<string, SessionRecord>
@@ -457,43 +539,17 @@ class SessionRefs {
 export const evidenceCommand = (sessionId: string, turn: number | null): string =>
   `reeval sessions evidence ${sessionId}${turn !== null ? `#${turn}` : ''}`
 
-function evidenceLines(sessions: readonly FindingSession[]): string[] {
-  return sessions.map((s) => {
-    const where = s.turn !== null ? `turn ${s.turn}` : 'whole session'
-    const file = s.transcriptPath ?? '(transcript path unknown)'
-    return `- ${s.harness} session ${s.sessionId}, ${where}: \`${evidenceCommand(s.sessionId, s.turn)}\` (transcript: ${file})`
-  })
-}
-
-/** A prompt for an agent that must read transcripts to find a cause. */
-function agentPrompt(
-  repoRoot: string,
-  what: string,
-  sessions: readonly FindingSession[],
-  ask: string,
-): string {
-  return [
-    `In ${repoRoot}, reeval sessions found: ${what}`,
-    '',
-    'Read the evidence for each session below with the command shown (turn N is the Nth prompt the user sent in that session). It prints the turn’s prompt, the agent’s last reply and its failing calls with their errors, from a copy reeval kept or from the transcript while it exists. Open the raw transcript only if that is not enough.',
-    ...evidenceLines(sessions),
-    '',
-    ask,
-    'Confirm the finding against the evidence first, and dismiss it if the evidence shows normal work.',
-    'Propose the smallest change to AGENTS.md, CLAUDE.md, a rule, a skill or a script that would prevent it, and say which sessions it would have helped. Do not change code for the original tasks.',
-  ].join('\n')
-}
-
 /** Per-session data more than one rule needs, computed once. */
 type Shared = {
   /** Each session's thrash hits. */
   thrash: ReadonlyMap<string, readonly ThrashHit[]>
 }
 
-type Draft = Omit<Finding, 'severity' | 'sessions' | 'sessionCount' | 'evidence'> & {
+type Draft = Omit<Finding, 'severity' | 'sessions' | 'sessionCount' | 'evidence' | 'actions'> & {
+  actions?: FindingAction[]
   refs: Array<{ sessionId: string; turn: number | null }>
-  /** Builds the prompt once the capped sessions are known. */
-  prompt?: (sessions: readonly FindingSession[]) => string
+  /** For a judgment finding, what an agent should look for in the evidence. */
+  ask?: string
 }
 
 // --- Context rules -----------------------------------------------------------------------------
@@ -647,6 +703,47 @@ function contextRules(input: OptimizeInput, shared: Shared): Draft[] {
     })
   }
 
+  // Skills in a directory a harness with sessions here never reads: the agent can't use them.
+  const skillDir = (path: string) => /^(.*?\/skills)\//i.exec(path)?.[1] ?? null
+  const byDir = new Map<string, ContextFileSnapshot[]>()
+  for (const f of snapshotFiles) {
+    const dir = f.kind === 'skill' ? skillDir(f.path) : null
+    if (dir) byDir.set(dir, [...(byDir.get(dir) ?? []), f])
+  }
+  for (const [dir, files] of byDir) {
+    const blind = profilesOf(new Set(sessions.map((s) => s.harness))).filter(
+      (p) =>
+        !files.some((f) => readsSkill(p.harness, f.path)) &&
+        sessions.filter((s) => s.harness === p.harness).length >= UNREAD_MIN_SESSIONS,
+    )
+    if (!blind.length) continue
+    const missed = sessions.filter((s) => blind.some((p) => p.harness === s.harness))
+    drafts.push({
+      id: `unloaded-skills:${dir}`,
+      rule: 'unloaded-skills',
+      area: 'context',
+      group: 'fix-now',
+      title: `${plural(files.length, 'skill')} in ${dir} that ${blind.map((p) => p.label).join(' and ')} never ${blind.length > 1 ? 'load' : 'loads'}`,
+      detail: `${blind.map((p) => `${p.label} reads skills from ${p.skillDirs.join(', ')}`).join('. ')}, so ${plural(missed.length, 'session')} here could not use these.`,
+      cost: { tokens: null, usd: null, timeMs: null, basis: 'measured' },
+      refs: [],
+      files: files.map((f) => ({
+        path: f.path,
+        tokens: null,
+        usd: null,
+        ...(f.skillName ? { note: `skill ${f.skillName}` } : {}),
+      })),
+      commands: [],
+      fixKind: 'mechanical',
+      fix: perHarness(
+        blind,
+        (p) =>
+          `Link ${p.skillDirs[0]} to ${dir} (\`ln -s ${relativeLink(p.skillDirs[0] as string, dir)} ${p.skillDirs[0]}\`), or move the skills into ${p.skillDirs[0]}.`,
+      ),
+      agentPrompt: null,
+    })
+  }
+
   // Unread docs: no per-turn cost, but dead weight for whoever maintains them.
   const docs = snapshotFiles.filter(
     (f) => (f.kind === 'doc' || f.kind === 'spec_doc') && f.lazyTokens > 0 && unread(f),
@@ -724,13 +821,7 @@ function contextRules(input: OptimizeInput, shared: Shared): Draft[] {
       fixKind: 'judgment',
       fix: `If ${path} is long, split it or put the fact agents keep looking up in a rule. If it is short, the agent lost it to compaction or a subagent re-read it.`,
       agentPrompt: null,
-      prompt: (ss) =>
-        agentPrompt(
-          input.repoRoot,
-          what,
-          ss,
-          `Find what the agent looked for each time it re-read ${path}.`,
-        ),
+      ask: `Find what the agent looked for each time it re-read ${path}.`,
     })
   }
 
@@ -866,15 +957,15 @@ const MISSING_SCRIPT_RE =
   /ERR_PNPM_NO_SCRIPT|\bmissing (?:script|<value>)(?::|\s*$)|\bcommand (?:<str>|"[^"]*"|'[^']*') not found|couldn'?t find a (?:script|<value>)|(?:\bscript|<value>) not found:? (?:<str>|"|')|command not found|is not recognized as/i
 const HARNESS_DENIED_RE = /permission to use|requires approval|not allowed|was blocked|denied by/i
 
-/** The Claude Code permission rule matching a command fingerprint: `Bash(gh pr view:*)`. */
-export function permissionRuleFor(fingerprint: string): string {
-  const first = fingerprint.split(' ; ')[0] ?? fingerprint
-  const words: string[] = []
-  for (const w of first.split(' ')) {
-    if (w === '<arg>' || w.startsWith('-')) break
-    words.push(w)
-  }
-  return `Bash(${words.join(' ') || first}:*)`
+export { commandPrefixFor }
+
+/** The Claude Code permission rule for a fingerprint, `Bash(gh pr view *)`; null when none is narrow. */
+export function permissionRuleFor(
+  fingerprint: string,
+  errorSig: string | null = null,
+): string | null {
+  const prefix = commandPrefixFor(fingerprint, errorSig)
+  return prefix ? `Bash(${prefix} *)` : null
 }
 
 type Ref = { sessionId: string; turn: number | null }
@@ -882,7 +973,12 @@ type Ref = { sessionId: string; turn: number | null }
 /** One friction finding's target, merged over the friction items that map to it. */
 type FrictionGroup = {
   id: string
-  rule: 'wrong-script' | 'command-not-found' | 'permission-denied' | 'recurring-failure'
+  rule:
+    | 'wrong-script'
+    | 'command-not-found'
+    | 'permission-denied'
+    | 'harness-policy'
+    | 'recurring-failure'
   first: FrictionItem
   run: { pm: string; script: string } | null
   failures: number
@@ -938,6 +1034,9 @@ function frictionRules(input: OptimizeInput): Draft[] {
     ) {
       rule = 'command-not-found'
       id = `command-not-found:${f.fingerprint.split(' ')[0] ?? f.fingerprint}`
+    } else if (f.failureKind === 'policy') {
+      rule = 'harness-policy'
+      id = `harness-policy:${f.fingerprint}`
     } else if (
       f.failureKind === 'denied' ||
       (f.failureKind === null && f.errorSig && HARNESS_DENIED_RE.test(f.errorSig))
@@ -976,7 +1075,6 @@ function frictionRules(input: OptimizeInput): Draft[] {
     const f = g.first
     const sessionCount = new Set(g.refs.map((r) => r.sessionId)).size || f.sessions
     const times = `failed ${plural(g.failures, 'time')} in ${plural(sessionCount, 'session')}`
-    const sig = g.sigs.size === 1 ? ` (${[...g.sigs][0]})` : ''
     const base = {
       id: g.id,
       rule: g.rule,
@@ -1022,7 +1120,7 @@ function frictionRules(input: OptimizeInput): Draft[] {
         ...base,
         group: 'fix-now',
         title: `\`${program}\` not found in agent shells: ${times}`,
-        detail: `${fps}${sig}.${local ? ` It is in node_modules/.bin, so it needs \`${exec}\`.` : ''}`,
+        detail: `${fps}.${local ? ` It is in node_modules/.bin, so it needs \`${exec}\`.` : ''}`,
         fixKind: 'mechanical',
         fix: local
           ? `Add to AGENTS.md: "Run ${program} through \`${exec} ${program}\`", or add a package script for it.`
@@ -1031,35 +1129,45 @@ function frictionRules(input: OptimizeInput): Draft[] {
       }
     }
 
-    if (g.rule === 'permission-denied') {
-      const rule = f.kind === 'shell' ? permissionRuleFor(f.fingerprint) : f.fingerprint
+    if (g.rule === 'harness-policy') {
       return {
         ...base,
-        group: 'fix-now',
-        title: `\`${f.fingerprint}\` blocked by permissions: ${times}`,
-        detail: `The harness, a hook, a sandbox or the user refused the call${sig}, and agents kept trying it.`,
+        group: 'fyi',
+        title: `\`${f.fingerprint}\` refused by harness policy: ${times}`,
+        detail: `The harness itself refused the call: a hook, the auto mode classifier or a blocked pattern. No allowlist entry changes that.`,
         fixKind: 'mechanical',
-        fix: `If it is safe, add "${rule}" to permissions.allow in .claude/settings.json (or Cursor's allowlist). If not, add it to permissions.deny and say in AGENTS.md what to run instead.`,
+        fix: 'Nothing to allowlist. If agents keep trying it, say in AGENTS.md what to do instead; otherwise dismiss it.',
         agentPrompt: null,
       }
     }
 
-    const what = `\`${f.fingerprint}\` ${times}${sig}`
+    if (g.rule === 'permission-denied') {
+      const profiles = profilesOf(harnessesOf(input, g.refs))
+      const advice = profiles.map((p) => ({ p, ...permissionAdvice(p, f) }))
+      return {
+        ...base,
+        group: 'fix-now',
+        title: `\`${f.fingerprint}\` blocked by permissions: ${times}`,
+        detail: `A permission rule, a sandbox or the user refused the call, and agents kept trying it.`,
+        fixKind: 'mechanical',
+        fix: perHarness(profiles, (p) => {
+          const a = advice.find((x) => x.p === p)
+          return `${a?.allow} ${a?.deny}`
+        }),
+        actions: advice.map((a) => ({ harness: a.p.harness, target: a.target, change: a.allow })),
+        agentPrompt: null,
+      }
+    }
+
     return {
       ...base,
       group: 'habits',
-      title: what,
+      title: `\`${f.fingerprint}\` ${times}`,
       detail: `Seen on ${plural(f.days, 'day')}, last ${f.lastSeen.slice(0, 16).replace('T', ' ')}.${f.kind === 'tool' ? ' A tool call, not a shell command.' : ''}`,
       fixKind: 'judgment',
       fix: f.hint,
       agentPrompt: null,
-      prompt: (ss) =>
-        agentPrompt(
-          input.repoRoot,
-          what,
-          ss,
-          'Find what made the call fail each time, and whether a rule, doc or skill sent the agent down this path. Dismiss it if the failures are the task itself (fixing a test it broke).',
-        ),
+      ask: 'Find what made the call fail each time, and whether a rule, doc or skill sent the agent down this path.',
     }
   })
 }
@@ -1216,15 +1324,9 @@ function thrashRules(input: OptimizeInput, shared: Shared): Draft[] {
           ? `Document what to check before rerunning \`${g.target}\` (a log, a prerequisite, a faster narrower command).`
           : `Document how ${g.target} is validated, with the narrowest fast check for it.`,
         agentPrompt: null,
-        prompt: (ss) =>
-          agentPrompt(
-            input.repoRoot,
-            what,
-            ss,
-            loop
-              ? 'Find why the command failed and why the agent expected a rerun to pass.'
-              : 'Find what check kept failing after each edit and what the agent misunderstood about it.',
-          ),
+        ask: loop
+          ? 'Find why the command failed and why the agent expected a rerun to pass.'
+          : 'Find what check kept failing after each edit and what the agent misunderstood about it.',
       }
     })
 }
@@ -1307,13 +1409,7 @@ function timeRules(input: OptimizeInput): Draft[] {
       fixKind: 'judgment',
       fix: 'Trim always-loaded context, split big asks into smaller turns, or use a lower reasoning effort for routine work.',
       agentPrompt: null,
-      prompt: (ss) =>
-        agentPrompt(
-          input.repoRoot,
-          what,
-          ss,
-          'For each turn, find what the model spent its time on (long reasoning, rewriting large files, re-planning) and what in the prompt or context invited it.',
-        ),
+      ask: 'For each turn, find what the model spent its time on (long reasoning, rewriting large files, re-planning) and what in the prompt or context invited it.',
     })
   }
   return drafts
@@ -1372,7 +1468,7 @@ function tokenRules(input: OptimizeInput): Draft[] {
       files: [],
       commands: [],
       fixKind: 'mechanical',
-      fix: 'The cache breaks when the start of the prompt changes: editing rules or CLAUDE.md mid-session, switching models, or pausing past the cache lifetime. Keep those stable within a session.',
+      fix: 'The cache breaks when the start of the prompt changes: editing rules files mid-session, switching models, or pausing past the cache lifetime. Keep those stable within a session.',
       agentPrompt: null,
     })
   }
@@ -1393,11 +1489,14 @@ function gradeOf(score: number): OptimizeSummary['grade'] {
   return 'F'
 }
 
-/** Orders findings: group, then severity, then USD where priced, then time lost. */
+/**
+ * Orders findings: severity, then group, then USD where priced, then time lost. Severity leads, so
+ * a cheap fix-now finding never ranks above an expensive habit.
+ */
 export function compareFindings(a: Finding, b: Finding): number {
   return (
-    GROUP_ORDER[a.group] - GROUP_ORDER[b.group] ||
     SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
+    GROUP_ORDER[a.group] - GROUP_ORDER[b.group] ||
     (b.cost.usd ?? -1) - (a.cost.usd ?? -1) ||
     (b.cost.timeMs ?? -1) - (a.cost.timeMs ?? -1) ||
     (b.cost.tokens ?? -1) - (a.cost.tokens ?? -1) ||
@@ -1444,17 +1543,50 @@ export function computeOptimize(input: OptimizeInput): OptimizeReport {
   ]
   const seen = new Set<string>()
   const findings: Finding[] = []
-  for (const { refs: r, prompt, ...d } of drafts) {
+  const asks = new Map<string, string | null>()
+  const dismissed: DismissedFinding[] = []
+  const startedAt = new Map(input.sessions.map((s) => [s.sessionId, Date.parse(s.startedAt)]))
+  for (const { refs: r, ask, ...d } of drafts) {
     if (seen.has(d.id)) continue
     seen.add(d.id)
+    const dismissal = input.dismissals?.get(d.id)
+    if (dismissal && !recurred(input, dismissal, r, d.frictionKeys, startedAt)) {
+      dismissed.push({
+        id: d.id,
+        ...dismissal,
+        ...(d.frictionKeys ? { frictionKeys: d.frictionKeys } : {}),
+      })
+      continue
+    }
+    asks.set(d.id, ask ?? null)
     const { sessions, count } = refs.list(r)
     findings.push({
       ...d,
       severity: severityOf(d.cost),
+      actions: d.actions ?? [],
       sessions,
       sessionCount: count,
-      agentPrompt: prompt ? prompt(sessions) : d.agentPrompt,
       evidence: sessions.map((x) => findingEvidence(input, x)),
+    })
+  }
+  // Every finding gets a prompt, built once every finding is known: a friction finding's
+  // guidance reads the finding itself.
+  for (const f of findings) {
+    const item = input.insights.friction.find((i) =>
+      f.frictionKeys?.includes(frictionKey(i.kind, i.fingerprint, i.errorSig)),
+    )
+    const harnesses = harnessesOf(input, f.sessions)
+    f.agentPrompt = findingPrompt({
+      repoRoot: input.repoRoot,
+      id: f.id,
+      title: f.title,
+      detail: f.detail,
+      fixKind: f.fixKind,
+      fix: f.fix,
+      evidence: f.evidence,
+      profiles: profilesOf(harnesses),
+      ask: asks.get(f.id) ?? null,
+      guidance: item ? frictionGuidance(item, findings, harnesses) : null,
     })
   }
   findings.sort(compareFindings)
@@ -1466,9 +1598,12 @@ export function computeOptimize(input: OptimizeInput): OptimizeReport {
     byGroup[f.group]++
     if (f.rule !== 'eager-context') usd = addUsd(usd, f.cost.usd)
     timeMs += f.cost.timeMs ?? 0
-    if (f.rule !== 'eager-context') penalty += SEVERITY_PENALTY[f.severity]
+    // The eager bill sums the other context findings; harness policy is nothing the repo can fix.
+    if (f.rule !== 'eager-context' && f.rule !== 'harness-policy') {
+      penalty += SEVERITY_PENALTY[f.severity]
+    }
   }
-  const score = 100 - Math.min(80, penalty)
+  const score = input.sessions.length ? 100 - Math.min(80, penalty) : null
   return {
     findings,
     summary: {
@@ -1479,8 +1614,9 @@ export function computeOptimize(input: OptimizeInput): OptimizeReport {
       usd: roundUsd(usd),
       timeMs,
       score,
-      grade: gradeOf(score),
+      grade: score === null ? null : gradeOf(score),
     },
+    dismissed,
   }
 }
 
@@ -1505,72 +1641,4 @@ export function formatFindingCost(cost: FindingCost): string {
   }
   if (cost.timeMs !== null) parts.push(`${est}${formatDuration(cost.timeMs)}`)
   return parts.join(' · ')
-}
-
-/** Plain-text report for `reeval sessions optimize --plain`. */
-export function formatOptimizeReport(
-  r: OptimizeReport,
-  header: { repoRoot: string; window: string; sessions: number },
-): string {
-  const s = r.summary
-  const lines = [
-    `reeval sessions optimize: ${header.repoRoot}`,
-    `${header.window}, ${plural(header.sessions, 'session')}`,
-    '',
-  ]
-  if (!r.findings.length) {
-    lines.push(
-      header.sessions
-        ? 'No findings. Nothing in these sessions points at a fix.'
-        : 'No sessions recorded in this window.',
-    )
-    return lines.join('\n')
-  }
-  const totals = [
-    s.usd !== null ? `~$${s.usd.toFixed(2)}` : null,
-    s.timeMs ? `${formatDuration(s.timeMs)} active time` : null,
-  ].filter(Boolean)
-  lines.push(
-    `Setup grade ${s.grade} (${s.score}/100)  ·  ${plural(s.findings, 'finding')}${totals.length ? ` accounting for ${totals.join(' and ')}` : ''}  ·  ${s.measured} measured, ${s.estimated} estimated`,
-  )
-  for (const group of ['fix-now', 'habits', 'fyi'] as const) {
-    const list = r.findings.filter((f) => f.group === group)
-    if (!list.length) continue
-    lines.push('', `${GROUP_TITLES[group]} (${list.length})`)
-    for (const f of list) {
-      const cost = formatFindingCost(f.cost)
-      lines.push(
-        '',
-        `  [${f.severity}] ${f.title}`,
-        `    id: ${f.id}${cost ? `  ·  ${cost} (${f.cost.basis})` : ''}`,
-      )
-      lines.push(`    ${f.detail}`)
-      for (const file of f.files.slice(0, 5)) {
-        const fc = formatFindingCost({
-          tokens: file.tokens,
-          usd: file.usd,
-          timeMs: null,
-          basis: f.cost.basis,
-        })
-        lines.push(`    · ${file.path}${fc ? `  ${fc}` : ''}${file.note ? `  (${file.note})` : ''}`)
-      }
-      if (f.files.length > 5) lines.push(`    · +${f.files.length - 5} more`)
-      for (const c of f.commands.slice(0, 2)) lines.push(`    $ ${c}`)
-      if (f.sessionCount) {
-        const ids = f.sessions
-          .slice(0, 3)
-          .map((x) => `${x.sessionId.slice(0, 8)}${x.turn !== null ? `#${x.turn}` : ''}`)
-        lines.push(
-          `    sessions (${f.sessionCount}): ${ids.join(', ')}${f.sessionCount > 3 ? ', …' : ''}`,
-        )
-      }
-      lines.push(`    fix: ${f.fix}`)
-      if (f.agentPrompt) {
-        lines.push(
-          `    agent prompt: reeval sessions optimize --json | jq -r '.findings[] | select(.id == "${f.id}") | .agentPrompt'`,
-        )
-      }
-    }
-  }
-  return lines.join('\n')
 }

@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { calledSkill, ran, searched, wrote } from '../src/grade/match.ts'
 import { defineSessionSpec, ranAfterLastEdit, script } from '../src/sessions/define.ts'
+import { fingerprintCommand } from '../src/sessions/insights.ts'
 import { sanitizeCommand } from '../src/sessions/paths.ts'
 import { evaluateSessionAgainstSpec, evaluateSpec } from '../src/sessions/spec.ts'
 import {
@@ -103,7 +104,27 @@ describe('recorded sessions as grader turns', () => {
   test('sanitizeCommand drops heredoc bodies before folding the command onto one line', () => {
     assert.equal(
       sanitizeCommand(`cat > notes.md <<'EOF'\nrun pnpm test:features\nEOF\npnpm lint`),
-      `cat > notes.md <<'EOF' pnpm lint`,
+      `cat > notes.md <<'EOF' ; pnpm lint`,
+    )
+  })
+
+  test('sanitizeCommand keeps the command after a heredoc its own segment', () => {
+    const raw = `cd /x && cat > /tmp/s.ts <<'EOF'\nconsole.log(1)\nEOF\nnode --experimental-strip-types /tmp/s.ts`
+    const clean = sanitizeCommand(raw)
+    assert.equal(
+      clean,
+      `cd /x && cat > /tmp/s.ts <<'EOF' ; node --experimental-strip-types /tmp/s.ts`,
+    )
+    assert.equal(fingerprintCommand(clean), 'cat ; node --experimental-strip-types s.ts')
+  })
+
+  test('sanitizeCommand joins continued lines and keeps line breaks inside quotes', () => {
+    assert.equal(sanitizeCommand('pnpm test \\\n  --run'), 'pnpm test --run')
+    assert.equal(sanitizeCommand('git status &&\ngit diff'), 'git status && git diff')
+    assert.equal(sanitizeCommand(`git commit -m "one\ntwo"`), 'git commit -m "one two"')
+    assert.equal(
+      sanitizeCommand('for f in a b; do\necho $f\ndone'),
+      'for f in a b; do echo $f ; done',
     )
   })
 

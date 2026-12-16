@@ -228,6 +228,73 @@ describe('context findings', () => {
     assert.ok(!read.findings.some((f) => f.id === 'unread-skills'))
   })
 
+  test('skills in a directory Claude Code never reads are not unread, but unloaded', () => {
+    const skill = file({
+      path: '.agents/skills/deploy/SKILL.md',
+      kind: 'skill',
+      skillName: 'deploy',
+      eagerTokensClaude: 100,
+      eagerTokensCursor: 100,
+      lazyTokens: 2_000,
+    })
+    const r = run({ sessions: sessions(UNREAD_MIN_SESSIONS, { turns: 4 }), files: [skill] })
+    assert.ok(!r.findings.some((f) => f.id === 'unread-skills'), 'Claude Code could not load it')
+    const eager = r.findings.find((f) => f.id === 'eager-context')
+    assert.ok(!eager?.files.some((f) => f.path === skill.path), 'no eager cost for Claude Code')
+    const unloaded = byId(r.findings, 'unloaded-skills:.agents/skills')
+    assert.match(unloaded.title, /Claude Code never loads/)
+    assert.match(unloaded.fix, /ln -s \.\.\/\.agents\/skills \.claude\/skills/)
+
+    // Cursor reads .agents/skills, so for Cursor sessions the skill is merely unread.
+    const cursor = run({
+      sessions: sessions(UNREAD_MIN_SESSIONS, { turns: 4, harness: 'cursor' }),
+      files: [skill],
+    })
+    assert.ok(cursor.findings.some((f) => f.id === 'unread-skills'))
+    assert.ok(!cursor.findings.some((f) => f.rule === 'unloaded-skills'))
+  })
+
+  test('a permission fix names the allowlist of each harness behind the finding', () => {
+    const sig = 'permission to use <value> with command <value> has been denied'
+    const denied = (cmd: string) => shell(cmd, { ok: false, errorSig: sig, failureKind: 'denied' })
+    const cursorOnly = run({
+      sessions: sessions(2, { harness: 'cursor' }),
+      events: { s0: [denied('gh pr merge 1')], s1: [denied('gh pr merge 2')] },
+    })
+    const c = byId(cursorOnly.findings, 'permission-denied:gh pr merge <arg>')
+    assert.match(c.fix, /"gh pr merge" to terminalAllowlist in \.cursor\/permissions\.json/)
+    assert.doesNotMatch(c.fix, /\.claude|Bash\(/)
+    assert.deepEqual(
+      c.actions.map((a) => [a.harness, a.target]),
+      [['cursor', '.cursor/permissions.json']],
+    )
+
+    const mixed = run({
+      sessions: [...sessions(1), session({ sessionId: 's1', harness: 'cursor' })],
+      events: { s0: [denied('gh pr merge 1')], s1: [denied('gh pr merge 2')] },
+    })
+    const m = byId(mixed.findings, 'permission-denied:gh pr merge <arg>')
+    assert.match(m.fix, /^Claude Code: If it is safe, add "Bash\(gh pr merge \*\)"/)
+    assert.match(m.fix, /Cursor: If it is safe, add "gh pr merge" to terminalAllowlist/)
+    assert.equal(m.actions.length, 2)
+  })
+
+  test('every finding has an agent prompt; a mechanical one applies its fix as stated', () => {
+    const r = run({
+      sessions: sessions(2),
+      files: [file({ path: 'CLAUDE.md', kind: 'rules', eagerTokensClaude: 5_000 })],
+    })
+    assert.ok(r.findings.length)
+    for (const f of r.findings) assert.ok(f.agentPrompt, f.id)
+    const big = byId(r.findings, 'oversized-rules:CLAUDE.md')
+    assert.match(big.agentPrompt ?? '', /The fix: Split CLAUDE\.md/)
+    assert.match(big.agentPrompt ?? '', /Apply exactly that change/)
+    assert.match(
+      big.agentPrompt ?? '',
+      /reeval sessions dismiss oversized-rules:CLAUDE\.md --reason fixed/,
+    )
+  })
+
   test('prices re-reads of an unchanged file once at the cache-write rate', () => {
     const read = (): NormalizedEvent => ({
       type: 'file_read',
@@ -416,7 +483,7 @@ describe('friction findings', () => {
       },
     })
     const f = byId(r.findings, 'permission-denied:gh pr merge <arg> --squash')
-    assert.match(f.fix, /"Bash\(gh pr merge:\*\)"/)
+    assert.match(f.fix, /"Bash\(gh pr merge \*\)"/)
   })
 
   test('hands other recurring failures to an agent with the transcripts to read', () => {
@@ -436,7 +503,7 @@ describe('friction findings', () => {
     assert.equal(f.cost.basis, 'measured')
     assert.match(
       f.agentPrompt ?? '',
-      /session s0, turn 3: `reeval sessions evidence s0#3` \(transcript: \/t\/s0\.jsonl\)/,
+      /- `reeval sessions evidence s0#3` \(transcript: \/t\/s0\.jsonl\)/,
     )
   })
 })
@@ -583,7 +650,7 @@ describe('token findings', () => {
 })
 
 describe('ranking', () => {
-  test('orders by group, then severity, then cost', () => {
+  test('orders by severity, then group, then cost', () => {
     const r = run({
       sessions: [session({ sessionId: 'a', turns: 2_000 })],
       files: [
@@ -595,17 +662,27 @@ describe('ranking', () => {
       },
     })
     const ids = r.findings.map((f) => f.id)
-    assert.deepEqual(ids.slice(0, 2), ['oversized-rules:CLAUDE.md', 'oversized-rules:AGENTS.md'])
-    assert.equal(ids[ids.length - 1], 'eager-context')
+    const rank = { high: 0, medium: 1, low: 2 } as const
+    const severities = r.findings.map((f) => rank[f.severity])
+    assert.deepEqual(
+      severities,
+      [...severities].sort((a, b) => a - b),
+      ids.join(', '),
+    )
+    assert.equal(ids[0], 'oversized-rules:CLAUDE.md')
     assert.equal(byId(r.findings, 'oversized-rules:CLAUDE.md').severity, 'high')
+    // A cheap fix-now finding no longer ranks above a costlier FYI one.
+    assert.equal(byId(r.findings, 'eager-context').severity, 'high')
+    assert.ok(ids.indexOf('eager-context') < ids.indexOf('oversized-rules:AGENTS.md'))
     assert.ok(r.summary.usd !== null && r.summary.usd > 0)
     assert.equal(r.summary.byGroup['fix-now'], 2)
   })
 
-  test('no sessions, no findings, grade A', () => {
+  test('no sessions, no findings and no grade', () => {
     const r = run({ sessions: [] })
     assert.deepEqual(r.findings, [])
-    assert.equal(r.summary.grade, 'A')
+    assert.equal(r.summary.grade, null)
+    assert.equal(r.summary.score, null)
   })
 })
 
@@ -632,8 +709,22 @@ describe('helpers', () => {
   })
 
   test('permissionRuleFor keeps the command words before the first argument', () => {
-    assert.equal(permissionRuleFor('gh pr merge <arg> --squash'), 'Bash(gh pr merge:*)')
-    assert.equal(permissionRuleFor('pnpm lint'), 'Bash(pnpm lint:*)')
+    assert.equal(permissionRuleFor('gh pr merge <arg> --squash'), 'Bash(gh pr merge *)')
+    assert.equal(permissionRuleFor('pnpm lint'), 'Bash(pnpm lint *)')
+    assert.equal(permissionRuleFor('cat <arg>'), 'Bash(cat *)')
+  })
+
+  test('permissionRuleFor skips setup segments and never allows a whole program by accident', () => {
+    // A flag before the subcommand leaves only the program, which would allow all of git.
+    assert.equal(permissionRuleFor('git -C <arg> push <arg>'), null)
+    assert.equal(permissionRuleFor('pnpm --filter <arg> build'), null)
+    assert.equal(permissionRuleFor('sleep <arg> ; cat <arg>'), 'Bash(cat *)')
+    assert.equal(permissionRuleFor('export <arg> ; pnpm test'), 'Bash(pnpm test *)')
+    // The segment the error names wins over the first one.
+    assert.equal(
+      permissionRuleFor('gh pr view <arg> ; pnpm lint', 'pnpm lint: permission denied'),
+      'Bash(pnpm lint *)',
+    )
   })
 
   test('isFullTestSuite spots whole-suite runs only', () => {
@@ -767,7 +858,67 @@ describe('reeval sessions optimize', () => {
     const text = out.join('\n')
     assert.match(text, /Setup grade [A-F]/)
     assert.match(text, /^Fix now \(\d+\)$/m)
-    assert.match(text, /fix: Split CLAUDE\.md/)
+    assert.match(text, /Fix: Split CLAUDE\.md/)
+  })
+
+  test('--prompt prints one finding’s agent prompt, and an unknown id is an error', async () => {
+    const repo = recordedRepo()
+    const json: string[] = []
+    await sessionsCommand({ json: true }, ['optimize'], { out: (s) => json.push(s), cwd: repo })
+    const failure = JSON.parse(json.join('\n')).findings.find(
+      (f: Finding) => f.rule === 'recurring-failure',
+    )
+    const out: string[] = []
+    await sessionsCommand({ prompt: failure.id, harness: 'claude-code' }, ['optimize'], {
+      out: (s) => out.push(s),
+      cwd: repo,
+    })
+    assert.equal(out.join('\n'), failure.agentPrompt)
+    await assert.rejects(
+      sessionsCommand({ prompt: 'nope' }, ['optimize'], { out: () => {}, cwd: repo }),
+      /No finding "nope" in this window/,
+    )
+  })
+
+  test('reeval sessions dismiss hides a finding by id, as the agent prompts say', async () => {
+    const repo = recordedRepo()
+    const optimize = async () => {
+      const out: string[] = []
+      await sessionsCommand({ json: true }, ['optimize'], { out: (s) => out.push(s), cwd: repo })
+      return JSON.parse(out.join('\n'))
+    }
+    const before = await optimize()
+    const failure = before.findings.find((f: Finding) => f.rule === 'recurring-failure')
+    assert.match(failure.agentPrompt, /reeval sessions dismiss '.*' --reason not-a-problem/)
+    await assert.rejects(
+      sessionsCommand({ reason: 'meh' }, ['dismiss', failure.id], { out: () => {}, cwd: repo }),
+      /--reason must be one of fixed, not-a-problem/,
+    )
+    const out: string[] = []
+    await sessionsCommand({ reason: 'not-a-problem' }, ['dismiss', failure.id], {
+      out: (s) => out.push(s),
+      cwd: repo,
+    })
+    assert.match(out.join('\n'), /hides it until it happens again/)
+    const after = await optimize()
+    assert.ok(!after.findings.some((f: Finding) => f.id === failure.id))
+    assert.deepEqual(
+      after.dismissed.map((d: { id: string }) => d.id),
+      [failure.id],
+    )
+    assert.equal(after.summary.findings, before.summary.findings - 1)
+  })
+
+  test('--json in a repo with no sessions has no grade', async () => {
+    const out: string[] = []
+    await sessionsCommand({ json: true }, ['optimize'], {
+      out: (s) => out.push(s),
+      cwd: makeRepo(),
+    })
+    const json = JSON.parse(out.join('\n'))
+    assert.equal(json.totalSessions, 0)
+    assert.equal(json.summary.grade, null)
+    assert.equal(json.summary.score, null)
   })
 
   test('rejects --compare', async () => {

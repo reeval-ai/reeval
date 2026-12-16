@@ -9,15 +9,19 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { osc52 } from '../src/sessions/clipboard.ts'
 import {
-  dismissFriction,
+  dismissFinding,
+  findingDismissalsPath,
+  readFindingDismissals,
+} from '../src/sessions/dismissals.ts'
+import { findingPrompt } from '../src/sessions/finding-prompt.ts'
+import {
   errorExcerpt,
-  frictionAgentPrompt,
   frictionDetailLines,
-  frictionDismissalsPath,
+  frictionFinding,
   frictionGuidance,
   frictionRowKey,
-  readFrictionDismissals,
 } from '../src/sessions/friction.ts'
+import { profilesOf } from '../src/sessions/harness-profile.ts'
 import type { FrictionItem } from '../src/sessions/insights.ts'
 import type { Finding } from '../src/sessions/optimize.ts'
 import { formatSessionsMarkdown, formatSessionsReport } from '../src/sessions/report.ts'
@@ -195,8 +199,10 @@ describe('friction detail', () => {
     assert.match(text, /Likely cause: A missing dependency or script/)
     assert.match(text, /1\. AGENTS\.md: /)
     assert.match(text, /2\. package\.json: /)
-    assert.match(text, /p copy agent prompt/)
     assert.doesNotMatch(text, /No kept evidence/)
+    const row = buildDashboardBoxes(snap.report).find((b) => b.id === 'friction')?.rows[0]
+    assert.ok(row?.prompt, 'the row copies its finding’s prompt')
+    assert.ok(row?.dismissKey)
   })
 
   test('keeps the raw error out of sessions.db', () => {
@@ -262,20 +268,21 @@ describe('guidance', () => {
   }
 
   test('denied points at settings permissions, a deny rule, or dismissing it', () => {
-    const g = frictionGuidance(base)
+    const g = frictionGuidance(base, [], ['claude-code'])
     assert.deepEqual(
       g.options.map((o) => o.target),
       ['.claude/settings.json', '.claude/settings.json + AGENTS.md', 'dismiss'],
     )
-    assert.match(g.options[0]?.change ?? '', /"Bash\(gh pr merge:\*\)" to permissions\.allow/)
+    assert.match(g.options[0]?.change ?? '', /"Bash\(gh pr merge \*\)" to permissions\.allow/)
   })
 
   test("denied leaves out optimize's permission fix, which the options already state", () => {
     const finding = {
       id: 'permission-denied:gh pr merge <arg>',
       rule: 'permission-denied',
+      sessions: [],
       fixKind: 'mechanical',
-      fix: 'If it is safe, add "Bash(gh pr merge:*)" to permissions.allow in .claude/settings.json.',
+      fix: 'If it is safe, add "Bash(gh pr merge *)" to permissions.allow in .claude/settings.json.',
       frictionKeys: [`shell\u0000${base.fingerprint}\u0000${base.errorSig}`],
     } as unknown as Finding
     const g = frictionGuidance(base, [finding])
@@ -306,12 +313,25 @@ describe('guidance', () => {
     })
     assert.match(check.cause, /usually that is the task itself/i)
     assert.equal(check.options[0]?.target, 'dismiss')
-    const syntax = frictionGuidance({ ...base, failureKind: 'shell_syntax' })
+    const syntax = frictionGuidance({ ...base, failureKind: 'shell_syntax' }, [], ['claude-code'])
     assert.equal(syntax.options[0]?.target, '~/.claude/CLAUDE.md')
   })
 
   test('the agent prompt points at the evidence and asks for options before applying one', () => {
-    const prompt = frictionAgentPrompt('/repo', base, frictionGuidance(base))
+    const evidence = (id: string, turn: number) =>
+      ({ command: `reeval sessions evidence ${id}#${turn}`, transcriptPath: null }) as never
+    const prompt = findingPrompt({
+      repoRoot: '/repo',
+      id: 'recurring-failure:x',
+      title: 'x failed',
+      detail: 'Seen on 2 days.',
+      fixKind: 'judgment',
+      fix: 'Document it.',
+      evidence: [evidence('sess-2', 3), evidence('sess-1', 1)],
+      profiles: profilesOf(['claude-code']),
+      ask: null,
+      guidance: frictionGuidance(base, [], ['claude-code']),
+    })
     assert.match(prompt, /`reeval sessions evidence sess-2#3`/)
     assert.match(prompt, /`reeval sessions evidence sess-1#1`/)
     assert.match(prompt, /Present 2 to 3 fix options, each naming the file it changes/)
@@ -319,6 +339,33 @@ describe('guidance', () => {
     assert.match(prompt, /Wait for me to pick one, then apply only that one/)
     assert.match(prompt, /- \.claude\/settings\.json: If it is safe/)
     assert.doesNotMatch(prompt, /- dismiss:/)
+    assert.match(prompt, /reeval sessions dismiss recurring-failure:x --reason fixed/)
+  })
+
+  test('a Cursor finding targets Cursor files, never Claude Code ones', () => {
+    const g = frictionGuidance(base, [], ['cursor'])
+    assert.deepEqual(
+      g.options.map((o) => o.target),
+      ['.cursor/permissions.json', '.cursor/permissions.json + AGENTS.md', 'dismiss'],
+    )
+    assert.match(g.options[0]?.change ?? '', /"gh pr merge" to terminalAllowlist/)
+    const prompt = findingPrompt({
+      repoRoot: '/repo',
+      id: 'recurring-failure:x',
+      title: 'x failed',
+      detail: '',
+      fixKind: 'judgment',
+      fix: 'Document it.',
+      evidence: [
+        { command: 'reeval sessions evidence c1#2', transcriptPath: 'cursor:c1' } as never,
+      ],
+      profiles: profilesOf(['cursor']),
+      ask: null,
+      guidance: g,
+    })
+    assert.doesNotMatch(prompt, /\.claude|CLAUDE\.md for/)
+    assert.match(prompt, /Cursor settings, under Rules for habits/)
+    assert.doesNotMatch(prompt, /transcript: cursor:/)
   })
 
   test('wrapLine wraps at spaces and indents continuations under the label', () => {
@@ -378,10 +425,17 @@ describe('row actions in the TUI', () => {
     assert.equal(next.notice, null, 'the notice clears on the next key')
   })
 
-  test('a asks to launch claude, f and x dismiss', () => {
+  test('a launches the recording harness when its CLI is on PATH, f and x dismiss', () => {
     const repo = moduleRepo()
     const st = expandedFriction(createInitialTuiState(snapshotOf(repo)))
-    assert.equal(reduceTuiKey(st, { input: 'a' }).pendingAct?.type, 'launchAgent')
+    assert.equal(reduceTuiKey(st, { input: 'a' }).pendingAct, null, 'no CLI found, no launch')
+    const withClaude = { ...st, launchBins: { 'claude-code': 'claude' } }
+    assert.deepEqual(reduceTuiKey(withClaude, { input: 'a' }).pendingAct, {
+      type: 'launchAgent',
+      prompt: buildDashboardBoxes(st.snapshot.report).find((b) => b.id === 'friction')?.rows[0]
+        ?.prompt,
+      harness: 'claude-code',
+    })
     const fixed = reduceTuiKey(st, { input: 'f' }).pendingAct
     const notProblem = reduceTuiKey(st, { input: 'x' }).pendingAct
     assert.deepEqual(
@@ -402,12 +456,15 @@ describe('row actions in the TUI', () => {
 })
 
 describe('dismissals', () => {
-  test('hide an item, from optimize too, until it fails again', () => {
+  test('hide a friction item with its finding, until it fails again', () => {
     const repo = moduleRepo()
-    const item = snapshotOf(repo).report.insights.friction[0] as FrictionItem
-    dismissFriction(dbPath, repo, frictionRowKey(item), 'fixed', '2026-12-03T00:00:00Z')
-    assert.equal(readFrictionDismissals(dbPath, repo).get(frictionRowKey(item))?.reason, 'fixed')
-    assert.equal(readFileSync(frictionDismissalsPath(dbPath)).length > 0, true)
+    const before = snapshotOf(repo).report
+    const item = before.insights.friction[0] as FrictionItem
+    const finding = frictionFinding(item, before.optimize.findings)
+    assert.ok(finding)
+    dismissFinding(dbPath, repo, finding.id, 'fixed', '2026-12-03T00:00:00Z')
+    assert.equal(readFindingDismissals(dbPath, repo).get(finding.id)?.reason, 'fixed')
+    assert.equal(readFileSync(findingDismissalsPath(dbPath)).length > 0, true)
 
     let report = snapshotOf(repo).report
     assert.equal(report.insights.friction.length, 0)
@@ -429,5 +486,25 @@ describe('dismissals', () => {
     report = snapshotOf(repo).report
     assert.equal(report.insights.friction.length, 1, 'back once it recurs')
     assert.equal(report.insights.frictionDismissed, 0)
+    assert.ok(report.optimize.findings.some((f) => f.id === finding.id))
+    assert.deepEqual(report.optimize.dismissed, [])
+  })
+
+  test('f on an Optimize row dismisses its finding, which no friction row covers', () => {
+    const repo = moduleRepo()
+    let st = createInitialTuiState(snapshotOf(repo))
+    st = reduceTuiKey(st, { input: 'o', columns: 140 })
+    st = reduceTuiKey(st, { input: '', return: true, columns: 140 })
+    const row = st.dashboard.row
+    assert.ok(row)
+    st = reduceTuiKey(st, { input: 'x', columns: 140 })
+    assert.deepEqual(st.pendingAct, { type: 'dismiss', key: row, reason: 'not-a-problem' })
+    dismissFinding(dbPath, repo, row, 'not-a-problem')
+    const report = snapshotOf(repo).report
+    assert.ok(!report.optimize.findings.some((f) => f.id === row))
+    assert.deepEqual(
+      report.optimize.dismissed.map((d) => d.id),
+      [row],
+    )
   })
 })

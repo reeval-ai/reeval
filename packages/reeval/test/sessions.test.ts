@@ -439,7 +439,9 @@ describe('context snapshotter', () => {
     assert.ok(skill)
     assert.equal(skill.kind, 'skill')
     assert.equal(skill.skillName, 'validation')
-    assert.ok(skill.eagerTokensClaude > 0, 'skill frontmatter is eager')
+    // Cursor reads .agents/skills; Claude Code reads only .claude/skills.
+    assert.ok(skill.eagerTokensCursor > 0, 'skill frontmatter is eager for Cursor')
+    assert.equal(skill.eagerTokensClaude, 0, 'Claude Code never loads .agents/skills')
     assert.ok(skill.lazyTokens > 0, 'skill body is lazy')
 
     const alwaysRule = snap.files.find((f) => f.path === '.cursor/rules/always.mdc')
@@ -1691,7 +1693,7 @@ describe('RNFB real-agent dogfood regressions', () => {
 
     const report = buildSessionsReport({ cwd: repo })
     assert.equal(report.slowToolCalls.length, 1)
-    assert.equal(report.slowToolCalls[0]?.tool, 'bash')
+    assert.equal(report.slowToolCalls[0]?.tool, 'shell')
     assert.equal(report.slowToolCalls[0]?.label, 'sleep')
     assert.ok((report.slowToolCalls[0]?.durationMs ?? 0) >= 11_000)
   })
