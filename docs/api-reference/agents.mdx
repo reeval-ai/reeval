@@ -136,37 +136,22 @@ export default defineEval({
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `id` | `string` | `'fake'` | The cell id. |
 | `files` | `Record<string, string>` | None | Files that the agent writes into the sandbox on every turn. |
 | `text` | `string` | `'Done.'` | The agent's final message on every turn. |
-| `reasoning` | `string` | None | A reasoning block at the start of every turn. |
-| `servedModel` | `string` | None | The model the agent says served each turn. |
-| `effort` | `string` | None | A requested effort, recorded on the cell. |
 | `tools` | `{ tool; input; output; ok?; durationMs? }[]` | None | Tool calls that the agent reports on every turn, before it writes files. |
-| `subagents` | `{ prompt; agent?; files?; text?; events?; usage?; status? }[]` | None | Subagents that the agent spawns on every turn. |
 | `withSkill` | `{ files?: Record<string, string>; text?: string }` | None | The files and message used instead when the environment gives the agent a skill. |
-| `script` | `FakeScriptStep[][]` | None | Real sandbox actions, one list per `c.send` (the last list repeats): `{ exec }`, `{ write }`, `{ reply }`, `{ mcp }`, `{ error }`, or `{ refuseKey }`. They run in order before `files`. |
 | `usage` | `{ input; output; cacheRead; cacheWrite; reasoning }` | `null` usage | Tokens that the agent reports for every turn. |
 | `costUsd` | `number` | `0` | US dollars that the agent says every turn cost. `0` reports none. |
-| `delayMs` | `number` | None | A simulated turn length that honors the abort signal. |
-| `turnMs` | `number` | None | Each turn's recorded agent time, exactly, whatever the wall clock says. |
-| `ignoreAbort` | `boolean` | `false` | Sits out `delayMs` even after an abort. |
-| `flakeRate` | `number` | None | A chance from 0 to 1 that a trial writes no files and says so. It produces flaky pass rates. |
 | `failWith` | `string` | None | Throws before the first turn starts, to simulate an infrastructure failure. |
-| `startHangs` | `number \| true` | None | The first this many session starts never become ready. `true` hangs every start. |
-| `bootstrap` | `string` | None | A shell command that runs as the session starts, once per sandbox. |
-| `layout` | `'cursor' \| 'claude-code' \| 'antigravity' \| 'opencode' \| 'goose' \| 'pi' \| 'codex' \| 'fx' \| 'grok-build'` | The fake's own (`AGENTS.md`, `.agents/skills`) | Behaves like that agent: its image and where it reads rules and skills. |
-| `brokers` | `true` | None | In Docker, brokers the key of the agent that `layout` names, as its adapter does. |
-| `gateway` | `GatewayName` | The config's `gateway` list | Pins a gateway by name. |
-| `maxConcurrent` | `number` | None | The most trials on this harness kind at once. |
-| `startTimeout` | `Duration` | `'90s'` | How long the session may take to become ready. |
+
+The `FakeAgent` type lists its other options, such as `script`, `delayMs`, `flakeRate`, and `layout`.
 
 ## Good to know
 
 - On `direct()`, each harness reads its provider's own key from the host. With `vercel()`, `openrouter()`, or `vertex()`, the harnesses that the gateway serves use the gateway's credentials instead. See [Config](/api-reference/config#gateway).
 - `opencode()` refuses a model id that is not `<provider>/<model>`, and on `direct()` a provider whose key `reeval` cannot broker.
-- `pi()` takes stdio and HTTP MCP servers but not SSE ones.
-- OpenCode reports no token usage, because its ACP server counts one call.
+- `codex()`, `opencode()`, `goose()`, `pi()`, and `fx()` refuse an SSE MCP server, so use an HTTP or stdio one. `cursor()`, `claudeCode()`, `antigravity()`, and `grokBuild()` take SSE servers.
+- OpenCode reports each turn's token usage from its ACP response, which covers the whole turn. When a turn's stream reports none, such as an aborted turn, `reeval` sums the tokens of each model call that OpenCode stored in its `opencode.db` database.
 
 ## Next steps
 

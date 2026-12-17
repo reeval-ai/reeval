@@ -11,7 +11,7 @@ The coding agent harnesses (`cursor`, `claudeCode`, `codex`, `antigravity`, `ope
 
 ## Baseline
 
-The unmodified starting [environment](#environment) in a `compare` evaluation. Every [variant](#variant) is measured against the baseline (never called `control`).
+The unmodified starting [environment](#environment) in a `compare` evaluation. Every [variant](#variant) is measured against the baseline.
 
 ## Case
 
@@ -19,11 +19,11 @@ One parameterized input entry in an evaluation's `cases` array. Each case genera
 
 ## Cell
 
-One unique combination of evaluation (or case), environment, and agent inside a [run](#run). A cell repeats its task `trials` times.
+One unique combination of evaluation (or case), environment, and agent inside a [run](#run). A cell repeats its task `trials` times. Its key is `<agent>/<environment>/<sandbox>`, such as `claude-code:claude-sonnet-5/with-skill/docker`. The `--cell` option takes it.
 
 ## Egress
 
-The outbound network policy enforced on a trial's [sandbox](#sandbox) during the `setup` and `agent` phases. The default policy is `'proxy'`, which lets HTTP and HTTPS reach any host through reeval's egress gateway. The other policies are `'allow-all'` (any host over any protocol), `'deny-all'` (no network), and `{ allow: [...] }` (only the listed hosts).
+The outbound network policy enforced on a trial's [sandbox](#sandbox) during the `setup` and `agent` phases. The default policy is `'proxy'`, which lets HTTP and HTTPS reach any host through the `reeval` egress gateway. The other policies are `'allow-all'` (any host over any protocol), `'deny-all'` (only the automatic hosts), and `{ allow: [...] }` (the listed hosts plus the automatic hosts). The automatic hosts are the harness's model API hosts, each brokered secret's `hosts`, and each remote MCP server's host. Config, then the environment, then the evaluation set each phase's policy, and the most specific one wins.
 
 ## Environment
 
@@ -31,11 +31,11 @@ The declarative product-under-test layer created with `defineEnvironment`. An en
 
 ## Evaluation
 
-One `*.eval.ts` test unit declared with `defineEval`. Write `evaluation` in prose and reserve `eval` for code identifiers, file names, and CLI flags (`defineEval`, `*.eval.ts`, `--eval`).
+One `*.eval.ts` test unit declared with `defineEval`. The short form `eval` appears in code identifiers, file names, and CLI flags, such as `defineEval`, `*.eval.ts`, and `--eval`.
 
 ## Gate
 
-A pass/fail CI rule set on an evaluation, suite, or config: `allPass()`, `anyPass()`, `passRate(rate)`, or `minLift(min)`. When no gate is set, `reeval run` prints metrics and exits `0`; when a gate fails, `reeval run` exits `1`.
+A pass/fail CI rule set on an evaluation, suite, or config: `allPass()`, `anyPass()`, `passRate(rate)`, or `minLift(min)`. When no gate is set, `reeval run` prints metrics and exits `0`; when a gate fails, `reeval run` exits `1`. See [Exit codes](/api-reference/cli#exit-codes).
 
 ## Gateway
 
@@ -43,7 +43,7 @@ A model routing provider (`direct()`, `vercel()`, `openrouter()`, `vertex()`) li
 
 ## Graders
 
-Functions that score each [trial](#trial) from `0` to `1` after the [task](#task) finishes. Graders include deterministic built-ins from `reeval/graders` (`hasFile`, `succeeded`, `usedSkill`, `inDiff`, `withinLimits`), custom functions created with `defineGrader` or `defineGraders`, and rubric scorers created with `judge()` (never legacy `expect`).
+Functions that score each [trial](#trial) from `0` to `1` after the [task](#task) finishes. Graders include deterministic built-ins from `reeval/graders` (`hasFile`, `succeeded`, `usedSkill`, `inDiff`, `withinLimits`), custom functions created with `defineGrader` or `defineGraders`, and rubric scorers created with `judge()`.
 
 ## History
 
@@ -51,7 +51,7 @@ Recorded run records and trial artifacts stored under `evals/.history` by defaul
 
 ## Judgment
 
-The answer and score returned by a `judge()` grader on a trial. Write `judgment` in prose; reserve `verdict` for the TypeScript field name in API Reference pages.
+The answer a `judge()` grader's model gives about a trial, and the score it maps to. The grade record keeps each model's `answer` and `probability` under `judge.calls[]`. A yes-or-no answer is `true` when the probability of yes is at least `0.5`, and scores `1` for yes and `0` for no; a choice scores by the grader's `score` map. See [`judge()`](/api-reference/graders#judge).
 
 ## Lift
 
@@ -69,7 +69,7 @@ A deterministic reference solution or failing canary declared with `defineOracle
 
 ## Run
 
-One top-level execution of `npx reeval run` that executes every planned cell and trial and writes a run record. Do not use `runs` to refer to repeated trials inside a cell.
+One top-level execution of `npx reeval run` that executes every planned cell and trial and writes a run record.
 
 ## Sandbox
 
@@ -89,11 +89,11 @@ The `async task(c)` function inside `defineEval` that drives one trial by sendin
 
 ## Trajectory
 
-The chronological record of agent turns, tool calls, shell commands, file changes, token counts, and costs captured during a trial (never called `transcript`).
+The chronological record of agent turns, tool calls, shell commands, file changes, token counts, and costs captured during a trial.
 
 ## Trial
 
-One independent execution of a cell's [task](#task) inside a fresh [sandbox](#sandbox), repeated `trials` times (never called `runs` or `tries`).
+One independent execution of a cell's [task](#task) inside a fresh [sandbox](#sandbox), repeated `trials` times.
 
 ## Variant
 
