@@ -3,8 +3,6 @@ title: Glossary
 description: Canonical definitions for core reeval primitives, metrics, and CLI terms.
 ---
 
-# Glossary
-
 Every core `reeval` concept has one canonical name across documentation, code examples, and CLI output.
 
 ## Agents
@@ -25,7 +23,7 @@ One unique combination of evaluation (or case), environment, and agent inside a 
 
 ## Egress
 
-The outbound network policy enforced on a trial's [sandbox](#sandbox) during the `setup` and `agent` phases. The default policy is `'proxy'`, which routes outbound traffic through the host proxy and blocks unauthorized hosts; other policies include `'none'`, `'unrestricted'`, and explicit host allowlists.
+The outbound network policy enforced on a trial's [sandbox](#sandbox) during the `setup` and `agent` phases. The default policy is `'proxy'`, which lets HTTP and HTTPS reach any host through reeval's egress gateway. The other policies are `'allow-all'` (any host over any protocol), `'deny-all'` (no network), and `{ allow: [...] }` (only the listed hosts).
 
 ## Environment
 

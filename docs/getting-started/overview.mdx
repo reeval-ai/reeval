@@ -3,8 +3,6 @@ title: Overview
 description: Measure how coding agents use your SDK, CLI, MCP servers, skills, and docs with isolated, repeatable evaluations.
 ---
 
-# Overview
-
 `reeval` is an evaluation harness for developer products. You hold coding agents constant while you test your SDK, CLI, MCP servers, skills, and docs inside isolated sandboxes, then measure whether a change helps agents ship working code.
 
 Traditional unit tests verify what your code does when called correctly. `reeval` verifies whether coding agents actually discover, install, configure, and call your product correctly from a clean workspace.
@@ -41,11 +39,11 @@ import { claudeCode, cursor } from 'reeval/agent'
 import { hasFile, succeeded, usedSkill } from 'reeval/graders'
 
 const base = defineEnvironment('baseline', ({ git }) => ({
-  workspace: git('github:acme/billing-starter'),
+  workspace: git('github:acme/billing-starter', { ref: 'v1.4.0' }),
 }))
 
 const withSkill = base.extend('with-skill', ({ skill }) => ({
-  skills: [skill.local('./skills/acme-billing')],
+  skills: [skill.local('../skills/acme-billing')],
 }))
 
 export default defineEval({

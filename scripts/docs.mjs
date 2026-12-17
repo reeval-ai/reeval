@@ -246,7 +246,15 @@ function boundaryProblems(mdxFiles) {
   for (const file of mdxFiles) {
     const rel = relative(root, file)
     const lines = readFileSync(file, 'utf8').split(/\r?\n/)
+    let fence = null
     for (let i = 0; i < lines.length; i++) {
+      const marker = /^\s*(`{3,}|~{3,})/.exec(lines[i])?.[1]
+      if (marker) fence = fence === null ? marker[0] : marker[0] === fence ? null : fence
+      if (fence === null && !marker && /^# /.test(lines[i])) {
+        problems.push(
+          `${rel}:${i + 1} repeats the page title as a body heading; docs.page renders the frontmatter title`,
+        )
+      }
       for (const rule of checks) {
         if (rule.pattern.test(lines[i])) {
           problems.push(`${rel}:${i + 1} contains disallowed ${rule.label}`)
