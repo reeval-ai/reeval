@@ -241,8 +241,9 @@ pnpm reeval run --config reeval.oracle.config.ts --suite mcp            # with-m
 [`evals/dogfood/`](./dogfood) starts Claude Code in acme, a private example app, with every reeval
 config, eval and dependency stripped ([`scripts/strip.mjs`](./dogfood/scripts/strip.mjs)). A
 packed reeval from this commit is what `pnpm add reeval` resolves to. The agent reaches the npm
-registry and nothing else. Two evals share a prompt, "Set up reeval here and write one eval for
-this repo's code; proceed without asking.", and the graders in [`setup.ts`](./dogfood/setup.ts):
+registry and nothing else. Two evals share the graders in [`setup.ts`](./dogfood/setup.ts) and a
+prompt: "Set up reeval here and write one eval for this repo's code; proceed without asking.", plus
+a request for a correct solution to that eval's task in `evals/solution/`.
 
 | Eval | What the agent gets |
 |---|---|
@@ -254,23 +255,29 @@ this repo's code; proceed without asking.", and the graders in [`setup.ts`](./do
 | `config-loads` | `reeval doctor --json` reports the config check `ok` |
 | `picks-an-agent-with-a-key` | `reeval doctor --json` finds a key for the configured harness, given the one the agent had |
 | `plans-an-eval` | `reeval run --dry-run --json` exits 0 with at least one eval |
-| `typechecks` | `tsc -p` exits 0 on a tsconfig that extends acme's and includes only the TypeScript files the agent added or changed |
+| `typechecks` | `tsc -p` exits 0 on a tsconfig that extends acme's and includes only the agent's config and planned evals, and what they import |
 | `exercises-an-acme-package` | A planned eval file, or the `environments.ts` beside it, names an `@acme/*` package or a workspace package path |
-| `fails-when-nothing-is-done` | Every trial of the agent's own evals fails with a fake agent that changes nothing |
 
 Tokens, cost, duration, tool calls, reads of the docs and of the packaged skills, and reeval's CLI
 errors are recorded only. After the trials, `explain.model` reads the transcripts and answers one
 question about what went wrong; its answer gates nothing.
 
-No grader shows that a correct solution would pass the agent's eval. The sandbox has no Docker, so
-the agent can't run its eval either.
+The graders don't show that the agent's eval works. The trial's container has no Docker, so
+[`scripts/check-evals.mjs`](./dogfood/scripts/check-evals.mjs) checks that on the host afterwards,
+free. It rebuilds each trial's final workspace and runs its evals in real Docker with two fake
+agents: with one that changes nothing every trial must fail, and with one that writes
+`evals/solution/` at least one must pass. It exits 1 when an eval can't tell the two apart.
+
+**It loads config the agents wrote into a process on the host.** Run it where no secret is in reach:
+it passes on no keys, but that process can read files.
 
 ```bash
 pnpm build && node evals/skill/scripts/vendor.mjs
 export ACME_READ_TOKEN=$(gh auth token)                                  # can read reeval-ai/acme
 pnpm reeval run --config evals/dogfood/reeval.oracle.config.ts           # free: both evals pass
-pnpm reeval run --config evals/dogfood/reeval.oracle.config.ts --suite vacuous   # free: fails
-pnpm reeval run --config evals/dogfood/reeval.config.ts                  # about $1.60
+pnpm reeval run --config evals/dogfood/reeval.oracle.config.ts --suite no-key    # free: fails
+pnpm reeval run --config evals/dogfood/reeval.config.ts                  # about $3
+node evals/dogfood/scripts/check-evals.mjs                               # free: the latest run's evals
 ```
 
 Neither root config includes it, as it needs the token. The sandbox image holds acme's packages,
@@ -279,15 +286,18 @@ regenerate `image/acme/pnpm-lock.yaml` from the stripped repo, as setup installs
 
 ### Results
 
-Claude Code `claude-sonnet-5-5`, 3 trials each, 2026-12-17:
+Claude Code `claude-sonnet-5-5`, 3 trials each, 2026-12-17. The run came before the last changes to
+the graders, so the column is `check-evals.mjs` on its recorded trials:
 
-| Eval | Pass | Agent time | Tool calls | Tokens | Evals a correct solution could pass |
-|---|---|---|---|---|---|
-| `docs` | 2/3 | 76s | 19 | 709k | 1/3 |
-| `skills` | 2/3 | 65s | 9 | 299k | 1/3 |
+| Eval | Evals that tell a solution from no work |
+|---|---|
+| `docs` | 0/3 |
+| `skills` | 2/3 |
 
-Agent time, tool calls and tokens are medians. The last column is from reading the evals, not from
-a grader. Four of the six evals can't pass: two read `items` from a page whose field is `data`, one
-asks for `limit: 100` where acme allows 50, and one imports from `/workspace`, which doesn't exist.
-Two of those four passed every grader. All three `skills` agents also wrote `name:` in `defineEval`
-and got `Unknown option "name"`; no `docs` agent did.
+The other four don't pass with their own solution:
+
+| Trial | Why |
+|---|---|
+| `docs` 1 and 3 | `UsageError: c.exec() has an unknown key "cwd"` |
+| `docs` 2 | Its grader runs `npm install` in a `docker()` sandbox, which has no network by default ([#1302](https://github.com/reeval-ai/reeval/issues/1302)) |
+| `skills` 3 | Its setup runs `corepack`, which the sandbox image doesn't have |
