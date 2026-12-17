@@ -7,6 +7,10 @@ import { claudeCode } from 'reeval/agent'
 export default defineConfig({
   include: ['*.eval.ts'],
   agents: claudeCode({ model: 'claude-sonnet-5-5' }),
+  // Answers the evals' question.
+  explain: { model: 'anthropic/claude-sonnet-5-5' },
   trials: 3,
+  // Side by side, one trial in four stalled for minutes on a request to the npm registry.
+  concurrency: 1,
   timeout: '30m',
 })

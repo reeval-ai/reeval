@@ -236,28 +236,58 @@ pnpm reeval run --config reeval.oracle.config.ts --suite canary         # every 
 pnpm reeval run --config reeval.oracle.config.ts --suite mcp            # with-mcp cells at 100%, each calling failures
 ```
 
-## dogfood: can an agent set reeval up from the docs alone?
+## dogfood: can an agent set reeval up from the docs, or from the skills?
 
 [`evals/dogfood/`](./dogfood) starts Claude Code in acme, a private example app, with every reeval
-config, eval and dependency stripped ([`scripts/strip.mjs`](./dogfood/scripts/strip.mjs)). The
-agent gets this commit's docs in `reeval-docs/`, `skills/` and a packed reeval that
-`pnpm add reeval` resolves to. It reaches the npm registry and nothing else, so the prompt names
-the docs folder: "Set up reeval here; proceed without asking. reeval's docs are in reeval-docs/."
+config, eval and dependency stripped ([`scripts/strip.mjs`](./dogfood/scripts/strip.mjs)). A
+packed reeval from this commit is what `pnpm add reeval` resolves to. The agent reaches the npm
+registry and nothing else. Two evals share a prompt, "Set up reeval here and write one eval for
+this repo's code; proceed without asking.", and the graders in [`setup.ts`](./dogfood/setup.ts):
 
-| Grader | Passes when |
+| Eval | What the agent gets |
 |---|---|
-| `config-loads` (required) | `reeval doctor --json` reports the config check `ok` |
-| `plans-an-eval` (required) | `reeval run --dry-run --json` exits 0 with at least one eval |
-| `typechecks` (required) | `tsc -p` exits 0 on a tsconfig that extends acme's and includes only the TypeScript files the agent added or changed |
-| `exercises-an-acme-package` (required) | An eval file in the dry-run plan names an `@acme/*` package or a workspace package path |
-| `tokens`, `cost`, `duration` | Recorded only |
+| `docs` | This commit's docs in `reeval-docs/`, which the prompt names, and no skill |
+| `skills` | The `reeval`, `setup` and `eval-rubric` skills, and no docs |
 
-The trial also observes its tool calls, the tool calls that read `reeval-docs/`, the `reeval`
-commands that failed, the installed reeval version, whether `node_modules/.bin/reeval` was
-linked and `pnpm ignored-builds`. Neither root config includes
-it: it needs `ACME_READ_TOKEN`, a token that can read reeval-ai/acme.
+| Required grader | Passes when |
+|---|---|
+| `config-loads` | `reeval doctor --json` reports the config check `ok` |
+| `picks-an-agent-with-a-key` | `reeval doctor --json` finds a key for the configured harness, given the one the agent had |
+| `plans-an-eval` | `reeval run --dry-run --json` exits 0 with at least one eval |
+| `typechecks` | `tsc -p` exits 0 on a tsconfig that extends acme's and includes only the TypeScript files the agent added or changed |
+| `exercises-an-acme-package` | A planned eval file, or the `environments.ts` beside it, names an `@acme/*` package or a workspace package path |
+| `fails-when-nothing-is-done` | Every trial of the agent's own evals fails with a fake agent that changes nothing |
+
+Tokens, cost, duration, tool calls, reads of the docs and of the packaged skills, and reeval's CLI
+errors are recorded only. After the trials, `explain.model` reads the transcripts and answers one
+question about what went wrong; its answer gates nothing.
+
+No grader shows that a correct solution would pass the agent's eval. The sandbox has no Docker, so
+the agent can't run its eval either.
 
 ```bash
 pnpm build && node evals/skill/scripts/vendor.mjs
-ACME_READ_TOKEN=$(gh auth token) pnpm reeval run --config evals/dogfood/reeval.config.ts
+export ACME_READ_TOKEN=$(gh auth token)                                  # can read reeval-ai/acme
+pnpm reeval run --config evals/dogfood/reeval.oracle.config.ts           # free: both evals pass
+pnpm reeval run --config evals/dogfood/reeval.oracle.config.ts --suite vacuous   # free: fails
+pnpm reeval run --config evals/dogfood/reeval.config.ts                  # about $1.60
 ```
+
+Neither root config includes it, as it needs the token. The sandbox image holds acme's packages,
+from the lockfiles in [`image/`](./dogfood/image); after a change to the pinned acme commit,
+regenerate `image/acme/pnpm-lock.yaml` from the stripped repo, as setup installs from it offline.
+
+### Results
+
+Claude Code `claude-sonnet-5-5`, 3 trials each, 2026-12-17:
+
+| Eval | Pass | Agent time | Tool calls | Tokens | Evals a correct solution could pass |
+|---|---|---|---|---|---|
+| `docs` | 2/3 | 76s | 19 | 709k | 1/3 |
+| `skills` | 2/3 | 65s | 9 | 299k | 1/3 |
+
+Agent time, tool calls and tokens are medians. The last column is from reading the evals, not from
+a grader. Four of the six evals can't pass: two read `items` from a page whose field is `data`, one
+asks for `limit: 100` where acme allows 50, and one imports from `/workspace`, which doesn't exist.
+Two of those four passed every grader. All three `skills` agents also wrote `name:` in `defineEval`
+and got `Unknown option "name"`; no `docs` agent did.
