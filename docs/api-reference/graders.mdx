@@ -106,11 +106,10 @@ function judge<C = unknown>(
 | `trajectory` | `boolean \| 'tools' \| 'full' \| { detail?, agent?, subagents? }` | The graded turn's [trajectory](/glossary#trajectory) as text lines. |
 | `checks` | `boolean \| string[]` | The `c.exec` results so far. A list shows only those commands. |
 | `observations` | `boolean \| string[]` | The `c.observe()` values so far. A list shows only those names. |
-| `artifacts` | `true \| (Capture \| string)[]` | Captures sent as image file parts. |
 | `turns` | `'last' \| 'all'` | `'all'` shows every turn. Default `'last'`. |
 | `reference` | `'whole' \| 'diff'` | `'diff'` shows a unified diff from each reference file to the trial's file at its path. Default `'whole'`. |
 
-> **Good to know:** The judge's answer is a [judgment](/glossary#judgment). The recorded TypeScript field is `verdict`, with a `score` and a `threshold`.
+> **Good to know:** The judge's answer is a [judgment](/glossary#judgment). The grade record keeps each model's call under `judge.calls[]`, with its `answer` and, when the model gives one, its `probability`. For a yes-or-no question, `answer` is `true` when the probability of yes is at least `0.5`. The record's `grade` is the answer, or a list of answers with one per model. The score is the mean of each answer's score: `true` scores `1` and `false` scores `0` unless `score` maps the answers. The `threshold 0.8` on the judge line of the `reeval show` header is run metadata, recorded even when no judge ran. It does not decide a yes-or-no answer.
 
 ## `defineGrader`
 
@@ -244,15 +243,13 @@ The `c` argument to `grade` is a `GraderContext<C>`: the trial as it ended, from
 | Member | Type | Description |
 | --- | --- | --- |
 | `case` | `Case<C>` | The trial's case, or `{ key: '' }` for an evaluation without `cases`. |
-| `turns` | `readonly GraderTurn[]` | Each `c.send` turn with its `prompt`, `text`, `status`, `startedAt`, `durationMs`, `trajectory`, `usage`, `model`, `unreported`, and `cost`. Secrets are masked. |
+| `turns` | `readonly GraderTurn[]` | Each `c.send` turn with its `prompt`, `text`, `status`, `startedAt`, `durationMs`, `trajectory`, `usage`, `model`, `unreported` (the web event types the harness could not report for the turn, usually `[]`), and `cost`. Secrets are masked. |
 | `execs` | `readonly ExecLine[]` | Each foreground `c.exec`, in call order: `command`, `label`, `exitCode`, `stdout`, `stderr`, `durationMs`, and `turn`. Output is masked. |
 | `changedFiles` | `readonly FileChange[]` | Every workspace path the trial changed, as `{ path, status }`, however it changed. |
 | `skills` | `readonly string[]` | The names of the skills the environment placed. |
 | `observation(name)` | `JSONValue` | The last `c.observe(name, value)` value. Throws when the trial made none by that name. |
 | `observation(name, { optional: true })` | `JSONValue \| undefined` | The same, but returns `undefined` instead of throwing. |
-| `artifact(name)` | `Promise<{ name, png, capture? }>` | A capture's PNG. Throws when the trial has none by that name. |
 | `readFile(path)` | `Promise<string>` | A file of the kept workspace, masked. Throws for a path outside the grader's `files`, or one the trial did not keep. |
-| `decisions` | `readonly DecisionRecord[]` | The trial's `c.decide()` calls, as recorded and masked. |
 | `data` | `Record<string, string \| Record<string, string>>` | The grader's `data` files, read from the host. |
 | `sandbox` | `{ exec, readFile, writeFile }` | The grader's own sandbox from `env`. Throws for a grader without `env`. |
 | `signal` | `AbortSignal` | Aborts when the grader times out or the run is canceled. |
