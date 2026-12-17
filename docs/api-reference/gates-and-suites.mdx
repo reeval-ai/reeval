@@ -1,0 +1,169 @@
+---
+title: Gates and suites
+description: The allPass, anyPass, passRate, and minLift gates that decide whether a run passes in CI, and defineSuite, which selects evaluations and sets how strict a run is.
+---
+
+A [gate](/glossary#gate) is a pass or fail rule on an evaluation. `allPass`, `anyPass`, `passRate`, and `minLift` build gates, and all four come from `reeval`. `defineSuite` names a set of evaluations together with the trial counts and gates that apply to them. A run with no gate reports metrics and exits `0`. When a gate fails, `reeval run` exits `1`.
+
+## Import and basic usage
+
+`evals/gated.eval.ts`
+
+```ts
+import { allPass, defineEval } from 'reeval'
+import { succeeded } from 'reeval/graders'
+
+export default defineEval({
+  gate: allPass(),
+  graders: [succeeded('pnpm test')],
+  async task(c) {
+    await c.send('Fix the failing test in src/retry.test.ts.')
+    await c.exec('pnpm test')
+  },
+})
+```
+
+## Gates
+
+Each factory returns a plain gate object. Set one in `gate` on `defineEval`, `defineConfig`, or `defineSuite`, or set a list to require every gate. `false` turns gating off.
+
+| Gate | Passes when | Notes |
+| --- | --- | --- |
+| `allPass()` | Every counted trial passes. | |
+| `anyPass()` | At least one counted trial passes. | On an evaluation with `cases`, every counted case needs at least one passing trial. |
+| `passRate(rate)` | `pass / counted` is at least `rate`. | `rate` is a number from `0` to `1`. |
+| `minLift(min = 0)` | The lower bound of the 95% Newcombe-Wilson interval of [lift](/glossary#lift) over the [baseline](/glossary#baseline) beats `min`. | `min` is a number from `0` to `1`. With `0` the lower bound must be above `0`, and with a larger `min` it must be at least `min`. Valid on `compare` evaluations only. |
+
+A counted trial is one that passed or failed. A trial with an infrastructure error or a skipped trial is not counted.
+
+### How a gate applies
+
+A gate applies to each cell it targets, and every gate must pass on every targeted cell. In a `compare` evaluation, the pass gates target the variant cells and skip the baseline. In any other evaluation they target every cell.
+
+| Situation | Gate outcome |
+| --- | --- |
+| A targeted cell has no counted trials, and one of its trials had an infrastructure error | `fail` |
+| No targeted cell has counted trials, and none had an infrastructure error | `skipped` |
+| `minLift` with several variants | The lowest lower bound across the variants is the one measured. |
+
+### Where a gate comes from
+
+| Source | Effect |
+| --- | --- |
+| The evaluation's `gate` | The gates for that evaluation. |
+| The config's `gate` | The default when an evaluation sets none. |
+| The suite's `gate` | Appended to the evaluation's gates, and all must pass. `false` turns gating off for the evaluation. |
+
+When a suite sets `compare: false`, the variants of a `compare` evaluation are stripped, so a `minLift` gate drops out with them.
+
+## `defineSuite`
+
+`defineSuite(name, spec)` returns a `Suite` to list in the config's `suites`. A suite holds selection and strictness only. Anything about infrastructure, such as `gateway`, `sandbox`, `egress`, or `judge`, belongs in `defineConfig` or in CLI flags, and `defineSuite` refuses it.
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `name` | `string` | Required. Letters, digits, `.`, `_`, and `-`, starting with a letter or digit. |
+| `spec` | `SuiteSpec` | Required. An object of the options below. |
+
+### Selection
+
+All selection options combine, so an evaluation runs only when it matches every one you set.
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `files` | `string[]` | Globs of evaluation files. A leading `!` excludes. No `files` matches every file. |
+| `tags` | `string[]` | Tag filters. `'!slow'` excludes the tag. |
+| `evals` | `(string \| RegExp)[]` | Evaluation names, globs, or regular expressions. |
+
+### Strictness
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `trials` | `number \| { count?, passK?, estimator? }` | Trials per cell when an evaluation sets none. `passK` is the `k` for `pass^k` and `pass@k` (default `3`), and `estimator` is `'unbiased'` (default) or `'simple'`. |
+| `maxTrials` | `number` | A ceiling on trials per cell: the lower of the resolved count and `maxTrials`. |
+| `compare` | `false` | Strips the variants from `compare` evaluations, so only the baseline runs. |
+| `agents` | `Agent \| Agent[] \| string[]` | Agents to run this suite on, as descriptors or as cell ids to allow. |
+| `gate` | `GateOption` | Gates to add to each evaluation's own, or `false` to turn gating off. |
+| `oracle` | `boolean \| string[]` | Runs [oracles](/glossary#oracle) instead of agents: `true` for all of them, or a list of oracle names. |
+| `graders` | `(Grader \| BuiltinGraderData)[]` | Graders added to every evaluation in the suite, merged by name over the config's and under each evaluation's own. |
+| `budget` | `{ trials?, duration? }` | Caps on the run, merged over the config's `budget`. |
+| `record` | `'manual' \| 'ci' \| 'always'` | When the suite's runs are copied into the history folder. |
+| `history` | `HistoryConfig \| false` | The history this suite records to, merged over the config's `history` key by key. `false` turns it off. |
+
+An evaluation or group can protect options from a suite with `pin: ['agents' | 'trials' | 'compare']`. A suite does not narrow a pinned option for that evaluation.
+
+### Choose a suite
+
+| How | Example |
+| --- | --- |
+| A flag | `reeval run --suite nightly` or `-s nightly` |
+| The environment | `REEVAL_SUITE=nightly` |
+| The config's `defaultSuite` | A suite name, or `{ ci?, local? }` to pick one by where the run happens. |
+| Nothing | `reeval run --no-suite` plans without any suite. |
+
+## Examples
+
+### Define a pull request suite and a nightly suite
+
+`reeval.config.ts`
+
+```ts
+import { allPass, defineConfig, defineSuite, passRate } from 'reeval'
+import { claudeCode, cursor } from 'reeval/agent'
+
+const pr = defineSuite('pr', {
+  tags: ['!slow'],
+  trials: 1,
+  maxTrials: 1,
+  gate: allPass(),
+  agents: cursor({ model: 'composer-2.5' }),
+})
+
+const nightly = defineSuite('nightly', {
+  trials: { count: 5, passK: 3 },
+  gate: passRate(0.8),
+  agents: [cursor({ model: 'composer-2.5' }), claudeCode({ model: 'claude-sonnet-5-5' })],
+  budget: { trials: 200, duration: '2h' },
+})
+
+export default defineConfig({
+  suites: [pr, nightly],
+  defaultSuite: { local: 'pr', ci: 'pr' },
+})
+```
+
+### Gate a comparison on lift
+
+`evals/lift.eval.ts`
+
+```ts
+import { anyPass, defineEnvironment, defineEval, minLift } from 'reeval'
+import { hasFile } from 'reeval/graders'
+
+const baseline = defineEnvironment('baseline', {})
+const withRules = baseline.extend('with-rules', {
+  rules: 'Write every summary to notes.txt.',
+})
+
+export default defineEval({
+  compare: { baseline, variants: [withRules] },
+  gate: [anyPass(), minLift(0.1)],
+  trials: 10,
+  graders: [hasFile('notes.txt')],
+  async task(c) {
+    await c.send('Summarize this repository.')
+  },
+})
+```
+
+## Good to know
+
+- `minLift` passes only when the lower bound of the interval clears `min`, so it depends on the number of trials as well as on the lift. See [Statistics](/architecture/statistics).
+- A gate failure makes `reeval run` exit `1`. See [`reeval run`](/api-reference/cli#reeval-run).
+- A `minLift` gate on an evaluation without `compare` is refused.
+
+## Next steps
+
+- Turn evaluations into CI gates in [CI and gates](/guides/ci-and-gates).
+- Run a suite from GitHub with the [action inputs](/api-reference/cli#github-action).
+- Read how `pass^k`, `pass@k`, and lift are computed in [Statistics](/architecture/statistics).
