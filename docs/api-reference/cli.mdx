@@ -5,7 +5,9 @@ description: The reeval commands for creating a project, running evaluations, an
 
 The `reeval` CLI creates a project, runs [evaluations](/glossary#evaluation), and reads what they recorded. Most commands work from the nearest `reeval.config.ts`, found in the current directory or a directory above it.
 
-## Import and basic usage
+## Basic usage
+
+`Terminal`
 
 ```bash
 npx reeval init
@@ -64,7 +66,7 @@ A command that takes a run accepts `latest`, `latest~N`, a run id or its prefix,
 | `--json` | Print results as JSON on stdout. |
 | `--force` | Run even when the plan is over `budget.trials`. |
 | `--trials <n>` | Trials per cell. It overrides every level. |
-| `--concurrency <n>` | Trials at once. Default: `8`. |
+| `--concurrency <n>` | Trials at once. Default: `min(8, cpus, floor(memoryBytes / 1e9))`, at least `1`. See [Execution model](/architecture/execution-model#scheduling-trials). |
 | `--registry <prefix>` | A registry to pull sandbox images from before building. |
 | `--tag <tag>` | Only evaluations with this tag. `!tag` excludes. Repeatable. |
 | `--trait <key=value>` | Only cells with this environment trait. Repeatable. |
@@ -83,6 +85,8 @@ A command that takes a run accepts `latest`, `latest~N`, a run id or its prefix,
 | `--allow-host` | Allow unisolated [`host()`](/api-reference/sandboxes#host) sandboxes to run on this machine. |
 
 Examples:
+
+`Terminal`
 
 ```bash
 npx reeval run                          # every evaluation, with the default suite
@@ -171,6 +175,22 @@ It takes the same `--ui`, `--log-order`, `--log-prefix`, and `--output-logs` opt
 | `--skip-secret-scan` | Record despite secret scan findings. |
 | `-s`, `--suite <name>` | The suite whose history store to use. |
 
+## `reeval checkout`
+
+`reeval checkout [run] [dir]` checks out the code a run evaluated as a git worktree, so you can inspect or rerun it. The default `dir` is `.reeval/checkouts/<run>`.
+
+| Option | Description |
+| --- | --- |
+| `--offline` | Read the history store's local copy without pulling. |
+| `--all-branches` | Include every branch's runs, not only `HEAD`'s. |
+| `-s`, `--suite <name>` | The suite whose history store to use. |
+
+`Terminal`
+
+```bash
+npx reeval checkout latest ../checkout-run
+```
+
 ## `reeval explain`
 
 `reeval explain [run]` explains a run with a language model. The model comes from the config's [`explain`](/api-reference/config#explain) option, else the judge's model when it is a language model.
@@ -199,13 +219,9 @@ It takes the same `--ui`, `--log-order`, `--log-prefix`, and `--output-logs` opt
 | `--images` | Also remove unused images that `reeval` built. |
 | `--staging` | Also remove stopped runs' staging. |
 
-## `reeval image`
+## `reeval image build`
 
-`reeval image` builds, lists, and cleans sandbox images.
-
-### `reeval image build`
-
-`reeval image build [filter...]` builds the sandbox images that the evaluations need.
+`reeval image build [filter...]` builds the sandbox images that the evaluations need, so the first run does not wait on a build.
 
 | Option | Description |
 | --- | --- |
@@ -215,22 +231,6 @@ It takes the same `--ui`, `--log-order`, `--log-prefix`, and `--output-logs` opt
 | `--registry <prefix>` | A registry to pull images from before building. |
 | `--push` | Push built images to `--registry`. |
 | `--dry-run` | List images without building. |
-
-### `reeval image list`
-
-`reeval image list [filter...]` lists saved `boat()` and `daytona()` image snapshots. It takes `-s`, `--suite <name>` and `--json`.
-
-### `reeval image clean`
-
-`reeval image clean` deletes unused `boat()` and `daytona()` image snapshots.
-
-| Option | Description |
-| --- | --- |
-| `-s`, `--suite <name>` | The suite to plan with. |
-| `--provider <name>` | Only `boat` or `daytona`. |
-| `--older-than <duration>` | Only snapshots unused this long. Default: `14d`. |
-| `--all` | Also delete snapshots in use. |
-| `--dry-run` | List what would be deleted. |
 
 ## Exit codes
 
@@ -255,8 +255,8 @@ A run with no gate that has no other failure exits `0`, and a run that has infra
 name: evals
 on:
   pull_request:
-  schedule:
-    - cron: '0 5 * * *'
+  push:
+    branches: [main]
 
 jobs:
   evals:
@@ -301,5 +301,5 @@ When `reeval run` exits `0` or `1`, the action diffs, comments, and uploads. Wit
 ## Next steps
 
 - Go from install to a first result in [Quickstart](/getting-started/quickstart).
-- Turn a run into a CI gate in [CI and gates](/guides/ci-and-gates).
+- Turn a run into a CI gate in [Gating CI](/guides/ci-and-gates).
 - Diagnose failures with [Inspecting results](/guides/inspecting-results).
