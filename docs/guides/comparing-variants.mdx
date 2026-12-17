@@ -11,7 +11,7 @@ Two or more [environments](/guides/environments), one of which is the baseline, 
 
 ## Default behavior
 
-A `compare` evaluation with variants runs 4 trials on each side, the fewest whose lift can reach a conclusion. Set `trials` on the evaluation, the suite or the config to change it. Each environment runs as its own cell: reeval does not layer variants onto the baseline for you, so build them with `.extend()`.
+A `compare` evaluation with variants runs 4 trials on each side, the fewest per side that can read as `helped` or `made worse`. Set `trials` on the evaluation, the suite or the config to change it. The evaluation's value wins over the config's, and `--trials` overrides both for one run. Each environment runs as its own cell: reeval does not layer variants onto the baseline for you, so build them with `.extend()`.
 
 ## Compare a baseline with a variant
 
@@ -72,7 +72,7 @@ with-skill       100% (4/4)  100%       100%    100%    –            135ms    
 
 - `pass rate` is the fraction of trials whose score reached `minScore`.
 - `pass^3` is the probability that 3 consecutive trials all pass, a measure of reliability. `pass@3` is the probability that at least one of 3 passes, a measure of capability.
-- `vs baseline` is the lift in percentage points with a label. `helped` means the 95% confidence interval for lift sits above zero. `made worse` means it sits below zero. `within noise` means the interval includes zero, and `too few trials` means the sample is too small to trust the direction.
+- `vs baseline` is the lift in percentage points with a label. `helped` means the 95% confidence interval for lift sits above zero. `made worse` means it sits below zero. `within noise` means the interval includes zero. `too few trials` means either side counted fewer than 4 trials, so the lift shows its observed direction but carries no label, even when the interval excludes zero.
 
 With 4 trials per side, the interval excludes zero only for large effects: the variant passes 4 of 4 while the baseline passes at most 1, or it passes 3 of 4 while the baseline passes none. Raise `trials` to detect smaller effects.
 
