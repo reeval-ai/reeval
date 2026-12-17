@@ -107,6 +107,47 @@ Options:
 
 [//]: # (/generated:cli-help:doctor)
 
+## `reeval auth login`
+
+[//]: # (generated:cli-help:auth-login)
+
+```text
+Usage: reeval auth login <provider>
+
+Save a provider's API key for every project, in the OS keychain or a file only you can read.
+The key comes from a hidden prompt or stdin. The environment, .env.local and .env win over it,
+and CI never reads it.
+```
+
+[//]: # (/generated:cli-help:auth-login)
+
+## `reeval auth status`
+
+[//]: # (generated:cli-help:auth-status)
+
+```text
+Usage: reeval auth status [options]
+
+Show which API keys are set and where each comes from
+
+Options:
+  --json                    Output as JSON
+```
+
+[//]: # (/generated:cli-help:auth-status)
+
+## `reeval auth logout`
+
+[//]: # (generated:cli-help:auth-logout)
+
+```text
+Usage: reeval auth logout <provider>
+
+Remove a provider's saved API key
+```
+
+[//]: # (/generated:cli-help:auth-logout)
+
 ## `reeval run`
 
 The `reeval run` command plans the evaluations and runs their trials. `--ui`, `--log-order`, `--log-prefix`, and `--output-logs` also accept `auto`, the default. `--resume latest` equals a bare `--resume`, and `--resume latest~N` counts back over the resumable runs. `--retry-errors` takes the same refs, over the finished runs. A stopped run with a finished trial stays resumable until `reeval clean --staging`, and `reeval run` names it once it's a day old.

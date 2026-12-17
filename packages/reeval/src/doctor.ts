@@ -26,7 +26,7 @@ import {
   unenforceable,
 } from './egress.ts'
 import { DEFAULT_EXCLUDE, findEvalFiles } from './engine/files.ts'
-import { loadEnvFiles } from './env.ts'
+import { envSource, loadEnvFiles } from './env.ts'
 import { environmentSandbox, NO_ENVIRONMENT, placedSandbox } from './environment.ts'
 import {
   fellBackToDirect,
@@ -97,6 +97,8 @@ export type Check = {
 /** What the checks read from the machine, replaceable in tests. */
 export type DoctorDeps = {
   env: NodeJS.ProcessEnv
+  /** Where a set variable's value came from, as a key's check names it (`envSource`). */
+  envSource: (name: string) => string
   runtime: Runtime
   /** `process.versions.node`: under Bun or Deno, the Node version they're compatible with. */
   nodeVersion: string
@@ -162,6 +164,7 @@ export function defaultDeps(env: NodeJS.ProcessEnv = process.env): DoctorDeps {
   const sandbox = () => import('@reeval/sandbox-docker')
   return {
     env,
+    envSource,
     runtime: runtimeInfo(),
     nodeVersion: process.versions.node,
     platform: process.platform,
@@ -676,30 +679,32 @@ async function keyCheck(
     }
   }
   const value = deps.env[name] as string
+  const named = `${name} (from ${deps.envSource(name)}) for ${who}`
   const at = badCharacterAt(value)
   if (at) {
     return {
       id,
       status: 'fail',
-      summary: `${name} for ${who}: has whitespace or a line break in it at character ${at}`,
+      summary: `${named}: has whitespace or a line break in it at character ${at}`,
       fix: `set ${name} again as one line in ${envFile}`,
     }
   }
   const shadowed = names.slice(names.indexOf(name) + 1).find((n) => deps.env[n])
   const wins = shadowed ? ` (${name} wins over ${shadowed})` : ''
-  if (!online) return { id, status: 'ok', summary: `${name} for ${who}: set${wins}` }
+  if (!online) return { id, status: 'ok', summary: `${named}: set${wins}` }
   const probed = await probeKey(name, value, deps.fetch)
   return {
     id,
     status: probed.status,
-    summary: `${name} for ${who}: ${probed.summary}${wins}`,
+    summary: `${named}: ${probed.summary}${wins}`,
     ...(probed.status === 'fail' ? { fix: `set a valid ${name} in ${envFile}` } : {}),
   }
 }
 
 /**
- * Each agent harness's key, from the environment and `.env.local` / `.env`: required for the
- * agents the evals plan, a warning for a key only another suite's agent needs.
+ * Each agent harness's key, from the environment, `.env.local` / `.env` or `reeval auth login`,
+ * named with its source: required for the agents the evals plan, a warning for a key only
+ * another suite's agent needs.
  */
 export async function checkKeys(
   config: ResolvedConfig,

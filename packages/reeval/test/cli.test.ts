@@ -46,7 +46,7 @@ describe('cli', () => {
   test('every command prints its own help with --help and -h, exit 0', async () => {
     const p = await project('cli-help', { 'reeval.config.ts': fakeConfig() })
     const golden = readFileSync(GOLDEN, 'utf8').replace('reeval VERSION', `reeval ${version}`)
-    const lines = [[], ...PATHS.map((c) => c.path), ['image'], ['cloud']]
+    const lines = [[], ...PATHS.map((c) => c.path), ['image'], ['cloud'], ['auth']]
     const calls = lines.flatMap((path) => ['--help', '-h'].map((flag) => ({ path, flag })))
     // At most four at a time: a burst of dozens on a small macOS runner can leave one silent past
     // runCli's idle timeout.

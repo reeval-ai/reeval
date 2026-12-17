@@ -335,6 +335,28 @@ async function run(argv: string[]): Promise<number> {
     return login.whoamiCommand(values, io)
   }
   const configPath = configPathFor(values.config)
+  if (command === 'auth') {
+    const [action, ...args] = filters
+    if (action !== 'login' && action !== 'status' && action !== 'logout') {
+      throw new UsageError(
+        `Unknown command "${action === undefined ? 'auth' : 'auth …'}". Did you mean reeval auth login, status or logout?`,
+      )
+    }
+    // Status and the notes name what this project's .env files set.
+    loadEnvFiles(configPath)
+    const [auth, { readSecretValue }] = await Promise.all([
+      import('./login/auth.ts'),
+      import('./cloud-secrets.ts'),
+    ])
+    const io = {
+      out: (s: string) => console.log(s),
+      err: (s: string) => console.error(dim(s)),
+      readValue: readSecretValue,
+    }
+    if (action === 'login') return auth.authLoginCommand(args, io)
+    if (action === 'logout') return auth.authLogoutCommand(args, io)
+    return auth.authStatusCommand(values, io)
+  }
   if (command === 'link') {
     loadEnvFiles(configPath)
     const [{ linkCommand }, { projectDirFor }] = await Promise.all([

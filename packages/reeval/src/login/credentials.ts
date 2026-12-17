@@ -1,7 +1,9 @@
 // Where `reeval login` keeps each platform's sign-in, and the token a cloud call sends:
 // `REEVAL_TOKEN` when it's set, else the stored sign-in's. The file holds who signed in and
 // where the token is; the token itself is in the OS keychain when there is one, and only in the
-// file (mode 0600) when there isn't.
+// file (mode 0600) when there isn't. `reeval auth login`'s API keys (`keys.ts`) are in the same
+// file, kept the same way.
+import { readFileSync } from 'node:fs'
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -28,15 +30,7 @@ export const credentialsPath = (env: NodeJS.ProcessEnv = process.env) =>
 
 const empty = (): CredentialsFile => ({ schemaVersion: 1, logins: {} })
 
-async function readCredentials(env: NodeJS.ProcessEnv): Promise<CredentialsFile> {
-  const file = credentialsPath(env)
-  let text: string
-  try {
-    text = await readFile(file, 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return empty()
-    throw error
-  }
+function parseCredentials(text: string, file: string): CredentialsFile {
   let parsed: unknown
   try {
     parsed = JSON.parse(text)
@@ -50,12 +44,49 @@ async function readCredentials(env: NodeJS.ProcessEnv): Promise<CredentialsFile>
   }
   const doc = readableCredentials(parsed as CredentialsFile, file)
   if (typeof doc.logins !== 'object' || doc.logins === null) doc.logins = {}
+  if (typeof doc.keys !== 'object' || doc.keys === null) delete doc.keys
   return doc
 }
 
-/** Writes the file through a temporary one, readable by this user alone. */
-async function writeCredentials(doc: CredentialsFile, env: NodeJS.ProcessEnv): Promise<void> {
+/** The credentials file, empty when there is none. */
+export async function readCredentials(env: NodeJS.ProcessEnv): Promise<CredentialsFile> {
   const file = credentialsPath(env)
+  let text: string
+  try {
+    text = await readFile(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return empty()
+    throw error
+  }
+  return parseCredentials(text, file)
+}
+
+/** `readCredentials` without yielding, for a command that reads a saved key as it starts. */
+export function readCredentialsSync(env: NodeJS.ProcessEnv): CredentialsFile {
+  const file = credentialsPath(env)
+  let text: string
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return empty()
+    throw error
+  }
+  return parseCredentials(text, file)
+}
+
+/**
+ * Writes the file through a temporary one, readable by this user alone; removes it when it holds
+ * no sign-in and no key.
+ */
+export async function writeCredentials(
+  doc: CredentialsFile,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const file = credentialsPath(env)
+  if (!Object.keys(doc.logins).length && !Object.keys(doc.keys ?? {}).length) {
+    await rm(file, { force: true })
+    return
+  }
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   const partial = `${file}.${process.pid}.tmp`
   await rm(partial, { force: true })
@@ -166,8 +197,7 @@ export async function saveLogin(
 export async function removeLogin(base: URL, env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const doc = await readCredentials(env)
   await dropKeys(doc, base, env)
-  if (Object.keys(doc.logins).length) await writeCredentials(doc, env)
-  else await rm(credentialsPath(env), { force: true })
+  await writeCredentials(doc, env)
 }
 
 /** Where a cloud call's token came from: `REEVAL_TOKEN`, or `reeval login`'s keychain or file. */

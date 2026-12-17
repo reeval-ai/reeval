@@ -1,12 +1,20 @@
-// The OS keychain `reeval login` keeps its token in: the macOS keychain through `security`, or
-// the Secret Service through `secret-tool` on Linux. The token goes to either on stdin, never on
-// a command line another user's `ps` could read. With neither, the token goes in the credentials
-// file instead.
-import { spawn } from 'node:child_process'
+// The OS keychain `reeval login` keeps its token in, and `reeval auth login` its API keys: the
+// macOS keychain through `security`, or the Secret Service through `secret-tool` on Linux. The
+// secret goes to either on stdin, never on a command line another user's `ps` could read. With
+// neither, it goes in the credentials file instead.
+import { spawn, spawnSync } from 'node:child_process'
 
-/** The keychain item's service; its account is the platform's origin (`platformKey`). */
+/**
+ * The keychain item's service; its account is the platform's origin (`platformKey`), or a
+ * provider's `keyAccount`.
+ */
 const SERVICE = 'reeval'
 const TIMEOUT_MS = 10_000
+/**
+ * How long a command waits for a saved key as it starts: a keychain that asks for a password, or
+ * can't, must not hold the command.
+ */
+const READ_TIMEOUT_MS = 5_000
 
 export type Keychain = {
   /** How `reeval login` names it: `the macOS keychain`. */
@@ -14,6 +22,12 @@ export type Keychain = {
   /** Stores `token` for `account`; false when the keychain didn't take it. */
   set(account: string, token: string): Promise<boolean>
   get(account: string): Promise<string | null>
+  /**
+   * `get` without yielding, for a command that reads a saved key before anything else runs.
+   * Undefined when the keychain didn't answer (its tool isn't there, or it took too long), so
+   * the caller asks it nothing more.
+   */
+  read(account: string): string | null | undefined
   delete(account: string): Promise<void>
 }
 
@@ -43,8 +57,22 @@ function exec(
   })
 }
 
+function execSync(cmd: string, args: string[], env: NodeJS.ProcessEnv): string | null | undefined {
+  const ran = spawnSync(cmd, args, {
+    env,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    encoding: 'utf8',
+    timeout: READ_TIMEOUT_MS,
+    windowsHide: true,
+  })
+  if (ran.error || ran.signal) return undefined
+  return ran.status === 0 ? ran.stdout.trim() || null : null
+}
+
 /** What `security -i` takes as one quoted word: printable ASCII without a quote or backslash. */
 const quotable = (s: string) => /^[\x20-\x7e]+$/.test(s) && !/["\\]/.test(s)
+
+const macosFind = (account: string) => ['find-generic-password', '-s', SERVICE, '-a', account, '-w']
 
 const macos = (env: NodeJS.ProcessEnv): Keychain => ({
   name: 'the macOS keychain',
@@ -55,17 +83,16 @@ const macos = (env: NodeJS.ProcessEnv): Keychain => ({
     return ran?.code === 0
   },
   async get(account) {
-    const ran = await exec(
-      'security',
-      ['find-generic-password', '-s', SERVICE, '-a', account, '-w'],
-      env,
-    )
+    const ran = await exec('security', macosFind(account), env)
     return ran?.code === 0 ? ran.stdout.trim() || null : null
   },
+  read: (account) => execSync('security', macosFind(account), env),
   async delete(account) {
     await exec('security', ['delete-generic-password', '-s', SERVICE, '-a', account], env)
   },
 })
+
+const secretServiceFind = (account: string) => ['lookup', 'service', SERVICE, 'account', account]
 
 const secretService = (env: NodeJS.ProcessEnv): Keychain => ({
   name: 'the Secret Service keyring',
@@ -79,9 +106,10 @@ const secretService = (env: NodeJS.ProcessEnv): Keychain => ({
     return ran?.code === 0
   },
   async get(account) {
-    const ran = await exec('secret-tool', ['lookup', 'service', SERVICE, 'account', account], env)
+    const ran = await exec('secret-tool', secretServiceFind(account), env)
     return ran?.code === 0 ? ran.stdout.trim() || null : null
   },
+  read: (account) => execSync('secret-tool', secretServiceFind(account), env),
   async delete(account) {
     await exec('secret-tool', ['clear', 'service', SERVICE, 'account', account], env)
   },
