@@ -91,10 +91,22 @@ function sidebarProblems(docsJson, mdxFiles) {
   return problems
 }
 
-function parseAnchorPath(lines, fenceIndex) {
-  for (let i = fenceIndex - 1; i >= Math.max(0, fenceIndex - 3); i--) {
+// The marker line above a fence that skips it: an MDX comment reading no-typecheck, since an
+// HTML comment doesn't parse in MDX.
+const NO_TYPECHECK = /^\{\/\*\s*no-typecheck\s*\*\/\}$/
+
+function skipsTypecheck(lines, fenceIndex) {
+  for (let i = fenceIndex - 1; i >= 0; i--) {
     const trimmed = lines[i].trim()
-    if (!trimmed) continue
+    if (trimmed) return NO_TYPECHECK.test(trimmed)
+  }
+  return false
+}
+
+function parseAnchorPath(lines, fenceIndex) {
+  for (let i = fenceIndex - 1; i >= Math.max(0, fenceIndex - 4); i--) {
+    const trimmed = lines[i].trim()
+    if (!trimmed || NO_TYPECHECK.test(trimmed)) continue
     const match = /^`([A-Za-z0-9._/-]+\.(?:ts|tsx|mts|cts))`$/.exec(trimmed)
     return match ? match[1] : undefined
   }
@@ -114,11 +126,10 @@ function extractTsSnippets(mdxFiles, variables) {
       if (!active) {
         const match = fenceStart.exec(line)
         if (!match) continue
-        const meta = match[3] ?? ''
         active = {
           marker: match[1],
           lang: match[2],
-          skip: /\bno-typecheck\b/.test(meta),
+          skip: skipsTypecheck(lines, i),
           anchorPath: parseAnchorPath(lines, i),
           startLine: i + 2,
           lines: [],
