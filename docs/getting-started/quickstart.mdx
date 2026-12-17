@@ -3,8 +3,6 @@ title: Quickstart
 description: Install reeval, initialize a project, verify your environment, and run your first evaluation in Docker.
 ---
 
-# Quickstart
-
 Scaffold a `reeval` project, verify your local container runtime and API keys, and run your first evaluation inside an isolated Docker sandbox.
 
 ## Prerequisites
@@ -106,14 +104,15 @@ Execute the evaluation with `npx reeval run`. `reeval` builds or pulls the harne
 npx reeval run
 ```
 
-When the run finishes, `reeval` prints a summary table per evaluation. Here is an example output produced with `claudeCode({ model: 'claude-sonnet-5-5' })`:
+When the run finishes, `reeval` prints a summary table per evaluation. This output comes from the same evaluation run with the scripted `fakeAgent`, which writes a correct solution, so the numbers are reproducible. Your agent's pass rate, time and cost differ.
 
 ```text
-· billing-retry
-  agent                          pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass
-  claude-code:claude-sonnet-5-5  100% (1/1)  100%       3            18.4s       14.2k         $0.05
+evals/billing-retry.eval.ts
+  · billing-retry  100% (1/1)
+    agent            pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass
+    fake             100% (1/1)  100%       –            129ms       –             –
 
-1 eval
+Done in 568ms · 1 eval
 ```
 
 Each column reports one dimension of agent performance:

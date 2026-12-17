@@ -11,6 +11,8 @@ swap:
   '(?<![\x60"''/\[=-])\b[Tt]ranscripts\b(?![\x60"''\]=-])': trajectories
   # Repeated independent executions are trials, never tries.
   '(?<![\x60"''/\[=-])\b[Tt]ries\b(?![\x60"''\]=-])(?! (?:to)\b)': trials
+  # Agents stays plural in primitive names and section labels.
+  '\b[Aa]gent\(s\)': Agents
   # Child environments layer with .extend(), never extendEnvironment.
   '\bextendEnvironment\b': '.extend()'
   # Legacy CLI shorthand is banned in docs.

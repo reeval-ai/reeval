@@ -3,8 +3,6 @@ title: Eval-driven workflow
 description: Follow the six-step eval-driven loop from an initial baseline failure to a gated CI check.
 ---
 
-# Eval-driven workflow
-
 Turn real coding-agent failures into verified product improvements across six repeatable steps: define the task and agents, isolate the environment, grade and repeat, inspect failing trajectories, compare variants, and graduate to a CI gate.
 
 ## Prerequisites
@@ -28,9 +26,12 @@ export default defineConfig({
     cursor({ model: 'composer-2.5' }),
     claudeCode({ model: 'claude-sonnet-5-5' }),
   ],
+  judge: { model: 'typesafe-ai/jev-1.14.0' },
   timeout: '15m',
 })
 ```
+
+The `judge` model answers the `judge()` graders in step 3. It runs on your machine and reads its provider's key, `TYPESAFE_AI_API_KEY` for this model.
 
 Next, write a [task](/glossary#task) that mirrors what a developer asks an agent to build. Keep the prompt natural and run your project's own checks with `c.exec()`.
 
@@ -64,7 +65,7 @@ import { docker } from 'reeval/sandbox'
 
 export const billingBaseline = defineEnvironment('baseline', ({ git, secret }) => ({
   sandbox: docker({ from: 'node:24-slim' }),
-  workspace: git('github:acme/billing-starter', { ref: 'main' }),
+  workspace: git('github:acme/billing-starter', { ref: 'v1.4.0' }),
   env: {
     STRIPE_TEST_KEY: secret.fromEnv('STRIPE_TEST_KEY', {
       hosts: ['api.stripe.com'],
@@ -74,7 +75,7 @@ export const billingBaseline = defineEnvironment('baseline', ({ git, secret }) =
 }))
 ```
 
-> **Good to know:** `egress` defaults to `'proxy'` during both `setup` and `agent` phases. Credentials declared with `secret.fromEnv(..., { hosts })` never appear in container files or agent tool output.
+> **Good to know:** `egress` defaults to `'proxy'` during both `setup` and `agent` phases. A credential declared with `secret.fromEnv(..., { hosts })` reaches the container as a per-trial placeholder, so the real value is never inside it.
 
 ## 3. Grade trials and repeat for reliability
 
@@ -142,7 +143,7 @@ import { hasFile, succeeded, usedSkill } from 'reeval/graders'
 import { billingBaseline } from './environments.ts'
 
 const withSkill = billingBaseline.extend('with-skill', ({ skill }) => ({
-  skills: [skill.local('./skills/acme-billing')],
+  skills: [skill.local('../skills/acme-billing')],
 }))
 
 export default defineEval({
@@ -173,16 +174,7 @@ Run the comparison with `npx reeval run`:
 npx reeval run evals/checkout-compare.eval.ts
 ```
 
-Example output with `cursor({ model: 'composer-2.5' })`:
-
-```text
-· checkout-compare
-  variant     pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
-  baseline    0% (0/4)    0%         0%      0%      6            34.2s       28.1k         –
-  with-skill  100% (4/4)  100%       100%    100%    4            21.5s       16.4k         $0.04        +100 pts · helped
-
-1 eval
-```
+The summary adds a row per variant and a `vs baseline` column with the lift in percentage points and a label such as `helped`. See [Comparing variants](/guides/comparing-variants) for captured output and how to read it.
 
 ## 6. Graduate to a CI gate
 
