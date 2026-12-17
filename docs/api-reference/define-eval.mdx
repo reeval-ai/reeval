@@ -33,18 +33,18 @@ An evaluation file holds one `defineEval` call and exports it as its default. It
 | `graders` | `GraderList` | None | What scores each trial after `task` returns. See [Graders](/api-reference/graders). |
 | `cases` | `readonly ({ key: string } & T)[]` | None | The inputs to run `task` over. Each case is its own set of trials. |
 | `where` | `(pair) => boolean` | Every pair runs | Decides at plan time which case and environment pairs run. It reads `pair.case`, `pair.environment.name`, `pair.environment.traits`, and `pair.harness`. |
-| `agents` | `Agent \| Agent[] \| { add } \| { only } \| (inherited: Agent[]) => Agent \| Agent[]` | The config's `agents` | The agents that run the evaluation. Each is its own [cell](/glossary#cell). See [Agents](/api-reference/agents). |
-| `environment` | `Environment \| Environment[] \| { add } \| { only } \| (inherited) => ...` | The config's `environment`, else none | What the trial runs in. A list runs each environment beside each agent. Mutually exclusive with `compare`. |
+| `agents` | `Agent \| Agent[] \| { add } \| { only } \| (inherited: Agent[]) => Agent \| Agent[]` | The config's `agents` | The agents that run the evaluation. Each is its own [cell](/glossary#cell). `{ add }` appends agents to the inherited list, and `{ only }` keeps the inherited agents with these ids. See [Agents](/api-reference/agents). |
+| `environment` | `Environment \| Environment[] \| { add } \| { only } \| (inherited) => ...` | The config's `environment`, else none | What the trial runs in. A list runs each environment beside each agent. `{ add }` appends environments to the inherited list, and `{ only }` keeps the inherited environments with these names. Mutually exclusive with `compare`. |
 | `compare` | `{ baseline: Environment; variants: Environment[]; agents?: (string \| Agent)[] }` | None | Runs the [baseline](/glossary#baseline) and each [variant](/glossary#variant) as their own environments. Mutually exclusive with `environment`. |
 | `gate` | `Gate \| Gate[] \| false` | The config's `gate`, else ungated | The CI pass or fail rule. See [Gates and suites](/api-reference/gates-and-suites). Only `compare` evaluations accept `minLift()`. |
 | `questions` | `(string \| { question: string; model?: string; pairwise?: true })[]` | None | Questions a model answers once after all trials finish. They never change a pass or fail. `pairwise: true` requires `compare`. |
 | `oracles` | `readonly Oracle[]` | None | Reference solutions and canaries from `defineOracle`. They run only with `reeval run --oracle`. |
 | `sandbox` | `DockerSandboxDescriptor \| ...` | Docker | The machine used when the resolved environment sets no `sandbox`. See [Sandboxes](/api-reference/sandboxes). |
-| `trials` | `number` | `4` per side with `compare` variants, else `1` | Trials per cell, a whole number of at least 1. |
+| `trials` | `number` | `4` per side for a `compare` with variants, `1` per case when that `compare` has `cases`, else `1` | Trials per cell, a whole number of at least 1. |
 | `minScore` | `number` | `1` | A trial passes when its score is at least this value, from 0 to 1. |
 | `env` | `Record<string, string \| Secret>` | None | Variables and secrets for the sandbox, merged by name down the cascade. |
-| `egress` | `'proxy' \| 'allow-all' \| 'deny-all' \| { allow: string[] } \| { setup?, agent? }` | `'proxy'` | Where the sandbox may connect. Replaces the inherited policy. |
-| `judge` | `{ model?; providerOptions?; maxConcurrent?; gateway? }` | The config's `judge` | Defaults for [`judge()`](/api-reference/graders#judge) graders, merged field by field. |
+| `egress` | `'proxy' \| 'allow-all' \| 'deny-all' \| { allow: string[] } \| { setup?, agent? }` | `'proxy'` | Where the sandbox may connect. Each phase takes the evaluation's policy, else the environment's, else the config's. A string sets both phases. |
+| `judge` | `{ model?; providerOptions?; maxConcurrent?; gateway? }` | The config's `judge` | Defaults for [`judge()`](/api-reference/graders#judge) graders, merged field by field. `providerOptions` are AI SDK provider options for the judge's calls, keyed by provider. |
 | `timeout` | `Duration` | `'15m'` | How long one trial may run. |
 | `snapshot` | `boolean \| 'turns' \| { when?: boolean \| 'turns'; compress?: boolean }` | `true` | When each trial's workspace is copied into `.reeval/runs`. `true` copies after the graders, `'turns'` also after each `c.send`, and `false` never. |
 | `tags` | `string[]` | None | Labels that `--tag` and [suites](/api-reference/gates-and-suites#definesuite) select by. |
@@ -71,7 +71,7 @@ The `c` argument to `task` is a `TrialContext`. The sandbox and the agent sessio
 | `c.observe` | `(name: string, value: JSONValue) => void` | Records a fact under `name`. It never changes the outcome. Calling it again with the same name replaces the value. |
 | `c.turns` | `readonly Turn[]` | Every turn so far, oldest first. |
 | `c.signal` | `AbortSignal` | Aborts on timeout or Ctrl-C. |
-| `c.trial` | `{ id: string; cell: Cell; n: number }` | The cell this trial belongs to and its run number, from 1. |
+| `c.trial` | `{ id: string; cell: Cell; n: number }` | The cell this trial belongs to and its trial number, from 1. |
 
 `c.exec` options:
 
@@ -82,7 +82,7 @@ The `c` argument to `task` is a `TrialContext`. The sandbox and the agent sessio
 | `env` | `Record<string, string>` | None | Variables for this command only. A name that looks like a secret's (`KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`) is masked in everything reeval writes. |
 | `label` | `string` | None | A name the record keeps with the result, which [`succeeded()`](/api-reference/graders#built-in-graders) can find it by. |
 
-A `Turn` holds `prompt`, `text` (the final message), `status` (`'completed' | 'aborted' | 'error'`), `startedAt`, `durationMs`, `trajectory`, `usage` (`null` when the harness reports no tokens), `model`, `unreported`, and `diff` (`{ patch, files }`). It also has `exec` and `readFile` methods that run in the same sandbox.
+A `Turn` holds `prompt`, `text` (the final message), `status` (`'completed' | 'aborted' | 'error'`), `startedAt`, `durationMs`, `trajectory`, `usage` (`null` when the harness reports no tokens), `model`, `unreported` (the web event types the harness could not report for the turn, usually `[]`), and `diff` (`{ patch, files }`). It also has `exec` and `readFile` methods that run in the same sandbox.
 
 ## Examples
 
@@ -151,16 +151,34 @@ const withSkill = baseline.extend('with-skill', ({ skill }) => ({
 export default defineEval({
   compare: { baseline, variants: [withSkill] },
   gate: minLift(),
-  questions: [
-    'Which variant followed the billing guide more closely?',
-    { question: 'Which variant wrote the clearer commit message?', pairwise: true },
-  ],
   graders: [usedSkill('acme-billing', { weight: 0 })],
   async task(c) {
     await c.send('Create an invoice for 42 USD with the Acme billing API.')
   },
 })
 ```
+
+### Ask questions after the trials
+
+`questions` asks a model about the evaluation's results once all trials finish. The model reads the results with read-only tools, and its answers never change a pass or fail. A question's `model` overrides the config's `explain.model` and `judge.model`.
+
+`evals/billing-review.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { hasFile } from 'reeval/graders'
+
+export default defineEval({
+  trials: 3,
+  graders: [hasFile('src/invoice.ts')],
+  questions: ['What did the failing trials have in common?'],
+  async task(c) {
+    await c.send('Add src/invoice.ts with a createInvoice function.')
+  },
+})
+```
+
+In a `compare` evaluation, `{ question, pairwise: true }` runs blinded comparisons over matched pairs of baseline and variant trials, in both orders.
 
 ### Check a grader with an oracle
 
