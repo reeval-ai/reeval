@@ -19,7 +19,7 @@ pass rate = passes / (passes + fails)
 
 ### Wilson score intervals
 
-A pass rate from a handful of trials is imprecise, so reeval reports a 95% Wilson score interval beside it. Unlike the normal approximation, the Wilson interval stays inside 0 to 1 and gives a useful answer at 0 of n and n of n:
+A pass rate from a handful of trials is imprecise, so reeval computes a 95% Wilson score interval for it. The interval is stored with each pass rate in the run's report data, and the lift interval below is built from the two sides' Wilson intervals. The terminal summary and `summary.md` print the observed rate, not the interval: `-v` on `reeval run` and the `Interval` column of the report's pairwise contrasts show the lift interval. Unlike the normal approximation, the Wilson interval stays inside 0 to 1 and gives a useful answer at 0 of n and n of n:
 
 | Trials | Passes | Observed | 95% Wilson interval |
 | ------ | ------ | -------- | ------------------- |
@@ -37,7 +37,7 @@ Two numbers describe repeated use of an agent:
 - `pass^k` is the probability that k trials in a row all pass. It measures consistency.
 - `pass@k` is the probability that at least one of k trials passes. It measures capability with retries.
 
-A high `pass@k` next to a low `pass^k` means the agent can do the task but doesn't do it reliably. The window `k` defaults to `3` (`DEFAULT_PASS_K`), and reeval also records `k` of 1, 3, 5, and 10 in the run's metrics.
+A high `pass@k` next to a low `pass^k` means the agent can do the task but doesn't do it reliably. The window `k` defaults to `3` (`DEFAULT_PASS_K`), and reeval also records `k` of 1, 3, 5, and 10, the configured `passK`, and `n` itself in the run's metrics.
 
 Both numbers are estimated from `n` counted trials with `c` passes. The `estimator` option picks the formula:
 
@@ -49,6 +49,8 @@ Both numbers are estimated from `n` counted trials with `c` passes. The `estimat
 With 4 trials and 3 passes, the unbiased estimator gives `pass^3 = 25%` and `pass@3 = 100%`. The simple estimator, which plugs the observed rate in, gives 42% and 98%. The unbiased estimator draws k trials from the n you ran without replacement, so it can't promise more than the sample showed. It needs `n >= k`. With fewer counted trials than `k`, reeval prints `n/a` and a footnote that suggests the simple estimator or more trials.
 
 Set the window and estimator on `trials`, or on a suite:
+
+`reeval.config.ts`
 
 ```ts
 import { defineConfig } from 'reeval'
@@ -121,7 +123,7 @@ When an evaluation has `cases`, each case is one unit, and reeval pools the lift
 | 1               | Newcombe's paired interval for proportions                              | McNemar's exact test         |
 | 2 or more       | 95% t interval over each case's difference in pass rate                 | Wilcoxon signed-rank test    |
 
-McNemar's test looks only at the discordant cases, where one side passed and the other didn't, and asks whether their split is more lopsided than a fair coin. The pooled lift stays `insufficient` until at least 6 cases (`PAIRED_MIN`) are decisive: 6 discordant cases at one trial each, or 6 cases at several trials each. At 6, the exact test's smallest two-sided p is 0.031, the first value below 0.05. A pass-rate gate on a family pools the same way: it compares the mean of the per-case rates to the threshold.
+McNemar's test looks only at the discordant cases, where one side passed and the other didn't, and asks whether their split is more lopsided than a fair coin. The pooled lift stays `insufficient` until at least 6 cases (`PAIRED_MIN`) are decisive: 6 discordant cases at one trial each, or 6 cases at several trials each. At 6, the exact test's smallest two-sided p is 0.031, the first value below 0.05. A pass-rate gate on an evaluation with cases pools the same way: it compares the mean of the per-case rates to the threshold.
 
 ### Effort measures
 
@@ -143,5 +145,5 @@ For one cell against another, it runs a two-sided Mann-Whitney (Wilcoxon rank-su
 - [Execution model](/architecture/execution-model) explains how trials and cells are produced.
 - [Pass rate, pass^k, and pass@k](/glossary#pass-rate-passk-and-passk) and [lift](/glossary#lift) define the metrics.
 - [Comparing variants](/guides/comparing-variants) walks through reading a lift.
-- [CI and gates](/guides/ci-and-gates) covers `passRate()` and `minLift()` in CI.
+- [Gating CI](/guides/ci-and-gates) covers `passRate()` and `minLift()` in CI.
 - [Gates and suites reference](/api-reference/gates-and-suites) lists the gate helpers.

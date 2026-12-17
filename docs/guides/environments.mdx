@@ -61,7 +61,7 @@ export default defineEval({
 import { defineEnvironment } from 'reeval'
 
 export const withRules = defineEnvironment('with-rules', ({ file }) => ({
-  files: { '.env.example': 'STRIPE_API_KEY=\n' },
+  files: { '.env.example': 'STRIPE_TEST_KEY=\n' },
   rules: file('../fixtures/AGENTS.md'),
 }))
 ```
@@ -84,7 +84,7 @@ export const fullStack = defineEnvironment('full-stack', ({ git, skill, mcp }) =
     skill.git('github:acme/agent-skills', { ref: 'v0.3.0', path: 'skills/stripe' }),
   ],
   mcp: {
-    docs: mcp.http('https://docs.acme.example/mcp'),
+    docs: mcp.http('https://docs.acme.dev/mcp'),
     billing: mcp.stdio('npx', ['-y', '@acme/billing-mcp']),
   },
 }))
@@ -111,13 +111,13 @@ export const withSkill = baseline.extend('with-skill', ({ skill }) => ({
 }))
 
 export const withDocs = baseline.extend('with-docs', {
-  files: { 'docs/BILLING.md': '# Billing\n\nCall createCheckout() to start a checkout.\n' },
+  files: { 'docs/BILLING.md': '# Billing\n\nCall createCheckoutSession() to start a checkout.\n' },
 })
 ```
 
 A child merges with its parent as follows:
 
-- `files`, `skills` and `mcp` accumulate. A skill list adds the child's skills after the parent's, and an MCP server or file with the same name or path is replaced by the child's.
+- `files`, `skills`, and `mcp` merge by path or name. The child's entries are added to the parent's, and a child file, skill, or MCP server with the same path or name replaces the parent's.
 - `setup` steps run in order: the parent's, then the child's.
 - `env` merges by variable name, with the child's value winning.
 - `rules`, `workspace`, `sandbox`, `egress` and `label` are replaced when the child sets them.
