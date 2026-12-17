@@ -1,0 +1,269 @@
+---
+title: Graders
+description: The built-in graders in reeval/graders, the judge() rubric grader, defineGrader, defineGraders, and the GraderContext a grader reads.
+---
+
+[Graders](/glossary#graders) score each [trial](/glossary#trial) from `0` to `1` after its [task](/glossary#task) returns. `reeval/graders` exports built-in graders and `judge()`. `reeval` exports `defineGrader` and `defineGraders` for your own.
+
+## Import and basic usage
+
+`evals/retry.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { hasFile, judge, notInDiff, succeeded } from 'reeval/graders'
+
+export default defineEval({
+  graders: [
+    hasFile('src/retry.ts', /export function retry/),
+    succeeded('pnpm test', { required: true }),
+    notInDiff('package.json'),
+    judge('Does the retry handler cap its backoff?', { inputs: { diff: true } }),
+  ],
+  async task(c) {
+    await c.send('Add a retry helper to src/retry.ts and cover it with tests.')
+    await c.exec('pnpm test')
+  },
+})
+```
+
+A grader reads what the trial recorded. It cannot send a turn, and it cannot run a command in the trial's sandbox. Each grader in an evaluation needs its own name. A built-in names itself `<kind>:<main argument>`, such as `has-file:src/retry.ts` or `succeeded:pnpm test`, and a built-in with no argument uses its kind alone, such as `within-limits`.
+
+## How a grade becomes a score
+
+A grader's grade turns into a score from `0` to `1`. A built-in has a natural pass condition that scores `1` or `0`. A `defineGrader` grade that is a boolean scores `1` or `0`. Any other grade has no score unless the grader sets `score`.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `weight` | `number` | `1` | The grader's share of the trial's score. `0` records the grade only. |
+| `required` | `boolean` | `false` | A score under `1`, or an error, makes the trial's score `0`. |
+| `score` | `(grade) => number` | The natural pass, or none | Maps the grade to a score in `[0, 1]`. |
+
+A trial passes when its score is at least `minScore` (default `1`). See [`defineEval`](/api-reference/define-eval).
+
+## Built-in graders
+
+Every built-in takes a final options object, `BuiltinOptions<Grade>`: `{ name?, weight?, required?, score? }`. `name` replaces the default name, which tells two graders of one kind apart in one evaluation. `score` receives the grade that the table lists. `turns`, `tokens`, `cost`, and `duration` only record, so they cannot be `required` unless they set `score`.
+
+| Grader | Grade | Passes when |
+| --- | --- | --- |
+| `usedSkill(name?, options?)` | `boolean` with a name, else `string[]` of the placed skills the agent used | The agent used the skill, or any skill. |
+| `calledTool(name, input?, options?)` | `number` of calls named `name`, with an input that matches `input` when given | At least 1 call. `input` is a string, a regular expression, or an object of fields. |
+| `calledMcp(server, tool?, options?)` | `number` of calls to the MCP server, or to its `tool` | At least 1 call. |
+| `ran(command?, options?)` | `number` of shell commands that match `command` | At least 1. `command` is a string, a regular expression, or `{ program, args? }`. |
+| `searched(query?, options?)` | `number` of web searches that match `query` | At least 1. |
+| `fetched(url?, options?)` | `number` of web fetches that match `url` | At least 1. |
+| `wrote(path?, options?)` | `string[]` of the paths the agent's write and edit calls touched | There are any. |
+| `inDiff(paths, options?)` | `string[]` of the final diff's paths under `paths` | There are any. `paths` is a glob, a regular expression, or a list of them. |
+| `notInDiff(paths, options?)` | The same list | There are none. |
+| `hasFile(path, content?, options?)` | `boolean` | The final workspace has `path`, with `content` (a string or a regular expression) in it when given. The trial keeps the file for the grader. |
+| `succeeded(commandOrLabel, options?)` | `number`, the exit code of the last `c.exec` with that label, else the last that ran that command | The exit code is `0`. |
+| `withinLimits(limits, options?)` | `{ tokens?, toolCalls?, duration?, cost? }`, what the turns used | Each limit holds. `limits` takes `tokens`, `toolCalls` (a number, or a number per tool), `duration`, and `cost` in US dollars. |
+| `observed(name, predicate?, options?)` | The last `c.observe(name, …)` value | `predicate` returns `true`. Without one, a boolean value scores `1` or `0` and any other value is recorded. |
+| `turns(options?)` | `number` of turns | Records only. Score it with `score`. |
+| `tokens(options?)` | `number \| null`, the turns' tokens, or `null` when a harness reports none | Records only. |
+| `cost(options?)` | `number \| null`, the turns' cost in US dollars, reported or at list prices | Records only. |
+| `duration(options?)` | `number`, the agent's time over its turns in milliseconds | Records only. |
+
+`withinLimits` raises a `GradeError` when a limit needs a number that the harness did not report, such as `tokens` on a harness that reports no usage, or `cost` when a turn that used tokens has no cost.
+
+## `judge()`
+
+`judge(question, options)` returns a grader that asks `reeval`'s judge a question about the stored trial. The judge answers once per model.
+
+```ts no-typecheck
+function judge<C = unknown>(
+  question: string,
+  options: JudgeGraderOptions<C> | ((helpers: { file; directory }) => JudgeGraderOptions<C>),
+): Grader<C>
+```
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `inputs` | `JudgeGraderInputs` | Required | What the judge sees. Turn on at least one input. See below. |
+| `answers` | `readonly string[]` | Yes or no | The answers the judge picks from. The grade is the chosen answer. |
+| `score` | `Record<string, number>` | `true` is `1` and `false` is `0` for a yes or no question | Each answer's score in `[0, 1]`. With several models, the mean of theirs. Without it, answers have no score. |
+| `reference` | `string \| HostFile \| Record<string, HostFile> \| ((item: Case<C>) => …)` | None | A gold answer shown only to the judge, read on the host. A function reads the trial's case. |
+| `model` | `JudgeModel` | The evaluation's or config's `judge.model` | A `'provider/model'` string such as `'google/gemini-3.8-flash'`, or `fakeJudge()` from `reeval/judge`. |
+| `models` | `readonly JudgeModel[]` | None | Several models, each answering. The grade is their answers in this order. |
+| `name` | `string` | `judge:<question>` | The grader's name. A long question is cut at 80 characters and ends in a hash of it. |
+| `weight` | `number` | `1` | The grader's share of the trial's score. |
+| `required` | `boolean` | `false` | A score under `1`, or an error, makes the trial's score `0`. |
+| `revision` | non-negative integer | None | Bump it to mark a change that the question and reference do not show. |
+| `timeout` | `Duration` | `'5m'` | How long the judge may take. |
+
+`inputs` turns on what the judge sees, and each input is off unless you set it:
+
+| Input | Type | Shows |
+| --- | --- | --- |
+| `task` | `boolean` | The graded turn's prompt. |
+| `output` | `boolean` | The graded turn's final message. |
+| `files` | `boolean` | `status path` lines for the changed files. |
+| `diff` | `boolean \| string[]` | The diff since the evaluation started. A list is gitignore-style patterns over workspace paths. |
+| `contents` | `string[]` | Workspace files in full, as they are now. These files leave the diff. |
+| `trajectory` | `boolean \| 'tools' \| 'full' \| { detail?, agent?, subagents? }` | The graded turn's [trajectory](/glossary#trajectory) as text lines. |
+| `checks` | `boolean \| string[]` | The `c.exec` results so far. A list shows only those commands. |
+| `observations` | `boolean \| string[]` | The `c.observe()` values so far. A list shows only those names. |
+| `artifacts` | `true \| (Capture \| string)[]` | Captures sent as image file parts. |
+| `turns` | `'last' \| 'all'` | `'all'` shows every turn. Default `'last'`. |
+| `reference` | `'whole' \| 'diff'` | `'diff'` shows a unified diff from each reference file to the trial's file at its path. Default `'whole'`. |
+
+> **Good to know:** The judge's answer is a [judgment](/glossary#judgment). The recorded TypeScript field is `verdict`, with a `score` and a `threshold`.
+
+## `defineGrader`
+
+`defineGrader(name, spec)` returns a `Grader` from a function that reads the trial.
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `name` | `string` | Required. Up to 80 letters, digits, `.`, `_`, and `-`, starting with a letter or digit. Unique within an evaluation. |
+| `spec` | `GraderSpec \| JudgeGraderSpec \| ((helpers: { file, directory }) => spec)` | Required. The grade function, or a `judge` spec. |
+
+| `GraderSpec` field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `grade` | `(c: GraderContext) => G \| Promise<G>` | Required | Grades the trial. The value must be JSON. |
+| `score` | `(grade: G) => number` | `1` or `0` for a boolean grade, else none | The grade's score in `[0, 1]`. |
+| `weight` | `number` | `1` | The grader's share of the trial's score. |
+| `required` | `boolean` | `false` | A score under `1`, or an error, makes the trial's score `0`. |
+| `files` | `string[]` | None | Gitignore-style globs of the kept workspace files that `c.readFile` may read. |
+| `data` | `Record<string, HostFile \| Record<string, HostFile>>` | None | Host files the grader reads as `c.data`, from `file()` or `directory()`. |
+| `env` | `docker()`, `podman()`, or `fakeSandbox()` | None | A fresh sandbox for `grade`, as `c.sandbox`, with `files` copied into its workspace. It counts toward the run's concurrency while it runs. |
+| `egress` | `EgressPolicy` | `'deny-all'` | The `env` sandbox's network. |
+| `revision` | non-negative integer | None | Bump it to mark a change that the grader's code and data do not show. |
+| `timeout` | `Duration` | `'5m'` | How long `grade` may take. |
+
+A `JudgeGraderSpec` is `{ judge: JudgeSpec, score?, weight?, required?, revision?, timeout? }`, where the judge spec holds `question`, `answers`, `inputs`, `reference`, `model`, and `models`. `judge()` is the shorter way to write one.
+
+### Examples
+
+`evals/graders.ts`
+
+```ts
+import { defineGrader } from 'reeval'
+import { docker } from 'reeval/sandbox'
+
+export const noNewDeps = defineGrader('no-new-deps', {
+  files: ['package.json'],
+  required: true,
+  async grade(c) {
+    const pkg = JSON.parse(await c.readFile('package.json'))
+    return Object.keys(pkg.dependencies ?? {}).length === 0
+  },
+})
+
+export const coverage = defineGrader('coverage', {
+  grade: (c) => Number(c.observation('coverage')),
+  score: (grade) => Math.min(grade / 80, 1),
+})
+
+export const parses = defineGrader('parses', {
+  env: docker({ from: 'node:24-bookworm' }),
+  files: ['src/**'],
+  async grade(c) {
+    const result = await c.sandbox.exec('node --check src/index.js')
+    return result.exitCode === 0
+  },
+})
+```
+
+## `defineGraders`
+
+`defineGraders(names, spec)` makes one grader per name from a single `grade` call, so each trial runs the grade once and every grader scores its own part of it.
+
+```ts no-typecheck
+function defineGraders<const Names extends readonly string[], C = unknown, G extends JSONValue = JSONValue>(
+  names: Names,
+  spec: GraderGroupSpec<Names[number], C, G> | ((helpers: { file; directory }) => GraderGroupSpec<…>),
+): Grader<C>[]
+```
+
+It takes the `GraderSpec` fields except `score`, `weight`, and `required`, plus:
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `score` | `{ [name]: (grade: G) => number }` | Required | One score function per name. |
+| `weight` | `number \| { [name]?: number }` | `1` | One weight for all graders, or a weight per name. |
+| `required` | `boolean \| { [name]?: boolean }` | `false` | One flag for all graders, or a flag per name. |
+
+`evals/checks.ts`
+
+```ts
+import { defineGraders } from 'reeval'
+
+export const [builds, tests] = defineGraders(['builds', 'tests'], {
+  grade(c) {
+    const build = c.execs.find((e) => e.label === 'build')
+    const test = c.execs.find((e) => e.label === 'test')
+    return { built: build?.exitCode === 0, passed: test?.exitCode === 0 }
+  },
+  score: {
+    builds: (g) => (g.built ? 1 : 0),
+    tests: (g) => (g.passed ? 1 : 0),
+  },
+  weight: { tests: 2 },
+})
+```
+
+To declare the case type that the graders read, call `defineGraders<{ input: string }>()` first and pass the names and spec to the function it returns.
+
+### Judge graders with cases
+
+`evals/reference.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { judge } from 'reeval/graders'
+
+export default defineEval({
+  cases: [
+    { key: 'sum', expected: 'return a + b' },
+    { key: 'product', expected: 'return a * b' },
+  ],
+  graders: [
+    judge<{ expected: string }>('How close is the change to the reference?', {
+      answers: ['same', 'close', 'different'],
+      inputs: { diff: true },
+      reference: (item) => item.expected,
+      score: { same: 1, close: 0.5, different: 0 },
+    }),
+  ],
+  async task(c, item) {
+    await c.send(`Implement the ${item.key} function in src/math.ts.`)
+  },
+})
+```
+
+## `GraderContext`
+
+The `c` argument to `grade` is a `GraderContext<C>`: the trial as it ended, from the trial's record.
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `case` | `Case<C>` | The trial's case, or `{ key: '' }` for an evaluation without `cases`. |
+| `turns` | `readonly GraderTurn[]` | Each `c.send` turn with its `prompt`, `text`, `status`, `startedAt`, `durationMs`, `trajectory`, `usage`, `model`, `unreported`, and `cost`. Secrets are masked. |
+| `execs` | `readonly ExecLine[]` | Each foreground `c.exec`, in call order: `command`, `label`, `exitCode`, `stdout`, `stderr`, `durationMs`, and `turn`. Output is masked. |
+| `changedFiles` | `readonly FileChange[]` | Every workspace path the trial changed, as `{ path, status }`, however it changed. |
+| `skills` | `readonly string[]` | The names of the skills the environment placed. |
+| `observation(name)` | `JSONValue` | The last `c.observe(name, value)` value. Throws when the trial made none by that name. |
+| `observation(name, { optional: true })` | `JSONValue \| undefined` | The same, but returns `undefined` instead of throwing. |
+| `artifact(name)` | `Promise<{ name, png, capture? }>` | A capture's PNG. Throws when the trial has none by that name. |
+| `readFile(path)` | `Promise<string>` | A file of the kept workspace, masked. Throws for a path outside the grader's `files`, or one the trial did not keep. |
+| `decisions` | `readonly DecisionRecord[]` | The trial's `c.decide()` calls, as recorded and masked. |
+| `data` | `Record<string, string \| Record<string, string>>` | The grader's `data` files, read from the host. |
+| `sandbox` | `{ exec, readFile, writeFile }` | The grader's own sandbox from `env`. Throws for a grader without `env`. |
+| `signal` | `AbortSignal` | Aborts when the grader times out or the run is canceled. |
+
+`sandbox.exec(command, { cwd?, env? })` resolves `{ exitCode, stdout, stderr }`. `sandbox.readFile(path)` resolves `null` when there is no file, and `sandbox.writeFile(path, content)` takes a string or bytes. Paths and `cwd` are relative to the grader's workspace.
+
+## Good to know
+
+- Changing a grader and running `reeval regrade` re-scores recorded trials without running the agents again. See [`reeval regrade`](/api-reference/cli#reeval-regrade).
+- A grader's fingerprint includes its code and data. For a change they do not show, bump `revision`.
+- A built-in with no `score` function is plain data, so a YAML config can list one. A grader from `defineGrader` needs a TypeScript config.
+- The config's `graders` run on every evaluation, beside the evaluation's own.
+
+## Next steps
+
+- Combine graders into a pass or fail rule with [Gates and suites](/api-reference/gates-and-suites).
+- Write and tune graders in [Grading trials](/guides/grading-trials).
+- Declare graders that run on every evaluation in the config's [`graders`](/api-reference/config).

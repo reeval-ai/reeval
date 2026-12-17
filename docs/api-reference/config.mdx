@@ -1,0 +1,214 @@
+---
+title: Config
+description: The reeval.config.ts file, defineConfig, the ConfigHelpers callback, and the gateway, history, budget, and explain options.
+---
+
+`reeval.config.ts` sets the defaults for every evaluation in a project: the agents, the sandbox, the model gateways, where runs are recorded, and the suites. `defineConfig` types the file. An evaluation, an environment, or a suite overrides most of these defaults for itself.
+
+## Import and basic usage
+
+`reeval.config.ts`
+
+```ts
+import { allPass, defineConfig } from 'reeval'
+import { claudeCode, cursor } from 'reeval/agent'
+import { vercel } from 'reeval/gateway'
+import { docker } from 'reeval/sandbox'
+
+export default defineConfig({
+  agents: [cursor({ model: 'composer-2.5' }), claudeCode({ model: 'claude-sonnet-5-5' })],
+  sandbox: docker({ from: 'node:24-bookworm' }),
+  gateway: [vercel()],
+  trials: 3,
+  gate: allPass(),
+})
+```
+
+## `defineConfig`
+
+```ts no-typecheck
+function defineConfig(config: ReevalConfig): ReevalConfig
+function defineConfig(config: (helpers: ConfigHelpers) => ReevalConfig): (helpers: ConfigHelpers) => ReevalConfig
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `config` | `ReevalConfig \| ((helpers: ConfigHelpers) => ReevalConfig)` | The options below, or a function that returns them. A key that `ReevalConfig` does not have is a type error. |
+
+It returns `config` unchanged, typed as the config.
+
+### Config files
+
+`reeval` reads the nearest config in the current directory or a directory above it. The names it looks for in each directory, in order, are `reeval.config.ts`, `reeval.config.mts`, `reeval.config.cts`, `reeval.config.js`, `reeval.config.mjs`, `reeval.config.cjs`, `reeval.yaml`, and `reeval.yml`. A directory with both a script config and a YAML config is an error. A YAML config carries plain data only: built-in graders, model names, and suites, with no functions and no AI SDK model objects. Pass `--config` to name a file.
+
+## Options
+
+Every option is optional.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `include` | `string[]` | Every `.eval.ts` under `evals` | Globs of evaluation files, relative to the config's directory. |
+| `agents` | `Agent \| Agent[]` | `cursor({ model: 'composer-2.5' })` | The agents every evaluation runs on, unless it names its own. See [Agents](/api-reference/agents). |
+| `sandbox` | Sandbox descriptor | `docker()` | The machine used when the resolved environment sets no `sandbox`. See [Sandboxes](/api-reference/sandboxes). |
+| `environment` | `Environment \| Environment[]` | None | What an evaluation runs in when it names no environment and has no `compare`. A list makes a cell for each. |
+| `trials` | `number \| { count?, passK?, estimator? }` | A `compare` with variants runs 4 a side, anything else once | Trials per cell, and the `k` and estimator for `pass^k` and `pass@k`. |
+| `minScore` | `number` | `1` | A trial passes when its score is at least this value, from `0` to `1`. |
+| `gate` | `GateOption` | `false` | The gate for an evaluation that sets none. See [Gates and suites](/api-reference/gates-and-suites). |
+| `env` | `Record<string, string \| Secret>` | None | Variables and secrets for the sandbox, merged by name down the cascade. |
+| `egress` | `EgressPolicy \| { setup?, agent? }` | `'proxy'` in both phases | Where the sandbox may connect. |
+| `judge` | `{ model?, providerOptions?, maxConcurrent?, gateway? }` | None | Defaults for [`judge()`](/api-reference/graders#judge) graders, merged field by field down the cascade. `model` is a `'provider/model'` string or a fake judge. |
+| `timeout` | `Duration` | `'15m'` | The most time a trial may take. |
+| `graders` | `(Grader \| BuiltinGraderData)[]` | None | Graders that run on every evaluation, under each suite's and evaluation's own. A later grader with the same name replaces an earlier one. |
+| `capture` | `{ viewport?, timeout?, browser?, model? }` | `1280x720`, `'60s'` | Defaults for `c.capture()`. `browser: false` refuses the host's `chrome-headless-shell`. |
+| `decide` | `{ model?, timeout? }` | None | The model that `c.decide()` asks when the call names none. |
+| `snapshot` | `boolean \| 'turns' \| { compress?, … }` | `true` | When each trial's workspace is copied into `.reeval/runs`: `true` after the graders, `'turns'` after each `c.send` too, `false` never. |
+| `concurrency` | `number` | None | How many trials run at once. `--concurrency` and `REEVAL_CONCURRENCY` override it. |
+| `record` | `'manual' \| 'ci' \| 'always'` | `'ci'` | When runs are copied into the history folder: only with `reeval record`, in CI, or on every run. |
+| `exports` | `'atif'[]` | None | Formats to write beside each trial's trajectory when a run ends. `'atif'` writes `atif.json`. |
+| `history` | `HistoryConfig` | A local folder | Where runs are kept. See [`history`](#history). |
+| `budget` | `{ trials?, duration? }` | None | Caps on a run. See [`budget`](#budget). |
+| `suites` | `Suite[]` | None | Named suites from `defineSuite`. |
+| `defaultSuite` | `string \| { ci?, local? }` | None | The suite to use when no `--suite`, `--no-suite`, or `REEVAL_SUITE` names one. |
+| `secrets` | `{ unbrokered?: 'warn' \| 'error' }` | `'warn'` | `'error'` refuses Docker secrets without `hosts`, and credential-like MCP headers and `env` values written as plain strings, instead of warning. |
+| `debug` | `{ keep?, traceBufferMb? }` | `{ keep: 20, traceBufferMb: 8 }` | How many runs of local debug data to keep in `.reeval/debug`, and how many megabytes of raw trace each trial buffers. |
+| `explain` | `ExplainConfig` | None | Settings for `reeval explain`. See [`explain`](#explain). |
+| `gateway` | `GatewayDescriptor[]` | `[direct()]` | The model gateways. See [`gateway`](#gateway). |
+
+## `ConfigHelpers`
+
+`defineConfig` also takes a function. It receives `ConfigHelpers`: the [environment helpers](/api-reference/define-environment#helpers) `git`, `file`, `directory`, `skill`, `mcp`, `plugin`, and `secret`, plus the run's context.
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `ci` | `boolean` | `true` when `CI` is set and is not `false`. |
+| `command` | `string` | The `reeval` command that is running, such as `run`. |
+| `hostEnv` | `NodeJS.ProcessEnv` | `process.env`. |
+| `suite` | `string \| undefined` | The suite that `--suite` or `REEVAL_SUITE` names, else `undefined`. It is not `defaultSuite`. |
+
+## `gateway`
+
+`gateway` lists the routes a model call can take, in order of preference. Each harness uses the first gateway that can serve its model, and a harness that a gateway cannot serve takes the next one. `direct()` ends every list, so a cell that no other gateway serves falls back to the harness's own provider key. List `direct()` to try it earlier, or pass `{ enabled: false }` to turn the fallback off, so such a cell is refused at plan time.
+
+Import the factories from `reeval/gateway`.
+
+| Factory | Route | Credential |
+| --- | --- | --- |
+| `direct(options?)` | Each provider's own key, brokered into the sandbox. | The harness's own key, such as `ANTHROPIC_API_KEY`. |
+| `vercel()` | Vercel AI Gateway. | `AI_GATEWAY_API_KEY`, else `VERCEL_OIDC_TOKEN`. |
+| `openrouter(options?)` | OpenRouter. | `OPENROUTER_API_KEY`. |
+| `vertex(options?)` | Google Cloud's Vertex AI. | Application Default Credentials. |
+
+| Factory | Option | Type | Default | Description |
+| --- | --- | --- | --- | --- |
+| `direct` | `enabled` | `boolean` | `true` | `false` turns off the fallback to each provider's own key. |
+| `openrouter` | `fallbacks` | `boolean` | `false` | Lets OpenRouter fail over between upstream providers on `reeval`'s own calls, such as the judge. Off by default, so those calls send `allow_fallbacks: false`. The harnesses' calls take OpenRouter's routing either way. |
+| `vertex` | `project` | `string` | `GOOGLE_CLOUD_PROJECT` | The Google Cloud project that the calls are billed to. |
+| `vertex` | `location` | `string` | `'global'` | The region that models are called in, such as `us-east5`. |
+| `vertex` | `regions` | `{ anthropic?, google?, xai? }` | None | A region per publisher, where it differs from `location`. |
+
+`vercel()` serves Claude Code, Codex, Goose, pi, OpenCode, fx, and Grok Build. `openrouter()` serves the same harnesses. Pin one agent to a gateway with the agent's own `gateway` option. See [Agents](/api-reference/agents#options).
+
+## `history`
+
+`history` sets where [recorded runs](/glossary#history) are kept and what each one holds.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `store` | `local(options?) \| s3(options)` | `local()` | Where recorded runs are kept. |
+| `artifacts` | `'all' \| 'evidence' \| 'failures' \| 'none'` | `'failures'` | Which trials keep their artifacts next to the run. The setup log and each `c.exec` log count as a trial's artifacts. |
+| `debug` | `'none' \| 'requests' \| 'all'` | `'none'` | The debug data uploaded with a run to a remote store: its gateway requests (`requests.ndjson`, which holds prompts and responses), or all of it (`debug.log` and `trace.ndjson` too). It is scanned for secrets first. A `local()` store takes `'none'` only. |
+| `archive` | `boolean` | `false` | Also writes each recorded run as one zip, `<runId>.zip`, beside its record. `local()` only. |
+| `debugArchive` | `boolean` | `false` | Also writes each recorded run's debug data as `.reeval/debug/<runId>.zip`. It is never committed with the history. `local()` only. |
+
+| Store | Import | Options |
+| --- | --- | --- |
+| `local(options?)` | `reeval/store/local` | `dir`: the folder, relative to the config's directory. Default: `.history` in the directory the evaluations live in. |
+| `s3(options)` | `reeval/store/s3` | `bucket`, `endpoint`, `region` (default `auto`), `prefix` (default none), and `env`. |
+
+An `s3()` store works with any S3-compatible bucket, such as AWS S3, Cloudflare R2, or MinIO. `reeval` keeps a copy of it in `.reeval/store/` that every history command reads. The `env` option names the host variables that hold credentials, never the values:
+
+| `env` key | Default variable |
+| --- | --- |
+| `accessKeyId` | `AWS_ACCESS_KEY_ID` |
+| `secretAccessKey` | `AWS_SECRET_ACCESS_KEY` |
+| `sessionToken` | `AWS_SESSION_TOKEN`, when set |
+| `endpoint` | `AWS_ENDPOINT_URL_S3`, then `AWS_ENDPOINT_URL`, when `endpoint` is not set |
+| `region` | `AWS_REGION`, then `AWS_DEFAULT_REGION`, when `region` is not set |
+| `bucket` | None, when `bucket` is not set |
+
+## `budget`
+
+`budget` caps a run. A suite's `budget` merges over it.
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `trials` | `number` | The most trials the plan may have. The plan is checked before anything runs. |
+| `duration` | `Duration` | How long the run may go on, measured from the first trial's start. |
+
+## `explain`
+
+`explain` configures `reeval explain` and the questions that an evaluation asks without a model of its own.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `model` | `string \| FakeExplainModel` | The judge's model, when it is a language model | A `'provider/model'` string such as `'google/gemini-3.8-flash'`, or a fake from `reeval/judge`. |
+| `instructions` | `string` | None | Added to the prompt, such as "Fewer tool calls count as a win." |
+| `maxInputTokens` | `number` | `20000` | The digest's cap. Evidence is dropped, lowest priority first, to fit. |
+| `maxOutputTokens` | `number` | `32000` | The most tokens the model may answer with, reasoning included. |
+
+## Examples
+
+### Set CI defaults with the helpers callback
+
+`reeval.config.ts`
+
+```ts
+import { defineConfig } from 'reeval'
+import { cursor } from 'reeval/agent'
+import { RECOMMENDED_JUDGE_MODEL } from 'reeval/judge'
+
+export default defineConfig(({ ci, secret }) => ({
+  agents: cursor({ model: 'composer-2.5' }),
+  trials: ci ? 5 : 1,
+  record: ci ? 'always' : 'manual',
+  env: {
+    GITHUB_TOKEN: secret.fromEnv('GITHUB_TOKEN', { hosts: secret.hosts.github }),
+  },
+  judge: { model: RECOMMENDED_JUDGE_MODEL },
+}))
+```
+
+### Record runs to a bucket
+
+`reeval.config.ts`
+
+```ts
+import { defineConfig } from 'reeval'
+import { s3 } from 'reeval/store/s3'
+
+export default defineConfig({
+  history: {
+    store: s3({
+      bucket: 'acme-reeval-history',
+      prefix: 'billing',
+      endpoint: 'https://acme.r2.cloudflarestorage.com',
+      env: { accessKeyId: 'R2_ACCESS_KEY_ID', secretAccessKey: 'R2_SECRET_ACCESS_KEY' },
+    }),
+    artifacts: 'failures',
+  },
+  budget: { trials: 500, duration: '4h' },
+  explain: { model: 'google/gemini-3.8-flash', instructions: 'Fewer tool calls count as a win.' },
+})
+```
+
+## Good to know
+
+- The cascade runs from the config, to the environment, to groups, to the evaluation. A lower level replaces the inherited `egress`, and merges `env` by name.
+- `REEVAL_ALLOW_HOST_SANDBOX` is read from the process environment only. A `.env` file cannot set it.
+- `reeval` loads `.env.local`, then `.env`, from the config's directory. A variable that is already set wins.
+
+## Next steps
+
+- Choose models and credentials in [Agents](/api-reference/agents).
+- Group evaluations and gates for CI in [Gates and suites](/api-reference/gates-and-suites).
+- Read a run's recorded history with [`reeval history`](/api-reference/cli#reeval-history).

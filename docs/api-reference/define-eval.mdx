@@ -1,0 +1,224 @@
+---
+title: defineEval
+description: Declare one evaluation with a task, graders, cases, a gate, and the agents and environment it runs on.
+---
+
+`defineEval` declares one evaluation: the [task](/glossary#task) each [trial](/glossary#trial) runs, the [graders](/glossary#graders) that score it, and the [agents](/glossary#agents), [environment](/glossary#environment), and limits it runs with.
+
+## Import and basic usage
+
+`evals/hello.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { hasFile } from 'reeval/graders'
+
+export default defineEval({
+  graders: [hasFile('hello.txt', 'hello')],
+  async task(c) {
+    await c.send('Create hello.txt containing the word hello.')
+  },
+})
+```
+
+An evaluation file holds one `defineEval` call and exports it as its default. Its id is the file's path from the evaluations root without `.eval.ts`, so `evals/billing/checkout.eval.ts` is `billing/checkout`.
+
+## Parameters
+
+`defineEval(spec)` takes one object. Every option except `task` is optional, and an option you omit falls back to the value from [`reeval.config.ts`](/api-reference/config).
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `task` | `(c: TrialContext) => Promise<void>` | Required | The body each trial runs. With `cases`, it also receives the case: `(c, item) => Promise<void>`. |
+| `graders` | `GraderList` | None | What scores each trial after `task` returns. See [Graders](/api-reference/graders). |
+| `cases` | `readonly ({ key: string } & T)[]` | None | The inputs to run `task` over. Each case is its own set of trials. |
+| `where` | `(pair) => boolean` | Every pair runs | Decides at plan time which case and environment pairs run. It reads `pair.case`, `pair.environment.name`, `pair.environment.traits`, and `pair.harness`. |
+| `agents` | `Agent \| Agent[] \| { add } \| { only } \| (inherited: Agent[]) => Agent \| Agent[]` | The config's `agents` | The agents that run the evaluation. Each is its own [cell](/glossary#cell). See [Agents](/api-reference/agents). |
+| `environment` | `Environment \| Environment[] \| { add } \| { only } \| (inherited) => ...` | The config's `environment`, else none | What the trial runs in. A list runs each environment beside each agent. Mutually exclusive with `compare`. |
+| `compare` | `{ baseline: Environment; variants: Environment[]; agents?: (string \| Agent)[] }` | None | Runs the [baseline](/glossary#baseline) and each [variant](/glossary#variant) as their own environments. Mutually exclusive with `environment`. |
+| `gate` | `Gate \| Gate[] \| false` | The config's `gate`, else ungated | The CI pass or fail rule. See [Gates and suites](/api-reference/gates-and-suites). Only `compare` evaluations accept `minLift()`. |
+| `questions` | `(string \| { question: string; model?: string; pairwise?: true })[]` | None | Questions a model answers once after all trials finish. They never change a pass or fail. `pairwise: true` requires `compare`. |
+| `oracles` | `readonly Oracle[]` | None | Reference solutions and canaries from `defineOracle`. They run only with `reeval run --oracle`. |
+| `sandbox` | `DockerSandboxDescriptor \| ...` | Docker | The machine used when the resolved environment sets no `sandbox`. See [Sandboxes](/api-reference/sandboxes). |
+| `trials` | `number` | `4` per side with `compare` variants, else `1` | Trials per cell, a whole number of at least 1. |
+| `minScore` | `number` | `1` | A trial passes when its score is at least this value, from 0 to 1. |
+| `env` | `Record<string, string \| Secret>` | None | Variables and secrets for the sandbox, merged by name down the cascade. |
+| `egress` | `'proxy' \| 'allow-all' \| 'deny-all' \| { allow: string[] } \| { setup?, agent? }` | `'proxy'` | Where the sandbox may connect. Replaces the inherited policy. |
+| `judge` | `{ model?; providerOptions?; maxConcurrent?; gateway? }` | The config's `judge` | Defaults for [`judge()`](/api-reference/graders#judge) graders, merged field by field. |
+| `timeout` | `number \| \`${number}${'ms' \| 's' \| 'm' \| 'h'}\`` | `'15m'` | How long one trial may run. |
+| `snapshot` | `boolean \| 'turns' \| { when?: boolean \| 'turns'; compress?: boolean }` | `true` | When each trial's workspace is copied into `.reeval/runs`. `true` copies after the graders, `'turns'` also after each `c.send`, and `false` never. |
+| `tags` | `string[]` | None | Labels that `--tag` and [suites](/api-reference/gates-and-suites#definesuite) select by. |
+| `revision` | `number \| string` | None | Part of the evaluation's fingerprint. Change it when something the file does not show changes what it measures. |
+| `pin` | `('agents' \| 'trials' \| 'compare')[]` | None | Keys a suite may not narrow for this evaluation. |
+| `skip` | `boolean \| string` | `false` | Skips the evaluation. A string is the reason. |
+
+## Returns
+
+`defineEval` returns the spec it received, typed as `EvalSpec`, or as `CaseEvalSpec<T>` when you pass `cases`. It throws a `UsageError` for anything other than one object.
+
+## The `TrialContext` argument
+
+The `c` argument to `task` is a `TrialContext`. The sandbox and the agent session start on the first call that needs them (`send`, `exec`, `readFile`, `writeFile`, or `serve`).
+
+| Member | Signature | Description |
+| --- | --- | --- |
+| `c.send` | `(prompt: string) => Promise<Turn>` | Sends the next turn of the agent session and resolves when the turn ends. |
+| `c.exec` | `(command: string, options?) => Promise<ExecResult>` | Runs a shell command in the sandbox. `ExecResult` is `{ exitCode, stdout, stderr }`. |
+| `c.exec` with `background` | `(command: string, { background: true, env? }) => Promise<BackgroundHandle>` | Starts the command and returns a handle with `kill()`. |
+| `c.serve` | `(command: string, port?: number) => Promise<ServeHandle>` | Starts `command` in the background with `PORT` set, and resolves once it listens. The handle has `port` and `kill()`. |
+| `c.readFile` | `(path: string) => Promise<string \| null>` | Reads a workspace-relative path, or `~/` for the home directory. Resolves `null` when the file does not exist. |
+| `c.writeFile` | `(path: string, contents: string \| Uint8Array) => Promise<void>` | Writes a file into the sandbox and creates its directories. Later diffs leave the file out until it changes again. |
+| `c.observe` | `(name: string, value: JSONValue) => void` | Records a fact under `name`. It never changes the outcome. Calling it again with the same name replaces the value. |
+| `c.turns` | `readonly Turn[]` | Every turn so far, oldest first. |
+| `c.signal` | `AbortSignal` | Aborts on timeout or Ctrl-C. |
+| `c.trial` | `{ id: string; cell: Cell; n: number }` | The cell this trial belongs to and its run number, from 1. |
+
+`c.exec` options:
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `retries` | `number` | `0` | Extra attempts after a non-zero exit. The call resolves with the last attempt. |
+| `interval` | `number` | `1000` | Milliseconds to wait before each extra try. |
+| `env` | `Record<string, string>` | None | Variables for this command only. A name that looks like a secret's (`KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`) is masked in everything reeval writes. |
+| `label` | `string` | None | A name the record keeps with the result, which [`succeeded()`](/api-reference/graders#built-in-graders) can find it by. |
+
+A `Turn` holds `prompt`, `text` (the final message), `status` (`'completed' | 'aborted' | 'error'`), `startedAt`, `durationMs`, `trajectory`, `usage` (`null` when the harness reports no tokens), `model`, `unreported`, and `diff` (`{ patch, files }`). It also has `exec` and `readFile` methods that run in the same sandbox.
+
+## Examples
+
+### Check the result with the project's own tests
+
+`evals/endpoints.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { succeeded } from 'reeval/graders'
+
+export default defineEval({
+  trials: 3,
+  minScore: 1,
+  graders: [succeeded('pnpm test')],
+  async task(c) {
+    const turn = await c.send('Add a GET /health endpoint that returns 200.')
+    c.observe('files-changed', turn.diff.files.length)
+    await c.exec('pnpm test', { retries: 1 })
+  },
+})
+```
+
+### Run one task over several cases
+
+`cases` takes objects with a unique `key`. The task receives each case as its second argument, typed from the list. Each case's trials show as `<evaluation>#<key>` and pool into one pass rate.
+
+`evals/routes.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { hasFile } from 'reeval/graders'
+
+export default defineEval({
+  cases: [
+    { key: 'orders', route: 'orders' },
+    { key: 'users', route: 'users' },
+  ],
+  graders: [hasFile('src/routes.ts')],
+  async task(c, item) {
+    await c.send(`Add a GET /${item.route} route to src/routes.ts.`)
+  },
+})
+```
+
+### Compare a variant against a baseline and gate on lift
+
+`evals/skill-lift.eval.ts`
+
+```ts
+import { defineEnvironment, defineEval, minLift } from 'reeval'
+import { usedSkill } from 'reeval/graders'
+
+const baseline = defineEnvironment('baseline', {})
+
+const withSkill = baseline.extend('with-skill', ({ skill }) => ({
+  skills: [
+    skill.inline({
+      name: 'acme-billing',
+      description: 'How to call the Acme billing API.',
+      content: 'Create invoices with POST /v1/invoices.',
+    }),
+  ],
+}))
+
+export default defineEval({
+  compare: { baseline, variants: [withSkill] },
+  gate: minLift(),
+  questions: [
+    'Which variant followed the billing guide more closely?',
+    { question: 'Which variant wrote the clearer commit message?', pairwise: true },
+  ],
+  graders: [usedSkill('acme-billing', { weight: 0 })],
+  async task(c) {
+    await c.send('Create an invoice for 42 USD with the Acme billing API.')
+  },
+})
+```
+
+### Check a grader with an oracle
+
+`defineOracle(name, spec)` makes a reference solution or a canary that stands in for the agent. `onTurn` runs on every `c.send()` inside the trial's sandbox and returns that turn's reply. Oracles run only with `reeval run --oracle`.
+
+`evals/hello-oracle.eval.ts`
+
+```ts
+import { defineEval, defineOracle } from 'reeval'
+import { hasFile } from 'reeval/graders'
+
+const greeting = hasFile('hello.txt', 'hello')
+
+const solved = defineOracle('solved', {
+  async onTurn(c) {
+    await c.writeFile('hello.txt', 'hello')
+    return 'Done.'
+  },
+})
+
+const empty = defineOracle('empty', {
+  expect: { fail: [greeting] },
+  async onTurn() {
+    return 'Done.'
+  },
+})
+
+export default defineEval({
+  graders: [greeting],
+  oracles: [solved, empty],
+  async task(c) {
+    await c.send('Create hello.txt containing the word hello.')
+  },
+})
+```
+
+`defineOracle` options:
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `onTurn` | `(c: OracleContext) => string \| Promise<string>` | Required | Runs on every `c.send()` and returns the turn's reply. |
+| `expect` | `'pass' \| { fail: (Grader \| string)[] }` | `'pass'` | `'pass'` marks a reference solution that every grader must pass. `{ fail }` marks a canary that the named graders must catch. |
+| `timeout` | `Duration` | The evaluation's `timeout` | The limit for each turn. |
+
+`OracleContext` has `prompt`, `turn` (1-based), `exec(command)`, `readFile(path)`, `writeFile(path, contents)`, `writeFiles(files)`, `file(path)`, and `directory(path, options?)`. With `cases`, it also has `case`.
+
+## Good to know
+
+> **Good to know:** `compare` does not layer environments. Share setup with [`.extend()`](/api-reference/define-environment#extend) before you pass the environments to `compare`.
+
+- A `compare` object and an `environment` option are mutually exclusive on one evaluation, and `defineEval` rejects both at the type level.
+- A case `key` is 1 to 80 characters, unique within the evaluation, and has no surrounding whitespace, `#`, `›`, or control characters.
+- `c.observe` values, `c.exec` results, and `c.turns` are the data [graders](/api-reference/graders#gradercontext) read after the task returns. A grader cannot send a turn or run a command in the trial's sandbox.
+- A `task` that throws fails the trial before it is graded, and the record keeps the error's message as the trial's `failure`. A timeout, a cancel, or an infrastructure error is a different outcome. See [`reeval run`](/api-reference/cli#reeval-run) for how outcomes set the exit code.
+- `EvalError` is exported from `reeval`. Throw `new EvalError('the build fails')`, or `new EvalError({ reason, meta, cause })`, to fail the trial with a stated reason and optional JSON `meta`.
+
+## Next steps
+
+- Grade trials with [built-in graders, `judge()`, and `defineGrader`](/api-reference/graders).
+- Define what the trial runs in with [`defineEnvironment`](/api-reference/define-environment).
+- Follow the full authoring flow in [Writing evaluations](/guides/writing-evaluations).
