@@ -39,7 +39,7 @@ Choose at most one base:
 | Option | Type | Description |
 | --- | --- | --- |
 | `image` | `string` | An image that already has the harness baked in, used as is. |
-| `from` | `string` | A Debian or Ubuntu based toolchain image, such as `node:24-bookworm`. `reeval` bakes Node and the harness on top of it, once, and caches the result. |
+| `from` | `string` | A Debian or Ubuntu based toolchain image, such as `node:24-slim`. `reeval` bakes Node and the harness on top of it, once, and caches the result. |
 | `dockerfile` | `string \| URL` | Your Dockerfile, built from its own directory. Relative paths resolve against the file that calls `docker()`. Start it with `ARG REEVAL_BASE` and `FROM ${REEVAL_BASE}` to build on `reeval`'s sandbox image. From any other Debian or Ubuntu base, `reeval` bakes Node and the harness on top, as for `from`. |
 
 With none of them, the sandbox uses the image that `reeval image build` makes.
@@ -79,6 +79,8 @@ At run time the agent, setup steps, and checks run as the unprivileged `reeval` 
 
 `host(options?)` runs the harness directly on this machine with your user's permissions. It has no container isolation and no credential brokering. Each trial gets its own temporary `HOME` and workspace directory.
 
+> **Warning:** An agent in a `host()` sandbox can read, change, and delete anything your user can, and reach any network your machine can. Use it only with a task and agent you trust.
+
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `id` | `string` | `host` | The cell id. |
@@ -99,16 +101,16 @@ A run refuses `host()` unless the trial runs under `egress: 'allow-all'` and you
 
 ## Egress policies
 
-`egress` sets where a trial's sandbox may connect. Set it in `defineConfig`, in `defineEnvironment`, or in `defineEval`. A lower level replaces the inherited policy.
+`egress` sets where a trial's sandbox may connect. Set it in `defineConfig`, in `defineEnvironment`, or in `defineEval`. Each phase resolves on its own: it takes the evaluation's policy, else the environment's, else the config's.
 
 | Policy | Allows |
 | --- | --- |
 | `'proxy'` | HTTP and HTTPS to any host, through the egress gateway. The default. |
-| `'allow-all'` | Any destination, including raw TCP and UDP around the gateway. |
-| `'deny-all'` | Nothing. |
-| `{ allow: string[] }` | Only the listed hosts. `'*.example.com'` matches its subdomains. |
+| `'allow-all'` | Any destination, including raw TCP and UDP around the gateway. Unfiltered and unrecorded. |
+| `'deny-all'` | Only the automatic hosts. |
+| `{ allow: string[] }` | The listed hosts plus the automatic hosts. `'*.example.com'` matches its subdomains. |
 
-Under `'deny-all'` or an `allow` list, the harness's own hosts, the `hosts` of brokered secrets, and the hosts of MCP servers are allowed too. Any other request gets a refusal, and the trial goes on.
+The automatic hosts are the harness's own API hosts, the `hosts` of brokered secrets, and the hosts of remote MCP servers. Any other request gets a refusal, and the trial goes on. `DEFAULT_EGRESS_ALLOW`, exported from `reeval`, lists the npm and PyPI registries and GitHub, to spread into an allowlist that still installs packages.
 
 A plain policy applies to both phases of a trial. `{ setup?, agent? }` sets one per phase: `setup` covers the environment's files and setup steps, and `agent` covers the harness's start, every turn, and every check. A phase you leave out keeps the policy it inherits.
 
@@ -123,8 +125,8 @@ import { defineEnvironment } from 'reeval'
 import { docker } from 'reeval/sandbox'
 
 export const offline = defineEnvironment('offline', {
-  sandbox: docker({ from: 'node:24-bookworm', memory: '8g', cpus: 4 }),
-  setup: ['npm ci'],
+  sandbox: docker({ from: 'node:24-slim', memory: '8g', cpus: 4 }),
+  setup: ['pnpm install --frozen-lockfile'],
   egress: { setup: 'proxy', agent: 'deny-all' },
 })
 ```

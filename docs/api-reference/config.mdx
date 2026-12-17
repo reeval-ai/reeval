@@ -17,7 +17,7 @@ import { docker } from 'reeval/sandbox'
 
 export default defineConfig({
   agents: [cursor({ model: 'composer-2.5' }), claudeCode({ model: 'claude-sonnet-5-5' })],
-  sandbox: docker({ from: 'node:24-bookworm' }),
+  sandbox: docker({ from: 'node:24-slim' }),
   gateway: [vercel()],
   trials: 3,
   gate: allPass(),

@@ -38,7 +38,9 @@ The `egress` option takes one of four policies:
 | `'deny-all'`        | Nothing, apart from the automatic hosts below.                                                    |
 | `'allow-all'`       | Anywhere, including raw TCP and UDP around the gateway. Unfiltered and unrecorded.                |
 
-Under `{ allow }` and `'deny-all'`, reeval adds the hosts the trial can't work without: the harness's own API hosts, the `hosts` of every brokered secret, and the hosts of MCP servers. Any other request gets a 403 refusal and the trial goes on, and the refused hosts appear in the trial's record. To keep package installs working, spread `DEFAULT_EGRESS_ALLOW` (the package registries and GitHub) into your list.
+Under `{ allow }` and `'deny-all'`, reeval adds the automatic hosts, which the trial cannot work without: the harness's own API hosts, the `hosts` of every brokered secret, and the hosts of remote MCP servers. Any other request gets a 403 refusal and the trial goes on, and the refused hosts appear in the trial's record. To keep package installs working, spread `DEFAULT_EGRESS_ALLOW`, which `reeval` exports and which lists the npm and PyPI registries and GitHub, into your list: `{ allow: [...DEFAULT_EGRESS_ALLOW, 'api.stripe.com'] }`.
+
+> **Warning:** `'allow-all'` removes the network boundary. The container keeps its Docker networks, so traffic that ignores the proxy goes out directly, unfiltered and unrecorded, and on a cloud VM or CI runner it can reach the cloud metadata service. Use it only for a trial that needs raw TCP or UDP.
 
 Some addresses are unreachable whatever the policy. Loopback and link-local addresses, which include the cloud metadata service at `169.254.169.254`, are always refused. Private, carrier-grade NAT, multicast, and unique-local ranges are refused too, unless an allowlist lists the address itself. A `*.` pattern can't resolve into a private address, and a name that isn't on the allowlist is never resolved at all, because a DNS lookup alone can carry data out.
 

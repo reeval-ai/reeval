@@ -97,7 +97,7 @@ export default defineEval({
   graders: [succeeded('tests'), noLiveKeys, smallDiff],
   async task(c) {
     await c.send('Add a refund endpoint to src/routes/refund.ts.')
-    await c.exec('npm test', { label: 'tests' })
+    await c.exec('pnpm test', { label: 'tests' })
   },
 })
 ```
@@ -129,7 +129,7 @@ export default defineEval({
   ],
   async task(c) {
     await c.send('Handle the Stripe webhook in src/routes/webhook.ts with retries.')
-    await c.exec('npm test', { label: 'tests' })
+    await c.exec('pnpm test', { label: 'tests' })
   },
 })
 ```
@@ -174,7 +174,7 @@ export default defineEval({
   ],
   async task(c) {
     await c.send('Add a migration that creates the invoices table.')
-    await c.exec('npm run migrate', { label: 'migrate' })
+    await c.exec('pnpm migrate', { label: 'migrate' })
   },
 })
 ```

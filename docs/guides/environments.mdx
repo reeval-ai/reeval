@@ -24,7 +24,7 @@ import { defineEnvironment } from 'reeval'
 
 export const billingStarter = defineEnvironment('billing-starter', ({ git }) => ({
   workspace: git('github:acme/billing-starter', { ref: 'v1.4.0' }),
-  setup: ['npm ci'],
+  setup: ['pnpm install --frozen-lockfile'],
 }))
 ```
 
@@ -44,7 +44,7 @@ export default defineEval({
   graders: [succeeded('build')],
   async task(c) {
     await c.send('Add a Stripe checkout route to src/routes/checkout.ts.')
-    await c.exec('npm run build', { label: 'build' })
+    await c.exec('pnpm build', { label: 'build' })
   },
 })
 ```
@@ -103,7 +103,7 @@ import { defineEnvironment } from 'reeval'
 
 export const baseline = defineEnvironment('baseline', ({ git }) => ({
   workspace: git('github:acme/billing-starter', { ref: 'v1.4.0' }),
-  setup: ['npm ci'],
+  setup: ['pnpm install --frozen-lockfile'],
 }))
 
 export const withSkill = baseline.extend('with-skill', ({ skill }) => ({

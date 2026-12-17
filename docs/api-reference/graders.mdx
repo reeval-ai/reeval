@@ -158,7 +158,7 @@ export const coverage = defineGrader('coverage', {
 })
 
 export const parses = defineGrader('parses', {
-  env: docker({ from: 'node:24-bookworm' }),
+  env: docker({ from: 'node:24-slim' }),
   files: ['src/**'],
   async grade(c) {
     const result = await c.sandbox.exec('node --check src/index.js')
