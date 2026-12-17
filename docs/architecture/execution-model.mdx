@@ -1,0 +1,162 @@
+---
+title: Execution model
+description: How reeval expands an evaluation into cells and trials, schedules them under a concurrency limit, isolates each trial in its own sandbox, and resolves options from config, evaluation, suite, and flags.
+---
+
+reeval turns one evaluation into a grid of cells, one for every agent and environment you ask it to run, then runs each cell several times as independent trials. Every trial gets its own sandbox, so no trial can see another's files, processes, or credentials, and the pass rate you read at the end measures the agent rather than leftover state.
+
+## How it works
+
+### The experiment cube
+
+An evaluation fans out along three axes. The harness (agent) and environment axes make up a cell, and `trials` repeats each cell.
+
+```text
+evaluation: evals/checkout.eval.ts
+
+  agents        claude-code:claude-sonnet-5-5   cursor:composer-2.5
+  environments  baseline                        with-skill
+  trials        4
+
+  cell = agent x environment x sandbox
+  trial = one run of one cell, numbered 1..trials
+
+  2 agents x 2 environments = 4 cells
+  4 cells x 4 trials        = 16 trials
+```
+
+Each cell has a key made of the harness id, the environment name, and the sandbox id, joined with `/`:
+
+```text
+cursor:composer-2.5/baseline/docker
+cursor:composer-2.5/with-skill/docker
+```
+
+A few rules decide which cells exist:
+
+- Without `environment` or `compare`, an evaluation runs one empty environment named `-` per agent, so the cell key reads `cursor:composer-2.5/-/docker`.
+- With an `environment` list, each environment is its own cell beside each agent.
+- With `compare: { baseline, variants }`, the cells are the baseline plus each variant, per agent. Each variant is its own environment with its own sandbox, and its lift is measured against the baseline cell on the same agent and sandbox. `compare.agents` can limit the comparison to some of the agents.
+- With `cases`, the same expansion repeats for every case. A compare over cases defaults to one trial per case, because the lift pairs cases instead of trials.
+
+### Scheduling trials
+
+A run is the list of every planned trial across every evaluation file. reeval loads each evaluation file in a worker process. A scheduler in the main process grants each trial a lease before it starts, so the limits hold across the whole run, not per file.
+
+```text
+main process                         worker (one per evaluation file)
+  plan trials                          load the file, collect its trials
+  scheduler grants leases  <---------  request a lease per trial
+  grant  ------------------------->    run the trial once granted
+  collect results  <----------------   result
+```
+
+A lease names the resources a trial needs, each with its own limit. The run's concurrency caps the trials in flight. A sandbox provider's `maxConcurrent` and an agent's `maxConcurrent` each add a cap of their own on top of that. Among the trials that can start, the scheduler picks in this order:
+
+1. The rest of a run already started, meaning the other cells of the same evaluation and trial number, so a baseline and its variants run close together.
+2. The evaluation with the fewest runs started, so every evaluation reports a first result early.
+3. The lower trial number, then file, registration order, and cell.
+
+Concurrency comes from `--concurrency`, then `REEVAL_CONCURRENCY`, then `concurrency` in `defineConfig`. When none is set, the default is the smallest of 8, the CPU count, and the gigabytes of memory where the sandboxes run:
+
+```text
+concurrency = max(1, min(8, cpus, floor(memory bytes / 1e9)))
+```
+
+Trials mostly wait on a model, so 8 keeps a laptop busy without starving it. An idle agent container takes about 300 MB, and the rest of the memory is headroom for whatever the agent runs. A sandbox provider that pools machines sets the default itself, from its `trials` capacity.
+
+### One sandbox per trial
+
+Every trial starts its own sandbox and destroys it when the trial ends. In order, a trial:
+
+1. Starts the sandbox with the brokered secrets and the `setup` phase's egress policy (see [Egress and brokering](/architecture/egress-and-brokering)).
+2. Copies the environment's `workspace`, writes its `files`, and places skills and plugins.
+3. Runs the environment's `setup` steps. Each step has its own timeout (5 minutes by default), separate from the evaluation's `timeout`.
+4. Snapshots the workspace, so the diff you see later starts from the state the agent started in.
+5. Switches to the agent phase's egress policy and starts the harness session with its skills and MCP servers.
+6. Runs your `task`. The evaluation `timeout` clock starts here and pauses while the sandbox starts.
+7. Closes the session, archives the workspace, and destroys the sandbox.
+
+Because every trial begins from the same workspace snapshot, trials in a cell are independent samples of the same experiment. That independence is what the [statistics](/architecture/statistics) rely on.
+
+### Option cascade
+
+Options resolve from the broadest level to the narrowest, and a narrower level wins:
+
+```text
+defineConfig   <  defineEval   <  active suite  <  CLI flags
+(everything)     (one eval)       (narrows)         (--trials)
+```
+
+How a level combines with the one before it depends on the option:
+
+| Option                       | How levels combine                                                                                          |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `agents`                     | A later level replaces the list. An active suite's `agents` replaces it unless the evaluation pins `agents`.  |
+| `environment`, `compare`     | A later level replaces them. An evaluation can't set `environment` under a level that sets `compare`.       |
+| `env`                        | Merged by variable name, later levels winning.                                                              |
+| `egress`                     | Layered per phase: config under the environment, the evaluation over it (see below).                        |
+| `trials`                     | The evaluation's value wins over config. A suite's `trials` replaces config's but never the evaluation's.   |
+| `maxTrials` (suite)          | Caps the resolved `trials`, unless `--trials` is given or the evaluation pins `trials`.                     |
+| `--trials`                   | Replaces `trials` outright, and `maxTrials` doesn't cap it.                                                 |
+| `minScore`, `timeout`        | The narrowest level that sets one wins.                                                                     |
+| `gate`                       | The evaluation's gates and the suite's gates both apply. A suite's `gate: false` turns them all off.       |
+
+An evaluation that sets `pin: ['agents', 'trials', 'compare']` keeps those options when a suite would narrow them. When no level sets `trials`, a compare with variants runs 4 trials per side and anything else runs 1.
+
+A named environment overrides the `sandbox` option as a whole. An environment's `sandbox`, including its `.extend()` parent's, beats the cascaded `sandbox`, and a config-level environment's sandbox isn't inherited by an environment you name.
+
+This config, suite, and evaluation show the cascade at work:
+
+`reeval.config.ts`
+
+```ts
+import { defineConfig, defineSuite } from 'reeval'
+import { claudeCode, cursor } from 'reeval/agent'
+
+export default defineConfig({
+  include: ['evals/**/*.eval.ts'],
+  agents: [cursor({ model: 'composer-2.5' }), claudeCode({ model: 'claude-sonnet-5-5' })],
+  trials: 2,
+  defaultSuite: { ci: 'pr' },
+  suites: [defineSuite('pr', { maxTrials: 1, compare: false })],
+})
+```
+
+`evals/checkout.eval.ts`
+
+```ts
+import { defineEnvironment, defineEval } from 'reeval'
+import { succeeded } from 'reeval/graders'
+
+const baseline = defineEnvironment('baseline', () => ({}))
+const withSkill = baseline.extend('with-skill', () => ({}))
+
+export default defineEval({
+  compare: { baseline, variants: [withSkill] },
+  trials: 4,
+  graders: [succeeded('pnpm test')],
+  async task(c) {
+    await c.send('Add a Stripe checkout endpoint and verify it with the test suite.')
+  },
+})
+```
+
+`reeval run --dry-run` prints the resolution before anything starts. For this project it plans 2 agents, 2 environments, and 4 trials, which is 16 trials in 4 cells. With `--suite pr` (which CI selects through `defaultSuite.ci`), the suite turns the compare off and caps the trials, leaving 2 cells of 1 trial. The plan's notes column says so with `compare off (suite pr) · trials 4 → 1 (suite pr)`. Adding `--trials 3` skips the cap and plans 6 trials.
+
+## Trade-offs and boundaries
+
+- **Isolation costs a start per trial.** A fresh sandbox for every trial is why concurrency is bounded by CPU and memory instead of by API rate limits alone.
+- **Trials share nothing.** A flaky agent shows up as a pass rate below 100%, not as state that leaks between trials. To measure that spread, raise `trials`.
+- **The default is 1 trial.** One trial can't separate a pass from luck. Compares default to 4 per side, the fewest that can come back as Helped or Made worse (see [Statistics](/architecture/statistics)).
+- **`host()` sandboxes aren't isolated.** They run on your machine, so reeval runs them only with `--allow-host`.
+- **Egress is per phase, not per option.** Environment, config, and evaluation each contribute a layer. [Egress and brokering](/architecture/egress-and-brokering) covers how the layers combine.
+
+## Related pages
+
+- [Statistics](/architecture/statistics) explains how the trials in a cell become a pass rate and a lift.
+- [Egress and brokering](/architecture/egress-and-brokering) covers the network boundary of each sandbox.
+- [Cell](/glossary#cell) and [trial](/glossary#trial) define the terms used here.
+- [Comparing variants](/guides/comparing-variants) walks through a baseline and variant evaluation.
+- [Gates and suites reference](/api-reference/gates-and-suites) covers `defineSuite` and its `maxTrials`.
+- [Config reference](/api-reference/config) lists every `defineConfig` option.
