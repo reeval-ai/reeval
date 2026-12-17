@@ -164,7 +164,7 @@ export default defineEval({
 })
 ```
 
-> **Good to know:** When `trials` is omitted on a `compare` evaluation without `cases`, `reeval` defaults to `4` trials per side, the minimum sample size whose 95% Newcombe-Wilson confidence interval can detect statistical [lift](/glossary#lift).
+> **Good to know:** When `trials` is omitted on a `compare` evaluation without `cases`, `reeval` defaults to `4` trials per side, the fewest per side that can read as `helped` or `made worse`. With fewer than 4 counted trials on either side, the lift always reads `too few trials`. See [Statistics](/architecture/statistics).
 
 Run the comparison with `npx reeval run`:
 

@@ -45,7 +45,7 @@ An evaluation file holds one `defineEval` call and exports it as its default. It
 | `env` | `Record<string, string \| Secret>` | None | Variables and secrets for the sandbox, merged by name down the cascade. |
 | `egress` | `'proxy' \| 'allow-all' \| 'deny-all' \| { allow: string[] } \| { setup?, agent? }` | `'proxy'` | Where the sandbox may connect. Replaces the inherited policy. |
 | `judge` | `{ model?; providerOptions?; maxConcurrent?; gateway? }` | The config's `judge` | Defaults for [`judge()`](/api-reference/graders#judge) graders, merged field by field. |
-| `timeout` | `number \| \`${number}${'ms' \| 's' \| 'm' \| 'h'}\`` | `'15m'` | How long one trial may run. |
+| `timeout` | `Duration` | `'15m'` | How long one trial may run. |
 | `snapshot` | `boolean \| 'turns' \| { when?: boolean \| 'turns'; compress?: boolean }` | `true` | When each trial's workspace is copied into `.reeval/runs`. `true` copies after the graders, `'turns'` also after each `c.send`, and `false` never. |
 | `tags` | `string[]` | None | Labels that `--tag` and [suites](/api-reference/gates-and-suites#definesuite) select by. |
 | `revision` | `number \| string` | None | Part of the evaluation's fingerprint. Change it when something the file does not show changes what it measures. |

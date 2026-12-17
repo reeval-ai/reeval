@@ -10,6 +10,7 @@ A [gate](/glossary#gate) is a pass or fail rule on an evaluation's results. With
 - A project with evaluations and a `reeval.config.ts`. See [Writing evaluations](/guides/writing-evaluations).
 - API keys for your agents, stored as repository secrets.
 - A history folder committed with your code, or the Action's cache, to hold the baseline.
+- A committed lockfile. A pnpm project also needs `packageManager` in `package.json`.
 
 ## Default behavior
 
@@ -20,7 +21,7 @@ Without a gate, `reeval run` prints metrics and exits `0` even when trials fail.
 Done in 568ms · 1 eval · 0 passed · 1 failed gate (allPass)
 ```
 
-Other exit codes: `2` for a usage error, `3` for an infrastructure error, and `4` for a stopped run.
+Other exit codes: `2` for a usage error, `3` for an infrastructure error in a trial or store, and `130` or `143` when the run is interrupted. See the [CLI reference](/api-reference/cli#exit-codes).
 
 ## Add a gate
 
@@ -69,7 +70,7 @@ export default defineConfig({
     defineSuite('pr', {
       tags: ['smoke'],
       compare: false,
-      trials: 1,
+      maxTrials: 1,
       gate: allPass(),
     }),
     defineSuite('nightly', {
@@ -85,6 +86,7 @@ export default defineConfig({
 A suite narrows what runs and adds gates. It does not carry infrastructure settings such as the sandbox or egress policy, which stay in the config.
 
 - `tags` and `files` select evaluations. Tag your fast evaluations with `tags: ['smoke']`.
+- `trials` sets the default for evaluations that set none, and an evaluation's own `trials` wins over it. `maxTrials` caps every evaluation's trials, which is how the `pr` suite stays cheap. An evaluation that sets `pin: ['trials']` keeps its own count, and `--trials` overrides both.
 - `compare: false` runs only the baseline of each `compare` evaluation and drops `minLift` gates, which saves the cost of every variant.
 - A suite's `gate` adds to each evaluation's own gate. Both must pass.
 - `budget` stops a run that exceeds its limits. `reeval run --force` runs past a `budget.trials` check.
