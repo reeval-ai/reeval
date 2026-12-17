@@ -60,6 +60,93 @@
       ]
     },
     {
+      "group": "Guides",
+      "pages": [
+        {
+          "title": "Writing evaluations",
+          "href": "/guides/writing-evaluations"
+        },
+        {
+          "title": "Configuring environments",
+          "href": "/guides/environments"
+        },
+        {
+          "title": "Sandboxes and secrets",
+          "href": "/guides/sandboxes-and-secrets"
+        },
+        {
+          "title": "Grading trials",
+          "href": "/guides/grading-trials"
+        },
+        {
+          "title": "Comparing variants",
+          "href": "/guides/comparing-variants"
+        },
+        {
+          "title": "Inspecting results",
+          "href": "/guides/inspecting-results"
+        },
+        {
+          "title": "Gating CI",
+          "href": "/guides/ci-and-gates"
+        }
+      ]
+    },
+    {
+      "group": "API Reference",
+      "pages": [
+        {
+          "title": "defineEval",
+          "href": "/api-reference/define-eval"
+        },
+        {
+          "title": "defineEnvironment",
+          "href": "/api-reference/define-environment"
+        },
+        {
+          "title": "Agents",
+          "href": "/api-reference/agents"
+        },
+        {
+          "title": "Graders",
+          "href": "/api-reference/graders"
+        },
+        {
+          "title": "Sandboxes",
+          "href": "/api-reference/sandboxes"
+        },
+        {
+          "title": "Gates and suites",
+          "href": "/api-reference/gates-and-suites"
+        },
+        {
+          "title": "Config",
+          "href": "/api-reference/config"
+        },
+        {
+          "title": "CLI",
+          "href": "/api-reference/cli"
+        }
+      ]
+    },
+    {
+      "group": "Architecture",
+      "pages": [
+        {
+          "title": "Execution model",
+          "href": "/architecture/execution-model"
+        },
+        {
+          "title": "Egress and brokering",
+          "href": "/architecture/egress-and-brokering"
+        },
+        {
+          "title": "Statistics",
+          "href": "/architecture/statistics"
+        }
+      ]
+    },
+    {
       "group": "Reference",
       "pages": [
         {
