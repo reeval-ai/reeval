@@ -14,8 +14,8 @@ import { defineEnvironment } from 'reeval'
 import { docker } from 'reeval/sandbox'
 
 export const starter = defineEnvironment('starter', {
-  sandbox: docker({ from: 'node:24-bookworm' }),
-  setup: ['npm ci'],
+  sandbox: docker({ from: 'node:24-slim' }),
+  setup: ['pnpm install --frozen-lockfile'],
 })
 ```
 
@@ -41,7 +41,7 @@ Every field is optional.
 | `description` | `string` | A short description shown beside the environment in reports. |
 | `workspace` | `GitWorkspace` | The code the workspace starts as, from the `git` helper. It lands before `files`, `rules`, and `setup`. |
 | `env` | `Record<string, string \| Secret>` | Variables and secrets for the sandbox. |
-| `egress` | `'proxy' \| 'allow-all' \| 'deny-all' \| { allow: string[] } \| { setup?, agent? }` | Where the sandbox may connect. A plain policy sets both phases, and `{ setup, agent }` sets the phases it names. Default `'proxy'`. |
+| `egress` | `'proxy' \| 'allow-all' \| 'deny-all' \| { allow: string[] } \| { setup?, agent? }` | Where the sandbox may connect. A plain policy sets both phases, and `{ setup, agent }` sets the phases it names. It overrides the config's policy for those phases, and an evaluation's policy overrides it. Default `'proxy'`. |
 | `files` | `Record<string, string \| HostFile>` | Files to write, by workspace-relative path (or `~/` for the home directory). A value is the content or a host file from `file()`. |
 | `rules` | `string \| HostFile` | Project rules, written where the agent reads them: `AGENTS.md`, or `CLAUDE.md` for Claude Code. |
 | `setup` | `(string \| { run: string; timeout?: Duration; cwd?: string })[]` | Shell commands that run before the agent starts, with secrets, outside the evaluation's timeout. Each step has a `timeout` of `'5m'` by default and runs in the workspace by default. |
@@ -171,20 +171,22 @@ import { DEFAULT_EGRESS_ALLOW, defineEnvironment } from 'reeval'
 import { docker } from 'reeval/sandbox'
 
 export const billing = defineEnvironment('billing', ({ file, git, mcp, secret, skill }) => ({
-  sandbox: docker({ from: 'node:24-bookworm' }),
+  sandbox: docker({ from: 'node:24-slim' }),
   workspace: git('github:acme/billing-starter', { ref: 'v1.4.0' }),
   env: {
     STRIPE_TEST_KEY: secret.fromEnv('STRIPE_TEST_KEY', { hosts: ['api.stripe.com'] }),
   },
   files: { '.env.example': 'STRIPE_TEST_KEY=\n' },
-  rules: file('./fixtures/AGENTS.md'),
-  skills: [skill.local('./skills/acme-billing', { only: ['acme-billing'] })],
+  rules: file('../fixtures/AGENTS.md'),
+  skills: [skill.local('../skills/acme-billing', { only: ['acme-billing'] })],
   mcp: { docs: mcp.http('https://docs.acme.dev/mcp') },
-  setup: ['npm ci', { run: 'npm run build', timeout: '10m' }],
+  setup: ['pnpm install --frozen-lockfile', { run: 'pnpm build', timeout: '10m' }],
   traits: { stack: 'node' },
   egress: { allow: [...DEFAULT_EGRESS_ALLOW, 'docs.acme.dev'] },
 }))
 ```
+
+Host paths resolve against the file that calls them, so `../fixtures/AGENTS.md` is `fixtures/AGENTS.md` at the project root. `DEFAULT_EGRESS_ALLOW` is exported from `reeval` and lists the npm and PyPI registries and GitHub, so `pnpm install --frozen-lockfile` still works under the allowlist.
 
 ### Extend a baseline into a variant
 
@@ -195,7 +197,7 @@ import { billing } from './billing.ts'
 
 export const withSkill = billing.extend('with-skill', ({ skill }) => ({
   skills: [skill.registry('acme/skills@billing')],
-  setup: ['npm run db:seed'],
+  setup: ['pnpm db:seed'],
 }))
 ```
 
@@ -207,7 +209,7 @@ export const withSkill = billing.extend('with-skill', ({ skill }) => ({
 import { defineEnvironment } from 'reeval'
 
 export const offlineAgent = defineEnvironment('offline-agent', {
-  setup: ['npm ci'],
+  setup: ['pnpm install --frozen-lockfile'],
   egress: { setup: 'proxy', agent: 'deny-all' },
 })
 ```
@@ -216,12 +218,12 @@ export const offlineAgent = defineEnvironment('offline-agent', {
 
 - Host paths in `file()`, `directory()`, `skill.local()`, and `docker({ dockerfile })` must exist when the file loads. A missing path throws, naming the path it resolved.
 - `env` refuses a literal string under a name that matches `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, or `CREDENTIAL`. Use `secret.fromEnv()` so the value is redacted and never recorded.
-- Under a restricted `egress` policy, the harness's own hosts, brokered secrets' `hosts`, and MCP servers' hosts stay reachable. Every other request is refused, and the trial goes on. See [Egress](/glossary#egress).
+- Under `'deny-all'` or an `allow` list, the automatic hosts stay reachable: the harness's own hosts, brokered secrets' `hosts`, and remote MCP servers' hosts. Every other request is refused, and the trial goes on. See [Egress](/glossary#egress).
 - `OTEL_*` variables are refused in `env`, in secrets, and in MCP configuration.
 - A `traits` key starts with a lowercase letter and has at most 32 letters, digits, `_`, or `-`. An environment has at most 16 traits.
 
 ## Next steps
 
 - Choose a machine in [Sandboxes](/api-reference/sandboxes).
-- Build environments step by step in [Environments](/guides/environments).
+- Build environments step by step in [Configuring environments](/guides/environments).
 - Learn how the gateway brokers secrets in [Egress and brokering](/architecture/egress-and-brokering).

@@ -58,10 +58,10 @@ export default defineEval({
   graders: [succeeded('tests'), turns({ weight: 0 })],
   async task(c) {
     await c.send('Add a Stripe checkout route to src/routes/checkout.ts.')
-    const first = await c.exec('npm test', { label: 'tests' })
+    const first = await c.exec('pnpm test', { label: 'tests' })
     if (first.exitCode !== 0) {
       await c.send(`The tests fail:\n${first.stdout}\nFix the route.`)
-      await c.exec('npm test', { label: 'tests' })
+      await c.exec('pnpm test', { label: 'tests' })
     }
   },
 })
@@ -105,7 +105,7 @@ export default defineEval({
   graders: [succeeded('migrate')],
   async task(c) {
     await c.send('Add a migration that creates the invoices table.')
-    await c.exec('npm run migrate', { label: 'migrate', retries: 2 })
+    await c.exec('pnpm migrate', { label: 'migrate', retries: 2 })
   },
 })
 ```
@@ -129,7 +129,7 @@ export default defineEval({
   graders: [succeeded('tests')],
   async task(c, item) {
     await c.send(`Support ${item.currency.toUpperCase()} in the checkout route.`)
-    await c.exec('npm test', { label: 'tests' })
+    await c.exec('pnpm test', { label: 'tests' })
   },
 })
 ```
@@ -155,7 +155,7 @@ export default defineEval({
   graders: [succeeded('tests')],
   async task(c) {
     await c.send('Replace the callback-based payment client with async functions.')
-    await c.exec('npm test', { label: 'tests' })
+    await c.exec('pnpm test', { label: 'tests' })
   },
 })
 ```
