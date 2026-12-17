@@ -1,0 +1,102 @@
+---
+title: Glossary
+description: Canonical definitions for core reeval primitives, metrics, and CLI terms.
+---
+
+# Glossary
+
+Every core `reeval` concept has one canonical name across documentation, code examples, and CLI output.
+
+## Agents
+
+The coding agent harnesses (`cursor`, `claudeCode`, `codex`, `antigravity`, `opencode`, `goose`, `pi`, `fx`, `grokBuild`) configured in `reeval.config.ts` or an evaluation file. `reeval` holds coding agents constant while you vary your product so you measure product quality rather than one model's quirks.
+
+## Baseline
+
+The unmodified starting [environment](#environment) in a `compare` evaluation. Every [variant](#variant) is measured against the baseline (never called `control`).
+
+## Case
+
+One parameterized input entry in an evaluation's `cases` array. Each case generates its own [cells](#cell) and passes its data to `task(c, item)` and to every grader.
+
+## Cell
+
+One unique combination of evaluation (or case), environment, and agent inside a [run](#run). A cell repeats its task `trials` times.
+
+## Egress
+
+The outbound network policy enforced on a trial's [sandbox](#sandbox) during the `setup` and `agent` phases. The default policy is `'proxy'`, which routes outbound traffic through the host proxy and blocks unauthorized hosts; other policies include `'none'`, `'unrestricted'`, and explicit host allowlists.
+
+## Environment
+
+The declarative product-under-test layer created with `defineEnvironment`. An environment specifies the sandbox, workspace repository (`workspace: git(...)`), files, project rules, skills, MCP servers, setup commands, and brokered secrets. Derive child environments with `.extend()`.
+
+## Evaluation
+
+One `*.eval.ts` test unit declared with `defineEval`. Write `evaluation` in prose and reserve `eval` for code identifiers, file names, and CLI flags (`defineEval`, `*.eval.ts`, `--eval`).
+
+## Gate
+
+A pass/fail CI rule set on an evaluation, suite, or config: `allPass()`, `anyPass()`, `passRate(rate)`, or `minLift(min)`. When no gate is set, `reeval run` prints metrics and exits `0`; when a gate fails, `reeval run` exits `1`.
+
+## Gateway
+
+A model routing provider (`direct()`, `vercel()`, `openrouter()`, `vertex()`) listed in `reeval.config.ts`. Each harness uses the first gateway in the list that can serve its configured model.
+
+## Graders
+
+Functions that score each [trial](#trial) from `0` to `1` after the [task](#task) finishes. Graders include deterministic built-ins from `reeval/graders` (`hasFile`, `succeeded`, `usedSkill`, `inDiff`, `withinLimits`), custom functions created with `defineGrader` or `defineGraders`, and rubric scorers created with `judge()` (never legacy `expect`).
+
+## History
+
+Recorded run records and trial artifacts stored under `evals/.history` by default. Commands such as `reeval history`, `reeval diff`, `reeval explain`, and `reeval regrade` read from history to compare commits and re-score trials.
+
+## Judgment
+
+The answer and score returned by a `judge()` grader on a trial. Write `judgment` in prose; reserve `verdict` for the TypeScript field name in API Reference pages.
+
+## Lift
+
+The pass-rate difference, in percentage points, between a [variant](#variant) and its [baseline](#baseline) in a `compare` evaluation. `reeval` computes a 95% Newcombe-Wilson confidence interval around lift so `minLift()` gates only on statistically meaningful improvements.
+
+## Oracle
+
+A deterministic reference solution or failing canary declared with `defineOracle` inside an evaluation's `oracles` list. Oracles run only under `reeval run --oracle` (or a suite with `oracle` enabled) so you can verify your graders without calling an LLM.
+
+## Pass rate, `pass^k`, and `pass@k`
+
+- **Pass rate**: The fraction of counted trials whose score is at least `minScore` (default `1`).
+- **`pass^k`**: The probability that `k` consecutive trials all pass (default `k = 3`), measuring reliability.
+- **`pass@k`**: The probability that at least one of `k` trials passes (default `k = 3`), measuring capability.
+
+## Run
+
+One top-level execution of `npx reeval run` that executes every planned cell and trial and writes a run record. Do not use `runs` to refer to repeated trials inside a cell.
+
+## Sandbox
+
+The isolated runtime (`docker()`, `podman()`, `tart()`, `host()`, or `fakeSandbox()`) where each trial executes. Every trial starts in a fresh sandbox instance; `docker()` is the default.
+
+## Secret
+
+A host environment variable declared with `secret.fromEnv(name, { hosts })` inside an environment. The host proxy injects the real credential only on requests to allowlisted `hosts`, keeping the secret value out of container files and agent memory.
+
+## Suite
+
+A named selection and strictness profile defined with `defineSuite(name, spec)` in `reeval.config.ts`, such as `pr` or `nightly`. Select a suite with `--suite`, `REEVAL_SUITE`, or `defaultSuite`.
+
+## Task
+
+The `async task(c)` function inside `defineEval` that drives one trial by sending prompts to the coding agent with `c.send()` and running verification commands with `c.exec()`.
+
+## Trajectory
+
+The chronological record of agent turns, tool calls, shell commands, file changes, token counts, and costs captured during a trial (never called `transcript`).
+
+## Trial
+
+One independent execution of a cell's [task](#task) inside a fresh [sandbox](#sandbox), repeated `trials` times (never called `runs` or `tries`).
+
+## Variant
+
+An [environment](#environment) derived from a [baseline](#baseline) with `.extend()` and listed in `compare.variants`. Variants isolate one product change, such as adding a skill, updating project rules, or attaching an MCP server.

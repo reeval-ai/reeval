@@ -1,163 +1,132 @@
 ---
-title: "Quick start"
-description: "reeval shows you whether a change helped a coding agent."
+title: Quickstart
+description: Install reeval, initialize a project, verify your environment, and run your first evaluation in Docker.
 ---
 
-reeval runs a coding agent in a sandbox and checks the outcome. Here you run the same harness as a baseline without the skill and a variant with the skill, then see whether the skill helped.
+# Quickstart
 
-To have a coding agent follow these steps, use the [setup skill](https://github.com/reeval-ai/reeval/tree/main/skills/setup).
+Scaffold a `reeval` project, verify your local container runtime and API keys, and run your first evaluation inside an isolated Docker sandbox.
 
-## Before you begin
+## Prerequisites
 
-This example uses Docker for its sandbox. You need these:
+- **Node.js `>=24`**
+- **Docker** (default [sandbox](/glossary#sandbox)) or **Podman `>=4`** running locally
+- **One coding agent API key** exported in your shell or `.env` file, such as `CURSOR_API_KEY` for Cursor or `ANTHROPIC_API_KEY` for Claude Code
 
-| You need | For |
-|---|---|
-| Node {{ node }} or later | reeval's CLI |
-| Docker or Podman | the sandbox |
-| An API key for the agent harness | the harness |
-| A Google API key (optional) | `reeval explain`, the model's explanation of a run |
+## Initialize a project
 
-For more information about other harnesses and their keys, see [Harnesses](/configuration/agents).
+Run `npx reeval init` in your repository to install `reeval`, update `.gitignore` (`.reeval/` and `.env*`), and scaffold `reeval.config.ts`. Pass `--agent` to select a coding agent harness (`cursor` is the default) and `--bare` to create only the configuration files.
 
-For more information about Podman or Docker on macOS or Windows, see [Sandboxes](/configuration/sandboxes).
-
-## 1. Set up reeval
-
-Install reeval in the project:
+`Terminal`
 
 ```bash
-npm install -D {{ pkg }}
+npx reeval init --bare --agent claude-code
 ```
 
-Create the project files for the harness:
+> **Good to know:** Running `npx reeval init` without `--bare` also scaffolds starter environment and evaluation files under `evals/`. Any coding agent harness (`cursor`, `claude-code`, `codex`, `antigravity`, `opencode`, `goose`, `pi`, `fx`, `grok-build`) works with `--agent`.
 
-```bash
-npx reeval init --agent claude-code
+## Configure your agent
+
+`reeval.config.ts` sets the default [agents](/glossary#agents), file discovery globs, and timeout for every [evaluation](/glossary#evaluation) in the repository. By default, `reeval` discovers `evals/**/*.eval.ts`, isolates trials in `docker()`, and sets a `15m` per-trial timeout.
+
+`reeval.config.ts`
+
+```ts
+import { defineConfig } from 'reeval'
+import { claudeCode } from 'reeval/agent'
+
+export default defineConfig({
+  include: ['evals/**/*.eval.ts'],
+  agents: claudeCode({ model: 'claude-sonnet-5-5' }),
+  timeout: '15m',
+})
 ```
 
-The command writes the `reeval.config.ts` file, an example evaluation in `evals/greet.eval.ts`, and the `evals/environments.ts` file, and names the keys it uses. Add them to the `.env.local` file next to the `reeval.config.ts` file. The Google key is for `reeval explain`. A run without it still runs the evaluation:
+## Write your first evaluation
 
-```bash title=".env.local"
-ANTHROPIC_API_KEY=replace-with-anthropic-key
-GOOGLE_GENERATIVE_AI_API_KEY=replace-with-google-key
-```
+Create an evaluation file under `evals/`. Each file declares an [environment](/glossary#environment), a `task(c)` callback, and one or more [graders](/glossary#graders).
 
-Build the image the harness runs in:
+`evals/billing-retry.eval.ts`
 
-```bash
-npx reeval image build
-```
+```ts
+import { defineEnvironment, defineEval } from 'reeval'
+import { hasFile, succeeded } from 'reeval/graders'
 
-For more information about image builds, see [Toolchains](/configuration/environments/toolchains).
+const starter = defineEnvironment('starter', {
+  files: {
+    'package.json': '{ "type": "module" }\n',
+    'src/client.js': 'export async function charge(amount) { return { ok: true, amount } }\n',
+  },
+  rules: 'Write ES modules with named exports. Add no external dependencies.\n',
+})
 
-Check Node, Docker, the image, and the keys with the `reeval doctor` command:
-
-```bash
-npx reeval doctor
-```
-
-The command highlights any environment issues. When it finds none, the output ends with this line:
-
-```text
-No problems.
-```
-
-Without the Google key, the output ends with this line instead, and you can continue:
-
-```text
-No problems, 1 warning.
-```
-
-## 2. Write the evaluation
-
-The baseline is an unstyled page. Create the `evals/project/index.html` file:
-
-```html title="evals/project/index.html"
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <title>Release notes</title>
-  </head>
-  <body>
-    <h1>Release notes</h1>
-    <p>Version 2.0 is out, with faster builds and a new command line.</p>
-  </body>
-</html>
-```
-
-The variant adds Anthropic's `brand-guidelines` skill. Add the baseline and the variant to the end of the `evals/environments.ts` file:
-
-```ts title="evals/environments.ts"
-export const page = defineEnvironment('page', ({ directory }) => ({
-  files: directory('./project'),
-}))
-
-export const withSkill = page.extendEnvironment(
-  'brand-guidelines',
-  ({ skill }) => ({
-    skills: [
-      skill.git('github:anthropics/skills', {
-        ref: 'dbd4588f9e1033efb41dad4bef2f7947c8993d44',
-        path: 'skills',
-        only: ['brand-guidelines'],
-      }),
-    ],
-  }),
-)
-```
-
-Create the evaluation:
-
-```ts title="evals/brand.eval.ts"
-import { defineEval } from '{{ pkg }}'
-import { hasFile } from '{{ pkg }}/graders'
-import { page, withSkill } from './environments.ts'
+const verifiesRetry = `node -e "import('./src/retry.js').then(async (m) => {
+  let calls = 0
+  const result = await m.withRetry(async () => {
+    calls += 1
+    if (calls < 3) throw new Error('temporary')
+    return 'charged'
+  }, { maxAttempts: 3 })
+  process.exit(result === 'charged' && calls === 3 ? 0 : 1)
+})"`
 
 export default defineEval({
-  compare: { baseline: page, variants: [withSkill] },
-  trials: 4,
+  environment: starter,
   graders: [
-    hasFile('index.html', /href="styles\.css"/, {
-      name: 'links-styles-css',
-    }),
-    hasFile('styles.css', /#d97757/i, { name: 'brand-orange' }),
-    hasFile('styles.css', /Poppins[\s\S]*Lora|Lora[\s\S]*Poppins/, {
-      name: 'brand-fonts',
-    }),
+    hasFile('src/retry.js', /export\s+async\s+function\s+withRetry/),
+    succeeded('verifies retry'),
   ],
-  task: async (c) => {
+  async task(c) {
     await c.send(
-      "Give index.html Anthropic's look: write styles.css with Anthropic's " +
-        'brand colors and fonts, and link it from index.html.',
+      'Create src/retry.js exporting async function withRetry(fn, { maxAttempts }) ' +
+        'that retries thrown errors up to maxAttempts times and resolves with the first result.',
     )
+    await c.exec(verifiesRetry, { label: 'verifies retry' })
   },
 })
 ```
 
-The prompt doesn't name the brand's color or fonts, so the graders pass only when the harness knows them. With `gate` unset, the evaluation is report-only and never fails the run. For more information about why this evaluation uses four trials, see [Statistics](/reference/statistics#too-few-trials).
+## Verify your setup
 
-## 3. Run the comparison
+Run `npx reeval doctor` before your first [run](/glossary#run) to check Node.js, Docker or Podman, and configured credentials. Add `--online` to test each API key with a live request.
 
-Run the eight trials:
+`Terminal`
 
 ```bash
-npx reeval run brand
+npx reeval doctor --online
 ```
 
-The run prints a block like this one:
+## Run the evaluation
+
+Execute the evaluation with `npx reeval run`. `reeval` builds or pulls the harness image, starts a fresh container for each [trial](/glossary#trial), runs your task, and scores the result.
+
+`Terminal`
+
+```bash
+npx reeval run
+```
+
+When the run finishes, `reeval` prints a summary table per evaluation. Here is an example output produced with `claudeCode({ model: 'claude-sonnet-5-5' })`:
 
 ```text
-└─ · brand  100% (4/4)
-     variant           pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
-     page              0% (0/4)    33%        0%      0%      –            24s         31k           –
-       error  score 0.33 below 1: brand-orange scored 0.00; brand-fonts scored 0.00 (4 trials)
-     brand-guidelines  100% (4/4)  100%       100%    100%    –            18s         22k           $0.04        +100 pts · helped
+· billing-retry
+  agent                          pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass
+  claude-code:claude-sonnet-5-5  100% (1/1)  100%       3            18.4s       14.2k         $0.05
+
+1 eval
 ```
 
-The variant passed in 4 of 4 trials and the baseline in 0 of 4, where both brand graders scored 0, so the effect reads `helped`. The counts can differ.
+Each column reports one dimension of agent performance:
+
+- **pass rate**: Fraction of trials scoring at least `minScore` (default `1`).
+- **avg score**: Mean score across trials, combining weighted graders.
+- **steps (med)** and **time (med)**: Median agent steps and wall-clock time.
+- **tokens (med)** and **cost / pass**: Median token consumption and effective spend per passing trial.
+
+> **Good to know:** By default, a non-comparison evaluation runs `1` trial per [cell](/glossary#cell) and has no [gate](/glossary#gate), so `npx reeval run` exits `0` even when a trial fails. Increase `trials` to measure reliability and add a gate when you are ready to enforce pass criteria in CI.
 
 ## Next steps
 
-For more information about adding variants or gates, see [Measure lift against a baseline](/results/compare/lift).
+- Follow [Eval-driven workflow](/getting-started/workflow) to compare variants, inspect failing trajectories, and add CI gates.
+- Read [Overview](/getting-started/overview) for the mental model behind Task, Agents, Environment, and Graders.
+- Browse the [Glossary](/glossary) for canonical definitions of `pass^k`, `pass@k`, lift, and suites.

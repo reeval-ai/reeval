@@ -1,5 +1,5 @@
 extends: existence
-message: "Cut '%s'."
+message: "Cut hype, filler, or Latinism '%s'."
 level: error
 ignorecase: true
 nonword: true
@@ -13,12 +13,14 @@ tokens:
   - \bleverag(?:e|es|ed|ing)\b
   - \bcommenc(?:e|es|ed|ing)\b
   - \bsimply\b
-  - \beasy\b
+  - \bjust\b
   - \beasily\b
-  - \bsimple\b
-  - \bquick(?! start)\b
-  - \bquickly\b
+  - \beffortless(?:ly)?\b
+  - \bblazingly fast\b
+  - \bpowerful\b
+  - \brevolutionary\b
   - \bseamless(?:ly)?\b
   - \brobust\b
   - \bdelv(?:e|es|ed|ing)\b
   - \btl;dr\b
+  - \bcoming soon\b

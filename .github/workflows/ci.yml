@@ -108,7 +108,7 @@ jobs:
             echo "Tier: $PR_TIER"
             while IFS= read -r f; do
               case $f in
-                docs/* | docs.json | skills/* | .agents/* | .github/ISSUE_TEMPLATE/*) continue ;;
+                docs/* | docs.json | .vale/* | .vale.ini | skills/* | .agents/* | .github/ISSUE_TEMPLATE/*) continue ;;
                 */*) ;;
                 *.md | LICENSE) continue ;;
               esac
@@ -276,7 +276,15 @@ jobs:
       - name: SDK wire types (generated from schema/)
         if: ${{ !cancelled() }}
         run: pnpm --filter reeval sdk-types:check
-      # Stale generated blocks, reference coverage, sidebar links and the package name.
+      # Vale 3.25.1 for prose style and canonical Glossary enforcement in pnpm docs:check.
+      - name: install Vale 3.25.1
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL https://github.com/errata-ai/vale/releases/download/v3.25.1/vale_3.25.1_Linux_64-bit.tar.gz \
+            | tar -xz -C "$RUNNER_TEMP/bin" vale
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # Vale prose lint, TypeScript snippet typecheck, sidebar, internal anchors, and model checks.
       - if: ${{ !cancelled() }}
         run: pnpm docs:check
       # docs.page's own check: internal links, assets and frontmatter targets.

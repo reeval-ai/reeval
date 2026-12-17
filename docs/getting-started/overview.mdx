@@ -1,0 +1,79 @@
+---
+title: Overview
+description: Measure how coding agents use your SDK, CLI, MCP servers, skills, and docs with isolated, repeatable evaluations.
+---
+
+# Overview
+
+`reeval` is an evaluation harness for developer products. You hold coding agents constant while you test your SDK, CLI, MCP servers, skills, and docs inside isolated sandboxes, then measure whether a change helps agents ship working code.
+
+Traditional unit tests verify what your code does when called correctly. `reeval` verifies whether coding agents actually discover, install, configure, and call your product correctly from a clean workspace.
+
+## Four core primitives
+
+Every `reeval` project combines four primitives:
+
+- **Task**: The `async task(c)` function inside `defineEval` that drives one [trial](/glossary#trial). It sends prompts to the agent with `c.send()` and runs verification commands with `c.exec()`.
+- **Agents**: The coding agent harnesses (`cursor`, `claudeCode`, `codex`, `antigravity`, `opencode`, `goose`, `pi`, `fx`, `grokBuild`) declared in `reeval.config.ts` or on an [evaluation](/glossary#evaluation). Running the same task across multiple [agents](/glossary#agents) exposes product issues that are independent of one model.
+- **Environment**: The declarative product-under-test layer built with `defineEnvironment`. An [environment](/glossary#environment) sets the [sandbox](/glossary#sandbox) (`docker()` by default), starter repository (`workspace: git(...)`), files, project rules, skills, MCP servers, setup steps, and host-brokered [secrets](/glossary#secret).
+- **Graders**: Deterministic checks (`hasFile`, `succeeded`, `usedSkill`, `defineGrader`) and LLM rubric scorers (`judge()`) that score each trial from `0` to `1` after the task completes.
+
+## How the evaluation loop works
+
+An eval-driven development loop turns agent failures into concrete product fixes:
+
+1. **Define the task and agents**: Write a `*.eval.ts` file with realistic prompts and select the coding agents your developers use.
+2. **Isolate the environment**: Start every trial in a fresh container with pinned dependencies, `'proxy'` [egress](/glossary#egress), and host-brokered credentials.
+3. **Grade and repeat**: Combine deterministic [graders](/glossary#graders) with rubric [judgments](/glossary#judgment) and run multiple trials per [cell](/glossary#cell) to measure reliability (`pass^3`) alongside capability (`pass@3`).
+4. **Inspect failing trajectories**: Read the chronological [trajectory](/glossary#trajectory) with `npx reeval show` or `npx reeval explain`, and refine graders without re-running the agent using `npx reeval regrade`.
+5. **Compare variants**: Derive a [variant](/glossary#variant) from your [baseline](/glossary#baseline) with `.extend()` and run both under `compare: { baseline, variants }` to measure statistical [lift](/glossary#lift).
+6. **Graduate to CI gates**: Add a [gate](/glossary#gate) such as `passRate(0.8)` or `minLift(0.2)`, define `pr` and `nightly` [suites](/glossary#suite), and block regressions on pull requests with `npx reeval diff --md --fail-on-regression`.
+
+## A complete evaluation
+
+Each `*.eval.ts` file exports a single `defineEval` call. The file path becomes the evaluation ID (`evals/checkout.eval.ts` registers as `checkout`).
+
+`evals/checkout.eval.ts`
+
+```ts
+import { defineEnvironment, defineEval } from 'reeval'
+import { claudeCode, cursor } from 'reeval/agent'
+import { hasFile, succeeded, usedSkill } from 'reeval/graders'
+
+const base = defineEnvironment('baseline', ({ git }) => ({
+  workspace: git('github:acme/billing-starter'),
+}))
+
+const withSkill = base.extend('with-skill', ({ skill }) => ({
+  skills: [skill.local('./skills/acme-billing')],
+}))
+
+export default defineEval({
+  agents: [
+    cursor({ model: 'composer-2.5' }),
+    claudeCode({ model: 'claude-sonnet-5-5' }),
+  ],
+  compare: {
+    baseline: base,
+    variants: [withSkill],
+  },
+  trials: 4,
+  async task(c) {
+    await c.send('Add a Stripe checkout endpoint and verify it with the test suite.')
+    await c.exec('pnpm test')
+  },
+  graders: [
+    hasFile('src/routes/checkout.ts'),
+    succeeded('pnpm test'),
+    usedSkill('acme-billing'),
+  ],
+})
+```
+
+> **Good to know:** `compare` does not layer `variants` onto `baseline`. Call `base.extend(...)` so variants inherit the baseline workspace, setup steps, and environment variables before adding the change under test.
+
+## Next steps
+
+- Follow the [Quickstart](/getting-started/quickstart) to install `reeval` and run your first evaluation locally.
+- Walk through the full six-step loop in [Eval-driven workflow](/getting-started/workflow).
+- Check canonical definitions for every primitive and metric in the [Glossary](/glossary).
