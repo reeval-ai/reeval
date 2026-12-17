@@ -90,7 +90,7 @@ All selection options combine, so an evaluation runs only when it matches every 
 | `record` | `'manual' \| 'ci' \| 'always'` | When the suite's runs are copied into the history folder. |
 | `history` | `HistoryConfig \| false` | The history this suite records to, merged over the config's `history` key by key. `false` turns it off. |
 
-An evaluation or group can protect options from a suite with `pin: ['agents' | 'trials' | 'compare']`. A suite does not narrow a pinned option for that evaluation.
+An evaluation can protect options from a suite with `pin: ['agents' | 'trials' | 'compare']`. A suite does not narrow a pinned option for that evaluation.
 
 ### Choose a suite
 
@@ -128,7 +128,7 @@ const nightly = defineSuite('nightly', {
 
 export default defineConfig({
   suites: [pr, nightly],
-  defaultSuite: { local: 'pr', ci: 'pr' },
+  defaultSuite: { ci: 'pr' },
 })
 ```
 

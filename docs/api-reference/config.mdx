@@ -41,7 +41,7 @@ It returns `config` unchanged, typed as the config.
 
 ### Config files
 
-`reeval` reads the nearest config in the current directory or a directory above it. The names it looks for in each directory, in order, are `reeval.config.ts`, `reeval.config.mts`, `reeval.config.cts`, `reeval.config.js`, `reeval.config.mjs`, `reeval.config.cjs`, `reeval.yaml`, and `reeval.yml`. A directory with both a script config and a YAML config is an error. A YAML config carries plain data only: built-in graders, model names, and suites, with no functions and no AI SDK model objects. Pass `--config` to name a file.
+`reeval` reads the nearest config in the current directory or a directory above it. The names it looks for in each directory, in order, are `reeval.config.ts`, `reeval.config.mts`, `reeval.config.cts`, `reeval.config.js`, `reeval.config.mjs`, `reeval.config.cjs`, `reeval.yaml`, and `reeval.yml`. A directory with both a script config and a YAML config is an error. A YAML config carries plain data only: built-in graders, model names, and suites, with no functions. Pass `--config` to name a file.
 
 ## Options
 
@@ -53,20 +53,17 @@ Every option is optional.
 | `agents` | `Agent \| Agent[]` | `cursor({ model: 'composer-2.5' })` | The agents every evaluation runs on, unless it names its own. See [Agents](/api-reference/agents). |
 | `sandbox` | Sandbox descriptor | `docker()` | The machine used when the resolved environment sets no `sandbox`. See [Sandboxes](/api-reference/sandboxes). |
 | `environment` | `Environment \| Environment[]` | None | What an evaluation runs in when it names no environment and has no `compare`. A list makes a cell for each. |
-| `trials` | `number \| { count?, passK?, estimator? }` | A `compare` with variants runs 4 a side, anything else once | Trials per cell, and the `k` and estimator for `pass^k` and `pass@k`. |
+| `trials` | `number \| { count?, passK?, estimator? }` | A `compare` with variants runs 4 a side, or 1 per case when it has `cases`; anything else runs once | Trials per cell, and the `k` and estimator for `pass^k` and `pass@k`. |
 | `minScore` | `number` | `1` | A trial passes when its score is at least this value, from `0` to `1`. |
 | `gate` | `GateOption` | `false` | The gate for an evaluation that sets none. See [Gates and suites](/api-reference/gates-and-suites). |
 | `env` | `Record<string, string \| Secret>` | None | Variables and secrets for the sandbox, merged by name down the cascade. |
-| `egress` | `EgressPolicy \| { setup?, agent? }` | `'proxy'` in both phases | Where the sandbox may connect. |
-| `judge` | `{ model?, providerOptions?, maxConcurrent?, gateway? }` | None | Defaults for [`judge()`](/api-reference/graders#judge) graders, merged field by field down the cascade. `model` is a `'provider/model'` string or a fake judge. |
+| `egress` | `EgressPolicy \| { setup?, agent? }` | `'proxy'` in both phases | Where the sandbox may connect. An environment's or an evaluation's policy for a phase overrides it. |
+| `judge` | `{ model?, providerOptions?, maxConcurrent?, gateway? }` | None | Defaults for [`judge()`](/api-reference/graders#judge) graders, merged field by field down the cascade. `model` is a `'provider/model'` string or a fake judge. `providerOptions` are AI SDK provider options for the judge's calls, keyed by provider. |
 | `timeout` | `Duration` | `'15m'` | The most time a trial may take. |
 | `graders` | `(Grader \| BuiltinGraderData)[]` | None | Graders that run on every evaluation, under each suite's and evaluation's own. A later grader with the same name replaces an earlier one. |
-| `capture` | `{ viewport?, timeout?, browser?, model? }` | `1280x720`, `'60s'` | Defaults for `c.capture()`. `browser: false` refuses the host's `chrome-headless-shell`. |
-| `decide` | `{ model?, timeout? }` | None | The model that `c.decide()` asks when the call names none. |
 | `snapshot` | `boolean \| 'turns' \| { compress?, … }` | `true` | When each trial's workspace is copied into `.reeval/runs`: `true` after the graders, `'turns'` after each `c.send` too, `false` never. |
 | `concurrency` | `number` | None | How many trials run at once. `--concurrency` and `REEVAL_CONCURRENCY` override it. |
 | `record` | `'manual' \| 'ci' \| 'always'` | `'ci'` | When runs are copied into the history folder: only with `reeval record`, in CI, or on every run. |
-| `exports` | `'atif'[]` | None | Formats to write beside each trial's trajectory when a run ends. `'atif'` writes `atif.json`. |
 | `history` | `HistoryConfig` | A local folder | Where runs are kept. See [`history`](#history). |
 | `budget` | `{ trials?, duration? }` | None | Caps on a run. See [`budget`](#budget). |
 | `suites` | `Suite[]` | None | Named suites from `defineSuite`. |
@@ -167,7 +164,7 @@ An `s3()` store works with any S3-compatible bucket, such as AWS S3, Cloudflare 
 ```ts
 import { defineConfig } from 'reeval'
 import { cursor } from 'reeval/agent'
-import { RECOMMENDED_JUDGE_MODEL } from 'reeval/judge'
+import { RECOMMENDED_JUDGE_MODEL } from 'reeval/judge' // 'typesafe-ai/jev-1.14.0'
 
 export default defineConfig(({ ci, secret }) => ({
   agents: cursor({ model: 'composer-2.5' }),
@@ -205,7 +202,7 @@ export default defineConfig({
 
 ## Good to know
 
-- The cascade runs from the config, to the environment, to groups, to the evaluation. A lower level replaces the inherited `egress`, and merges `env` by name.
+- `egress` layers per phase: each of `setup` and `agent` takes the evaluation's policy, else the environment's, else the config's. A string sets both phases. `env` merges by name down the same cascade.
 - `REEVAL_ALLOW_HOST_SANDBOX` is read from the process environment only. A `.env` file cannot set it.
 - `reeval` loads `.env.local`, then `.env`, from the config's directory. A variable that is already set wins.
 

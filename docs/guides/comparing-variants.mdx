@@ -11,7 +11,7 @@ Two or more [environments](/guides/environments), one of which is the baseline, 
 
 ## Default behavior
 
-A `compare` evaluation with variants runs 4 trials on each side, the fewest per side that can read as `helped` or `made worse`. Set `trials` on the evaluation, the suite or the config to change it. The evaluation's value wins over the config's, and `--trials` overrides both for one run. Each environment runs as its own cell: reeval does not layer variants onto the baseline for you, so build them with `.extend()`.
+A `compare` evaluation with variants runs 4 trials on each side, the fewest per side at which the report can label the lift `Helped` or `Made worse`. With `cases`, it runs 1 trial per case instead, because the lift pairs cases. Set `trials` on the evaluation, the suite, or the config to change it. The evaluation's value wins over the suite's and the config's, a suite's `maxTrials` caps it, and `--trials` overrides all of them for one run. Each environment runs as its own cell: reeval does not layer variants onto the baseline for you, so build them with `.extend()`.
 
 ## Compare a baseline with a variant
 
@@ -24,7 +24,7 @@ import { defineEnvironment } from 'reeval'
 
 export const baseline = defineEnvironment('baseline', ({ git }) => ({
   workspace: git('github:acme/billing-starter', { ref: 'v1.4.0' }),
-  setup: ['npm ci'],
+  setup: ['pnpm install --frozen-lockfile'],
 }))
 
 export const withSkill = baseline.extend('with-skill', ({ skill }) => ({
@@ -42,7 +42,7 @@ import { baseline, withSkill } from './environments.ts'
 export default defineEval({
   compare: { baseline, variants: [withSkill] },
   graders: [
-    hasFile('src/routes/checkout.ts', /createCheckout/),
+    hasFile('src/routes/checkout.ts', /createCheckoutSession/),
     succeeded('typecheck'),
     usedSkill('acme-billing', { weight: 0 }),
   ],
@@ -72,7 +72,29 @@ with-skill       100% (4/4)  100%       100%    100%    –            135ms    
 
 - `pass rate` is the fraction of trials whose score reached `minScore`.
 - `pass^3` is the probability that 3 consecutive trials all pass, a measure of reliability. `pass@3` is the probability that at least one of 3 passes, a measure of capability.
-- `vs baseline` is the lift in percentage points with a label. `helped` means the 95% confidence interval for lift sits above zero. `made worse` means it sits below zero. `within noise` means the interval includes zero. `too few trials` means either side counted fewer than 4 trials, so the lift shows its observed direction but carries no label, even when the interval excludes zero.
+- `vs baseline` is the lift in percentage points and the direction of the observed pass rates: `helped` when the variant's rate is higher, `made it worse` when it is lower, and `same` when they are equal. The terminal prints the direction at any sample size, so read it with the trial counts beside it.
+
+Add `-v` to print the difference with its 95% confidence interval under each variant row:
+
+`Terminal`
+
+```bash
+npx reeval run checkout -v
+```
+
+```text
+with-skill       100% (4/4)  100%       100%    100%    –            122ms       –             –            +100 pts · helped
+  difference +100 points, 95% interval +31…+100
+```
+
+The run's `summary.md` and `reeval diff --md` label the lift from that interval instead:
+
+| Label | Meaning |
+| --- | --- |
+| `Helped` | The interval sits above zero. |
+| `Made worse` | The interval sits below zero. |
+| `Within noise` | The interval includes zero. |
+| `Too few trials` | Either side counted fewer than 4 trials, so the label is withheld even when the interval excludes zero. |
 
 With 4 trials per side, the interval excludes zero only for large effects: the variant passes 4 of 4 while the baseline passes at most 1, or it passes 3 of 4 while the baseline passes none. Raise `trials` to detect smaller effects.
 
@@ -90,13 +112,13 @@ import { hasFile, succeeded } from 'reeval/graders'
 import { baseline, withSkill } from './environments.ts'
 
 const withDocs = baseline.extend('with-docs', {
-  files: { 'docs/BILLING.md': '# Billing\n\nCall createCheckout() to start a checkout.\n' },
+  files: { 'docs/BILLING.md': '# Billing\n\nCall createCheckoutSession() to start a checkout.\n' },
 })
 
 export default defineEval({
   compare: { baseline, variants: [withSkill, withDocs] },
   trials: 8,
-  graders: [hasFile('src/routes/checkout.ts', /createCheckout/), succeeded('typecheck')],
+  graders: [hasFile('src/routes/checkout.ts', /createCheckoutSession/), succeeded('typecheck')],
   async task(c) {
     await c.send('Add a checkout route that calls the Acme billing SDK.')
     await c.exec('npx tsc --noEmit', { label: 'typecheck' })
@@ -121,7 +143,7 @@ import { baseline, withSkill } from './environments.ts'
 export default defineEval({
   agents: [cursor({ model: 'composer-2.5' }), claudeCode({ model: 'claude-sonnet-5-5' })],
   compare: { baseline, variants: [withSkill] },
-  graders: [hasFile('src/routes/checkout.ts', /createCheckout/), succeeded('typecheck')],
+  graders: [hasFile('src/routes/checkout.ts', /createCheckoutSession/), succeeded('typecheck')],
   async task(c) {
     await c.send('Add a checkout route that calls the Acme billing SDK.')
     await c.exec('npx tsc --noEmit', { label: 'typecheck' })
@@ -150,18 +172,18 @@ export default defineEval({
   compare: { baseline, variants: [withSkill] },
   trials: 8,
   gate: minLift(0.2),
-  graders: [hasFile('src/routes/checkout.ts', /createCheckout/)],
+  graders: [hasFile('src/routes/checkout.ts', /createCheckoutSession/)],
   async task(c) {
     await c.send('Add a checkout route that calls the Acme billing SDK.')
   },
 })
 ```
 
-`minLift()` is valid only on `compare` evaluations. See [CI and gates](/guides/ci-and-gates) to run it on every pull request.
+`minLift()` is valid only on `compare` evaluations. See [Gating CI](/guides/ci-and-gates) to run it on every pull request.
 
 ## Next steps
 
 - [Inspect results](/guides/inspecting-results) to see why a variant helped or hurt.
-- [Gate CI](/guides/ci-and-gates) on lift and pass rate.
+- Gate on lift and pass rate in [Gating CI](/guides/ci-and-gates).
 - Read how [lift is calculated](/architecture/statistics).
 - See the [`defineEval` reference](/api-reference/define-eval) for `compare` options.

@@ -19,7 +19,7 @@ evaluation: evals/checkout.eval.ts
   trials        4
 
   cell = agent x environment x sandbox
-  trial = one run of one cell, numbered 1..trials
+  trial = one trial of one cell, numbered 1..trials
 
   2 agents x 2 environments = 4 cells
   4 cells x 4 trials        = 16 trials
@@ -63,7 +63,7 @@ Concurrency comes from `--concurrency`, then `REEVAL_CONCURRENCY`, then `concurr
 concurrency = max(1, min(8, cpus, floor(memory bytes / 1e9)))
 ```
 
-Trials mostly wait on a model, so 8 keeps a laptop busy without starving it. An idle agent container takes about 300 MB, and the rest of the memory is headroom for whatever the agent runs. A sandbox provider that pools machines sets the default itself, from its `trials` capacity.
+Trials mostly wait on a model, so 8 keeps a laptop busy without starving it. An idle agent container takes about 300 MB, and the rest of the memory is headroom for whatever the agent runs.
 
 ### One sandbox per trial
 
@@ -81,28 +81,31 @@ Because every trial begins from the same workspace snapshot, trials in a cell ar
 
 ### Option cascade
 
-Options resolve from the broadest level to the narrowest, and a narrower level wins:
+Options resolve from the broadest level to the narrowest. Most options take the narrowest level that sets them, but the active suite plays two different roles: it narrows the `agents` and `compare` lists that the levels below resolved, and it sets a default and a cap for `trials`.
 
 ```text
-defineConfig   <  defineEval   <  active suite  <  CLI flags
-(everything)     (one eval)       (narrows)         (--trials)
+agents, compare   defineConfig  <  defineEval  ->  active suite narrows, unless pinned
+
+trials            defineConfig  <  suite trials  <  defineEval
+                  ->  suite maxTrials caps, unless pinned or --trials is given
+                  ->  --trials replaces everything
 ```
 
 How a level combines with the one before it depends on the option:
 
 | Option                       | How levels combine                                                                                          |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `agents`                     | A later level replaces the list. An active suite's `agents` replaces it unless the evaluation pins `agents`.  |
-| `environment`, `compare`     | A later level replaces them. An evaluation can't set `environment` under a level that sets `compare`.       |
+| `agents`                     | The evaluation's list replaces the config's, or `{ add }` and `{ only }` edit it. An active suite's list of ids narrows the result, and its list of agents replaces it, unless the evaluation pins `agents`. |
+| `environment`, `compare`     | A later level replaces them. An evaluation cannot set `environment` under a level that sets `compare`. A suite's `compare: false` turns the variants off unless the evaluation pins `compare`. |
 | `env`                        | Merged by variable name, later levels winning.                                                              |
 | `egress`                     | Layered per phase: config under the environment, the evaluation over it (see below).                        |
-| `trials`                     | The evaluation's value wins over config. A suite's `trials` replaces config's but never the evaluation's.   |
+| `trials`                     | The evaluation's value wins. A suite's `trials` replaces the config's but never the evaluation's.           |
 | `maxTrials` (suite)          | Caps the resolved `trials`, unless `--trials` is given or the evaluation pins `trials`.                     |
-| `--trials`                   | Replaces `trials` outright, and `maxTrials` doesn't cap it.                                                 |
+| `--trials`                   | Replaces `trials` outright, and `maxTrials` does not cap it.                                                |
 | `minScore`, `timeout`        | The narrowest level that sets one wins.                                                                     |
 | `gate`                       | The evaluation's gates and the suite's gates both apply. A suite's `gate: false` turns them all off.       |
 
-An evaluation that sets `pin: ['agents', 'trials', 'compare']` keeps those options when a suite would narrow them. When no level sets `trials`, a compare with variants runs 4 trials per side and anything else runs 1.
+An evaluation that sets `pin: ['agents', 'trials', 'compare']` keeps those options when a suite would narrow them. When no level sets `trials`, a compare with variants runs 4 trials per side, or 1 per case when it has `cases`, and anything else runs 1.
 
 A named environment overrides the `sandbox` option as a whole. An environment's `sandbox`, including its `.extend()` parent's, beats the cascaded `sandbox`, and a config-level environment's sandbox isn't inherited by an environment you name.
 
