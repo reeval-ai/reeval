@@ -9,11 +9,11 @@ Scaffold a `reeval` project, verify your local container runtime and API keys, a
 
 - **Node.js `>=24`**
 - **Docker** (default [sandbox](/glossary#sandbox)) or **Podman `>=4`** running locally
-- **One coding agent API key** exported in your shell or `.env` file, such as `CURSOR_API_KEY` for Cursor or `ANTHROPIC_API_KEY` for Claude Code
+- **One coding agent API key**: `ANTHROPIC_API_KEY` for Claude Code, the agent in these steps. Cursor, the default agent, reads `CURSOR_API_KEY`.
 
 ## Initialize a project
 
-Run `npx reeval init` in your repository to install `reeval`, update `.gitignore` (`.reeval/` and `.env*`), and scaffold `reeval.config.ts`. Pass `--agent` to select a coding agent harness (`cursor` is the default) and `--bare` to create only the configuration files.
+Run `npx reeval init` in your repository. Pass `--agent` to select a coding agent harness (`cursor` is the default) and `--bare` to skip the starter evaluation.
 
 `Terminal`
 
@@ -21,11 +21,17 @@ Run `npx reeval init` in your repository to install `reeval`, update `.gitignore
 npx reeval init --bare --agent claude-code
 ```
 
-> **Good to know:** Running `npx reeval init` without `--bare` also scaffolds starter environment and evaluation files under `evals/`. Any coding agent harness (`cursor`, `claude-code`, `codex`, `antigravity`, `opencode`, `goose`, `pi`, `fx`, `grok-build`) works with `--agent`.
+With `--bare`, `init` writes three files and installs `reeval`:
+
+- `reeval.config.ts`, with Claude Code as the agent, an `explain` model, and `pr` and `nightly` suites.
+- `.gitignore`, with `.reeval/` and `.env*` added.
+- `package.json`, with `reeval` as a dev dependency.
+
+> **Good to know:** Without `--bare`, `init` also writes `tsconfig.json` and a starter evaluation in `evals/environments.ts` and `evals/greet.eval.ts`. Any coding agent harness (`cursor`, `claude-code`, `codex`, `antigravity`, `opencode`, `goose`, `pi`, `fx`, `grok-build`) works with `--agent`.
 
 ## Configure your agent
 
-`reeval.config.ts` sets the default [agents](/glossary#agents), file discovery globs, and timeout for every [evaluation](/glossary#evaluation) in the repository. By default, `reeval` discovers `evals/**/*.eval.ts`, isolates trials in `docker()`, and sets a `15m` per-trial timeout.
+`reeval.config.ts` sets the default [agents](/glossary#agents), file discovery globs, and timeout for every [evaluation](/glossary#evaluation) in the repository. By default, `reeval` discovers `evals/**/*.eval.ts`, isolates trials in `docker()`, and sets a `15m` per-trial timeout. The generated file also sets suites and an `explain` model. The agent is the part a first run needs, so this smaller config is enough:
 
 `reeval.config.ts`
 
@@ -35,14 +41,14 @@ import { claudeCode } from 'reeval/agent'
 
 export default defineConfig({
   include: ['evals/**/*.eval.ts'],
-  agents: claudeCode({ model: 'claude-sonnet-5-5' }),
+  agents: claudeCode({ model: 'claude-sonnet-5' }),
   timeout: '15m',
 })
 ```
 
 ## Write your first evaluation
 
-Create an evaluation file under `evals/`. Each file declares an [environment](/glossary#environment), a `task(c)` callback, and one or more [graders](/glossary#graders).
+Create an evaluation file under `evals/`. This one declares an [environment](/glossary#environment) with a small project and a `test.js` check, a `task(c)` callback, and two [graders](/glossary#graders).
 
 `evals/billing-retry.eval.ts`
 
@@ -54,19 +60,21 @@ const starter = defineEnvironment('starter', {
   files: {
     'package.json': '{ "type": "module" }\n',
     'src/client.js': 'export async function charge(amount) { return { ok: true, amount } }\n',
+    'test.js': [
+      "import { withRetry } from './src/retry.js'",
+      '',
+      'let calls = 0',
+      'const result = await withRetry(async () => {',
+      '  calls += 1',
+      "  if (calls < 3) throw new Error('temporary')",
+      "  return 'charged'",
+      '}, { maxAttempts: 3 })',
+      "process.exit(result === 'charged' && calls === 3 ? 0 : 1)",
+      '',
+    ].join('\n'),
   },
   rules: 'Write ES modules with named exports. Add no external dependencies.\n',
 })
-
-const verifiesRetry = `node -e "import('./src/retry.js').then(async (m) => {
-  let calls = 0
-  const result = await m.withRetry(async () => {
-    calls += 1
-    if (calls < 3) throw new Error('temporary')
-    return 'charged'
-  }, { maxAttempts: 3 })
-  process.exit(result === 'charged' && calls === 3 ? 0 : 1)
-})"`
 
 export default defineEval({
   environment: starter,
@@ -79,14 +87,22 @@ export default defineEval({
       'Create src/retry.js exporting async function withRetry(fn, { maxAttempts }) ' +
         'that retries thrown errors up to maxAttempts times and resolves with the first result.',
     )
-    await c.exec(verifiesRetry, { label: 'verifies retry' })
+    await c.exec('node test.js', { label: 'verifies retry' })
   },
 })
 ```
 
 ## Verify your setup
 
-Run `npx reeval doctor` before your first [run](/glossary#run) to check Node.js, Docker or Podman, and configured credentials. Add `--online` to test each API key with a live request.
+Set your API key in the shell, or put the same line without `export` in `.env.local`, which `reeval` loads from the config's directory:
+
+`Terminal`
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...
+```
+
+Then run `npx reeval doctor` before your first [run](/glossary#run) to check Node.js, Docker or Podman, and configured credentials. Add `--online` to test each API key with a live request.
 
 `Terminal`
 
@@ -104,28 +120,31 @@ Execute the evaluation with `npx reeval run`. `reeval` builds or pulls the harne
 npx reeval run
 ```
 
-When the run finishes, `reeval` prints a summary table per evaluation. This output comes from the same evaluation run with the scripted `fakeAgent`, which writes a correct solution, so the numbers are reproducible. Your agent's pass rate, time and cost differ.
+The first run builds the Claude Code sandbox image, which takes about 1 to 2 minutes. Later runs reuse it.
+
+When the run finishes, `reeval` prints a summary table per evaluation. The output below is illustrative: your agent's steps, time, tokens, and cost differ from run to run.
 
 ```text
 evals/billing-retry.eval.ts
   · billing-retry  100% (1/1)
-    agent            pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass
-    fake             100% (1/1)  100%       –            129ms       –             –
+    agent                        pass rate   avg score  steps (med)  time (med)  tokens (med)  cost / pass
+    claude-code:claude-sonnet-5  100% (1/1)  100%       7            48s         44k           $0.16
 
-Done in 568ms · 1 eval
+Done in 2m 31s · 1 eval
 ```
 
 Each column reports one dimension of agent performance:
 
 - **pass rate**: Fraction of trials scoring at least `minScore` (default `1`).
 - **avg score**: Mean score across trials, combining weighted graders.
-- **steps (med)** and **time (med)**: Median agent steps and wall-clock time.
+- **steps (med)**: Median number of model calls per trial. Harnesses that report each call, such as `claudeCode`, fill it. Harnesses that stream their calls, such as the default `cursor`, and `fakeAgent` print `–`.
+- **time (med)**: Median agent time per trial.
 - **tokens (med)** and **cost / pass**: Median token consumption and effective spend per passing trial.
 
 > **Good to know:** By default, a non-comparison evaluation runs `1` trial per [cell](/glossary#cell) and has no [gate](/glossary#gate), so `npx reeval run` exits `0` even when a trial fails. Increase `trials` to measure reliability and add a gate when you are ready to enforce pass criteria in CI.
 
 ## Next steps
 
-- Follow [Eval-driven workflow](/getting-started/workflow) to compare variants, inspect failing trajectories, and add CI gates.
+- Follow [Evaluation-driven workflow](/getting-started/workflow) to compare variants, inspect failing trajectories, and add CI gates.
 - Read [Overview](/getting-started/overview) for the mental model behind Task, Agents, Environment, and Graders.
 - Browse the [Glossary](/glossary) for canonical definitions of `pass^k`, `pass@k`, lift, and suites.

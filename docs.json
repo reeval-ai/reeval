@@ -14,12 +14,6 @@
   "header": {
     "showName": false
   },
-  "variables": {
-    "pkg": "reeval",
-    "cli": "reeval",
-    "node": "24",
-    "podman": "4"
-  },
   "agent": {
     "key": "a54c1b85-c613-433a-a009-15c93df4339f"
   },
@@ -54,7 +48,7 @@
           "href": "/getting-started/quickstart"
         },
         {
-          "title": "Eval-driven workflow",
+          "title": "Evaluation-driven workflow",
           "href": "/getting-started/workflow"
         }
       ]

@@ -24,7 +24,6 @@ exceptions:
   - Docker
   - Dockerfile
   - Environment
-  - Eval-driven
   - fx
   - Gemini
   - Git
