@@ -11,36 +11,36 @@ At least one finished run. See [Writing evaluations](/guides/writing-evaluations
 
 ## Default behavior
 
-A run prints its summary when it ends, and writes `summary.md` and a run record under `.reeval/runs/<run-id>/`. Local runs stay there. Recording copies a run into a history folder (`evals/.history` by default) that you commit with your evaluations, so later runs and other machines can compare against it.
+A run prints its summary when it ends, and writes `summary.md` and a run record under `.reeval/runs/<run-id>/`. Local runs stay there. Recording copies a run into a history folder, `evals/.history` by default, so later runs and other machines can compare against it. Locally, you commit that folder with your evaluations. In CI, the GitHub Action keeps it in the Actions cache by default (`history: 'cache'`) and saves it after runs on the default branch. See [Gating CI](/guides/ci-and-gates).
 
 A run is `latest`, `latest~N`, a run id or its prefix, or a git SHA prefix. Commands that take a run default to the newest one.
 
 ## Show a run
 
-`reeval show` prints a run's summary again with its environment: the agents, environments, packages and the code under test.
+`reeval show` prints a run's summary again with its environment: the agents, environments, packages, and the code under test.
 
 ```bash Terminal
 npx reeval show
 ```
 
 ```text
-run 20261217T224540Z_nogit_cursor-agent_ryd0  1 eval
-  started 2026-12-17T22:45:40.995Z  (840ms) · artifacts evidence
+run 20261217T232654Z_6cea8de_alex_t4d6  1 eval
+  started 2026-12-17T23:26:54.785Z  (719ms) · artifacts evidence
 
-  Executed at   not a git repository
+  Executed at   6cea8de3d70d on main, clean (the commit that adds this record is later)
   Agents        fake
-  Environments  baseline fc81a42d992b; with-skill 50a3f4033c46 · skills acme-billing
+  Environments  baseline fc81a42d992b; with-skill e9641267102d · skills acme-billing
   Judge         none by default · threshold 0.8 · version 85d232923fe1
-  Runner        local · cursor-agent
+  Runner        local · alex
 
 · checkout
   variant          pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
-  baseline         0% (0/4)    0%         0%      0%      –            180ms       –             –
+  baseline         0% (0/4)    0%         0%      0%      –            161ms       –             –
     error  score 0.00 below 1: has-file:src/routes/checkout.ts scored 0.00 (4 trials)
-  with-skill       100% (4/4)  100%       100%    100%    –            135ms       –             –            +100 pts · helped
+  with-skill       100% (4/4)  100%       100%    100%    –            104ms       –             –            +100 pts · helped
 ```
 
-This output is trimmed and comes from the scripted `fakeAgent`. Pass `--md` for Markdown, `--json` for the full record, or `--trace` to write a Perfetto trace of where each trial's time went.
+This output is trimmed and comes from the scripted `fakeAgent` in a git repository. Pass `--md` for Markdown, `--json` for the full record, or `--trace` to write a Perfetto trace of where each trial's time went.
 
 ## Find why a trial failed
 
@@ -66,7 +66,7 @@ npx reeval checkout latest ../checkout-run
 
 ## Record a run
 
-Runs record automatically in CI. Locally, record a run you want to keep, or add `--record` to a run:
+Runs record automatically in CI, because the config's `record` option defaults to `'ci'`. Locally, record a run you want to keep, or add `--record` to a run:
 
 ```bash Terminal
 npx reeval run --record
@@ -74,23 +74,23 @@ npx reeval record
 ```
 
 ```text
-recorded evals/.history/20261217T224540Z_nogit_cursor-agent_ryd0.json + 43 artifact files in evals/.history/20261217T224540Z_nogit_cursor-agent_ryd0/ (129.0 KB). Commit it with git.
+recorded evals/.history/20261217T232654Z_6cea8de_alex_t4d6.json + 31 artifact files in evals/.history/20261217T232654Z_6cea8de_alex_t4d6/ (121.7 KB). Commit it with git.
 ```
 
-Commit the history folder with your code. The record is the baseline that `reeval diff` and CI compare against.
+Commit the history folder with your code. The record is the baseline that `reeval diff` compares against locally. In CI, the Action's cached history plays the same role unless you set `history: 'none'` and commit the folder instead.
 
 ## See pass and fail over time
 
-`reeval history` shows each evaluation across recent recorded runs, oldest to newest.
+`reeval history` shows each evaluation across recent recorded runs, oldest to newest. Each mark is one run: `○` is a run of an evaluation without a gate, and `✓` or `✗` is a gated result.
 
 ```bash Terminal
 npx reeval history
 ```
 
 ```text
-1 run, oldest → newest: 20261217T224540Z_nogit_cursor-agent_ryd0 (no-git) … 20261217T224540Z_nogit_cursor-agent_ryd0 (no-git)
+2 runs, oldest → newest: 20261217T232654Z_6cea8de_alex_t4d6 (6cea8de) … 20261217T232701Z_d108af8_alex_sshc (d108af8)
 
-  ○      –  checkout
+  ○○      –  checkout
 
 ✓ pass  ✗ fail  ! infra error  ↓ skipped  ○ ran  · not run  ¦ eval or stack changed
 ```
@@ -99,7 +99,7 @@ Filter by evaluation name and limit the window with `--limit <n>`. Add `--json` 
 
 ## Compare two runs
 
-`reeval diff` compares a run (default: the newest) with its nearest recorded ancestor, and lists what got worse, what got fixed and what is new.
+`reeval diff` compares a run (default: the newest) with its nearest recorded ancestor, and lists what got worse, what got fixed, and what is new.
 
 ```bash Terminal
 npx reeval diff
@@ -107,15 +107,15 @@ npx reeval diff latest~2 latest
 npx reeval diff --fail-on-regression
 ```
 
-`--fail-on-regression` exits `1` when a gated evaluation got worse, so a script or CI job can stop on it. `--md` prints Markdown for a pull request comment, and `-v` adds lift, effort and variant comparisons.
+`--fail-on-regression` exits `1` when a gated evaluation got worse, so a script or CI job can stop on it. `--md` prints Markdown for a pull request comment, and `-v` adds lift, effort, and variant comparisons.
 
-`reeval diff` compares only runs that measure the same thing. When the agent configuration, environment or a grader differs between the two runs, it says so instead of reporting a difference:
+`reeval diff` compares only runs that measure the same thing. When the agent configuration, an environment, or a grader differs between the two runs, it says so instead of reporting a difference:
 
 ```text
 can't compare    checkout
   changed          agent config, environment, grader
-  base             20261217T225034Z_9ca78bc_cursor-agent_7nx9  ran
-  head             20261217T225041Z_9ca78bc_cursor-agent_whan  ran
+  base             20261217T232701Z_d108af8_alex_sshc  ran
+  head             20261217T232714Z_5c0af4a_alex_dh6a  ran
 ```
 
 Change one thing at a time between runs you plan to compare.
@@ -132,7 +132,7 @@ npx reeval regrade --dry-run
 1 eval, 8 trials in 1 run: 8 to recompute, 0 to re-score, 0 unchanged, 0 can't be regraded
 
 checkout                             eval unchanged
-  2026-12-17 22:45 UTC  no git  8 trials
+  2026-12-17 23:27 UTC  main@d108af8 "add readme"  8 trials
     has-file:src/routes/checkout.ts  grader changed: code  recompute       8 trials
 ```
 
@@ -162,6 +162,6 @@ npx reeval explain --save
 
 ## Next steps
 
-- [Gate CI](/guides/ci-and-gates) on regressions so a pull request cannot make results worse.
+- Gate on regressions in [Gating CI](/guides/ci-and-gates), so a pull request cannot make results worse.
 - [Compare variants](/guides/comparing-variants) to measure a change before you ship it.
 - See every option in the [CLI reference](/api-reference/cli).
