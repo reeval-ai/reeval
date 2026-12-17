@@ -281,7 +281,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
         usage: 'auth login <provider>',
         summary: "Save a provider's API key (from a hidden prompt or stdin)",
         description:
-          "Save a provider's API key for every project, in the OS keychain or a file only you can read.\nThe key comes from a hidden prompt or stdin. The environment, .env.local and .env win over it,\nand CI never reads it.",
+          "Save a provider's API key for every project, in the OS keychain or a file only you can read.\nOn macOS, any program you run can read the keychain item without a prompt.\nThe key comes from a hidden prompt or stdin. The environment, .env.local and .env win over it,\nand CI never reads it.",
       },
       status: {
         flags: ['json'],

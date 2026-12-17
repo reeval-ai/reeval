@@ -1,17 +1,16 @@
 // The API keys `reeval auth login` saves once per user, for every project: each in the OS keychain
-// when there is one, else in the credentials file (mode 0600), which also records where each key
-// is. A command reads them as it loads the environment (`env.ts`), after the shell, `.env.local`
-// and `.env`, into the variables each provider's key goes in, so every reader of a host key gets a
-// saved one as it gets any other.
+// when there is one, else in `keys.json` (mode 0600), which also records where each key is. It is
+// its own file, not part of `credentials.json`, so a reeval from before `auth login` can't drop
+// it. A command reads only the keys it needs (`env.ts`), after the shell, `.env.local` and `.env`.
+import { readFileSync } from 'node:fs'
+import { mkdir, open, rm, stat } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { UsageError } from '../errors.ts'
-import {
-  credentialsPath,
-  readCredentials,
-  readCredentialsSync,
-  writeCredentials,
-} from './credentials.ts'
+import { readableKeys } from '../view/record.ts'
+import { configDir, writePrivateJson } from './credentials.ts'
 import { keychain } from './keychain.ts'
-import type { StoredKey } from './types.ts'
+import type { KeysFile, StoredKey } from './types.ts'
 
 /**
  * The providers `reeval auth login` takes, each with the variables its key goes in. Google's one
@@ -32,17 +31,102 @@ export const KEY_PROVIDERS: Readonly<Record<string, readonly string[]>> = {
 /** A provider's keychain account, which no platform's origin (a sign-in's account) can be. */
 const keyAccount = (provider: string) => `api-key:${provider}`
 
-/** Where a saved key is, as the CLI names it: `the macOS keychain`, or the credentials file. */
+/** `keys.json` in reeval's config directory. */
+export const keysPath = (env: NodeJS.ProcessEnv = process.env) => join(configDir(env), 'keys.json')
+
+/** How long a write waits for another one's lock, and how old a lock is when its writer is gone. */
+const LOCK_WAIT_MS = 30_000
+const LOCK_STALE_MS = 60_000
+
+/** Where a saved key is, as the CLI names it: `the macOS keychain`, or the keys file. */
 export const keyStore = (stored: StoredKey, env: NodeJS.ProcessEnv = process.env): string =>
-  stored.store === 'keychain' ? (keychain(env)?.name ?? 'the OS keychain') : credentialsPath(env)
+  stored.store === 'keychain'
+    ? (keychain(env, { optedOut: true })?.name ?? 'the OS keychain')
+    : keysPath(env)
 
 /** How `reeval doctor` and `reeval auth status` name a saved key as a variable's source. */
 export const savedKeySource = (stored: StoredKey, env: NodeJS.ProcessEnv = process.env): string =>
   `reeval auth login (${keyStore(stored, env)})`
 
+const isStoredKey = (value: unknown): value is StoredKey => {
+  if (typeof value !== 'object' || value === null) return false
+  const { store, key } = value as Partial<StoredKey>
+  return store === 'keychain' || (store === 'file' && typeof key === 'string')
+}
+
+/** The keys file's entries for known providers, without one that isn't a saved key. */
+function readKeys(env: NodeJS.ProcessEnv): KeysFile {
+  const file = keysPath(env)
+  let text: string
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { schemaVersion: 1, keys: {} }
+    throw error
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new UsageError(
+      `${file} isn't JSON: delete it, then reeval auth login saves the keys again`,
+    )
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new UsageError(
+      `${file} isn't reeval's keys: delete it, then reeval auth login saves the keys again`,
+    )
+  }
+  const doc = readableKeys(parsed as KeysFile, file)
+  const entries = typeof doc.keys === 'object' && doc.keys !== null ? doc.keys : {}
+  return {
+    schemaVersion: 1,
+    keys: Object.fromEntries(
+      Object.entries(entries).filter(
+        ([provider, stored]) => Object.hasOwn(KEY_PROVIDERS, provider) && isStoredKey(stored),
+      ),
+    ),
+  }
+}
+
+async function writeKeys(doc: KeysFile, env: NodeJS.ProcessEnv): Promise<void> {
+  if (Object.keys(doc.keys).length) await writePrivateJson(keysPath(env), doc)
+  else await rm(keysPath(env), { force: true })
+}
+
+/** Runs `change` while this process alone may write the keys file. */
+async function locked<T>(env: NodeJS.ProcessEnv, change: () => Promise<T>): Promise<T> {
+  const lock = `${keysPath(env)}.lock`
+  await mkdir(dirname(lock), { recursive: true, mode: 0o700 })
+  const deadline = Date.now() + LOCK_WAIT_MS
+  for (;;) {
+    try {
+      await (await open(lock, 'wx', 0o600)).close()
+      break
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      const age = await stat(lock).then(
+        (s) => Date.now() - s.mtimeMs,
+        () => 0,
+      )
+      if (age > LOCK_STALE_MS) await rm(lock, { force: true })
+      else if (Date.now() > deadline) {
+        throw new UsageError(
+          `Another reeval auth command holds ${lock}. Try again, or delete it if none is running.`,
+        )
+      } else await sleep(25 + Math.random() * 50)
+    }
+  }
+  try {
+    return await change()
+  } finally {
+    await rm(lock, { force: true })
+  }
+}
+
 /** The saved keys by provider, from the file alone: where each is, and no keychain call. */
 export const savedKeys = (env: NodeJS.ProcessEnv = process.env): Record<string, StoredKey> =>
-  readCredentialsSync(env).keys ?? {}
+  readKeys(env).keys
 
 /**
  * A saved key's value, without yielding: null when its store no longer has it, undefined when
@@ -58,42 +142,68 @@ export function readSavedKey(
   return chain ? chain.read(keyAccount(provider)) : null
 }
 
+/** Where `saveKey` put the key, and the store of an older copy it couldn't remove, if any. */
+export type Saved = { where: string; stale?: string }
+
 /**
  * Saves the provider's key, replacing any it had: in the keychain when it takes it, else in the
- * file. Returns where the key went, as `reeval auth login` names it.
+ * file, and removes an older copy from the keychain when the key goes in the file.
  */
-export async function saveKey(
+export function saveKey(
   provider: string,
   key: string,
   env: NodeJS.ProcessEnv = process.env,
-): Promise<string> {
-  const doc = await readCredentials(env)
-  const account = keyAccount(provider)
-  const chain = keychain(env)
-  const kept = chain && (await chain.set(account, key)) && (await chain.get(account)) === key
-  if (chain && !kept) await chain.delete(account)
-  const stored: StoredKey = {
-    store: kept ? 'keychain' : 'file',
-    ...(kept ? {} : { key }),
-    savedAt: new Date().toISOString(),
-  }
-  doc.keys = { ...doc.keys, [provider]: stored }
-  await writeCredentials(doc, env)
-  return keyStore(stored, env)
+): Promise<Saved> {
+  return locked(env, async () => {
+    const doc = readKeys(env)
+    const previous = doc.keys[provider]
+    const account = keyAccount(provider)
+    const chain = keychain(env)
+    const kept = !!chain && (await chain.set(account, key)) && (await chain.get(account)) === key
+    let stale: string | undefined
+    if (!kept && (chain || previous?.store === 'keychain')) {
+      const any = keychain(env, { optedOut: true })
+      if (any && !(await any.delete(account))) stale = any.name
+    }
+    const stored: StoredKey = {
+      store: kept ? 'keychain' : 'file',
+      ...(kept ? {} : { key }),
+      savedAt: new Date().toISOString(),
+    }
+    doc.keys[provider] = stored
+    await writeKeys(doc, env)
+    return { where: keyStore(stored, env), ...(stale && { stale }) }
+  })
 }
 
-/** Removes the provider's saved key from the file and the keychain; false when it had none. */
-export async function removeKey(
+/** What `removeKey` did: nothing was saved, the key is gone from `from`, or `failed` kept it. */
+export type Removed = { removed: false } | { removed: true; from: string } | { failed: string }
+
+/**
+ * Removes the provider's saved key from the file and the keychain. A key the keychain holds stays
+ * saved when the keychain doesn't remove it, so `reeval auth status` still names it.
+ */
+export function removeKey(
   provider: string,
   env: NodeJS.ProcessEnv = process.env,
-): Promise<boolean> {
-  const doc = await readCredentials(env)
-  const { [provider]: stored, ...rest } = doc.keys ?? {}
-  if (!stored) return false
-  if (stored.store === 'keychain') await keychain(env)?.delete(keyAccount(provider))
-  doc.keys = rest
-  await writeCredentials(doc, env)
-  return true
+): Promise<Removed> {
+  return locked(env, async () => {
+    const doc = readKeys(env)
+    const stored = doc.keys[provider]
+    if (!stored) return { removed: false }
+    const account = keyAccount(provider)
+    const from = keyStore(stored, env)
+    if (stored.store === 'keychain') {
+      const chain = keychain(env, { optedOut: true })
+      if (!chain || !(await chain.delete(account))) return { failed: chain?.name ?? from }
+    } else {
+      // An older copy the keychain may still hold; the key itself is in the file.
+      await keychain(env)?.delete(account)
+    }
+    delete doc.keys[provider]
+    await writeKeys(doc, env)
+    return { removed: true, from }
+  })
 }
 
 /** The provider `reeval auth login` or `logout` was given, or a refusal that lists them. */

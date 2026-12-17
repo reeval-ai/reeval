@@ -10,6 +10,7 @@ import {
   configFilesPhrase,
   configLabel,
   configPathFor,
+  credentialNames,
   defaultConcurrency,
   loadConfig,
   selectSuite,
@@ -26,7 +27,7 @@ import {
   unenforceable,
 } from './egress.ts'
 import { DEFAULT_EXCLUDE, findEvalFiles } from './engine/files.ts'
-import { envSource, loadEnvFiles } from './env.ts'
+import { envSource, loadEnvFiles, loadSavedKeys, savedKeyVars } from './env.ts'
 import { environmentSandbox, NO_ENVIRONMENT, placedSandbox } from './environment.ts'
 import {
   fellBackToDirect,
@@ -99,6 +100,11 @@ export type DoctorDeps = {
   env: NodeJS.ProcessEnv
   /** Where a set variable's value came from, as a key's check names it (`envSource`). */
   envSource: (name: string) => string
+  /**
+   * Loads the saved keys a run of `config` loads, as it plans, and returns every saved key's
+   * variables `env` doesn't set, for the checks alone.
+   */
+  useSavedKeys: (config: ResolvedConfig, env: NodeJS.ProcessEnv) => Record<string, string>
   runtime: Runtime
   /** `process.versions.node`: under Bun or Deno, the Node version they're compatible with. */
   nodeVersion: string
@@ -165,6 +171,10 @@ export function defaultDeps(env: NodeJS.ProcessEnv = process.env): DoctorDeps {
   return {
     env,
     envSource,
+    useSavedKeys: (config, env) => {
+      loadSavedKeys(credentialNames(config))
+      return savedKeyVars(undefined, env)
+    },
     runtime: runtimeInfo(),
     nodeVersion: process.versions.node,
     platform: process.platform,
@@ -1364,6 +1374,8 @@ export async function doctor(
   }
   if (config) {
     loadEnvFiles(configPath)
+    const saved = deps.useSavedKeys(config, deps.env)
+    deps = { ...deps, env: { ...deps.env, ...saved } }
     const envFile = fromCwd(join(config.root, '.env.local')) || '.env.local'
     const planned = await planUses(config, deps)
     if ('error' in planned) {

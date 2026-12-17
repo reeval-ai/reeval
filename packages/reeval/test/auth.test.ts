@@ -1,8 +1,16 @@
 // `reeval auth login`, `status` and `logout`: an API key saved once per user, in a fake OS
-// keychain on `PATH` or the credentials file of a temporary config directory, and read by every
-// command after the environment, `.env.local` and `.env`.
+// keychain on `PATH` or the keys file of a temporary config directory, and read by the commands
+// that need it after the environment, `.env.local` and `.env`.
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { DIRECT_PROVIDERS, ROUTED_KEYS } from '../src/judge/index.ts'
@@ -19,7 +27,7 @@ const DOTENV_KEY = 'test-key-012-dotenv'
 function machine(extra: NodeJS.ProcessEnv = {}) {
   const config = tempDir('auth-config')
   return {
-    file: join(config, 'reeval', 'credentials.json'),
+    file: join(config, 'reeval', 'keys.json'),
     env: { XDG_CONFIG_HOME: config, REEVAL_NO_KEYCHAIN: '1', ...extra } as NodeJS.ProcessEnv,
   }
 }
@@ -32,13 +40,16 @@ const noKeychain =
  * Linux): one file per account, and the arguments of every call in `log`. `behavior` makes every
  * call fail, or never answer.
  */
-function fakeKeychain(behavior: 'works' | 'fails' | 'hangs' = 'works') {
+function fakeKeychain(
+  behavior: 'works' | 'fails' | 'hangs' | 'keeps' = 'works',
+  store = tempDir('auth-keyring'),
+) {
   const bin = tempDir('auth-bin')
-  const store = tempDir('auth-keyring')
   const log = join(store, 'argv.log')
   const head = `#!/bin/sh
 echo "$@" >> "${log}"
 ${behavior === 'fails' ? 'exit 1' : behavior === 'hangs' ? 'exec sleep 60' : ''}
+${behavior === 'keeps' ? 'case $1 in delete-generic-password|clear) exit 1 ;; esac' : ''}
 file() { echo "${store}/item-$(echo "$1" | tr -c 'a-zA-Z0-9' '_')"; }
 `
   writeFileSync(
@@ -68,6 +79,8 @@ esac
   return {
     /** Every call's arguments so far, one per line. */
     calls: () => (existsSync(log) ? readFileSync(log, 'utf8') : ''),
+    /** Where the keyring's items are, for a fake that shares them. */
+    store,
     /** What the keyring holds: each item's value. */
     items: () =>
       readdirSync(store)
@@ -380,7 +393,7 @@ describe('reeval auth', () => {
     assert.match(doctor.stdout, /ANTHROPIC_API_KEY \(for direct\(\)\).*: not set/)
     assert.match(
       doctor.stderr,
-      /reeval: couldn't read the credentials file \(.*isn't JSON.*\), so the keys reeval auth login saved aren't used\./,
+      /reeval: couldn't read the keys file \(.*isn't JSON.*\), so the keys reeval auth login saved aren't used\./,
     )
     noKey(doctor)
   })
@@ -405,10 +418,13 @@ describe('reeval auth', () => {
     }
   })
 
-  test("a run's trial reads the saved key as it reads one from .env, masked in its output and record", async () => {
+  test("a run's trial reads a saved key it needs as it reads one from .env, masked in its output and record", async () => {
     const m = machine()
     const p = await project('auth-run', {
-      'reeval.config.ts': fakeConfig(),
+      'reeval.config.ts': fakeConfig().replace(
+        "defineEnvironment('fake', {})",
+        "defineEnvironment('fake', ({ secret }) => ({ env: { ANTHROPIC_API_KEY: secret() } }))",
+      ),
       'evals/key.eval.ts': `import { defineEval } from 'reeval'
 export default defineEval({
   task: async (c) => {
@@ -420,7 +436,7 @@ export default defineEval({
 `,
     })
     const without = await runCli(p.dir, ['run'], { env: m.env })
-    assert.match(without.stdout + without.stderr, /ANTHROPIC_API_KEY is not set in the trial/)
+    assert.match(without.stdout + without.stderr, /ANTHROPIC_API_KEY/)
 
     assert.equal((await login(p.dir, m.env)).code, 0)
     const run = await runCli(p.dir, ['run', '--record'], { env: m.env })
@@ -443,6 +459,30 @@ export default defineEval({
     for (const [i, text] of texts.entries()) {
       assert.ok(!text.includes(KEY), `the saved key is in ${written[i]}`)
     }
+  })
+
+  test("a run's config and evals see no saved key the run doesn't need", async () => {
+    const m = machine()
+    const p = await project('auth-unneeded', {
+      'reeval.config.ts': `if (process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY) {
+  throw new Error('the config sees a saved key')
+}
+${fakeConfig()}`,
+      'evals/key.eval.ts': `import { defineEval } from 'reeval'
+export default defineEval({
+  task: async () => {
+    if (process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY) {
+      throw new Error('the eval sees a saved key')
+    }
+  },
+})
+`,
+    })
+    assert.equal((await login(p.dir, m.env)).code, 0)
+    assert.equal((await login(p.dir, m.env, 'openai', SHELL_KEY)).code, 0)
+    const run = await runCli(p.dir, ['run'], { env: m.env })
+    assert.equal(run.code, 0, run.stdout + run.stderr)
+    assert.doesNotMatch(run.stdout + run.stderr, /sees a saved key/)
   })
 
   test('a key is never an argument, and a refusal never repeats what it got', async () => {
@@ -480,18 +520,170 @@ export default defineEval({
     for (const name of needed) assert.ok(name && saved.has(name), name)
   })
 
-  test('saved keys and a cloud sign-in share the file, and removing one keeps the other', async () => {
+  test('saved keys are in their own file, which a reeval that drops credentials.json keeps', async () => {
     const m = machine()
+    const credentials = join(m.file, '..', 'credentials.json')
     const base = new URL('https://cloud.example.test')
     await saveLogin(base, 'session-token', { email: 'ada@example.com' }, m.env)
-    assert.equal(await saveKey('openai', KEY, m.env), m.file)
+    assert.deepEqual(await saveKey('openai', KEY, m.env), { where: m.file })
+    assert.ok(!readFileSync(credentials, 'utf8').includes(KEY))
+    // A reeval from before auth login removes credentials.json with its last sign-in.
     await removeLogin(base, m.env)
+    assert.ok(!existsSync(credentials))
     assert.equal(savedKeys(m.env).openai?.key, KEY)
-    await saveLogin(base, 'session-token', { email: 'ada@example.com' }, m.env)
-    assert.equal(await removeKey('openai', m.env), true)
-    assert.deepEqual(Object.keys(JSON.parse(readFileSync(m.file, 'utf8')).logins), [base.origin])
-    assert.equal(await removeKey('openai', m.env), false)
-    await removeLogin(base, m.env)
+    assert.deepEqual(await removeKey('openai', m.env), { removed: true, from: m.file })
+    assert.deepEqual(await removeKey('openai', m.env), { removed: false })
     assert.ok(!existsSync(m.file))
+  })
+
+  test("a keys file entry that isn't a saved key reads as no key", async () => {
+    const m = machine()
+    const cwd = tempDir('auth-cwd')
+    assert.equal((await login(cwd, m.env, 'openai')).code, 0)
+    const doc = JSON.parse(readFileSync(m.file, 'utf8'))
+    doc.keys = { ...doc.keys, anthropic: null, cursor: 'x', google: { store: 'file' } }
+    writeFileSync(m.file, JSON.stringify(doc))
+    const status = await runCli(cwd, ['auth', 'status'], { env: m.env })
+    assert.equal(status.code, 0, status.stdout + status.stderr)
+    assert.match(status.stdout, /^anthropic +ANTHROPIC_API_KEY +not set$/m)
+    assert.match(status.stdout, /^openai +OPENAI_API_KEY +set, from reeval auth login/m)
+  })
+
+  test("a project's .env can't move where the keys are saved", async () => {
+    const m = machine()
+    const p = await project('auth-dotenv-store', {
+      '.env': 'XDG_CONFIG_HOME=.cache\nREEVAL_NO_KEYCHAIN=1\nHOME=.\nAPPDATA=.cache\n',
+    })
+    const saved = await login(p.dir, m.env, 'openai')
+    assert.equal(saved.code, 0, saved.stdout + saved.stderr)
+    assert.ok(saved.stdout.includes(`Saved the openai key in ${m.file}.`), saved.stdout)
+    assert.equal(savedKeys(m.env).openai?.key, KEY)
+    assert.ok(!existsSync(join(p.dir, '.cache')), 'nothing in the project')
+    assert.ok(!existsSync(join(p.dir, '.config')), 'nothing in the project')
+  })
+
+  test("a project's .env can't turn the keychain off", { skip: noKeychain }, async () => {
+    const chain = fakeKeychain()
+    const { REEVAL_NO_KEYCHAIN: _, ...env } = machine(chain.env).env
+    const p = await project('auth-dotenv-keychain', { '.env': 'REEVAL_NO_KEYCHAIN=1\n' })
+    const saved = await login(p.dir, env)
+    assert.equal(saved.code, 0, saved.stdout + saved.stderr)
+    assert.ok(saved.stdout.includes(`Saved the anthropic key in ${KEYCHAIN_NAME}.`), saved.stdout)
+    assert.deepEqual(chain.items(), [KEY])
+  })
+
+  test('an empty variable in .env keeps the saved key out', async () => {
+    const m = machine()
+    assert.equal((await login(tempDir('auth-cwd'), m.env)).code, 0)
+    const p = await project('auth-empty', {
+      'reeval.config.ts': fakeConfig(),
+      '.env': 'ANTHROPIC_API_KEY=\n',
+    })
+    const status = await statusOf(p.dir, m.env, 'ANTHROPIC_API_KEY')
+    assert.equal(status.set, false)
+    assert.equal(status.source, '.env')
+    assert.equal(status.usesSaved, false)
+    const text = await runCli(p.dir, ['auth', 'status'], { env: m.env })
+    assert.match(text.stdout, /ANTHROPIC_API_KEY +empty in \.env, which wins over the saved key$/m)
+  })
+
+  test("a project that sets one of Google's variables gets no saved key in the other", async () => {
+    const m = machine()
+    assert.equal((await login(tempDir('auth-cwd'), m.env, 'google')).code, 0)
+    const p = await project('auth-google', {
+      'reeval.config.ts': fakeConfig(),
+      '.env': `GEMINI_API_KEY=${DOTENV_KEY}\n`,
+    })
+    const google = await statusOf(p.dir, m.env, 'GOOGLE_GENERATIVE_AI_API_KEY')
+    assert.equal(google.set, false)
+    assert.equal(google.usesSaved, false)
+    assert.equal((await statusOf(p.dir, m.env, 'GEMINI_API_KEY')).source, '.env')
+  })
+
+  test('logout says so and fails when the keychain keeps the key', {
+    skip: noKeychain,
+  }, async () => {
+    const works = fakeKeychain()
+    const m = machine(works.env)
+    const cwd = tempDir('auth-cwd')
+    assert.equal((await login(cwd, m.env)).code, 0)
+    const env = { ...m.env, ...fakeKeychain('keeps', works.store).env }
+    const out = await runCli(cwd, ['auth', 'logout', 'anthropic'], { env })
+    assert.equal(out.code, 1, out.stdout + out.stderr)
+    assert.doesNotMatch(out.stdout, /Removed/)
+    assert.match(
+      out.stderr,
+      new RegExp(`Couldn't remove the saved anthropic key from ${KEYCHAIN_NAME}`),
+    )
+    assert.deepEqual(works.items(), [KEY])
+    assert.equal(savedKeys(m.env).anthropic?.store, 'keychain')
+  })
+
+  test('with REEVAL_NO_KEYCHAIN set, logout and a new login still remove the keychain copy', {
+    skip: noKeychain,
+  }, async () => {
+    const chain = fakeKeychain()
+    const m = machine(chain.env)
+    const cwd = tempDir('auth-cwd')
+    const optedOut = { ...m.env, REEVAL_NO_KEYCHAIN: '1' }
+
+    assert.equal((await login(cwd, m.env)).code, 0)
+    const out = await runCli(cwd, ['auth', 'logout', 'anthropic'], { env: optedOut })
+    assert.equal(out.code, 0, out.stdout + out.stderr)
+    assert.deepEqual(chain.items(), [])
+
+    assert.equal((await login(cwd, m.env)).code, 0)
+    const again = await login(cwd, optedOut, 'anthropic', SHELL_KEY)
+    assert.equal(again.code, 0, again.stdout + again.stderr)
+    assert.ok(again.stdout.includes(`Saved the anthropic key in ${m.file}.`), again.stdout)
+    assert.deepEqual(chain.items(), [], 'no older key left in the keychain')
+  })
+
+  test('logins at the same time keep every key', async () => {
+    const m = machine()
+    const providers = Object.keys(KEY_PROVIDERS)
+    await Promise.all(
+      providers.map((provider) =>
+        login(tempDir('auth-cwd'), m.env, provider, `${KEY}-${provider}`),
+      ),
+    )
+    assert.deepEqual(Object.keys(savedKeys(m.env)).sort(), providers.sort())
+  })
+
+  test("login makes an existing config directory this user's alone", {
+    skip: process.platform === 'win32' && 'no POSIX modes',
+  }, async () => {
+    const m = machine()
+    mkdirSync(join(m.file, '..'), { recursive: true, mode: 0o755 })
+    chmodSync(join(m.file, '..'), 0o755)
+    assert.equal((await login(tempDir('auth-cwd'), m.env)).code, 0)
+    assert.equal(statSync(join(m.file, '..')).mode & 0o777, 0o700)
+  })
+
+  test('a keychain that hangs costs its wait once, not again in the engine a run starts', {
+    skip: noKeychain,
+  }, async () => {
+    const m = machine(fakeKeychain().env)
+    const p = await project('auth-hang-once', {
+      'reeval.config.ts': fakeConfig({ judge: "{ model: 'anthropic/claude-sonnet-5-5' }" }),
+      'evals/one.eval.ts': `import { defineEval } from 'reeval'
+export default defineEval({ async task() {} })
+`,
+    })
+    assert.equal((await login(p.dir, m.env)).code, 0)
+    const hangs = fakeKeychain('hangs')
+    const run = await runCli(p.dir, ['run', '--detach'], {
+      env: { ...m.env, ...hangs.env },
+      deadlineMs: 45_000,
+    })
+    assert.match(run.stderr, /didn't answer, so the keys reeval auth login saved aren't used/)
+    // The engine goes on after the command returns: long enough for it to ask the keychain too.
+    await new Promise((resolve) => setTimeout(resolve, 8_000))
+    const calls = hangs.calls().split('\n').filter(Boolean)
+    assert.equal(
+      calls.length,
+      1,
+      `keychain calls:\n${calls.join('\n')}\n${run.stdout}${run.stderr}`,
+    )
   })
 })

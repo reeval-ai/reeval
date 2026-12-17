@@ -19,6 +19,16 @@ export type StoredLogin = {
   signedInAt: string
 }
 
+/**
+ * `credentials.json` in reeval's config directory (`XDG_CONFIG_HOME/reeval`, else
+ * `~/.config/reeval`, or `%APPDATA%\reeval` on Windows), mode `0600`: each platform's sign-in,
+ * keyed by the origin of its `REEVAL_CLOUD_URL`, with no trailing `/` or path.
+ */
+export type CredentialsFile = {
+  schemaVersion: 1
+  logins: Record<string, StoredLogin>
+}
+
 /** One provider's API key from `reeval auth login`. */
 export type StoredKey = {
   /**
@@ -33,13 +43,10 @@ export type StoredKey = {
 }
 
 /**
- * `credentials.json` in reeval's config directory (`XDG_CONFIG_HOME/reeval`, else
- * `~/.config/reeval`, or `%APPDATA%\reeval` on Windows), mode `0600`: each platform's sign-in,
- * keyed by the origin of its `REEVAL_CLOUD_URL`, with no trailing `/` or path, and each
+ * `keys.json` in reeval's config directory, beside `credentials.json`, mode `0600`: each
  * provider's API key from `reeval auth login`, keyed by the provider's name.
  */
-export type CredentialsFile = {
+export type KeysFile = {
   schemaVersion: 1
-  logins: Record<string, StoredLogin>
-  keys?: Record<string, StoredKey>
+  keys: Record<string, StoredKey>
 }

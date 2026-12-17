@@ -3,7 +3,7 @@ import { dirname, join, resolve } from 'node:path'
 import { parseEnv } from 'node:util'
 import { KEY_PROVIDERS, keyStore, readSavedKey, savedKeySource, savedKeys } from './login/keys.ts'
 import { registerSecret } from './redact.ts'
-import { pinStartEnv } from './startup.ts'
+import { pinStartEnv, pinVars } from './startup.ts'
 import { withoutBom } from './text.ts'
 
 /**
@@ -12,11 +12,14 @@ import { withoutBom } from './text.ts'
  */
 const ENV_FILE_BLOCKLIST = new Set(['REEVAL_ALLOW_HOST_SANDBOX'])
 
-/** Where each variable `loadEnvFiles` set came from: `.env.local`, `.env`, or a saved key's store. */
+/** Where each variable `loadEnvFiles` or a saved key set came from: `.env.local`, `.env`, or a saved key's store. */
 const sources = new Map<string, string>()
 
 /** A saved key's store didn't answer, or the file isn't readable: this process asks no more. */
 let savedKeysOff = false
+
+/** Each saved key this process read, by provider, so a keychain is asked once for each. */
+const readKeys = new Map<string, string | null>()
 
 /**
  * Where a variable's value came from, as `reeval doctor` and `reeval auth status` name it: the
@@ -25,12 +28,17 @@ let savedKeysOff = false
 export const envSource = (name: string): string => sources.get(name) ?? 'the environment'
 
 /**
- * Sets each `reeval auth login` key in the variables of its provider that are unset or empty, so
- * the keychain is asked only for a key no other source has. Never in CI, and a store that fails or
- * doesn't answer leaves the variables as they were, with one line on stderr.
+ * The values of the `reeval auth login` keys for `names` (every saved key's variables without
+ * them): a provider's, only when the environment and `.env` files set none of its variables, even
+ * to an empty value. Never in CI. A store that fails or doesn't answer gives nothing more, with one
+ * line on stderr; a keychain that doesn't answer is off for the processes this one starts too.
  */
-function loadSavedKeys(): void {
-  if (savedKeysOff || inCI()) return
+export function savedKeyVars(
+  names?: Iterable<string>,
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const vars: Record<string, string> = {}
+  if (savedKeysOff || inCI(env)) return vars
   const off = (why: string) => {
     savedKeysOff = true
     process.stderr.write(`reeval: ${why}, so the keys reeval auth login saved aren't used.\n`)
@@ -39,31 +47,48 @@ function loadSavedKeys(): void {
   try {
     saved = savedKeys()
   } catch (error) {
-    off(`couldn't read the credentials file (${(error as Error).message})`)
-    return
+    off(`couldn't read the keys file (${(error as Error).message})`)
+    return vars
   }
+  const wanted = names && new Set(names)
   for (const [provider, stored] of Object.entries(saved)) {
-    const unset = (KEY_PROVIDERS[provider] ?? []).filter((name) => !process.env[name])
-    if (!unset.length) continue
-    const key = readSavedKey(provider, stored)
+    const all = KEY_PROVIDERS[provider] ?? []
+    if (all.some((name) => env[name] !== undefined)) continue
+    const targets = wanted ? all.filter((name) => wanted.has(name)) : all
+    if (!targets.length) continue
+    const key = readKeys.has(provider) ? readKeys.get(provider) : readSavedKey(provider, stored)
     if (key === undefined) {
+      process.env.REEVAL_NO_KEYCHAIN = '1'
       off(`${keyStore(stored)} didn't answer`)
-      return
+      return vars
     }
+    readKeys.set(provider, key)
     if (!key) continue
     registerSecret(key)
-    for (const name of unset) {
-      process.env[name] = key
+    for (const name of targets) {
+      vars[name] = key
       sources.set(name, savedKeySource(stored))
     }
   }
+  return vars
+}
+
+/**
+ * Sets the `reeval auth login` keys for `names` (the variables a command needs) in the process
+ * environment and its pinned copy, as `savedKeyVars` finds them.
+ */
+export function loadSavedKeys(names: Iterable<string>): void {
+  const vars = savedKeyVars(names)
+  Object.assign(process.env, vars)
+  pinVars(vars)
 }
 
 /**
  * Loads .env.local, then .env, from the config file's directory (the current one only without a
- * config), so `reeval run` from a subdirectory reads the project's, then the keys `reeval auth
- * login` saved. None overrides a variable that's already set, so the environment wins over
- * .env.local, which wins over .env, which wins over a saved key. Returns the files it read.
+ * config), so `reeval run` from a subdirectory reads the project's. None overrides a variable
+ * that's already set, so the environment wins over .env.local, which wins over .env. A saved key
+ * is loaded apart from them (`loadSavedKeys`), for the variables a command needs. Returns the
+ * files it read.
  */
 export function loadEnvFiles(configPath: string | undefined): string[] {
   const dir = configPath ? dirname(configPath) : resolve('.')
@@ -78,7 +103,6 @@ export function loadEnvFiles(configPath: string | undefined): string[] {
     }
     read.push(path)
   }
-  loadSavedKeys()
   pinStartEnv()
   return read
 }

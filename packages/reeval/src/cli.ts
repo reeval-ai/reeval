@@ -17,6 +17,7 @@ import {
 import {
   configLabel,
   configPathFor,
+  credentialNames,
   defaultConcurrency,
   findConfig,
   givenConcurrency,
@@ -37,7 +38,7 @@ import { ORACLE_NAME } from './contract/shared.ts'
 import { ciRunner, directOnCloud, isDirect, rootlessPodmanSwitch, setupEgress } from './egress.ts'
 import { budgetMarker } from './engine/budget.ts'
 import type { CollectedPlan, EngineRun, PlannedItem } from './engine/node.ts'
-import { inCI, inPlayground, loadEnvFiles } from './env.ts'
+import { inCI, inPlayground, loadEnvFiles, loadSavedKeys, savedKeyVars } from './env.ts'
 import { environmentSandbox, placedSandbox, workspaceLabel } from './environment.ts'
 import {
   abandonedSockets,
@@ -352,6 +353,7 @@ async function run(argv: string[]): Promise<number> {
       out: (s: string) => console.log(s),
       err: (s: string) => console.error(dim(s)),
       readValue: readSecretValue,
+      ...(action === 'status' && { env: { ...process.env, ...savedKeyVars() } }),
     }
     if (action === 'login') return auth.authLoginCommand(args, io)
     if (action === 'logout') return auth.authLogoutCommand(args, io)
@@ -472,6 +474,7 @@ async function run(argv: string[]): Promise<number> {
     const loaded = await loadConfig(configPath, 'regrade', named)
     const suite = selectSuite(loaded, values.suite, process.env, { noSuite: !!values['no-suite'] })
     const config = withSuiteHistory(loaded, suite)
+    loadSavedKeys(credentialNames(config))
     if (config.history.store.kind !== 'local') {
       throw new UsageError(
         `reeval regrade writes beside a local() history only, and history.store in ${config.file} keeps runs in ${config.history.store.name}. Run it with a suite whose history is local(), or none.`,
@@ -2278,6 +2281,7 @@ async function prepareRun(
     cloud: cloudAsked(flags, loaded),
   })
   const config = withSuiteHistory(loaded, suite)
+  loadSavedKeys(credentialNames(config))
   const historyOff = suite?.history === false
   if (historyOff && flags.record) {
     throw new UsageError(
@@ -3037,12 +3041,17 @@ async function executeRun(
       const j = p.trial.judge
       if (j && !p.trial.plan.skip) judges.set(`${j.model}\0${j.gateway ?? ''}`, j)
     }
-    const missing = missingCredentials(config, process.env, {
+    const credentialOptions = {
       harnesses: plan.harnessDescriptors,
       sandboxes: plan.sandboxes,
       questionModels: [...questionModels],
       judges: [...judges.values()],
-    })
+    }
+    loadSavedKeys([
+      ...credentialNames(config, credentialOptions),
+      ...skipped.flatMap((p) => (p.trial.plan.skip ? [] : p.trial.secretVars)),
+    ])
+    const missing = missingCredentials(config, process.env, credentialOptions)
     if (missing.length) {
       const hint = missing.some((m) => m.includes('(for direct())'))
         ? unusedGatewayKey(process.env)

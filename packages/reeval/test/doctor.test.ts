@@ -37,6 +37,7 @@ const SECRET = 'sk-live-doctor-9f8e7d6c5b4a'
 const deps = (over: Partial<DoctorDeps> = {}): DoctorDeps => ({
   env: {},
   envSource: () => 'the environment',
+  useSavedKeys: () => ({}),
   runtime: { name: 'node', version: '24.0.0' },
   nodeVersion: '24.0.0',
   platform: 'linux',

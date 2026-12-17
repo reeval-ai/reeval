@@ -6,11 +6,12 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { CommandError, lines, reachability } from './commands.ts'
-import { malformedCredentials, missingCredentials } from './config.ts'
+import { credentialNames, malformedCredentials, missingCredentials } from './config.ts'
 import { normalizeQuestion, questionsProblem } from './contract/questions.ts'
 import { matchesEvalId } from './engine/files.ts'
 import { loadEvalFile } from './engine/loader.ts'
 import { getRunContext, setConfigGraders, type TestOptions, useEngine } from './engine/runtime.ts'
+import { loadSavedKeys } from './env.ts'
 import { bodyHash, caseHash, caseJson } from './eval-source.ts'
 import { declareDefault, resetDeclarationCollector, withDefaultGraders } from './evaluate.ts'
 import { questionModel } from './explain/model.ts'
@@ -1109,10 +1110,9 @@ export async function regrade(
       return refused.size ? 1 : 0
     }
     if (questionModels.size) {
-      const missing = missingCredentials(config, process.env, {
-        harnesses: [],
-        questionModels: [...questionModels],
-      })
+      const asking = { harnesses: [], questionModels: [...questionModels] }
+      loadSavedKeys(credentialNames(config, asking))
+      const missing = missingCredentials(config, process.env, asking)
       if (missing.length) {
         throw new CommandError(
           `Missing credentials: ${missing.join('; ')}. Set them in the environment or .env.local.`,

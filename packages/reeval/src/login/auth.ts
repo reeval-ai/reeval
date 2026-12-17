@@ -1,6 +1,6 @@
 // `reeval auth login`, `status` and `logout`: an API key saved once per user (`keys.ts`), which
-// every project's commands read after the environment, `.env.local` and `.env`. The key comes
-// from a prompt that doesn't echo it, or from stdin, never from an argument.
+// every project's commands read after the environment, `.env.local` and `.env` when they need
+// it. The key comes from a prompt that doesn't echo it, or from stdin, never from an argument.
 import type { Flags } from '../cli-spec.ts'
 import { envSource, inCI } from '../env.ts'
 import { UsageError } from '../errors.ts'
@@ -20,6 +20,7 @@ export type AuthIo = {
   err: (line: string) => void
   /** The key, from stdin or a prompt that doesn't echo it. */
   readValue: (what: string) => Promise<string>
+  /** The variables the command sees; `status` names a saved key's only when they hold it. */
   env?: NodeJS.ProcessEnv
 }
 
@@ -38,15 +39,14 @@ export async function authLoginCommand(args: string[], io: AuthIo): Promise<numb
       'The key has whitespace or a control character in it; nothing was saved. Enter the key alone, on one line.',
     )
   }
-  // The source each variable has now, before the new key's store is known.
-  const saved = savedKeys(env)[provider]
-  const over = names.filter(
-    (name) => env[name] && envSource(name) !== (saved && savedKeySource(saved, env)),
-  )
-  const where = await saveKey(provider, key, env)
+  const over = names.filter((name) => env[name] !== undefined)
+  const saved = await saveKey(provider, key, env)
   io.out(
-    `Saved the ${provider} key in ${where}. Every project reads it as ${names.join(' and ')}, after the environment, .env.local and .env.`,
+    `Saved the ${provider} key in ${saved.where}. Every project reads it as ${names.join(' and ')}, after the environment, .env.local and .env.`,
   )
+  if (saved.stale) {
+    io.err(`An older ${provider} key is still in ${saved.stale}: reeval couldn't remove it.`)
+  }
   for (const name of over) {
     io.err(`${name} is set in ${envSource(name)} here, which wins over the saved key.`)
   }
@@ -58,14 +58,20 @@ export async function authLoginCommand(args: string[], io: AuthIo): Promise<numb
 export async function authLogoutCommand(args: string[], io: AuthIo): Promise<number> {
   const env = io.env ?? process.env
   const provider = keyProvider('logout', args[0])
-  const saved = savedKeys(env)[provider]
-  if (!(await removeKey(provider, env))) {
+  const removed = await removeKey(provider, env)
+  if ('failed' in removed) {
+    io.err(
+      `Couldn't remove the saved ${provider} key from ${removed.failed}; it is still saved. Try again, or remove the "reeval" item for api-key:${provider} there.`,
+    )
+    return 1
+  }
+  if (!removed.removed) {
     io.out(`No ${provider} key is saved.`)
     return 0
   }
-  io.out(`Removed the saved ${provider} key from ${saved ? keyStore(saved, env) : 'this machine'}.`)
+  io.out(`Removed the saved ${provider} key from ${removed.from}.`)
   for (const name of KEY_PROVIDERS[provider] ?? []) {
-    if (env[name] && envSource(name) !== (saved && savedKeySource(saved, env))) {
+    if (env[name] !== undefined) {
       io.err(`${name} is still set in ${envSource(name)}: reeval auth logout doesn't change it.`)
     }
   }
@@ -77,7 +83,7 @@ export type KeyStatus = {
   provider: string
   variable: string
   set: boolean
-  /** Where the value comes from, when it's set. */
+  /** Where the value comes from, when it's set, even to an empty value. */
   source?: string
   /** Where `reeval auth login` saved the provider's key, when it did. */
   saved?: string
@@ -92,7 +98,7 @@ export function keyStatuses(env: NodeJS.ProcessEnv = process.env): KeyStatus[] {
     names.map((variable) => {
       const stored = saved[provider]
       const set = !!env[variable]
-      const source = set ? envSource(variable) : undefined
+      const source = env[variable] !== undefined ? envSource(variable) : undefined
       return {
         provider,
         variable,
@@ -108,6 +114,9 @@ export function keyStatuses(env: NodeJS.ProcessEnv = process.env): KeyStatus[] {
 function statusText(status: KeyStatus, ci: boolean): string {
   if (status.set) {
     return `set, from ${status.source}${status.saved && !status.usesSaved ? ', which wins over the saved key' : ''}`
+  }
+  if (status.source) {
+    return `empty in ${status.source}${status.saved ? ', which wins over the saved key' : ''}`
   }
   if (!status.saved) return 'not set'
   return `not set: the key saved in ${status.saved} ${ci ? "isn't read in CI" : "wasn't returned"}`

@@ -3,6 +3,7 @@
 // secret goes to either on stdin, never on a command line another user's `ps` could read. With
 // neither, it goes in the credentials file instead.
 import { spawn, spawnSync } from 'node:child_process'
+import { userEnv } from '../startup.ts'
 
 /**
  * The keychain item's service; its account is the platform's origin (`platformKey`), or a
@@ -28,7 +29,8 @@ export type Keychain = {
    * the caller asks it nothing more.
    */
   read(account: string): string | null | undefined
-  delete(account: string): Promise<void>
+  /** Removes `account`'s item; true when the keychain has none left, false when it failed. */
+  delete(account: string): Promise<boolean>
 }
 
 type Ran = { code: number | null; stdout: string }
@@ -72,6 +74,9 @@ function execSync(cmd: string, args: string[], env: NodeJS.ProcessEnv): string |
 /** What `security -i` takes as one quoted word: printable ASCII without a quote or backslash. */
 const quotable = (s: string) => /^[\x20-\x7e]+$/.test(s) && !/["\\]/.test(s)
 
+/** `security`'s exit code for an item that isn't there. */
+const MACOS_NOT_FOUND = 44
+
 const macosFind = (account: string) => ['find-generic-password', '-s', SERVICE, '-a', account, '-w']
 
 const macos = (env: NodeJS.ProcessEnv): Keychain => ({
@@ -88,7 +93,12 @@ const macos = (env: NodeJS.ProcessEnv): Keychain => ({
   },
   read: (account) => execSync('security', macosFind(account), env),
   async delete(account) {
-    await exec('security', ['delete-generic-password', '-s', SERVICE, '-a', account], env)
+    const ran = await exec(
+      'security',
+      ['delete-generic-password', '-s', SERVICE, '-a', account],
+      env,
+    )
+    return ran?.code === 0 || ran?.code === MACOS_NOT_FOUND
   },
 })
 
@@ -111,17 +121,24 @@ const secretService = (env: NodeJS.ProcessEnv): Keychain => ({
   },
   read: (account) => execSync('secret-tool', secretServiceFind(account), env),
   async delete(account) {
-    await exec('secret-tool', ['clear', 'service', SERVICE, 'account', account], env)
+    const ran = await exec('secret-tool', ['clear', 'service', SERVICE, 'account', account], env)
+    return ran?.code === 0
   },
 })
 
 /**
- * This machine's keychain, or null when it has none reeval uses: `REEVAL_NO_KEYCHAIN` is set,
- * it's Windows, or Linux without a D-Bus session (the Secret Service needs one).
+ * This machine's keychain, or null when it has none reeval uses: `REEVAL_NO_KEYCHAIN` is set
+ * (unless `optedOut` asks for the keychain anyway, to remove what it holds), it's Windows, or
+ * Linux without a D-Bus session (the Secret Service needs one). Read from `userEnv`, so a
+ * project's `.env` can neither turn it off nor put another tool first on `PATH`.
  */
-export function keychain(env: NodeJS.ProcessEnv = process.env): Keychain | null {
-  if (env.REEVAL_NO_KEYCHAIN) return null
-  if (process.platform === 'darwin') return macos(env)
-  if (process.platform === 'linux' && env.DBUS_SESSION_BUS_ADDRESS) return secretService(env)
+export function keychain(
+  env: NodeJS.ProcessEnv = process.env,
+  { optedOut = false }: { optedOut?: boolean } = {},
+): Keychain | null {
+  const user = userEnv(env)
+  if (user.REEVAL_NO_KEYCHAIN && !optedOut) return null
+  if (process.platform === 'darwin') return macos(user)
+  if (process.platform === 'linux' && user.DBUS_SESSION_BUS_ADDRESS) return secretService(user)
   return null
 }
