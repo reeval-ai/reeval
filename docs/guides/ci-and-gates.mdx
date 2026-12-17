@@ -1,0 +1,190 @@
+---
+title: Gating CI
+description: Fail a build when agent success drops, with gates, suites for pull requests and nightly runs, and the GitHub Action.
+---
+
+A [gate](/glossary#gate) is a pass or fail rule on an evaluation's results. With gates and the reeval GitHub Action, every pull request runs a small set of evaluations and fails when it makes agent success worse than the branch it targets.
+
+## Prerequisites
+
+- A project with evaluations and a `reeval.config.ts`. See [Writing evaluations](/guides/writing-evaluations).
+- API keys for your agents, stored as repository secrets.
+- A history folder committed with your code, or the Action's cache, to hold the baseline.
+
+## Default behavior
+
+Without a gate, `reeval run` prints metrics and exits `0` even when trials fail. A gate turns the result into an exit code. When a gate fails, `reeval run` prints which gate failed and exits `1`:
+
+```text
+  ✗ fail  0% (0/1)  gate: allPass() failed
+Done in 568ms · 1 eval · 0 passed · 1 failed gate (allPass)
+```
+
+Other exit codes: `2` for a usage error, `3` for an infrastructure error, and `4` for a stopped run.
+
+## Add a gate
+
+Set `gate` on an evaluation. reeval ships four gates:
+
+- `allPass()`: every counted trial passes. In a `compare` evaluation, this applies to each variant.
+- `anyPass()`: at least one counted trial passes.
+- `passRate(rate)`: at least `rate` (from 0 to 1) of counted trials pass.
+- `minLift(min)`: the lower bound of the 95% confidence interval for lift over the baseline beats `min`. Only valid on `compare` evaluations.
+
+`evals/checkout.eval.ts`
+
+```ts
+import { defineEval, passRate } from 'reeval'
+import { hasFile, succeeded } from 'reeval/graders'
+
+export default defineEval({
+  trials: 5,
+  gate: passRate(0.8),
+  graders: [hasFile('src/routes/checkout.ts', /createCheckout/), succeeded('typecheck')],
+  async task(c) {
+    await c.send('Add a Stripe checkout route to src/routes/checkout.ts.')
+    await c.exec('npx tsc --noEmit', { label: 'typecheck' })
+  },
+})
+```
+
+Pass a list to require several gates at once. A list is an AND: `gate: [passRate(0.8), minLift(0.1)]`. `gate: false` reports without gating.
+
+**Good to know:** Trials are stochastic. A gate on one trial per cell fails on noise, so pair a pass-rate gate with at least 5 trials. A regression check on pull requests, described below, compares against the previous run instead of a fixed bar.
+
+## Split pull request and nightly runs
+
+A suite is a named profile that selects evaluations and sets how strict a run is. Define a cheap `pr` suite that runs on every pull request and a thorough `nightly` suite for the full set.
+
+`reeval.config.ts`
+
+```ts
+import { allPass, defineConfig, defineSuite, passRate } from 'reeval'
+import { claudeCode, cursor } from 'reeval/agent'
+
+export default defineConfig({
+  agents: cursor({ model: 'composer-2.5' }),
+  defaultSuite: { ci: 'pr' },
+  suites: [
+    defineSuite('pr', {
+      tags: ['smoke'],
+      compare: false,
+      trials: 1,
+      gate: allPass(),
+    }),
+    defineSuite('nightly', {
+      trials: 8,
+      agents: [cursor({ model: 'composer-2.5' }), claudeCode({ model: 'claude-sonnet-5-5' })],
+      gate: passRate(0.8),
+      budget: { duration: '2h' },
+    }),
+  ],
+})
+```
+
+A suite narrows what runs and adds gates. It does not carry infrastructure settings such as the sandbox or egress policy, which stay in the config.
+
+- `tags` and `files` select evaluations. Tag your fast evaluations with `tags: ['smoke']`.
+- `compare: false` runs only the baseline of each `compare` evaluation and drops `minLift` gates, which saves the cost of every variant.
+- A suite's `gate` adds to each evaluation's own gate. Both must pass.
+- `budget` stops a run that exceeds its limits. `reeval run --force` runs past a `budget.trials` check.
+
+Select a suite with `--suite`, the `REEVAL_SUITE` environment variable, or `defaultSuite`. With `{ ci: 'pr' }`, a run in CI uses `pr` when you pick none.
+
+```bash Terminal
+npx reeval run --suite nightly --dry-run
+```
+
+## Run on every pull request
+
+The reeval Action runs the suite, diffs the run against the nearest recorded ancestor, writes the diff to the job summary, posts it as a pull request comment, and fails the step on a regression. It checks out the repository with full history, sets up Node and installs your project, so the job needs no other steps. Pass your agents' API keys as `env`.
+
+`.github/workflows/reeval.yml`
+
+```yaml
+name: reeval
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  reeval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: reeval-ai/reeval/.github/actions/reeval@main
+        with:
+          suite: pr
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+```
+
+On pushes to `main` the run becomes the next baseline. On pull requests, `reeval diff` compares the pull request's run with that baseline, and a worse result fails the check. The Action skips pull requests from forks, which get no secrets.
+
+The Action takes these inputs:
+
+- `suite`: the suite to run.
+- `args`: more arguments for `reeval run`, split on whitespace, such as `--trials 3`.
+- `fail-on-regression`: fail the step when `reeval diff` finds a regression. Default `true`.
+- `fail-on-gate`: fail the job when the run fails its gate: `true`, `false` or `auto`. Default `auto`, which is on except for pull requests, where only a regression fails.
+- `comment-on-pr`: post the diff as a comment that later runs edit in place. Default `true`.
+- `history`: `cache` keeps the history in the Actions cache, restored before each run and saved after runs on the default branch. `none` leaves it to you, for a committed history folder or a remote store. Default `cache`.
+- `history-path`: the history folder. Default `evals/.history`.
+- `working-directory`: the project folder, relative to the workspace. Default `.`.
+- `config`: the config file to run. Default the nearest `reeval.config.ts`.
+- `setup`: `false` when the job already checks out and installs, for submodules, LFS or another toolchain. Default `true`.
+- `node-version`: the Node version `setup` installs. Default `24`.
+- `command`: how to start reeval. Default `npx --no-install reeval`.
+
+**Good to know:** The Action passes the run's id to `reeval diff`, so the comparison is always between this run and its baseline. When a pull request changes the agent configuration, an environment or a grader, `reeval diff` reports that it cannot compare instead of guessing. See [Inspecting results](/guides/inspecting-results).
+
+## Run nightly
+
+Schedule the thorough suite. Run it on the default branch so it records into the history.
+
+`.github/workflows/nightly.yml`
+
+```yaml
+name: reeval nightly
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: reeval-ai/reeval/.github/actions/reeval@main
+        with:
+          suite: nightly
+          fail-on-gate: 'true'
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+## Gate in another CI system
+
+In another CI system, run the suite and diff it yourself. `reeval run` exits `1` when a gate fails, and `reeval diff` exits `1` on a regression with `--fail-on-regression`.
+
+```bash Terminal
+npx reeval run --suite pr
+npx reeval diff --md --fail-on-regression > reeval-diff.md
+```
+
+`--md` writes the comparison as Markdown, ready for a pull request comment or a job summary. Keep the history folder between runs, committed or cached, so `reeval diff` finds a baseline.
+
+## Next steps
+
+- [Inspect a failing run](/guides/inspecting-results) before you tune a gate.
+- [Compare variants](/guides/comparing-variants) to decide what to gate on.
+- See the [gates and suites reference](/api-reference/gates-and-suites) and the [CLI reference](/api-reference/cli).
