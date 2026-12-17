@@ -9,7 +9,7 @@ A [gate](/glossary#gate) is a pass or fail rule on an evaluation's results. With
 
 - A project with evaluations and a `reeval.config.ts`. See [Writing evaluations](/guides/writing-evaluations).
 - API keys for your agents, stored as repository secrets.
-- A history folder committed with your code, or the Action's cache, to hold the baseline.
+- A place for the history that holds the baseline. The Action keeps it in the Actions cache by default, and a committed `evals/.history` folder works too.
 - A committed lockfile. A pnpm project also needs `packageManager` in `package.json`.
 
 ## Default behavior
@@ -41,7 +41,7 @@ import { hasFile, succeeded } from 'reeval/graders'
 export default defineEval({
   trials: 5,
   gate: passRate(0.8),
-  graders: [hasFile('src/routes/checkout.ts', /createCheckout/), succeeded('typecheck')],
+  graders: [hasFile('src/routes/checkout.ts', /createCheckoutSession/), succeeded('typecheck')],
   async task(c) {
     await c.send('Add a Stripe checkout route to src/routes/checkout.ts.')
     await c.exec('npx tsc --noEmit', { label: 'typecheck' })
@@ -51,16 +51,16 @@ export default defineEval({
 
 Pass a list to require several gates at once. A list is an AND: `gate: [passRate(0.8), minLift(0.1)]`. `gate: false` reports without gating.
 
-**Good to know:** Trials are stochastic. A gate on one trial per cell fails on noise, so pair a pass-rate gate with at least 5 trials. A regression check on pull requests, described below, compares against the previous run instead of a fixed bar.
+> **Good to know:** Trials are stochastic. A gate on one trial per cell fails on noise, so pair a pass-rate gate with at least 5 trials. A regression check on pull requests, described below, compares against the previous run instead of a fixed bar.
 
 ## Split pull request and nightly runs
 
-A suite is a named profile that selects evaluations and sets how strict a run is. Define a cheap `pr` suite that runs on every pull request and a thorough `nightly` suite for the full set.
+A suite is a named profile that selects evaluations and sets how strict a run is. Define a cheap `pr` suite that runs on every pull request and a thorough `nightly` suite that gates the full set.
 
 `reeval.config.ts`
 
 ```ts
-import { allPass, defineConfig, defineSuite, passRate } from 'reeval'
+import { defineConfig, defineSuite, passRate } from 'reeval'
 import { claudeCode, cursor } from 'reeval/agent'
 
 export default defineConfig({
@@ -71,7 +71,6 @@ export default defineConfig({
       tags: ['smoke'],
       compare: false,
       maxTrials: 1,
-      gate: allPass(),
     }),
     defineSuite('nightly', {
       trials: 8,
@@ -82,6 +81,8 @@ export default defineConfig({
   ],
 })
 ```
+
+The `pr` suite runs one trial per cell and sets no gate, because one trial is too few for a pass-rate bar. On pull requests, the Action's regression check against the baseline decides instead. The `nightly` suite runs 8 trials, enough for `passRate(0.8)` to mean something.
 
 A suite narrows what runs and adds gates. It does not carry infrastructure settings such as the sandbox or egress policy, which stay in the config.
 
@@ -101,10 +102,10 @@ npx reeval run --suite nightly --dry-run
 
 The reeval Action runs the suite, diffs the run against the nearest recorded ancestor, writes the diff to the job summary, posts it as a pull request comment, and fails the step on a regression. It checks out the repository with full history, sets up Node and installs your project, so the job needs no other steps. Pass your agents' API keys as `env`.
 
-`.github/workflows/reeval.yml`
+`.github/workflows/evals.yml`
 
 ```yaml
-name: reeval
+name: evals
 on:
   pull_request:
   push:
@@ -115,8 +116,8 @@ permissions:
   pull-requests: write
 
 jobs:
-  reeval:
-    runs-on: ubuntu-latest
+  evals:
+    runs-on: ubuntu-24.04
     steps:
       - uses: reeval-ai/reeval/.github/actions/reeval@main
         with:
@@ -125,28 +126,23 @@ jobs:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
 ```
 
-On pushes to `main` the run becomes the next baseline. On pull requests, `reeval diff` compares the pull request's run with that baseline, and a worse result fails the check. The Action skips pull requests from forks, which get no secrets.
+Runs in CI are recorded by default (the config's `record: 'ci'`). With the default `history: 'cache'`, the Action restores the history from the Actions cache before each run and saves it after runs on the default branch, so each push to the default branch becomes the next baseline. On pull requests, `reeval diff` compares the pull request's run with that baseline, and a worse result fails the check. The Action skips pull requests from forks, which get no secrets.
 
-The Action takes these inputs:
+The inputs you are most likely to set:
 
 - `suite`: the suite to run.
 - `args`: more arguments for `reeval run`, split on whitespace, such as `--trials 3`.
-- `fail-on-regression`: fail the step when `reeval diff` finds a regression. Default `true`.
-- `fail-on-gate`: fail the job when the run fails its gate: `true`, `false` or `auto`. Default `auto`, which is on except for pull requests, where only a regression fails.
-- `comment-on-pr`: post the diff as a comment that later runs edit in place. Default `true`.
-- `history`: `cache` keeps the history in the Actions cache, restored before each run and saved after runs on the default branch. `none` leaves it to you, for a committed history folder or a remote store. Default `cache`.
-- `history-path`: the history folder. Default `evals/.history`.
-- `working-directory`: the project folder, relative to the workspace. Default `.`.
-- `config`: the config file to run. Default the nearest `reeval.config.ts`.
-- `setup`: `false` when the job already checks out and installs, for submodules, LFS or another toolchain. Default `true`.
-- `node-version`: the Node version `setup` installs. Default `24`.
-- `command`: how to start reeval. Default `npx --no-install reeval`.
+- `fail-on-regression`: fail the step when `reeval diff` finds a regression. Default `'true'`.
+- `fail-on-gate`: fail the job when the run fails its gate: `'true'`, `'false'`, or `'auto'`. Default `'auto'`, which is on except for pull requests, where only a regression fails.
+- `history`: `'cache'` or `'none'`, for a committed history folder or a remote store. Default `'cache'`.
 
-**Good to know:** The Action passes the run's id to `reeval diff`, so the comparison is always between this run and its baseline. When a pull request changes the agent configuration, an environment or a grader, `reeval diff` reports that it cannot compare instead of guessing. See [Inspecting results](/guides/inspecting-results).
+See the [GitHub Action reference](/api-reference/cli#github-action) for every input.
+
+> **Good to know:** The Action passes the run's id to `reeval diff`, so the comparison is always between this run and its baseline. When a pull request changes the agent configuration, an environment, or a grader, `reeval diff` reports that it cannot compare instead of guessing. See [Inspecting results](/guides/inspecting-results).
 
 ## Run nightly
 
-Schedule the thorough suite. Run it on the default branch so it records into the history.
+Schedule the thorough suite. A scheduled workflow runs on the default branch, so the Action saves its history to the cache. That history is separate from the pull request workflow's, because the cache key includes the workflow, the job, and the suite.
 
 `.github/workflows/nightly.yml`
 
@@ -159,11 +155,10 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
   nightly:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: reeval-ai/reeval/.github/actions/reeval@main
         with:
@@ -183,7 +178,7 @@ npx reeval run --suite pr
 npx reeval diff --md --fail-on-regression > reeval-diff.md
 ```
 
-`--md` writes the comparison as Markdown, ready for a pull request comment or a job summary. Keep the history folder between runs, committed or cached, so `reeval diff` finds a baseline.
+`--md` writes the comparison as Markdown, ready for a pull request comment or a job summary. Record the runs on the default branch with `--record` or the config's `record` option, and keep `evals/.history` between runs, committed or cached, so `reeval diff` finds a baseline.
 
 ## Next steps
 
