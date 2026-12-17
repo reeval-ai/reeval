@@ -79,7 +79,7 @@ The `c` argument to `task` is a `TrialContext`. The sandbox and the agent sessio
 | --- | --- | --- | --- |
 | `retries` | `number` | `0` | Extra attempts after a non-zero exit. The call resolves with the last attempt. |
 | `interval` | `number` | `1000` | Milliseconds to wait before each extra try. |
-| `env` | `Record<string, string>` | None | Variables for this command only. A name that looks like a secret's (`KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`) is masked in everything reeval writes. |
+| `env` | `Record<string, string>` | None | Variables for this command only. A name that looks like a secret's (`KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`) is masked in everything `reeval` writes. |
 | `label` | `string` | None | A name the record keeps with the result, which [`succeeded()`](/api-reference/graders#built-in-graders) can find it by. |
 
 A `Turn` holds `prompt`, `text` (the final message), `status` (`'completed' | 'aborted' | 'error'`), `startedAt`, `durationMs`, `trajectory`, `usage` (`null` when the harness reports no tokens), `model`, `unreported` (the web event types the harness could not report for the turn, usually `[]`), and `diff` (`{ patch, files }`). It also has `exec` and `readFile` methods that run in the same sandbox.

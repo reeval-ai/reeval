@@ -3,7 +3,7 @@ title: Execution model
 description: How reeval expands an evaluation into cells and trials, schedules them under a concurrency limit, isolates each trial in its own sandbox, and resolves options from config, evaluation, suite, and flags.
 ---
 
-reeval turns one evaluation into a grid of cells, one for every agent and environment you ask it to run, then runs each cell several times as independent trials. Every trial gets its own sandbox, so no trial can see another's files, processes, or credentials, and the pass rate you read at the end measures the agent rather than leftover state.
+`reeval` turns one evaluation into a grid of cells, one for every agent and environment you ask it to run, then runs each cell several times as independent trials. Every trial gets its own sandbox, so no trial can see another's files, processes, or credentials, and the pass rate you read at the end measures the agent rather than leftover state.
 
 ## How it works
 
@@ -41,7 +41,7 @@ A few rules decide which cells exist:
 
 ### Scheduling trials
 
-A run is the list of every planned trial across every evaluation file. reeval loads each evaluation file in a worker process. A scheduler in the main process grants each trial a lease before it starts, so the limits hold across the whole run, not per file.
+A run is the list of every planned trial across every evaluation file. `reeval` loads each evaluation file in a worker process. A scheduler in the main process grants each trial a lease before it starts, so the limits hold across the whole run, not per file.
 
 ```text
 main process                         worker (one per evaluation file)
@@ -107,7 +107,7 @@ How a level combines with the one before it depends on the option:
 
 An evaluation that sets `pin: ['agents', 'trials', 'compare']` keeps those options when a suite would narrow them. When no level sets `trials`, a compare with variants runs 4 trials per side, or 1 per case when it has `cases`, and anything else runs 1.
 
-A named environment overrides the `sandbox` option as a whole. An environment's `sandbox`, including its `.extend()` parent's, beats the cascaded `sandbox`, and a config-level environment's sandbox isn't inherited by an environment you name.
+A named environment overrides the `sandbox` option as a whole. An environment's `sandbox`, including its `.extend()` parent's, beats the cascaded `sandbox`, and a config-level environment's sandbox is not inherited by an environment you name.
 
 This config, suite, and evaluation show the cascade at work:
 
@@ -151,8 +151,8 @@ export default defineEval({
 
 - **Isolation costs a start per trial.** A fresh sandbox for every trial is why concurrency is bounded by CPU and memory instead of by API rate limits alone.
 - **Trials share nothing.** A flaky agent shows up as a pass rate below 100%, not as state that leaks between trials. To measure that spread, raise `trials`.
-- **The default is 1 trial.** One trial can't separate a pass from luck. Compares default to 4 per side, the fewest that can come back as Helped or Made worse (see [Statistics](/architecture/statistics)).
-- **`host()` sandboxes aren't isolated.** They run on your machine, so reeval runs them only with `--allow-host`.
+- **The default is 1 trial.** One trial cannot separate a pass from luck. Compares default to 4 per side, the fewest that can come back as Helped or Made worse (see [Statistics](/architecture/statistics)).
+- **`host()` sandboxes are not isolated.** They run on your machine, so `reeval` runs them only with `--allow-host`.
 - **Egress is per phase, not per option.** Environment, config, and evaluation each contribute a layer. [Egress and brokering](/architecture/egress-and-brokering) covers how the layers combine.
 
 ## Related pages

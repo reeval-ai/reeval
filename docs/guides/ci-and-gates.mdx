@@ -3,7 +3,7 @@ title: Gating CI
 description: Fail a build when agent success drops, with gates, suites for pull requests and nightly runs, and the GitHub Action.
 ---
 
-A [gate](/glossary#gate) is a pass or fail rule on an evaluation's results. With gates and the reeval GitHub Action, every pull request runs a small set of evaluations and fails when it makes agent success worse than the branch it targets.
+A [gate](/glossary#gate) is a pass or fail rule on an evaluation's results. With gates and the `reeval` GitHub Action, every pull request runs a small set of evaluations and fails when it makes agent success worse than the branch it targets.
 
 ## Prerequisites
 
@@ -25,7 +25,7 @@ Other exit codes: `2` for a usage error, `3` for an infrastructure error in a tr
 
 ## Add a gate
 
-Set `gate` on an evaluation. reeval ships four gates:
+Set `gate` on an evaluation. `reeval` ships four gates:
 
 - `allPass()`: every counted trial passes. In a `compare` evaluation, this applies to each variant.
 - `anyPass()`: at least one counted trial passes.
@@ -94,13 +94,15 @@ A suite narrows what runs and adds gates. It does not carry infrastructure setti
 
 Select a suite with `--suite`, the `REEVAL_SUITE` environment variable, or `defaultSuite`. With `{ ci: 'pr' }`, a run in CI uses `pr` when you pick none.
 
-```bash Terminal
+`Terminal`
+
+```bash
 npx reeval run --suite nightly --dry-run
 ```
 
 ## Run on every pull request
 
-The reeval Action runs the suite, diffs the run against the nearest recorded ancestor, writes the diff to the job summary, posts it as a pull request comment, and fails the step on a regression. It checks out the repository with full history, sets up Node and installs your project, so the job needs no other steps. Pass your agents' API keys as `env`.
+The `reeval` Action runs the suite, diffs the run against the nearest recorded ancestor, writes the diff to the job summary, posts it as a pull request comment, and fails the step on a regression. It checks out the repository with full history, sets up Node, and installs your project, so the job needs no other steps. Pass your agents' API keys as `env`.
 
 `.github/workflows/evals.yml`
 
@@ -173,7 +175,9 @@ jobs:
 
 In another CI system, run the suite and diff it yourself. `reeval run` exits `1` when a gate fails, and `reeval diff` exits `1` on a regression with `--fail-on-regression`.
 
-```bash Terminal
+`Terminal`
+
+```bash
 npx reeval run --suite pr
 npx reeval diff --md --fail-on-regression > reeval-diff.md
 ```
