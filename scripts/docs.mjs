@@ -113,9 +113,7 @@ function parseAnchorPath(lines, fenceIndex) {
   return undefined
 }
 
-function extractTsSnippets(mdxFiles, variables) {
-  const fill = (text) =>
-    text.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (all, name) => variables[name] ?? all)
+function extractTsSnippets(mdxFiles) {
   const snippets = []
   const fenceStart = /^\s*(`{3,})(ts|tsx|typescript)\b(.*)$/
   for (const file of mdxFiles) {
@@ -143,7 +141,7 @@ function extractTsSnippets(mdxFiles, variables) {
             line: active.startLine,
             ext: active.lang === 'tsx' ? 'tsx' : 'ts',
             anchorPath: active.anchorPath,
-            code: fill(active.lines.join('\n')),
+            code: active.lines.join('\n'),
           })
         }
         active = null
@@ -160,8 +158,8 @@ function toRelativeTsPath(fromDir, targetPath) {
   return rel.startsWith('.') ? rel : `./${rel}`
 }
 
-function typecheckSnippets(mdxFiles, variables) {
-  const snippets = extractTsSnippets(mdxFiles, variables)
+function typecheckSnippets(mdxFiles) {
+  const snippets = extractTsSnippets(mdxFiles)
   if (snippets.length === 0) return []
   const tmpDir = mkdtempSync(join(os.tmpdir(), 'reeval-docs-tsc-'))
   try {
@@ -294,14 +292,13 @@ if (!check) {
 
 const docsJson = JSON.parse(readFileSync(docsJsonPath, 'utf8'))
 const mdxFiles = listMdx(docsDir)
-const variables = docsJson.variables ?? {}
 
 const problems = [
   ...sidebarProblems(docsJson, mdxFiles),
-  ...anchorProblems({ root, docsDir, variables }),
+  ...anchorProblems({ root, docsDir }),
   ...boundaryProblems(mdxFiles),
   ...retiredModelProblems(root),
-  ...typecheckSnippets(mdxFiles, variables),
+  ...typecheckSnippets(mdxFiles),
   ...runVale(),
 ]
 
