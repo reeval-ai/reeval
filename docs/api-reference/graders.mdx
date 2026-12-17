@@ -71,7 +71,9 @@ Every built-in takes a final options object, `BuiltinOptions<Grade>`: `{ name?, 
 
 `judge(question, options)` returns a grader that asks `reeval`'s judge a question about the stored trial. The judge answers once per model.
 
-```ts no-typecheck
+{/* no-typecheck */}
+
+```ts
 function judge<C = unknown>(
   question: string,
   options: JudgeGraderOptions<C> | ((helpers: { file; directory }) => JudgeGraderOptions<C>),
@@ -170,7 +172,9 @@ export const parses = defineGrader('parses', {
 
 `defineGraders(names, spec)` makes one grader per name from a single `grade` call, so each trial runs the grade once and every grader scores its own part of it.
 
-```ts no-typecheck
+{/* no-typecheck */}
+
+```ts
 function defineGraders<const Names extends readonly string[], C = unknown, G extends JSONValue = JSONValue>(
   names: Names,
   spec: GraderGroupSpec<Names[number], C, G> | ((helpers: { file; directory }) => GraderGroupSpec<…>),
