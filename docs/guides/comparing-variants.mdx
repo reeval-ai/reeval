@@ -3,7 +3,7 @@ title: Comparing variants
 description: Measure what one change to your product does to agent success, across trials and agents.
 ---
 
-A `compare` evaluation holds the agent and the task constant and changes one thing in the environment. reeval runs a [baseline](/glossary#baseline) and each [variant](/glossary#variant) with the same prompt and graders, then reports the [lift](/glossary#lift): how much the change moved the pass rate, with a confidence interval.
+A `compare` evaluation holds the agent and the task constant and changes one thing in the environment. `reeval` runs a [baseline](/glossary#baseline) and each [variant](/glossary#variant) with the same prompt and graders, then reports the [lift](/glossary#lift): how much the change moved the pass rate, with a confidence interval.
 
 ## Prerequisites
 
@@ -11,7 +11,7 @@ Two or more [environments](/guides/environments), one of which is the baseline, 
 
 ## Default behavior
 
-A `compare` evaluation with variants runs 4 trials on each side, the fewest per side at which the report can label the lift `Helped` or `Made worse`. With `cases`, it runs 1 trial per case instead, because the lift pairs cases. Set `trials` on the evaluation, the suite, or the config to change it. The evaluation's value wins over the suite's and the config's, a suite's `maxTrials` caps it, and `--trials` overrides all of them for one run. Each environment runs as its own cell: reeval does not layer variants onto the baseline for you, so build them with `.extend()`.
+A `compare` evaluation with variants runs 4 trials on each side, the fewest per side at which the report can label the lift `Helped` or `Made worse`. With `cases`, it runs 1 trial per case instead, because the lift pairs cases. Set `trials` on the evaluation, the suite, or the config to change it. The evaluation's value wins over the suite's and the config's, a suite's `maxTrials` caps it, and `--trials` overrides all of them for one run. Each environment runs as its own cell: `reeval` does not layer variants onto the baseline for you, so build them with `.extend()`.
 
 ## Compare a baseline with a variant
 
@@ -53,7 +53,9 @@ export default defineEval({
 })
 ```
 
-```bash Terminal
+`Terminal`
+
+```bash
 npx reeval run checkout
 ```
 
@@ -98,7 +100,7 @@ The run's `summary.md` and `reeval diff --md` label the lift from that interval 
 
 With 4 trials per side, the interval excludes zero only for large effects: the variant passes 4 of 4 while the baseline passes at most 1, or it passes 3 of 4 while the baseline passes none. Raise `trials` to detect smaller effects.
 
-**Good to know:** The `error` line under a row names the grader that cost the trials their score. Start there when a variant does not help.
+> **Good to know:** The `error` line under a row names the grader that cost the trials their score. Start there when a variant does not help.
 
 ## Compare several variants
 
@@ -153,7 +155,9 @@ export default defineEval({
 
 The plan multiplies agents by environments by trials. Preview it before you spend anything:
 
-```bash Terminal
+`Terminal`
+
+```bash
 npx reeval run checkout --dry-run
 ```
 

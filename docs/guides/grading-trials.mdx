@@ -15,7 +15,7 @@ A trial's score is the weighted mean of its graders' scores. The trial passes wh
 
 ## Use built-in graders
 
-`reeval/graders` ships checks over what a trial already recorded: its commands, files, diff, tool calls, skills and resource use.
+`reeval/graders` ships checks over what a trial already recorded: its commands, files, diff, tool calls, skills, and resource use.
 
 `evals/checkout.eval.ts`
 
@@ -40,11 +40,11 @@ export default defineEval({
 
 The built-ins group by what they read:
 
-- Files and diff: `hasFile`, `inDiff`, `notInDiff` and `wrote`.
+- Files and diff: `hasFile`, `inDiff`, `notInDiff`, and `wrote`.
 - Commands: `succeeded` grades the exit code of a `c.exec` command by its `label` or its text, and `ran` grades whether the agent ran a command.
-- Tools and skills: `usedSkill`, `calledTool` and `calledMcp`.
+- Tools and skills: `usedSkill`, `calledTool`, and `calledMcp`.
 - Web: `searched` and `fetched`.
-- Limits and measures: `withinLimits`, `turns`, `tokens`, `cost` and `duration`.
+- Limits and measures: `withinLimits`, `turns`, `tokens`, `cost`, and `duration`.
 - Observations: `observed` grades a value your task recorded with `c.observe`.
 
 Every built-in takes the same options as its last argument:
@@ -82,7 +82,7 @@ export const smallDiff = defineGrader('small-diff', {
 })
 ```
 
-The grader context `c` carries `c.turns`, `c.execs` (every foreground command, with its output), `c.changedFiles`, `c.skills`, `c.case`, `c.observation(name)` and `c.readFile(path)`. `c.readFile` reads only workspace files that match the grader's `files` globs. A grader reads what the trial kept, so it can run again later.
+The grader context `c` carries `c.turns`, `c.execs` (every foreground command, with its output), `c.changedFiles`, `c.skills`, `c.case`, `c.observation(name)`, and `c.readFile(path)`. `c.readFile` reads only workspace files that match the grader's `files` globs. A grader reads what the trial kept, so it can run again later.
 
 Use the grader in an evaluation:
 
@@ -102,11 +102,11 @@ export default defineEval({
 })
 ```
 
-**Good to know:** A grader's identity includes its code. When you edit a grader, `reeval regrade` detects the change and scores the recorded trials again. See [Inspecting results](/guides/inspecting-results).
+> **Good to know:** A grader's identity includes its code. When you edit a grader, `reeval regrade` detects the change and scores the recorded trials again. See [Inspecting results](/guides/inspecting-results).
 
 ## Ask a judge
 
-`judge(question, options)` asks reeval's judge model a question about the stored trial. Use it for what code cannot check, such as readability. A judge needs `inputs`, which says what it sees: the task, the final message, the changed files, the diff, workspace files, the trajectory or command results.
+`judge(question, options)` asks `reeval`'s judge model a question about the stored trial. Use it for what code cannot check, such as readability. A judge needs `inputs`, which says what it sees: the task, the final message, the changed files, the diff, workspace files, the trajectory, or command results.
 
 `evals/review.eval.ts`
 
@@ -148,13 +148,15 @@ export default defineConfig({
 })
 ```
 
-```bash Terminal
+`Terminal`
+
+```bash
 export TYPESAFE_AI_API_KEY=...
 ```
 
 The model is a `'provider/model'` string, and its provider reads its own key (`TYPESAFE_AI_API_KEY` for `typesafe-ai`). `reeval doctor` reports a missing judge model.
 
-**Good to know:** The judge runs on your machine, outside the sandbox, so its key never enters a trial. Use `fakeJudge()` from `reeval/judge` to test grading without a model.
+> **Good to know:** The judge runs on your machine, outside the sandbox, so its key never enters a trial. Use `fakeJudge()` from `reeval/judge` to test grading without a model.
 
 ## Set the pass threshold
 

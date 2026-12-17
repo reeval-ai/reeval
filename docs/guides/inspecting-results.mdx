@@ -19,7 +19,9 @@ A run is `latest`, `latest~N`, a run id or its prefix, or a git SHA prefix. Comm
 
 `reeval show` prints a run's summary again with its environment: the agents, environments, packages, and the code under test.
 
-```bash Terminal
+`Terminal`
+
+```bash
 npx reeval show
 ```
 
@@ -58,17 +60,21 @@ Read `trajectory.jsonl` first. It shows which tool calls the agent made, whether
 
 To work in the code a run produced, check it out as a git worktree:
 
-```bash Terminal
+`Terminal`
+
+```bash
 npx reeval checkout latest ../checkout-run
 ```
 
-**Good to know:** `reeval run -v` prints each trial's trace as it runs, and `reeval explain` asks a model to explain a run (see below).
+> **Good to know:** `reeval run -v` prints each trial's trace as it runs, and `reeval explain` asks a model to explain a run (see below).
 
 ## Record a run
 
 Runs record automatically in CI, because the config's `record` option defaults to `'ci'`. Locally, record a run you want to keep, or add `--record` to a run:
 
-```bash Terminal
+`Terminal`
+
+```bash
 npx reeval run --record
 npx reeval record
 ```
@@ -83,7 +89,9 @@ Commit the history folder with your code. The record is the baseline that `reeva
 
 `reeval history` shows each evaluation across recent recorded runs, oldest to newest. Each mark is one run: `○` is a run of an evaluation without a gate, and `✓` or `✗` is a gated result.
 
-```bash Terminal
+`Terminal`
+
+```bash
 npx reeval history
 ```
 
@@ -101,7 +109,9 @@ Filter by evaluation name and limit the window with `--limit <n>`. Add `--json` 
 
 `reeval diff` compares a run (default: the newest) with its nearest recorded ancestor, and lists what got worse, what got fixed, and what is new.
 
-```bash Terminal
+`Terminal`
+
+```bash
 npx reeval diff
 npx reeval diff latest~2 latest
 npx reeval diff --fail-on-regression
@@ -124,7 +134,9 @@ Change one thing at a time between runs you plan to compare.
 
 Graders read stored trials, so a changed grader can score old trials without running the agent again. `reeval regrade` shows what it would recompute, then writes new grades beside the run.
 
-```bash Terminal
+`Terminal`
+
+```bash
 npx reeval regrade --dry-run
 ```
 
@@ -136,7 +148,9 @@ checkout                             eval unchanged
     has-file:src/routes/checkout.ts  grader changed: code  recompute       8 trials
 ```
 
-```bash Terminal
+`Terminal`
+
+```bash
 npx reeval regrade --yes
 ```
 
@@ -153,7 +167,9 @@ By default `regrade` covers each evaluation's latest recorded run. Narrow it wit
 
 `reeval explain` sends a digest of a run, and of the earlier run it compares with, to a model, and prints why trials failed and what changed. It uses the model in the `explain` key of `reeval.config.ts`, or the judge's model when that is a language model.
 
-```bash Terminal
+`Terminal`
+
+```bash
 npx reeval explain --dry-run
 npx reeval explain --save
 ```
