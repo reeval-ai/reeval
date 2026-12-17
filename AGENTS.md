@@ -35,4 +35,7 @@ Keep persisted shapes additive (optional or `READ_DEFAULTS`), update snapshots w
 
 ## Docs
 
-Run `pnpm build && pnpm docs:gen && pnpm docs:check` after user-visible changes; use `{{ pkg }}` for the package name.
+- Canonical terminology lives in `docs/glossary.mdx` and is enforced across `docs/` by Vale rules in `.vale/styles/Reeval/`.
+- Run `pnpm build && pnpm docs:check` after user-visible or docs changes. `pnpm docs:check` runs Vale (requires Vale `3.25.1` on `PATH` or `~/.local/bin`), TypeScript snippet compilation (`tsc --noEmit`), sidebar/anchor verification, retired-model checks, and public-boundary checks.
+- Also run `npx -y @docs.page/cli@2.1.0 check --external-links warn` before opening a PR that touches `docs/` or `docs.json`.
+- Keep user docs scoped to the four core primitives (`Task`, `Agents`, `Environment`, `Graders`) and the eval-driven development loop; avoid legacy redirects in `docs.json`.

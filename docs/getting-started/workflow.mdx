@@ -1,0 +1,246 @@
+---
+title: Eval-driven workflow
+description: Follow the six-step eval-driven loop from an initial baseline failure to a gated CI check.
+---
+
+# Eval-driven workflow
+
+Turn real coding-agent failures into verified product improvements across six repeatable steps: define the task and agents, isolate the environment, grade and repeat, inspect failing trajectories, compare variants, and graduate to a CI gate.
+
+## Prerequisites
+
+- Completed [Quickstart](/getting-started/quickstart) with Node.js `>=24` and Docker (or Podman `>=4`)
+- API keys configured for the coding agents you want to run (for example `CURSOR_API_KEY` and `ANTHROPIC_API_KEY`)
+
+## 1. Define the task and agents
+
+Start by configuring the coding [agents](/glossary#agents) your users run in `reeval.config.ts`. Running more than one harness confirms that a fix improves your product broadly rather than fitting one model.
+
+`reeval.config.ts`
+
+```ts
+import { defineConfig } from 'reeval'
+import { claudeCode, cursor } from 'reeval/agent'
+
+export default defineConfig({
+  include: ['evals/**/*.eval.ts'],
+  agents: [
+    cursor({ model: 'composer-2.5' }),
+    claudeCode({ model: 'claude-sonnet-5-5' }),
+  ],
+  timeout: '15m',
+})
+```
+
+Next, write a [task](/glossary#task) that mirrors what a developer asks an agent to build. Keep the prompt natural and run your project's own checks with `c.exec()`.
+
+`evals/checkout.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { hasFile, succeeded } from 'reeval/graders'
+
+export default defineEval({
+  graders: [
+    hasFile('src/routes/checkout.ts'),
+    succeeded('pnpm test'),
+  ],
+  async task(c) {
+    await c.send('Add a Stripe checkout endpoint and verify it with the test suite.')
+    await c.exec('pnpm test')
+  },
+})
+```
+
+## 2. Isolate the environment and broker secrets
+
+Create a shared [environment](/glossary#environment) so every [trial](/glossary#trial) starts from the exact same repository state and toolchain. Declare API credentials with `secret.fromEnv()` and list the allowed `hosts` so the host proxy injects the real key only on outbound requests to those hosts.
+
+`evals/environments.ts`
+
+```ts
+import { defineEnvironment } from 'reeval'
+import { docker } from 'reeval/sandbox'
+
+export const billingBaseline = defineEnvironment('baseline', ({ git, secret }) => ({
+  sandbox: docker({ from: 'node:24-slim' }),
+  workspace: git('github:acme/billing-starter', { ref: 'main' }),
+  env: {
+    STRIPE_TEST_KEY: secret.fromEnv('STRIPE_TEST_KEY', {
+      hosts: ['api.stripe.com'],
+    }),
+  },
+  setup: ['pnpm install --frozen-lockfile'],
+}))
+```
+
+> **Good to know:** `egress` defaults to `'proxy'` during both `setup` and `agent` phases. Credentials declared with `secret.fromEnv(..., { hosts })` never appear in container files or agent tool output.
+
+## 3. Grade trials and repeat for reliability
+
+Coding agents are non-deterministic, so a single passing trial hides flaky failures. Set `trials: 4` (or higher) and combine deterministic [graders](/glossary#graders) with a `judge()` grader when code quality matters alongside passing tests.
+
+`evals/checkout-graded.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { hasFile, judge, succeeded } from 'reeval/graders'
+import { billingBaseline } from './environments.ts'
+
+export default defineEval({
+  environment: billingBaseline,
+  trials: 4,
+  graders: [
+    hasFile('src/routes/checkout.ts'),
+    succeeded('pnpm test'),
+    judge('Does the checkout handler validate webhook signatures and avoid hardcoded secrets?', {
+      answers: ['good', 'okay', 'poor'],
+      inputs: { diff: true },
+      score: { good: 1, okay: 0.5, poor: 0 },
+    }),
+  ],
+  async task(c) {
+    await c.send('Add a Stripe checkout endpoint and verify it with the test suite.')
+    await c.exec('pnpm test')
+  },
+})
+```
+
+With multiple trials, `reeval` adds `pass^3` (probability that 3 consecutive trials all pass) and `pass@3` (probability that at least 1 of 3 trials passes) to the output table. High `pass@3` paired with low `pass^3` signals an inconsistent developer experience that your docs, SDK types, or skills can stabilize.
+
+## 4. Inspect failing trajectories
+
+When trials fail, inspect the recorded [trajectory](/glossary#trajectory) before changing your product.
+
+`Terminal`
+
+```bash
+npx reeval show --md
+npx reeval explain
+```
+
+- `npx reeval show` prints the run summary, per-trial failure reasons, and grader breakdowns (add `--md` for Markdown or `--json` for raw records).
+- `npx reeval explain` summarizes why trials failed across cells using your configured `explain.model` (or pass `--context` to print the digest without calling a model).
+
+If you discover that a grader was too strict or missed an edge case, edit the grader and run `npx reeval regrade` to re-score the recorded trials without paying to run the coding agents again:
+
+`Terminal`
+
+```bash
+npx reeval regrade --yes
+```
+
+## 5. Compare a product variant against the baseline
+
+Once you draft a fix, such as an agent skill, updated `AGENTS.md` rules, or an improved SDK helper, layer it onto the baseline with `.extend()` and run both sides under `compare: { baseline, variants }`.
+
+`evals/checkout-compare.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { hasFile, succeeded, usedSkill } from 'reeval/graders'
+import { billingBaseline } from './environments.ts'
+
+const withSkill = billingBaseline.extend('with-skill', ({ skill }) => ({
+  skills: [skill.local('./skills/acme-billing')],
+}))
+
+export default defineEval({
+  compare: {
+    baseline: billingBaseline,
+    variants: [withSkill],
+  },
+  trials: 4,
+  graders: [
+    hasFile('src/routes/checkout.ts'),
+    succeeded('pnpm test'),
+    usedSkill('acme-billing'),
+  ],
+  async task(c) {
+    await c.send('Add a Stripe checkout endpoint and verify it with the test suite.')
+    await c.exec('pnpm test')
+  },
+})
+```
+
+> **Good to know:** When `trials` is omitted on a `compare` evaluation without `cases`, `reeval` defaults to `4` trials per side, the minimum sample size whose 95% Newcombe-Wilson confidence interval can detect statistical [lift](/glossary#lift).
+
+Run the comparison with `npx reeval run`:
+
+`Terminal`
+
+```bash
+npx reeval run evals/checkout-compare.eval.ts
+```
+
+Example output with `cursor({ model: 'composer-2.5' })`:
+
+```text
+· checkout-compare
+  variant     pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
+  baseline    0% (0/4)    0%         0%      0%      6            34.2s       28.1k         –
+  with-skill  100% (4/4)  100%       100%    100%    4            21.5s       16.4k         $0.04        +100 pts · helped
+
+1 eval
+```
+
+## 6. Graduate to a CI gate
+
+After a variant proves reliable, promote the evaluation to a gated check with `passRate()` or `minLift()`, and separate fast PR runs from deeper nightly runs using `defineSuite`.
+
+`reeval.config.ts`
+
+```ts
+import { defineConfig, defineSuite, passRate } from 'reeval'
+import { claudeCode, cursor } from 'reeval/agent'
+
+export default defineConfig({
+  include: ['evals/**/*.eval.ts'],
+  agents: [
+    cursor({ model: 'composer-2.5' }),
+    claudeCode({ model: 'claude-sonnet-5-5' }),
+  ],
+  gate: passRate(0.75),
+  defaultSuite: { ci: 'pr' },
+  suites: [
+    defineSuite('pr', { maxTrials: 1, compare: false, budget: { trials: 20 } }),
+    defineSuite('nightly', {
+      trials: 4,
+      record: 'always',
+      budget: { trials: 80, duration: '2h' },
+    }),
+  ],
+})
+```
+
+Wire the official GitHub Action into your workflow so pull requests record results, post a Markdown diff (`reeval diff --md`), and fail on regressions or failed gates.
+
+`.github/workflows/evals.yml`
+
+```yaml
+name: evals
+
+on:
+  pull_request:
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: reeval-ai/reeval/.github/actions/reeval@main
+        with:
+          suite: pr
+          fail-on-regression: true
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+## Next steps
+
+- Review the four core primitives in [Overview](/getting-started/overview).
+- Revisit installation and local setup in [Quickstart](/getting-started/quickstart).
+- Check canonical definitions for every primitive and metric in the [Glossary](/glossary).
