@@ -49,7 +49,7 @@ A command that takes a run accepts `latest`, `latest~N`, a run id or its prefix,
 
 ## `reeval doctor`
 
-`reeval doctor` checks your setup and prints fixes.
+`reeval doctor` checks your setup and prints fixes. It exits `0` when no check fails and `1` when one does. A warning, such as a missing `explain` model key, does not fail it.
 
 | Option | Description |
 | --- | --- |
@@ -193,7 +193,7 @@ It takes the same `--ui`, `--log-order`, `--log-prefix`, and `--output-logs` opt
 | `--skip-secret-scan` | Record despite secret scan findings. |
 | `-s`, `--suite <name>` | The suite whose history store to use. |
 
-> **Good to know:** `reeval run` records a run to `.reeval/runs`. `reeval record`, `--record`, or the config's `record` option copies it to the history folder that `show`, `diff`, `history`, and `explain` read.
+> **Good to know:** `reeval run` writes each run to `.reeval/runs`, where `show`, `diff`, and `explain` find it. `reeval record`, `--record`, or the config's `record` option copies it to the history folder, which `regrade` and `history` read. `history --all` also lists unrecorded runs.
 
 ## `reeval checkout`
 
@@ -235,7 +235,7 @@ npx reeval checkout latest ../checkout-run
 
 ## `reeval explain`
 
-`reeval explain [run]` explains a run with a language model. The model comes from the config's [`explain`](/api-reference/config#explain) option, else the judge's model when it is a language model.
+`reeval explain [run]` explains a run with a language model. The model comes from the config's [`explain`](/api-reference/config#explain) option, else the judge's model unless it is a `typesafe-ai/*` model. The model's provider reads its own key, such as `GOOGLE_GENERATIVE_AI_API_KEY` for the `google/gemini-3.8-flash` that `init` sets.
 
 | Option | Description |
 | --- | --- |

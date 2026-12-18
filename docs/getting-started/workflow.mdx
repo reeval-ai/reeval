@@ -11,7 +11,7 @@ Turn real coding-agent failures into verified product improvements across six re
 - API keys for the agents, the judge, and the project under test, in your shell or `.env.local`
 - A committed lockfile for the CI gate in step 6, plus `packageManager` in `package.json` for a `pnpm` project
 
-The keys are `CURSOR_API_KEY` and `ANTHROPIC_API_KEY` for the agents, `TYPESAFE_AI_API_KEY` for the judge, and `STRIPE_TEST_KEY` for the project under test.
+The keys are `CURSOR_API_KEY` and `ANTHROPIC_API_KEY` for the agents, `TYPESAFE_AI_API_KEY` for the judge, and `STRIPE_TEST_KEY` for the project under test. The project, `github:acme/billing-starter`, and its Stripe key are illustrative: substitute your own repository and the secrets its tests need.
 
 ## 1. Define the task and agents
 
@@ -35,7 +35,7 @@ export default defineConfig({
 })
 ```
 
-The `judge` model answers the `judge()` grader in step 3, with `TYPESAFE_AI_API_KEY`. The `explain` model writes the run explanations in step 4, with `ANTHROPIC_API_KEY`. Both run on your machine, outside the sandbox.
+The `judge` model answers the `judge()` grader in step 3, with `TYPESAFE_AI_API_KEY`. To judge with the Anthropic key the agents already use, set `judge: { model: 'anthropic/claude-sonnet-5-5' }` instead; [`judge()`](/api-reference/graders#judge) lists the models that can judge. The `explain` model writes the run explanations in step 4, with `ANTHROPIC_API_KEY`. Both run on your machine, outside the sandbox.
 
 Next, write a [task](/glossary#task) that mirrors what a developer asks an agent to build. Keep the prompt natural and run your project's own checks with `c.exec()`.
 
@@ -56,6 +56,8 @@ export default defineEval({
   },
 })
 ```
+
+Don't run it yet. With no environment, the task starts in an empty workspace, so `pnpm test` has no project to test. Step 2 gives it one.
 
 ## 2. Isolate the environment and broker secrets
 
@@ -159,7 +161,7 @@ npx reeval explain
 
 `show` takes `--md` for Markdown or `--json` for the raw record, and `explain --context` prints the digest without calling a model.
 
-If you discover that a grader was too strict or missed an edge case, edit the grader and run `npx reeval regrade` to re-score the recorded trials without paying to run the coding agents again. `regrade` reads only the history folder, and a local run isn't recorded by default, so record the run first:
+If you discover that a grader was too strict or missed an edge case, edit the grader and run `npx reeval regrade` to re-score the recorded trials without paying to run the coding agents again. A passing trial keeps no trajectory by default, so `regrade` re-scores it only for graders that read the diff, files, or commands, such as `succeeded()` and the `judge()` here. `regrade` reads only the history folder, and a local run isn't recorded by default, so record the run first:
 
 `Terminal`
 
@@ -211,7 +213,9 @@ export default defineEval({
 npx reeval run checkout
 ```
 
-The summary adds a row per variant and a `vs baseline` column with the pass-rate difference in percentage points. The terminal labels it `helped`, `made it worse`, or `same` from the observed pass rates, at any sample size. `-v` prints the 95% confidence interval of the [lift](/glossary#lift), which compares mean scores, so this evaluation's partial judge scores count toward it. The run's `summary.md` and `reeval diff --md` label the lift from that interval instead: `Helped`, `Made worse`, `Within noise`, or `Too few trials` when either side counted fewer than 4 trials. See [Comparing variants](/guides/comparing-variants) for captured output.
+The summary adds a row per variant and a `vs baseline` column with the pass-rate difference in percentage points. The terminal labels it `helped`, `made it worse`, or `same` from the observed pass rates, at any sample size.
+
+`-v` prints the 95% confidence interval of the [lift](/glossary#lift), which compares mean scores, so this evaluation's partial judge scores count toward it. The run's `summary.md` and `reeval diff --md` label each variant from an interval on the pass rates instead, as `Helped`, `Made worse`, `Within noise`, or `Too few trials`. See [Comparing variants](/guides/comparing-variants) for captured output.
 
 > **Good to know:** This evaluation sets `trials: 5`, so each side runs 5 trials. A `compare` without `trials` runs 4 per side, the fewest at which the report can label a lift `Helped` or `Made worse`. See [Statistics](/architecture/statistics).
 

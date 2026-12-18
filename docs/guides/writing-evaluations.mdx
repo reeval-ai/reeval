@@ -3,11 +3,11 @@ title: Writing evaluations
 description: Define a task for a coding agent, check what it did, and run it across cases.
 ---
 
-An evaluation is one file that holds a task for a coding agent and the checks that score it. `reeval` runs the task in an isolated sandbox for every [trial](/glossary#trial), then grades the result.
+An evaluation is one file that holds a task for a coding agent and the graders that score it. `reeval` runs the task in an isolated sandbox for every [trial](/glossary#trial), then grades the result.
 
 ## Prerequisites
 
-You need a project with a `reeval.config.ts` and a coding agent configured, as in the [Quickstart](/getting-started/quickstart).
+You need a project with a `reeval.config.ts` and a coding agent configured, as in the [Quickstart](/getting-started/quickstart). The examples run commands such as `npx tsc --noEmit`, so they assume an [environment](/guides/environments) that holds your project.
 
 ## Default behavior
 

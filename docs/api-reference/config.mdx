@@ -55,7 +55,7 @@ Every option is optional.
 | `agents` | `Agent \| Agent[]` | `cursor({ model: 'composer-2.5' })` | The agents every evaluation runs on, unless it names its own. See [Agents](/api-reference/agents). |
 | `sandbox` | Sandbox descriptor | `docker()` | The machine used when the resolved environment sets no `sandbox`. See [Sandboxes](/api-reference/sandboxes). |
 | `environment` | `Environment \| Environment[]` | None | What an evaluation runs in when it names no environment and has no `compare`. A list makes a cell for each. |
-| `trials` | `number \| { count?, passK?, estimator? }` | A `compare` with variants runs 4 a side, or 1 per case when it has `cases`; anything else runs once | Trials per cell, and the `k` and estimator for `pass^k` and `pass@k`. |
+| `trials` | `number \| { count?, passK?, estimator? }` | A `compare` with variants runs 4 a side, or 1 per case when it has two or more `cases`; anything else runs once | Trials per cell, and the `k` and estimator for `pass^k` and `pass@k`. |
 | `minScore` | `number` | `1` | A trial passes when its score is at least this value, from `0` to `1`. |
 | `gate` | `GateOption` | `false` | The gate for an evaluation that sets none. See [Gates and suites](/api-reference/gates-and-suites). |
 | `env` | `Record<string, string \| Secret>` | None | Variables and secrets for the sandbox, merged by name down the cascade. |
@@ -122,7 +122,7 @@ Import the factories from `reeval/gateway`.
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `store` | `local(options?) \| s3(options)` | `local()` | Where recorded runs are kept. |
-| `artifacts` | `'all' \| 'evidence' \| 'failures' \| 'none'` | `'failures'` | Which trials keep their artifacts next to the run. The setup log and each `c.exec` log count as a trial's artifacts. |
+| `artifacts` | `'all' \| 'evidence' \| 'failures' \| 'none'` | `'evidence'` | Which trials keep their artifacts next to the run. The setup log and each `c.exec` log count as a trial's artifacts. Under `'evidence'`, a passing trial keeps its diff, captures, `c.exec` results, and final workspace, and drops its trajectory, setup log, check logs, and judge input. |
 | `debug` | `'none' \| 'requests' \| 'all'` | `'none'` | The debug data uploaded with a run to a remote store: its gateway requests (`requests.ndjson`, which holds prompts and responses), or all of it (`debug.log` and `trace.ndjson` too). It is scanned for secrets first. A `local()` store takes `'none'` only. |
 | `archive` | `boolean` | `false` | Also writes each recorded run as one zip, `<runId>.zip`, beside its record. `local()` only. |
 | `debugArchive` | `boolean` | `false` | Also writes each recorded run's debug data as `.reeval/debug/<runId>.zip`. It is never committed with the history. `local()` only. |
@@ -158,7 +158,7 @@ An `s3()` store works with any S3-compatible bucket, such as AWS S3, Cloudflare 
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `model` | `string \| FakeExplainModel` | The judge's model, when it is a language model | A `'provider/model'` string such as `'google/gemini-3.8-flash'`, or a fake from `reeval/judge`. |
+| `model` | `string \| FakeExplainModel` | The judge's model, unless it is a `typesafe-ai/*` model | A `'provider/model'` string such as `'google/gemini-3.8-flash'`, whose provider reads its own key (`GOOGLE_GENERATIVE_AI_API_KEY` here), or a fake from `reeval/judge`. |
 | `instructions` | `string` | None | Added to the prompt, such as "Fewer tool calls count as a win." |
 | `maxInputTokens` | `number` | `20000` | The digest's cap. Evidence is dropped, lowest priority first, to fit. |
 | `maxOutputTokens` | `number` | `32000` | The most tokens the model may answer with, reasoning included. |

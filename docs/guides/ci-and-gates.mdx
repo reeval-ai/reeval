@@ -3,7 +3,7 @@ title: Gating CI
 description: Fail a build when agent success drops, with gates, suites for pull requests and nightly runs, and the GitHub Action.
 ---
 
-A [gate](/glossary#gate) is a pass or fail rule on an evaluation's results. With gates and the `reeval` GitHub Action, every pull request runs a small set of evaluations and fails when a gated evaluation that passes on the branch it targets fails on the pull request.
+A [gate](/glossary#gate) is a pass or fail rule on an evaluation's results. With gates and the `reeval` GitHub Action, every pull request runs a small set of evaluations and fails on a regression: a gated evaluation that passed in the baseline run and fails now, or a new or changed gated evaluation that fails.
 
 ## Prerequisites
 
@@ -39,6 +39,7 @@ import { defineEval, passRate } from 'reeval'
 import { hasFile, succeeded } from 'reeval/graders'
 
 export default defineEval({
+  tags: ['smoke'],
   trials: 5,
   gate: passRate(0.8),
   graders: [hasFile('src/routes/checkout.ts', /createCheckoutSession/), succeeded('typecheck')],
@@ -49,7 +50,7 @@ export default defineEval({
 })
 ```
 
-Pass a list to require several gates at once. A list is an AND: `gate: [passRate(0.8), minLift(0.1)]`. `gate: false` reports without gating.
+The `smoke` tag puts this evaluation in the `pr` suite below. Pass a list to require several gates at once. A list is an AND: `gate: [passRate(0.8), minLift(0.1)]`. `gate: false` reports without gating.
 
 > **Good to know:** A gate compares each cell's observed pass rate with its bar, with no interval, and must hold in every cell. At 5 trials, `passRate(0.8)` fails an agent that truly passes 90% of trials 8% of the time per cell, and at 8 trials 19%, so set the bar below the rate you expect.
 
@@ -83,7 +84,11 @@ export default defineConfig({
 })
 ```
 
-The `pr` suite runs one trial per cell and adds `allPass()`, so every evaluation it runs is gated. An ungated evaluation never counts as a regression. On a pull request, the Action fails on a regression, not on a failed gate: a gated evaluation that passed in the baseline run and fails now, or a new or changed gated evaluation that fails. With one trial per cell, a regression can be noise, so rerun it before you act on it. The `nightly` suite runs 8 trials and gates on `passRate(0.8)`.
+The `pr` suite runs one trial per cell and adds `allPass()`, so every evaluation it runs is gated. An ungated evaluation never counts as a regression. Its `compare: false` drops the variants, so `allPass()` applies to the baseline of a `compare` evaluation, and a baseline expected to fail without the change fails the gate.
+
+On a pull request, the Action fails on a regression, not on a failed gate. With one trial per cell, a regression is often noise: for an agent that truly passes 90% of trials, each gated evaluation shows a false regression on about 9% of pull requests, and 10 of them on about 61%. Rerun a regression before you act on it.
+
+The `nightly` suite runs 8 trials and gates on `passRate(0.8)`. For an agent that truly passes 90% of trials, that bar fails a cell 19% of the time, so a nightly with 10 cells goes red on about 87% of nights with no real change. Lower the bar or raise `trials` to fit the rate you expect: at 10 trials, `passRate(0.7)` fails such a cell about 1% of the time.
 
 A suite narrows what runs and adds gates. It does not carry infrastructure settings such as the sandbox or egress policy, which stay in the config. A suite takes these fields:
 
@@ -146,7 +151,7 @@ The inputs you are most likely to set:
 
 See the [GitHub Action reference](/api-reference/cli#github-action) for every input.
 
-> **Good to know:** The Action passes the run's id to `reeval diff`, so the comparison is always between this run and its baseline. When a pull request changes the agent configuration, an environment, or a grader, `reeval diff` reports that it cannot compare instead of guessing. See [Inspecting results](/guides/inspecting-results).
+> **Good to know:** The Action passes the run's id to `reeval diff`, so the comparison is always between this run and its baseline. When a pull request changes something that decides what an evaluation measures, such as the agent configuration, the agent CLI version, the image, an environment, the judge, a grader, or the evaluation's own code or cases, `reeval diff` reports that it cannot compare instead of guessing. See [Inspecting results](/guides/inspecting-results).
 
 ## Run nightly
 

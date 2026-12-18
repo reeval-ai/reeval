@@ -96,14 +96,16 @@ with-skill       100% (4/4)  100%       100%    100%    –            122ms    
   difference +100 points, 95% interval +31…+100
 ```
 
-The interval is on the mean score, so with several graders it can sit apart from the pass-rate difference beside it.
+The interval is on the mean score, the one `minLift()` gates on, so with several graders it can sit apart from the pass-rate difference beside it.
 
-The run's `summary.md` and `reeval diff --md` label the lift from that interval instead:
+The run's `summary.md` and `reeval diff --md` label each variant from a 95% interval on the pass-rate difference instead, built from pass counts:
 
 - `Helped`: the interval sits above zero.
 - `Made worse`: the interval sits below zero.
 - `Within noise`: the interval includes zero.
 - `Too few trials`: either side counted fewer than 4 trials, even when the interval excludes zero.
+
+When every trial scores 0 or 1, the two intervals are the same. With partial scores, the label and `minLift()` can disagree; [Statistics](/architecture/statistics#lift-between-a-baseline-and-a-variant) lists which interval each output uses.
 
 With 4 trials per side and trials that score 0 or 1, the interval excludes zero only for large effects: the variant passes 4 of 4 while the baseline passes at most 1, or it passes 3 of 4 while the baseline passes none. Raise `trials` to detect smaller effects.
 
@@ -135,7 +137,7 @@ export default defineEval({
 })
 ```
 
-Each variant gets its own row and lift. Variants are not compared with each other, only with the baseline.
+Each variant gets its own row and lift against the baseline. With two or more variants, `summary.md` adds pairwise contrasts that also compare the variants with each other on pass rate. Gates compare each variant with the baseline only.
 
 ## Hold several agents constant
 

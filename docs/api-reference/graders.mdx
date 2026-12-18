@@ -41,6 +41,8 @@ A grader's grade turns into a score from `0` to `1`. A built-in has a natural pa
 
 A trial passes when its score is at least `minScore` (default `1`). A failing trial keeps its score, which counts toward the mean score that [lift](/glossary#lift) compares. See [`defineEval`](/api-reference/define-eval).
 
+A grader that throws, or whose `score` throws or returns a value outside `[0, 1]`, scores `0` and records the error. With a `weight` above `0`, that fails the trial at the default `minScore`, even when the grader is not `required`. A judge whose provider is down or times out makes the trial an infrastructure error instead, which leaves the pass rate's denominator.
+
 ## Built-in graders
 
 Every built-in takes a final options object, `BuiltinOptions<Grade>`: `{ name?, weight?, required?, score? }`. `name` replaces the default name, which tells two graders of one kind apart in one evaluation. `score` receives the grade that the table lists. `turns`, `tokens`, `cost`, and `duration` only record, so they cannot be `required` unless they set `score`.
@@ -86,7 +88,7 @@ function judge<C = unknown>(
 | `answers` | `readonly string[]` | Yes or no | The answers the judge picks from. The grade is the chosen answer. |
 | `score` | `Record<string, number>` | `true` is `1` and `false` is `0` for a yes or no question | Each answer's score in `[0, 1]`. With several models, the mean of theirs. Without it, answers have no score. |
 | `reference` | `string \| HostFile \| Record<string, HostFile> \| ((item: Case<C>) => …)` | None | A gold answer shown only to the judge, read on the host. A function reads the trial's case. |
-| `model` | `JudgeModel` | The evaluation's or config's `judge.model` | A decision model's `'provider/model'` string, such as `'typesafe-ai/jev-1.14.0'`, which `reeval/judge` exports as `RECOMMENDED_JUDGE_MODEL`, or `'google/gemini-decision-1'`, or `fakeJudge()` from `reeval/judge`. A language model such as `'google/gemini-3.8-flash'` is refused. |
+| `model` | `JudgeModel` | The evaluation's or config's `judge.model` | A `'provider/model'` string for a model that can answer decisions, or `fakeJudge()` from `reeval/judge`. That is `'typesafe-ai/jev-1.14.0'`, which `reeval/judge` exports as `RECOMMENDED_JUDGE_MODEL`, any `anthropic/*` model on `direct()`, or another vendor's decision model, such as `'google/gemini-decision-1'` or `'openai/gpt-6-luna'`. Another language model, such as `'google/gemini-3.8-flash'`, is refused when the judge is called, after the agent's turn has run. |
 | `models` | `readonly JudgeModel[]` | None | Several models, each answering. The grade is their answers in this order. |
 | `name` | `string` | `judge:<question>` | The grader's name. A long question is cut at 80 characters and ends in a hash of it. |
 | `weight` | `number` | `1` | The grader's share of the trial's score. |
@@ -259,7 +261,7 @@ The `c` argument to `grade` is a `GraderContext<C>`: the trial as it ended, from
 
 ## Good to know
 
-- Changing a grader and running [`reeval regrade`](/api-reference/cli#reeval-regrade) re-scores recorded trials without running the agents again.
+- Changing a grader and running [`reeval regrade`](/api-reference/cli#reeval-regrade) re-scores recorded trials that kept what the grader reads.
 - A grader's fingerprint includes its code and data, so bump `revision` for a change they do not show.
 - A built-in with no `score` function is plain data that a YAML config can list, while a `defineGrader` grader needs a TypeScript config.
 - The config's `graders` run on every evaluation, beside the evaluation's own.

@@ -9,7 +9,7 @@ description: How reeval expands an evaluation into cells and trials, schedules t
 
 ### The experiment cube
 
-An evaluation fans out along three axes. The harness (agent) and environment axes make up a cell, and `trials` repeats each cell.
+An evaluation fans out along three axes: agents, environments, and trials. An agent and an environment, on the sandbox the environment runs in, make up a cell, and `trials` repeats each cell.
 
 ```text
 evaluation: evals/checkout.eval.ts
@@ -57,8 +57,8 @@ main process                         worker (one per evaluation file)
 
 A lease names the resources a trial needs, each with its own limit. The run's concurrency caps the trials in flight. A sandbox provider's `maxConcurrent` and an agent's `maxConcurrent` each add a cap of their own on top of that. Among the trials that can start, the scheduler picks in this order:
 
-1. The rest of a run already started, meaning the other cells of the same evaluation and trial number, so a baseline and its variants run close together.
-2. The evaluation with the fewest runs started, so every evaluation reports a first result early.
+1. The other cells of an evaluation and trial number already started, so a baseline and its variants run close together.
+2. The evaluation with the fewest trial numbers started, so every evaluation reports a first result early.
 3. The lower trial number, then file, registration order, and cell.
 
 Concurrency comes from `--concurrency`, then `REEVAL_CONCURRENCY`, then `concurrency` in `defineConfig`. When none is set, the default is the smallest of 8, the CPU count, and the gigabytes of memory where the sandboxes run:
@@ -109,7 +109,7 @@ How a level combines with the one before it depends on the option:
 | `minScore`, `timeout`        | The narrowest level that sets one wins.                                                                     |
 | `gate`                       | The evaluation's gates and the suite's gates both apply. A suite's `gate: false` turns them all off.       |
 
-An evaluation that sets `pin: ['agents', 'trials', 'compare']` keeps those options when a suite would narrow them. When no level sets `trials`, a compare with variants runs 4 trials per side, or 1 per case when it has `cases`, and anything else runs 1.
+An evaluation that sets `pin: ['agents', 'trials', 'compare']` keeps those options when a suite would narrow them. When no level sets `trials`, a compare with variants runs 4 trials per side, or 1 per case when it has two or more `cases`, and anything else runs 1.
 
 A named environment overrides the `sandbox` option as a whole. An environment's `sandbox`, including its `.extend()` parent's, beats the cascaded `sandbox`, and a config-level environment's sandbox is not inherited by an environment you name.
 

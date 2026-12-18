@@ -119,7 +119,7 @@ npx reeval diff --fail-on-regression
 
 `--fail-on-regression` exits `1` when a gated evaluation got worse, so a script or CI job can stop on it. `--md` prints Markdown for a pull request comment, and `-v` adds lift, effort, and variant comparisons.
 
-`reeval diff` compares only runs that measure the same thing. When the agent configuration, an environment, or a grader differs between the two runs, it says so instead of reporting a difference:
+`reeval diff` compares only runs that measure the same thing. When something that decides what an evaluation measures differs between the two runs, such as the agent configuration, the agent CLI version, the image, an environment, the judge, a grader, or the evaluation's own code or cases, it says so instead of reporting a difference:
 
 ```text
 can't compare    checkout
@@ -132,7 +132,7 @@ Change one thing at a time between runs you plan to compare.
 
 ## Score recorded trials again
 
-Graders read stored trials, so a changed grader can score old trials without running the agent again. `reeval regrade` shows what it would recompute, then writes new grades beside the run.
+Graders read stored trials, so a changed grader can score old trials without running the agent again, as long as the run kept what the grader reads. `reeval regrade` shows what it would recompute, then writes new grades beside the run.
 
 `Terminal`
 
@@ -161,11 +161,13 @@ has-file:src/routes/checkout.ts  4/8 → 4/8 passed
 trials                           4/8 → 4/8 passed
 ```
 
+At the default `history.artifacts: 'evidence'`, a passing trial keeps no trajectory. `regrade` skips such trials for a custom grader, a trajectory built-in such as `usedSkill` or `calledTool`, or a judge that reads the trajectory, and counts them under `can't be regraded`. So it can turn a recorded fail into a pass but not a recorded pass into a fail. Record with [`artifacts: 'all'`](/api-reference/config#history) to regrade every trial.
+
 By default `regrade` covers each evaluation's latest recorded run. Narrow it with `--grader <name>` or `--tag <tag>`, and widen it with `--since 30d`. `reeval show --regrades` lists a run's regrades, and `reeval diff` and `reeval history` read the regraded grades unless you pass `--original`.
 
 ## Ask a model to explain a run
 
-`reeval explain` sends a digest of a run, and of the earlier run it compares with, to a model, and prints why trials failed and what changed. It uses the model in the `explain` key of `reeval.config.ts`, or the judge's model when that is a language model.
+`reeval explain` sends a digest of a run, and of the earlier run it compares with, to a model, and prints why trials failed and what changed. It uses the model in the `explain` key of `reeval.config.ts`, or the judge's model unless it is a `typesafe-ai/*` model.
 
 `Terminal`
 

@@ -35,7 +35,9 @@ With `--bare`, `init` writes three files and installs `reeval`:
 
 ## Configure your agent
 
-`reeval.config.ts` sets the default [agents](/glossary#agents), file discovery globs, and timeout for every [evaluation](/glossary#evaluation) in the repository. By default, `reeval` discovers `evals/**/*.eval.ts`, isolates trials in `docker()`, and sets a `15m` per-trial timeout. The generated file also sets suites and an `explain` model. The agent is the part a first run needs, so you can replace the generated file with this smaller config. If you keep the generated file, `doctor` warns until the `explain` model's key is set:
+`reeval.config.ts` sets the default [agents](/glossary#agents), file discovery globs, and timeout for every [evaluation](/glossary#evaluation) in the repository. By default, `reeval` discovers `evals/**/*.eval.ts`, isolates trials in `docker()`, and sets a `15m` per-trial timeout.
+
+The generated file also sets the `pr` and `nightly` suites and an `explain` model, `google/gemini-3.8-flash`, which reads `GOOGLE_GENERATIVE_AI_API_KEY`. A first run needs only the agent, so either keep the generated file or replace it with this smaller config. With the generated file and no Google key, `doctor` warns but does not fail:
 
 `reeval.config.ts`
 
@@ -49,6 +51,10 @@ export default defineConfig({
   timeout: '15m',
 })
 ```
+
+`claude-sonnet-5` is the model `init` pins for Claude Code. Other pages use `claude-sonnet-5-5`, and both work.
+
+> **Good to know:** To run trials in Podman, import `podman` from `reeval/sandbox` and set `sandbox: podman()` in the config. `doctor` checks Podman, and `run` uses it, only when the config names `podman()`.
 
 ## Write your first evaluation
 
@@ -114,7 +120,7 @@ Then run `npx reeval doctor` before your first [run](/glossary#run) to check Nod
 npx reeval doctor --online
 ```
 
-On a new machine, `doctor` reports the Claude Code sandbox image as not built and exits `1`. In a terminal, it then asks whether to build the image now. Answer `y`, or run `npx reeval image build` first, and then run `npx reeval doctor` again.
+On a new machine, `doctor` reports the Claude Code sandbox image as not built and exits `1`. That failure does not block a run, because `reeval run` pulls or builds the image itself. In a terminal, `doctor` then asks whether to build the image now. Answer `y`, or run `npx reeval image build` first, and then run `npx reeval doctor` again.
 
 ## Run the evaluation
 
@@ -147,6 +153,8 @@ Each column reports one dimension of agent performance:
 - `time (med)`: the median agent time per trial.
 - `tokens (med)`: the median token consumption per trial.
 - `cost / pass`: the effective spend per passing trial.
+
+The run is written to `.reeval/runs`. Run `npx reeval show` to see each trial's grades and why a trial failed.
 
 > **Good to know:** By default, a non-comparison evaluation runs `1` trial per [cell](/glossary#cell) and has no [gate](/glossary#gate), so `npx reeval run` exits `0` even when a trial fails. Increase `trials` to measure reliability and add a gate when you are ready to enforce pass criteria in CI.
 
