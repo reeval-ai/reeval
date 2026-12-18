@@ -4,8 +4,8 @@
 // it. A command reads only the keys it needs (`env.ts`), after the shell, `.env.local` and `.env`.
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { UsageError } from '../errors.ts'
 import { readableKeys } from '../view/record.ts'
@@ -35,7 +35,10 @@ const keyAccount = (provider: string) => `api-key:${provider}`
 /** `keys.json` in reeval's config directory. */
 export const keysPath = (env: NodeJS.ProcessEnv = process.env) => join(configDir(env), 'keys.json')
 
-/** How long a write waits for another one's lock, and how old a lock is when its writer is gone. */
+/**
+ * How long a write waits for another one's lock, and how old a lock or a claim on one is before
+ * its writer can be gone.
+ */
 const LOCK_WAIT_MS = 30_000
 const LOCK_STALE_MS = 60_000
 
@@ -95,13 +98,37 @@ async function writeKeys(doc: KeysFile, env: NodeJS.ProcessEnv): Promise<void> {
   else await rm(keysPath(env), { force: true })
 }
 
+const tooOld = (info: { mtimeMs: number }) => Date.now() - info.mtimeMs > LOCK_STALE_MS
+
+/** Whether the process a lock names is running: a writer that is only slow keeps its lock. */
+async function writerRuns(lock: string): Promise<boolean> {
+  const pid = Number.parseInt(await readFile(lock, 'utf8').catch(() => ''), 10)
+  if (!(pid > 0)) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
 /** A lock file as it is now, without following a link: `stale` when its writer is gone. */
 async function lockState(lock: string): Promise<{ id: string; stale: boolean } | null> {
   const info = await lstat(lock).catch(() => null)
   if (!info) return null
   return {
     id: `${info.ino}-${info.mtimeMs}`,
-    stale: !info.isFile() || Date.now() - info.mtimeMs > LOCK_STALE_MS,
+    stale: !info.isFile() || (tooOld(info) && !(await writerRuns(lock))),
+  }
+}
+
+/** Removes each claim a writer that is gone left on a lock, whether or not that lock is still there. */
+async function dropOldClaims(lock: string): Promise<void> {
+  const dir = dirname(lock)
+  for (const name of await readdir(dir)) {
+    if (!name.startsWith(`${basename(lock)}.`)) continue
+    const info = await lstat(join(dir, name)).catch(() => null)
+    if (info && tooOld(info)) await rm(join(dir, name), { force: true })
   }
 }
 
@@ -109,7 +136,8 @@ async function lockState(lock: string): Promise<{ id: string; stale: boolean } |
  * Puts this process's lock in place of one whose writer is gone. `seen` is that lock, as its
  * inode and time: the claim's name has it, so one process alone replaces a given lock, and only
  * while it is still the lock. The claim becomes the lock, so the lock is never absent for a third
- * process to create.
+ * process to create. `dropOldClaims` can remove a claim just made in place of an old one, so two
+ * processes can hold one claim: whichever of them moves it, the lock is the one's that wrote it.
  */
 async function takeOver(lock: string, seen: string, owner: string): Promise<boolean> {
   const claim = `${lock}.${seen}`
@@ -121,8 +149,10 @@ async function takeOver(lock: string, seen: string, owner: string): Promise<bool
   }
   try {
     if ((await lockState(lock))?.id !== seen) return false
-    await rename(claim, lock)
-    return true
+    await rename(claim, lock).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+    })
+    return (await readFile(lock, 'utf8').catch(() => null)) === owner
   } finally {
     await rm(claim, { force: true })
   }
@@ -135,6 +165,7 @@ async function locked<T>(env: NodeJS.ProcessEnv, change: () => Promise<T>): Prom
   await mkdir(dirname(lock), { recursive: true, mode: 0o700 })
   const deadline = Date.now() + LOCK_WAIT_MS
   for (;;) {
+    await dropOldClaims(lock)
     try {
       await writeFile(lock, owner, { flag: 'wx', mode: 0o600 })
       break

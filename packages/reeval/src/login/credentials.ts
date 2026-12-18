@@ -3,10 +3,9 @@
 // where the token is; the token itself is in the OS keychain when there is one, and only in the
 // file (mode 0600) when there isn't.
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { UsageError } from '../errors.ts'
-import { userEnv } from '../startup.ts'
+import { userEnv, userHome } from '../startup.ts'
 import { readableCredentials } from '../view/record.ts'
 import { keychain } from './keychain.ts'
 import type { CredentialsFile, SignedInUser, StoredLogin } from './types.ts'
@@ -20,7 +19,7 @@ export const CLOUD_TOKEN_VAR = 'REEVAL_TOKEN'
  */
 export function configDir(env: NodeJS.ProcessEnv = process.env): string {
   const user = userEnv(env)
-  const home = (process.platform === 'win32' ? user.USERPROFILE : user.HOME) || homedir()
+  const home = (process.platform === 'win32' ? user.USERPROFILE : user.HOME) || userHome()
   const base =
     user.XDG_CONFIG_HOME ||
     (process.platform === 'win32'

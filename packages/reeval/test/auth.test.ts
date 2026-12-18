@@ -2,13 +2,14 @@
 // keychain on `PATH` or the keys file of a temporary config directory, and read by the commands
 // that need it after the environment, `.env.local` and `.env`.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   symlinkSync,
   utimesSync,
@@ -18,6 +19,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { delimiter, dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { childEnv } from '../src/env.ts'
 import { DIRECT_PROVIDERS, ROUTED_KEYS } from '../src/judge/index.ts'
 import { removeLogin, saveLogin } from '../src/login/credentials.ts'
@@ -60,10 +62,10 @@ const noKeychain =
 /**
  * A fake of this platform's keychain tool first on `PATH` (`security` on macOS, `secret-tool` on
  * Linux): one file per account, and the arguments of every call in `log`. `behavior` makes every
- * call fail, or never answer.
+ * call fail, or never answer, or only a read of the vercel key never answer.
  */
 function fakeKeychain(
-  behavior: 'works' | 'fails' | 'hangs' | 'keeps' = 'works',
+  behavior: 'works' | 'fails' | 'hangs' | 'hangs-on-vercel' | 'keeps' = 'works',
   store = tempDir('auth-keyring'),
 ) {
   const bin = tempDir('auth-bin')
@@ -72,6 +74,7 @@ function fakeKeychain(
 echo "$@" >> "${log}"
 ${behavior === 'fails' ? 'exit 1' : behavior === 'hangs' ? 'exec sleep 60' : ''}
 ${behavior === 'keeps' ? 'case $1 in delete-generic-password|clear) exit 1 ;; esac' : ''}
+${behavior === 'hangs-on-vercel' ? 'case "$*" in find-generic-password*api-key:vercel*|lookup*api-key:vercel*) exec sleep 60 ;; esac' : ''}
 file() { echo "${store}/item-$(echo "$1" | tr -c 'a-zA-Z0-9' '_')"; }
 `
   writeFileSync(
@@ -752,6 +755,28 @@ export default defineEval({ async task() {} })
     )
   })
 
+  test('the engine a run starts has the keys the run read before the keychain stopped answering', {
+    skip: noKeychain,
+  }, async () => {
+    const chain = fakeKeychain()
+    const m = machine(chain.env)
+    const p = await project('auth-hang-engine', {
+      'reeval.config.ts': `import { direct, vercel } from 'reeval/gateway'\n${fakeConfig({
+        judge: "{ model: 'anthropic/claude-sonnet-5-5' }",
+        extra: 'gateway: [direct(), vercel()],',
+      })}`,
+      'evals/one.eval.ts': EMPTY_EVAL,
+    })
+    assert.equal((await login(p.dir, m.env)).code, 0)
+    assert.equal((await login(p.dir, m.env, 'vercel')).code, 0)
+    const env = { ...m.env, ...fakeKeychain('hangs-on-vercel', chain.store).env }
+    const run = await runCli(p.dir, ['run'], { env })
+    assert.equal(run.code, 0, run.stdout + run.stderr)
+    assert.match(run.stderr, /didn't answer, so the keys reeval auth login saved aren't used/)
+    const background = await backgroundRun(p.dir, env)
+    assert.equal(background.code, 0, background.stdout + background.stderr)
+  })
+
   test("one saved google key fills the variable a run's plan needs after its config took the other", async () => {
     const m = machine()
     const p = await project('auth-google-stages', {
@@ -786,6 +811,23 @@ export default defineEval({ async task() {} })
         delete process.env.DBUS_SESSION_BUS_ADDRESS
       }
     }
+  })
+
+  test("a .env file's HOME can't move the config directory of a reeval that started without one", () => {
+    const { HOME: _h, USERPROFILE: _u, XDG_CONFIG_HOME: _x, APPDATA: _a, ...env } = process.env
+    const credentials = pathToFileURL(join(pkgRoot, 'src/login/credentials.ts')).href
+    // As `loadEnvFiles` sets them, once reeval's modules are loaded.
+    const script = `const { configDir } = await import(${JSON.stringify(credentials)})
+process.env.HOME = process.env.USERPROFILE = 'set-by-dotenv'
+process.stdout.write(configDir())`
+    const child = spawnSync(
+      process.execPath,
+      ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', script],
+      { env, encoding: 'utf8' },
+    )
+    assert.equal(child.status, 0, child.stderr)
+    assert.match(child.stdout, /reeval$/)
+    assert.ok(!child.stdout.includes('set-by-dotenv'), child.stdout)
   })
 
   test("the engine a run starts reads a saved key from the user's config directory", async () => {
@@ -843,6 +885,49 @@ export default defineEval({ async task() {} })
       assert.deepEqual(Object.keys(savedKeys(m.env)).sort(), providers, `round ${round}`)
       assert.deepEqual(readdirSync(dir), ['keys.json'], `round ${round}`)
     }
+  })
+
+  test('a login removes the claim a writer that is gone left on a lock, there or not', async () => {
+    const longAgo = new Date(Date.now() - 10 * 60_000)
+    const gone = spawnSync(process.execPath, ['-e', '']).pid
+    for (const lockStays of [true, false]) {
+      const m = machine()
+      const dir = dirname(m.file)
+      const lock = `${m.file}.lock`
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(lock, `${gone} left`)
+      utimesSync(lock, longAgo, longAgo)
+      const { ino, mtimeMs } = statSync(lock)
+      const claim = `${lock}.${ino}-${mtimeMs}`
+      writeFileSync(claim, `${gone} left`)
+      utimesSync(claim, longAgo, longAgo)
+      if (!lockStays) rmSync(lock)
+      const started = Date.now()
+      await saveKey('anthropic', KEY, m.env)
+      assert.ok(Date.now() - started < 10_000, 'without waiting for the lock')
+      assert.equal(savedKeys(m.env).anthropic?.key, KEY)
+      assert.deepEqual(readdirSync(dir), ['keys.json'], `lock stays: ${lockStays}`)
+    }
+  })
+
+  test('a login waits for a lock whose writer still runs, however old the lock is', async () => {
+    const m = machine()
+    const lock = `${m.file}.lock`
+    const longAgo = new Date(Date.now() - 10 * 60_000)
+    mkdirSync(dirname(m.file), { recursive: true })
+    writeFileSync(lock, `${process.pid} held`)
+    utimesSync(lock, longAgo, longAgo)
+    let saved = false
+    const saving = saveKey('anthropic', KEY, m.env).then(() => {
+      saved = true
+    })
+    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    assert.equal(saved, false, "the lock is still its writer's")
+    assert.equal(readFileSync(lock, 'utf8'), `${process.pid} held`)
+    rmSync(lock)
+    await saving
+    assert.equal(savedKeys(m.env).anthropic?.key, KEY)
+    assert.deepEqual(readdirSync(dirname(m.file)), ['keys.json'])
   })
 
   test('a login takes over a lock that is a link to nothing', {

@@ -1,6 +1,7 @@
 // What reeval takes from its process before any project or eval code runs in it, so reeval's own
 // calls with a held key aren't steered by code that runs later: the environment as the CLI and
 // the project's `.env` files set it, and the runtime's own `fetch`.
+import { homedir } from 'node:os'
 
 /** The runtime's `fetch`, as it was when reeval started. */
 export const nativeFetch: typeof fetch = globalThis.fetch
@@ -9,6 +10,22 @@ let pinned: NodeJS.ProcessEnv | undefined
 
 /** The environment as the process started, before a project's `.env` files set anything in it. */
 const launched: NodeJS.ProcessEnv = { ...process.env }
+
+let home: string | undefined
+try {
+  home = homedir()
+} catch {
+  // A user without a home directory: `userHome` says so where one is needed.
+}
+
+/**
+ * The user's home directory as the process started. `os.homedir()` reads the live `HOME`, which
+ * a project's `.env` file sets in a process that started without one.
+ */
+export function userHome(): string {
+  if (home === undefined) throw new Error('reeval found no home directory for this user: set HOME.')
+  return home
+}
 
 /**
  * The environment that says where this user's credentials are (the config directory, the

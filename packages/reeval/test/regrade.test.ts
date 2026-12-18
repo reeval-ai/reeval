@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { RegradeRecord } from '../src/history/types.ts'
-import { baseEnv, fakeConfig, project, runCli } from './helpers.ts'
+import { baseEnv, fakeConfig, project, runCli, tempDir } from './helpers.ts'
 
 const GIT_ENV = {
   ...baseEnv,
@@ -483,6 +483,37 @@ export default defineEval({ graders: [quality], task: async (c) => void (await c
       assert.match(out.stdout, new RegExp(`quality on .+: ${JUDGE_DOWN.source}`))
       const stored = JSON.parse(await cli(p.dir, ['show', '--json'])).evals[0].trials[0].grades[0]
       assert.deepEqual([stored.score, stored.error], [1, undefined])
+    } finally {
+      api.close()
+    }
+  })
+
+  test("calls an eval's own judge model with its saved key", async () => {
+    const api = await judgeApi()
+    try {
+      const p = await setup('regrade-saved-key', {
+        artifacts: 'all',
+        graders: qualityGrader('Clear?'),
+        evalSrc: `import { defineEval } from 'reeval'
+import { quality } from './graders.ts'
+export default defineEval({ graders: [quality], judge: { model: 'typesafe-ai/jev-1.14.0' }, task: async (c) => void (await c.send('hi')) })
+`,
+        env: api.env('up'),
+      })
+      const { TYPESAFE_AI_API_KEY: key, ...env } = {
+        ...api.env('up'),
+        XDG_CONFIG_HOME: tempDir('regrade-config'),
+        REEVAL_NO_KEYCHAIN: '1',
+      }
+      const login = await runCli(p.dir, ['auth', 'login', 'typesafe-ai'], {
+        env,
+        input: `${key}\n`,
+      })
+      assert.equal(login.code, 0, login.stdout + login.stderr)
+      await writeFile(join(p.dir, 'evals/graders.ts'), qualityGrader('Clearer?'))
+      const out = await runCli(p.dir, ['regrade', '--yes'], { env })
+      assert.equal(out.code, 0, out.stdout + out.stderr)
+      assert.match(out.stdout, /1 recomputed, 0 re-scored, 0 skipped$/m)
     } finally {
       api.close()
     }

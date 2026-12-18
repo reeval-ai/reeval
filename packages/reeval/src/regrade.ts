@@ -15,7 +15,7 @@ import { loadSavedKeys } from './env.ts'
 import { bodyHash, caseHash, caseJson } from './eval-source.ts'
 import { declareDefault, resetDeclarationCollector, withDefaultGraders } from './evaluate.ts'
 import { questionModel } from './explain/model.ts'
-import { gatewayScope, resolveModelGateway } from './gateway/models.ts'
+import { gatewayScope, modelGatewayOrNone, resolveModelGateway } from './gateway/models.ts'
 import { openRouterFallbacks } from './gateway/openrouter-models.ts'
 import { vertexSettingsIn } from './gateway/vertex.ts'
 import type { GradeInputs } from './grade/context.ts'
@@ -1109,9 +1109,32 @@ export async function regrade(
       if (refused.size) o.out(refusedLine)
       return refused.size ? 1 : 0
     }
+    const scope = gatewayScope(config)
+    const judges = plan.flatMap((r) =>
+      r.evals.flatMap(({ current, trials }) =>
+        typeof current === 'string'
+          ? []
+          : trials.flatMap((p) =>
+              p.steps.flatMap((s) =>
+                runs(s) && s.def?.run.kind === 'judge'
+                  ? judgeModels(s.def.run, current).flatMap((model) =>
+                      typeof model === 'string'
+                        ? [
+                            {
+                              model,
+                              gateway: modelGatewayOrNone(model, current.judge.gateway, scope),
+                            },
+                          ]
+                        : [],
+                    )
+                  : [],
+              ),
+            ),
+      ),
+    )
+    const asking = { harnesses: [], questionModels: [...questionModels] }
+    loadSavedKeys(credentialNames(config, { ...asking, judges }))
     if (questionModels.size) {
-      const asking = { harnesses: [], questionModels: [...questionModels] }
-      loadSavedKeys(credentialNames(config, asking))
       const missing = missingCredentials(config, process.env, asking)
       if (missing.length) {
         throw new CommandError(

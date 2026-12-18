@@ -111,11 +111,12 @@ export function loadSavedKeys(names: Iterable<string>): void {
  * The environment a child `reeval` starts with: this process's, with `extra`. The variables that
  * say where the user's credentials are have the values this process started with, not a project
  * `.env` file's, and the saved keys this process loaded are left out: the child loads `.env` and
- * the saved keys it needs itself. Not for a worker, which loads neither.
+ * the saved keys it needs itself. It keeps them once a store has stopped answering here, since it
+ * may not answer the child either. Not for a worker, which loads neither.
  */
 export function childEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const env = { ...process.env }
-  for (const name of loaded) delete env[name]
+  if (!savedKeysOff) for (const name of loaded) delete env[name]
   const user = userEnv()
   for (const name of USER_ENV_VARS) {
     if (user[name] === undefined) delete env[name]
