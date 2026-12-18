@@ -36,7 +36,7 @@ import { z } from 'zod'
 import type { Flags } from '../cli-spec.ts'
 import { PLAN_TARGET } from '../cloud-run.ts'
 import { loadConfig, requireConfig, selectSuite, withSuiteHistory } from '../config.ts'
-import { loadEnvFiles } from '../env.ts'
+import { childEnv, loadEnvFiles } from '../env.ts'
 import { UsageError } from '../errors.ts'
 import { git, repoTop } from '../git.ts'
 import { uncheckedCursorIds } from '../harness/default-effort.ts'
@@ -216,12 +216,11 @@ async function dryRun(
   const prices = options.prices ? {} : { REEVAL_PRICES: process.env.REEVAL_PRICES ?? 'none' }
   const child = spawn(cmd, rest, {
     cwd,
-    env: {
-      ...process.env,
+    env: childEnv({
       ...prices,
       ...(options.cloud ? { [PLAN_TARGET]: 'cloud' } : {}),
       ...options.env,
-    },
+    }),
     stdio: ['ignore', 'pipe', 'inherit'],
     windowsHide: true,
   })
