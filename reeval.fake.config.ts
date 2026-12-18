@@ -6,7 +6,8 @@ import { fakeExplain, fakeJudge } from 'reeval/judge'
 import { fakeSandbox } from 'reeval/sandbox'
 
 export default defineConfig({
-  include: ['evals/*/*.eval.ts'],
+  // evals/dogfood fetches acme and limits the agent's egress, so only its own config runs it.
+  include: ['evals/*/*.eval.ts', '!evals/dogfood/**'],
   agents: fakeAgent({ text: 'I left the workspace as it was.' }),
   sandbox: fakeSandbox(),
   judge: { model: fakeJudge({ score: 0.9 }) },

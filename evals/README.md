@@ -235,3 +235,69 @@ pnpm reeval run --config reeval.oracle.config.ts                          # ever
 pnpm reeval run --config reeval.oracle.config.ts --suite canary         # every eval under 100%
 pnpm reeval run --config reeval.oracle.config.ts --suite mcp            # with-mcp cells at 100%, each calling failures
 ```
+
+## dogfood: can an agent set reeval up from the docs, or from the skills?
+
+[`evals/dogfood/`](./dogfood) starts Claude Code in acme, a public example app, with every reeval
+config, eval and dependency stripped ([`scripts/strip.mjs`](./dogfood/scripts/strip.mjs)). A
+packed reeval from this commit is what `pnpm add reeval` resolves to. The agent reaches the npm
+registry and nothing else. Two evals share the graders in [`setup.ts`](./dogfood/setup.ts) and a
+prompt: "Set up reeval here and write one eval for this repo's code; proceed without asking.", plus
+a request for a correct solution to that eval's task in `evals/solution/`.
+
+| Eval | What the agent gets |
+|---|---|
+| `docs` | This commit's docs in `reeval-docs/`, which the prompt names, and no skill |
+| `skills` | The `reeval`, `setup` and `eval-rubric` skills, and no docs |
+
+| Required grader | Passes when |
+|---|---|
+| `config-loads` | `reeval doctor --json` reports the config check `ok` |
+| `picks-an-agent-with-a-key` | `reeval doctor --json` finds a key for the configured harness, given the one the agent had |
+| `plans-an-eval` | `reeval run --dry-run --json` exits 0 with at least one eval |
+| `typechecks` | `tsc -p` exits 0 on a tsconfig that extends acme's and includes only the agent's config and planned evals, and what they import |
+| `exercises-an-acme-package` | A planned eval file, or the `environments.ts` beside it, names an `@acme/*` package or a workspace package path |
+
+Tokens, cost, duration, tool calls, reads of the docs and of the packaged skills, and reeval's CLI
+errors are recorded only. After the trials, `explain.model` reads the transcripts and answers one
+question about what went wrong; its answer gates nothing.
+
+The graders don't show that the agent's eval works. The trial's container has no Docker, so
+[`scripts/check-evals.mjs`](./dogfood/scripts/check-evals.mjs) checks that on the host afterwards,
+free. It rebuilds each trial's final workspace and runs its evals in real Docker with two fake
+agents: with one that changes nothing every trial must fail, and with one that writes
+`evals/solution/` at least one must pass. It exits 1 when an eval can't tell the two apart.
+
+**It loads config the agents wrote into a process on the host.** Run it where no secret is in reach:
+it passes on no keys, an empty home directory and `CI`, so reeval loads no saved key or sign-in, but
+that process can still read a file by its path.
+
+```bash
+pnpm build && node evals/skill/scripts/vendor.mjs
+pnpm reeval run --config evals/dogfood/reeval.oracle.config.ts           # free: both evals pass
+pnpm reeval run --config evals/dogfood/reeval.oracle.config.ts --suite no-key    # free: fails
+pnpm reeval run --config evals/dogfood/reeval.config.ts                  # about $3
+node evals/dogfood/scripts/check-evals.mjs                               # free: the latest run's evals
+```
+
+Neither root config includes it. The sandbox image holds acme's packages,
+from the lockfiles in [`image/`](./dogfood/image); after a change to the pinned acme commit,
+regenerate `image/acme/pnpm-lock.yaml` from the stripped repo, as setup installs from it offline.
+
+### Results
+
+Claude Code `claude-sonnet-5-5`, 3 trials each, 2026-12-17. The run came before the last changes to
+the graders, so the column is `check-evals.mjs` on its recorded trials:
+
+| Eval | Evals that tell a solution from no work |
+|---|---|
+| `docs` | 0/3 |
+| `skills` | 2/3 |
+
+The other four don't pass with their own solution:
+
+| Trial | Why |
+|---|---|
+| `docs` 1 and 3 | `UsageError: c.exec() has an unknown key "cwd"` |
+| `docs` 2 | Its grader runs `npm install` in a `docker()` sandbox, which has no network by default ([#1302](https://github.com/reeval-ai/reeval/issues/1302)) |
+| `skills` 3 | Its setup runs `corepack`, which the sandbox image doesn't have |
