@@ -1,5 +1,6 @@
 // `pnpm docs:test`: the drift checks pass on the docs as they are and catch each kind of drift
-// in a copy of a real page.
+// in a copy of a real page. The script runs this file with plain `node`: `node --test` in a
+// package script makes knip treat every *.test.js in the workspace as an entry.
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
