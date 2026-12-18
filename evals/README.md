@@ -238,7 +238,7 @@ pnpm reeval run --config reeval.oracle.config.ts --suite mcp            # with-m
 
 ## dogfood: can an agent set reeval up from the docs, or from the skills?
 
-[`evals/dogfood/`](./dogfood) starts Claude Code in acme, a private example app, with every reeval
+[`evals/dogfood/`](./dogfood) starts Claude Code in acme, a public example app, with every reeval
 config, eval and dependency stripped ([`scripts/strip.mjs`](./dogfood/scripts/strip.mjs)). A
 packed reeval from this commit is what `pnpm add reeval` resolves to. The agent reaches the npm
 registry and nothing else. Two evals share the graders in [`setup.ts`](./dogfood/setup.ts) and a
@@ -273,14 +273,13 @@ it passes on no keys, but that process can read files.
 
 ```bash
 pnpm build && node evals/skill/scripts/vendor.mjs
-export ACME_READ_TOKEN=$(gh auth token)                                  # can read reeval-ai/acme
 pnpm reeval run --config evals/dogfood/reeval.oracle.config.ts           # free: both evals pass
 pnpm reeval run --config evals/dogfood/reeval.oracle.config.ts --suite no-key    # free: fails
 pnpm reeval run --config evals/dogfood/reeval.config.ts                  # about $3
 node evals/dogfood/scripts/check-evals.mjs                               # free: the latest run's evals
 ```
 
-Neither root config includes it, as it needs the token. The sandbox image holds acme's packages,
+Neither root config includes it. The sandbox image holds acme's packages,
 from the lockfiles in [`image/`](./dogfood/image); after a change to the pinned acme commit,
 regenerate `image/acme/pnpm-lock.yaml` from the stripped repo, as setup installs from it offline.
 

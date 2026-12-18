@@ -2,13 +2,11 @@ import { defineEnvironment } from 'reeval'
 import { docker } from 'reeval/sandbox'
 
 /**
- * acme, a private example app, at a pinned commit. The fetch runs on the host with
- * `ACME_READ_TOKEN`, a token that can read the repository.
+ * acme, a public example app, at a pinned commit.
  */
 const ACME = {
   repo: 'https://github.com/reeval-ai/acme',
   ref: '605e626f3c8228aa597637ca3ad64674a84ecf8f',
-  token: 'ACME_READ_TOKEN',
 }
 
 /**
@@ -17,7 +15,7 @@ const ACME = {
  * registry and nothing else, so it can't read the docs site or the repository instead.
  */
 const acme = defineEnvironment('acme', ({ file, git }) => ({
-  workspace: git(ACME.repo, { ref: ACME.ref, token: ACME.token }),
+  workspace: git(ACME.repo, { ref: ACME.ref }),
   // Has acme's and reeval's packages in its pnpm store: downloading them took minutes a trial.
   sandbox: docker({ dockerfile: './image/Dockerfile', id: 'docker' }),
   files: {

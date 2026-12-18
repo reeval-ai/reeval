@@ -4,7 +4,7 @@
 // typecheck and `no-key` picks a harness with no key: each must fail the grader for it. `vacuous`
 // writes an eval that passes when nothing is done and `unsolvable` one that its own solution
 // fails: those pass the graders, and check-evals must reject them. In real Docker, after
-// `node evals/skill/scripts/vendor.mjs`, with ACME_READ_TOKEN set.
+// `node evals/skill/scripts/vendor.mjs`.
 import { defineConfig, defineSuite } from 'reeval'
 import { fakeAgent } from 'reeval/agent'
 import { fakeExplain } from 'reeval/judge'
