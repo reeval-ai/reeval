@@ -56,6 +56,20 @@ A command that takes a run accepts `latest`, `latest~N`, a run id or its prefix,
 | `--online` | Also test each API key with a live request. |
 | `--json` | Output as JSON. |
 
+## `reeval report`
+
+`reeval report [run]` collects a redacted bug report about the newest command and a run, the latest by default. The report holds versions, the `reeval doctor` result, the config's shape, the run's failures, and the debug logs behind them. It reads local files only, and nothing is uploaded until you pass `--issue`.
+
+| Option | Description |
+| --- | --- |
+| `--out <dir\|file>` | Where to write `report.md`, `report.json`, and the logs. Default: `.reeval/reports`. |
+| `--json` | Print the report as JSON instead. |
+| `--last` | Report the newest command that failed. |
+| `--issue` | Open a GitHub issue with the report, through `gh` when it is installed or a pre-filled link. |
+| `-y`, `--yes` | File the issue without prompting. |
+
+After a crash or an infrastructure error, `reeval` prints a hint that names this command. `REEVAL_NO_REPORT_HINT=1` hides it.
+
 ## `reeval run`
 
 `reeval run [filter...]` runs the evaluations that match each `filter`, by path, name, or cell. It plans the run, runs the trials, grades them, and writes the run. Its [exit code](#exit-codes) is `1` when a gate fails.
@@ -69,7 +83,7 @@ A command that takes a run accepts `latest`, `latest~N`, a run id or its prefix,
 | `--force` | Run even when the plan is over `budget.trials`. |
 | `--trials <n>` | Trials per cell. It overrides every level. |
 | `--concurrency <n>` | Trials at once. Default: `min(8, cpus, floor(memoryBytes / 1e9))`, at least `1`. See [Execution model](/architecture/execution-model#scheduling-trials). |
-| `--registry <prefix>` | A registry to pull sandbox images from before building. |
+| `--registry <prefix>` | A registry to pull sandbox images from before building. Without it, `reeval` pulls its published image for each harness from `ghcr.io/reeval-ai/sandbox`, unless `REEVAL_DEFAULT_REGISTRY=none`. |
 | `--tag <tag>` | Only evaluations with this tag. `!tag` excludes. Repeatable. |
 | `--trait <key=value>` | Only cells with this environment trait. Repeatable. |
 | `--cell <key>` | Only this cell key or `cell#n` trial id. Repeatable. |
@@ -97,7 +111,7 @@ npx reeval run -s nightly --record      # a named suite, recorded to history
 npx reeval run --dry-run --json         # the plan as JSON
 ```
 
-`REEVAL_SUITE` names a suite, `REEVAL_CONCURRENCY` sets the concurrency, and `REEVAL_ALLOW_HOST_SANDBOX=1` allows `host()`.
+`REEVAL_SUITE` names a suite, `REEVAL_CONCURRENCY` sets the concurrency, and `REEVAL_ALLOW_HOST_SANDBOX=1` allows `host()`. `REEVAL_UI`, `REEVAL_LOG_ORDER`, `REEVAL_LOG_PREFIX`, and `REEVAL_OUTPUT_LOGS` set the four output options for every command, so CI can set them once, and a flag wins over its variable.
 
 ## `reeval attach`
 
@@ -290,9 +304,41 @@ npx reeval query "SELECT eval_key, label, verdict FROM check_discrimination"
 | `-s`, `--suite <name>` | The suite to plan with. |
 | `--no-suite` | Plan without any suite. |
 | `--force` | Rebuild every image. |
-| `--registry <prefix>` | A registry to pull images from before building. |
+| `--registry <prefix>` | A registry to pull images from before building. Without it, `reeval` pulls its published image for each harness from `ghcr.io/reeval-ai/sandbox`, unless `REEVAL_DEFAULT_REGISTRY=none`. |
 | `--push` | Push built images to `--registry`. |
 | `--dry-run` | List images without building. |
+
+## `reeval image list`
+
+`reeval image list [filter...]` lists the image snapshots that [`boat()` and `daytona()`](/api-reference/sandboxes#remote-providers) saved for the planned evaluations, with when each was last used.
+
+| Option | Description |
+| --- | --- |
+| `-s`, `--suite <name>` | The suite to plan with. |
+| `--json` | Output as JSON. |
+
+## `reeval image clean`
+
+`reeval image clean` deletes the `boat()` and `daytona()` image snapshots that no evaluation uses and that have not been used for a while. It keeps any snapshot used in the last hour, and only touches snapshots under the provider's name prefix.
+
+| Option | Description |
+| --- | --- |
+| `-s`, `--suite <name>` | The suite to plan with. |
+| `--provider <name>` | Only `boat` or `daytona`. |
+| `--older-than <duration>` | Only snapshots unused this long, such as `12h` or `30d`. Default: `14d`. |
+| `--all` | Also delete snapshots that an evaluation uses. |
+| `--dry-run` | List what would be deleted. |
+
+## Environment variables
+
+These variables apply to every command.
+
+| Variable | Effect |
+| --- | --- |
+| `REEVAL_DEBUG` | Any value prints image builds, preflight and sandbox logs, and full error stacks to stderr. |
+| `REEVAL_HEARTBEAT` | How often plain output prints a progress line while trials run, such as `30s`. It is `60s` unless set, and `0` turns it off. |
+| `REEVAL_OTEL_*` | OpenTelemetry settings for `reeval`'s own spans, logs, and metrics, such as `REEVAL_OTEL_EXPORTER_OTLP_ENDPOINT`. Each agent's export reads the standard `OTEL_*` names. Neither set reaches a sandbox. |
+| `REEVAL_PRICES` | A JSON file of your own model prices by model id, which wins over the prices that `reeval` fetches from models.dev for cost figures. `none` shows tokens without costs. |
 
 ## Exit codes
 

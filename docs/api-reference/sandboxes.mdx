@@ -1,9 +1,9 @@
 ---
 title: Sandboxes
-description: The reeval/sandbox factories (docker, podman, tart, host, fakeSandbox) and the egress policies that limit what a trial can reach.
+description: The reeval/sandbox factories (docker, podman, tart, host, fakeSandbox), the remote providers (boat, daytona, vercel), and the egress policies that limit what a trial can reach.
 ---
 
-A [sandbox](/glossary#sandbox) is the machine one [trial](/glossary#trial) runs in. `reeval/sandbox` exports a factory for each kind of local sandbox. A factory returns a descriptor that you pass to `sandbox` in [`defineConfig`](/api-reference/config), in [`defineEval`](/api-reference/define-eval), or in [`defineEnvironment`](/api-reference/define-environment). The [egress](/glossary#egress) policy sets where the sandbox may connect.
+A [sandbox](/glossary#sandbox) is the machine one [trial](/glossary#trial) runs in. `reeval/sandbox` exports a factory for each kind of local sandbox, and a [remote provider](#remote-providers) runs `docker()` sandboxes on remote machines. A factory returns a descriptor that you pass to `sandbox` in [`defineConfig`](/api-reference/config), in [`defineEval`](/api-reference/define-eval), or in [`defineEnvironment`](/api-reference/define-environment). The [egress](/glossary#egress) policy sets where the sandbox may connect.
 
 ## Import and basic usage
 
@@ -89,7 +89,7 @@ At run time the agent, setup steps, and checks run as the unprivileged `reeval` 
 | `dir` | `string \| URL` | The OS temp directory | The parent directory for each trial's temporary directory. A relative path resolves against the file that calls `host()`. |
 | `maxConcurrent` | `number` | None | The most trials on this sandbox kind at once. |
 
-A run refuses `host()` unless the trial runs under `egress: 'allow-all'` and you opt in, with `--allow-host` on `reeval run` or with `REEVAL_ALLOW_HOST_SANDBOX=1` in the process environment. A `.env` file cannot set the variable.
+A run refuses `host()` unless the trial runs under `egress: 'allow-all'` and you opt in, with `--allow-host` on `reeval run` or with `REEVAL_ALLOW_HOST_SANDBOX=1` in the process environment. A `.env` file cannot set the variable. `REEVAL_NO_HOST_WARNING=1` silences the warning that a plan prints for each `host()` sandbox.
 
 ## `fakeSandbox()`
 
@@ -100,6 +100,42 @@ A run refuses `host()` unless the trial runs under `egress: 'allow-all'` and you
 | `id` | `string` | `fake` | The cell id. |
 | `dir` | `string \| URL` | The OS temp directory | The parent directory for each evaluation's workspace. A relative path resolves against the file that calls `fakeSandbox()`. |
 | `maxConcurrent` | `number` | None | The most trials on this sandbox kind at once. |
+
+## Remote providers
+
+A provider runs every `docker()` sandbox on remote machines instead of this one, with a container of the sandbox's image for each trial. Set it with `provider` in [`defineConfig`](/api-reference/config). A provider refuses `podman()`, `tart()`, and `host()` sandboxes. Each provider's SDK is an optional peer dependency that you install yourself.
+
+`reeval.config.ts`
+
+```ts
+import { defineConfig } from 'reeval'
+import { boat } from 'reeval/provider/boat'
+
+export default defineConfig({ provider: boat({ type: 'large' }) })
+```
+
+| Factory | Import | Needs | Egress |
+| --- | --- | --- | --- |
+| `boat(options?)` | `reeval/provider/boat` | `npm i @boatdev/sdk`, `BOAT_API_KEY`, and an OpenSSH client | Any policy |
+| `daytona(options?)` | `reeval/provider/daytona` | `npm i @daytona/sdk`, `DAYTONA_API_KEY`, and an OpenSSH client | `'allow-all'` only |
+| `vercel(options?)` | `reeval/provider/vercel` | `npm i @vercel/sandbox`, Node 22.19 or later, and `VERCEL_TOKEN` with `VERCEL_TEAM_ID` or the Vercel CLI's login | Any policy |
+
+Brokered secrets and harness keys stay on this machine behind the egress gateway on every provider.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `type` | `'small' \| 'default' \| 'large' \| 'xlarge'` | `'small'` | `boat()` only. The machine size. |
+| `size` | `'small' \| 'medium' \| 'large'` | `'medium'` | `daytona()` only. 1 vCPU and 1 GiB, 2 vCPUs and 4 GiB, or 4 vCPUs and 8 GiB. |
+| `vcpus` | `number` | `2` | `vercel()` only. `1`, or an even number up to `32`, with 2 GB of memory per vCPU. |
+| `region` | `string` | None | `vercel()` only. The preferred region, such as `'iad1'`. |
+| `failoverRegions` | `string[]` | None | `vercel()` only. Regions to try in order when `region` has no capacity. |
+| `maxConcurrent` | `number` | The sandbox's `maxConcurrent` | The most trials on the provider at once, across the run. |
+| `reuse` | `boolean` | `false` | A machine takes the run's next trial when one ends, instead of being deleted. |
+| `trialsPerMachine` | `number` | `1` | The trials one machine runs at once, each in its own container, up to `8`. On `vercel()`, more than `1` runs pooled containers and is required for `from`, `dockerfile`, or `install`. |
+
+`createBoat()`, `createDaytona()`, and `createVercel()` make a provider for another account. `apiKey`, or `token` for Vercel, names the variable that holds the key, as `secret.fromEnv('MY_KEY')`. `prefix`, `reeval` by default, starts every machine name, so a run's cleanup deletes only its own machines.
+
+Before the first trial, `boat()` and `daytona()` save each sandbox's image as a snapshot in the account. [`reeval image list`](/api-reference/cli#reeval-image-list) lists those snapshots, and [`reeval image clean`](/api-reference/cli#reeval-image-clean) deletes the unused ones. Set `REEVAL_SANDBOX_LABELS` to `key=value` pairs separated by commas to label every Boat and Daytona machine, so tooling outside the run can find them if the run dies.
 
 ## Egress policies
 
