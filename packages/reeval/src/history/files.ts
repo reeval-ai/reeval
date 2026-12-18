@@ -524,16 +524,18 @@ const keeps = (x: { outcome: string }, level: ArtifactLevel) =>
   level === 'all' || level === 'evidence' || (level === 'failures' && failed(x))
 
 /**
- * What a passing trial keeps under `evidence`: its diff, captures, `c.exec` results, `c.decide`
- * calls and final workspace.
+ * What a passing trial keeps under `evidence`: its trajectory, diff, captures, `c.exec` results,
+ * `c.decide` calls and final workspace.
  */
 const evidenceFiles = ({
+  trajectory,
   diff,
   execs,
   decisions,
   workspace,
   workspaceManifest,
 }: TrialFiles): TrialFiles => ({
+  ...(trajectory ? { trajectory } : {}),
   ...(diff ? { diff } : {}),
   ...(execs ? { execs } : {}),
   ...(decisions ? { decisions } : {}),
@@ -541,7 +543,7 @@ const evidenceFiles = ({
   ...(workspaceManifest ? { workspaceManifest } : {}),
 })
 
-/** Passing trials under `evidence` drop trajectory, setup, check logs, and judge input. */
+/** Passing trials under `evidence` drop setup, check logs, judge input, and optional trajectory exports. */
 const evidencePass = (a: { outcome: string }, level: ArtifactLevel) =>
   level === 'evidence' && !failed(a)
 

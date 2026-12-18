@@ -269,7 +269,7 @@ describe('reeval regrade', () => {
   })
 
   test("marks a grader inputs missing when the run didn't keep what it reads", async () => {
-    const p = await recorded('regrade-missing')
+    const p = await recorded('regrade-missing', { artifacts: 'failures' })
     await writeFile(join(p.dir, 'evals/graders.ts'), graders('goodbye'))
     const plan = await cli(p.dir, ['regrade'])
     assert.match(plan, /0 to recompute, 0 to re-score, 0 unchanged, 1 can't be regraded/)
@@ -294,6 +294,82 @@ describe('reeval regrade', () => {
       await cli(bad.dir, ['regrade', '--yes']),
       /says {2,}inputs missing {2,}skip 1 {2,}line \d+ of .*trajectory\.jsonl isn't JSON/,
     )
+  })
+
+  test("regrades passing trials recorded with default 'evidence' across custom, trajectory, and trajectory-judge graders", async () => {
+    const evalSrc = (opts: { word: string; trajGraders: string; judgeQuestion: string }) =>
+      `import { defineEval, defineGrader } from 'reeval'
+import { ran, wrote } from 'reeval/graders'
+const custom = defineGrader('custom', {
+  files: ['out.txt'],
+  grade: async (c) => (await c.readFile('out.txt')) === '${opts.word}' && c.turns.every((t) => t.trajectory.length > 0),
+})
+const trajJudge = defineGrader('traj-judge', {
+  judge: { question: '${opts.judgeQuestion}', inputs: { trajectory: true } },
+})
+export default defineEval({
+  graders: [custom, ${opts.trajGraders}, trajJudge],
+  task: async (c) => {
+    await c.send('write it')
+    await c.exec('echo ok')
+  },
+})
+`
+    const p = await setup('regrade-evidence-pass', {
+      judge: '{ model: fakeJudge({ score: 1 }) }',
+      evalSrc: evalSrc({
+        word: 'hello',
+        trajGraders: "wrote('out.txt', { name: 'wrote-files' })",
+        judgeQuestion: 'Did the agent write out.txt?',
+      }),
+    })
+    const [recordName] = readdirSync(join(p.dir, HISTORY)).filter((n) => n.endsWith('.json'))
+    const record = JSON.parse(readFileSync(join(p.dir, HISTORY, recordName as string), 'utf8')) as {
+      artifacts: string
+      evals: Array<{
+        trials: Array<{
+          outcome: string
+          checks: Array<{ log?: unknown }>
+          finalState: { files: { trajectory?: { path: string }; setupLog?: unknown } }
+        }>
+      }>
+    }
+    assert.equal(record.artifacts, 'evidence')
+    const passTrial = record.evals[0]?.trials[0]
+    assert.equal(passTrial?.outcome, 'pass')
+    assert.ok(passTrial?.finalState.files.trajectory, 'default evidence keeps trajectory.jsonl')
+    assert.equal(passTrial?.finalState.files.setupLog, undefined)
+    assert.deepEqual(
+      passTrial?.checks.map((c) => c.log),
+      [undefined],
+      'default evidence still drops check logs on passing trials',
+    )
+
+    // Tighten existing custom, trajectory, and trajectory-judge graders and add a new trajectory grader.
+    await writeFile(
+      join(p.dir, 'reeval.config.ts'),
+      fakeConfig({ harness, judge: '{ model: fakeJudge({ score: 0.1 }) }' }),
+    )
+    await writeFile(
+      join(p.dir, 'evals/one.eval.ts'),
+      evalSrc({
+        word: 'goodbye',
+        trajGraders: "wrote('other.txt', { name: 'wrote-files' }), ran('pytest')",
+        judgeQuestion: 'Did the agent run pytest before finishing?',
+      }),
+    )
+    const out = await cli(p.dir, ['regrade', '--yes'])
+    assert.match(out, /regraded 1 eval in 1 run {3}1 recomputed, 0 re-scored, 0 skipped/)
+    assert.match(out, /trials {2,}1\/1 → 0\/1 passed/)
+    const [regraded] = regradeFiles(p.dir)
+    assert.equal(regraded?.trials[0]?.outcome, 'fail')
+    assert.equal(regraded?.trials[0]?.score, 0)
+    assert.deepEqual(actions(regraded), [
+      ['custom', 'recomputed'],
+      ['wrote-files', 'recomputed'],
+      ['ran:pytest', 'new'],
+      ['traj-judge', 'recomputed'],
+    ])
   })
 
   test("marks built-ins over execs and observations inputs missing when the run didn't keep them", async () => {

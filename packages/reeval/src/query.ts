@@ -138,7 +138,7 @@ function trajectoryCoverage(db: HistoryDb, sql: string, run?: string): string | 
   const called = Number(row?.called ?? 0)
   const read = Number(row?.read ?? 0)
   if (read === called) return undefined
-  return `note: ${names.join(', ')} ${names.length === 1 ? 'covers' : 'cover'} ${read} of the ${called} trials that made tool calls; the others have no trajectory to read. A run recorded below history.artifacts: 'all' keeps none for a passing trial ('evidence', the default, keeps them for failed ones only).`
+  return `note: ${names.join(', ')} ${names.length === 1 ? 'covers' : 'cover'} ${read} of the ${called} trials that made tool calls; the others have no trajectory to read. A run recorded with history.artifacts: 'failures' or 'none' keeps none for a passing trial ('evidence' and 'all' keep every trial's).`
 }
 
 /** The run id `ref` names in history.db: `last` (or `latest`) by started_at, an id or a unique prefix. */

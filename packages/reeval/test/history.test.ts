@@ -301,13 +301,17 @@ describe('recording runs into evals/.history', () => {
       archived.some((p) => p.endsWith('/diff.patch')),
       'evidence default keeps a passing trial diff in the archive',
     )
+    assert.ok(
+      archived.some((p) => p.endsWith('/trajectory.jsonl')),
+      'evidence default keeps a passing trial trajectory in the archive',
+    )
     assert.ok(archived.includes(`${runId}/spans.jsonl`), "archive keeps the run's trace")
     assert.ok(
       archived.some((p) => p.endsWith('/workspace.tar.gz')) &&
         archived.some((p) => p.endsWith('/workspace.json')),
       'evidence default keeps a passing trial kept workspace in the archive',
     )
-    assert.equal(archived.length, 7)
+    assert.equal(archived.length, 8)
     assert.equal(
       sh(p.dir, 'check-attr', 'binary', '--', `${HISTORY}/${runId}.zip`),
       `${HISTORY}/${runId}.zip: binary: set`,
@@ -659,7 +663,7 @@ export default defineEval({
     )
   })
 
-  test("history.artifacts defaults to 'evidence': a passing trial keeps diffs, not logs", async () => {
+  test("history.artifacts defaults to 'evidence': a passing trial keeps trajectory and diffs, not logs", async () => {
     const p = await gitProject('record-default-level', {
       'evals/passes.eval.ts': setUp('echo ok'),
       'evals/fails.eval.ts': setUp('exit 4'),
@@ -682,11 +686,11 @@ export default defineEval({
     }
     const pass = trial('passes')
     assert.equal(pass?.outcome, 'pass')
-    // evidencePass: drop trajectory/setup/check logs; keep diff/captures when present.
-    assert.equal(
-      pass?.finalState.files.trajectory,
-      undefined,
-      'no trajectory for the passing trial',
+    // evidencePass: keep trajectory/diff/captures; drop setup and check logs.
+    assert.ok(
+      pass?.finalState.files.trajectory &&
+        existsSync(join(dir, pass.finalState.files.trajectory.path)),
+      'evidence keeps trajectory.jsonl for the passing trial',
     )
     assert.equal(pass?.finalState.files.setupLog, undefined, 'no setup.log for the passing trial')
     assert.deepEqual(

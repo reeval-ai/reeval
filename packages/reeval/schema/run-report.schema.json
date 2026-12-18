@@ -2785,7 +2785,7 @@
           "type": "string"
         },
         "facts": {
-          "description": "What its trajectory shows it did, from the report's `facts`; absent when the report had none for it, such as a passing trial whose trajectory `evidence` didn't keep.",
+          "description": "What its trajectory shows it did, from the report's `facts`; absent when the report had none for it, such as a passing trial whose trajectory `failures` didn't keep.",
           "$ref": "#/$defs/TrialFacts"
         },
         "failure": {

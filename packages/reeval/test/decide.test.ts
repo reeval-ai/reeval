@@ -57,10 +57,9 @@ describe('c.decide', () => {
     const { dir, evals } = readRun(p.dir, { history: 'evals/.history' })
     const trial = evals[0]?.trial as TrialRecord
     assert.equal(trial.outcome, 'pass')
-    assert.equal(
+    assert.ok(
       trial.finalState.files.trajectory,
-      undefined,
-      'a passing trial keeps no trajectory',
+      'default evidence keeps a passing trial trajectory',
     )
     const t = await readStoredTrial(dir, trial)
     assert.equal(t.decisions.length, 1)

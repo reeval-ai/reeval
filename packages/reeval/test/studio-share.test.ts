@@ -329,12 +329,23 @@ describe('reeval studio share', () => {
   test('--full says which trajectories are missing from a copy it pushed', async () => {
     const p = await platform()
     try {
-      const r = await runCli(dir, ['studio', 'share', '--full'], { env: envFor(p.base) })
+      const ev = await runCli(dir, ['studio', 'share', '--full'], { env: envFor(p.base) })
+      assert.equal(ev.code, 0, ev.stdout + ev.stderr)
+      assert.match(ev.stdout, /^Pushing /m)
+      assert.doesNotMatch(ev.stderr, /recorded with artifacts/, 'evidence keeps every trajectory')
+
+      const fDir = await linkedProject(
+        'studio-share-failures',
+        "history: { artifacts: 'failures' },",
+      )
+      const fRun = await runCli(fDir, ['run', '--record'])
+      assert.equal(fRun.code, 0, fRun.stdout + fRun.stderr)
+      const r = await runCli(fDir, ['studio', 'share', '--full'], { env: envFor(p.base) })
       assert.equal(r.code, 0, r.stdout + r.stderr)
       assert.match(r.stdout, /^Pushing /m)
       assert.match(
         r.stderr,
-        /recorded with artifacts evidence, so passing trials' trajectories weren't kept: for future runs, history\.artifacts: 'all' or reeval record --artifacts all/,
+        /recorded with artifacts failures, so passing trials' trajectories weren't kept: for future runs, history\.artifacts: 'evidence' or 'all'/,
       )
     } finally {
       await p.close()
@@ -1205,7 +1216,24 @@ describe('reeval cloud push --out and --json', () => {
     assert.ok((await trajectories(join(all, 'run.zip'))).length > 0, 'the passing trial keeps it')
     const evidence = await runCli(dir, ['cloud', 'push', '--out', 'out/run.zip'])
     assert.equal(evidence.code, 0, evidence.stdout + evidence.stderr)
-    assert.deepEqual(await trajectories(out()), [], "'evidence' leaves a passing trial's out")
+    assert.ok(
+      (await trajectories(out())).length > 0,
+      "'evidence' keeps a passing trial's trajectory",
+    )
+    const failures = await runCli(dir, [
+      'cloud',
+      'push',
+      '--artifacts',
+      'failures',
+      '--out',
+      'out/failures.zip',
+    ])
+    assert.equal(failures.code, 0, failures.stdout + failures.stderr)
+    assert.deepEqual(
+      await trajectories(join(dir, 'out', 'failures.zip')),
+      [],
+      "'failures' leaves a passing trial's out",
+    )
   })
 })
 
