@@ -27,12 +27,10 @@ Other exit codes: `2` for a usage error, `3` for an infrastructure error in a tr
 
 Set `gate` on an evaluation. `reeval` ships four gates:
 
-| Gate | Passes when |
-| --- | --- |
-| `allPass()` | Every counted trial passes. In a `compare` evaluation, this applies to each variant. |
-| `anyPass()` | At least one counted trial passes. |
-| `passRate(rate)` | At least `rate` (from 0 to 1) of counted trials pass. |
-| `minLift(min)` | The lower bound of the 95% confidence interval for lift over the baseline beats `min`. Only valid on `compare` evaluations. |
+- `allPass()`: every counted trial passes, on each variant of a `compare` evaluation.
+- `anyPass()`: at least one counted trial passes.
+- `passRate(rate)`: at least `rate`, from 0 to 1, of counted trials pass.
+- `minLift(min)`: the lower bound of the lift's 95% interval beats `min`, on `compare` evaluations only.
 
 `evals/checkout.eval.ts`
 

@@ -72,12 +72,10 @@ interval = Newcombe-Wilson 95% interval of the difference
 
 The sample size and the interval decide what `reeval` calls the result, checked in this order:
 
-| Condition                                     | Result         |
-| --------------------------------------------- | -------------- |
-| Either side counted fewer than 4 trials       | Too few trials |
-| The interval contains 0                       | Within noise   |
-| The interval is entirely above 0              | Helped         |
-| The interval is entirely below 0              | Made worse     |
+1. **Too few trials**: Either side counted fewer than 4 trials.
+2. **Within noise**: The interval contains 0.
+3. **Helped**: The interval is entirely above 0.
+4. **Made worse**: The interval is entirely below 0.
 
 A few cells show how much the interval says:
 
@@ -108,11 +106,9 @@ To find how many trials a side your own rates need, `reeval`'s plan uses `trials
 
 Gates apply the same numbers as pass or fail checks:
 
-| Gate           | Passes when                                                                              |
-| -------------- | ---------------------------------------------------------------------------------------- |
-| `passRate(r)`  | The cell's pass rate is at least `r`.                                                    |
-| `minLift()`    | The lower bound of the lift's 95% interval is above 0.                                   |
-| `minLift(m)`   | The lower bound is at least `m`, for `m` greater than 0.                                 |
+- `passRate(r)`: the cell's pass rate is at least `r`.
+- `minLift()`: the lower bound of the lift's 95% interval is above 0.
+- `minLift(m)`: the lower bound is at least `m`, for `m` greater than 0.
 
 `minLift` gates on the interval's lower bound, not on the observed lift, so a lucky run with a wide interval does not pass. It requires `compare`, and a suite that turns the compare off drops it.
 

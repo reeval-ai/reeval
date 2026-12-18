@@ -137,14 +137,12 @@ Done in 2m 31s · 1 eval
 
 Each column reports one dimension of agent performance:
 
-| Column | Meaning |
-| --- | --- |
-| `pass rate` | Fraction of trials scoring at least `minScore` (default `1`). |
-| `avg score` | Mean score across trials, combining weighted graders. |
-| `steps (med)` | Median number of model calls per trial. Harnesses that stream their calls, such as the default `cursor`, and `fakeAgent` print `–`. |
-| `time (med)` | Median agent time per trial. |
-| `tokens (med)` | Median token consumption per trial. |
-| `cost / pass` | Effective spend per passing trial. |
+- `pass rate`: the fraction of trials scoring at least `minScore`, which defaults to `1`.
+- `avg score`: the mean score across trials, combining weighted graders.
+- `steps (med)`: the median number of model calls per trial, or `–` for harnesses that stream their calls.
+- `time (med)`: the median agent time per trial.
+- `tokens (med)`: the median token consumption per trial.
+- `cost / pass`: the effective spend per passing trial.
 
 > **Good to know:** By default, a non-comparison evaluation runs `1` trial per [cell](/glossary#cell) and has no [gate](/glossary#gate), so `npx reeval run` exits `0` even when a trial fails. Increase `trials` to measure reliability and add a gate when you are ready to enforce pass criteria in CI.
 
