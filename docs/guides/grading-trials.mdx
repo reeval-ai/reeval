@@ -1,6 +1,6 @@
 ---
 title: Grading trials
-description: Score each trial with built-in checks, your own code, or a judge, and decide what counts as a pass.
+description: Score each trial with deterministic graders, from built-in checks or your own code, or with judge() graders, and decide what counts as a pass.
 ---
 
 A [grader](/glossary#graders) turns what a trial recorded into a score between 0 and 1. Graders run after the agent finishes, on the stored trial, so you can change them later and score recorded trials again without paying for another agent run.
@@ -104,9 +104,9 @@ export default defineEval({
 
 > **Good to know:** A grader's identity includes its code. When you edit a grader, `reeval regrade` detects the change and scores the recorded trials again. See [Inspecting results](/guides/inspecting-results).
 
-## Ask a judge
+## Grade with a judge
 
-`judge(question, options)` asks `reeval`'s judge model a question about the stored trial. Use it for what code cannot check, such as readability. A judge needs `inputs`, which says what it sees: the task, the final message, the changed files, the diff, workspace files, the trajectory, or command results.
+`judge(question, options)` returns a grader that asks a judge model a question about the stored trial. Use it for what code cannot check, such as readability. A `judge()` grader needs `inputs`, which says what it sees: the task, the final message, the changed files, the diff, workspace files, the trajectory, or command results.
 
 `evals/review.eval.ts`
 

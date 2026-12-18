@@ -14,7 +14,7 @@ Every `reeval` project combines four primitives:
 - **Task**: The `async task(c)` function inside `defineEval` that drives one [trial](/glossary#trial). It sends prompts to the agent with `c.send()` and runs verification commands with `c.exec()`.
 - **Agents**: The coding agent harnesses (`cursor`, `claudeCode`, `codex`, `antigravity`, `opencode`, `goose`, `pi`, `fx`, `grokBuild`) declared in `reeval.config.ts` or on an [evaluation](/glossary#evaluation). Running the same task across multiple [agents](/glossary#agents) exposes product issues that are independent of one model.
 - **Environment**: The declarative product-under-test layer built with `defineEnvironment`. An [environment](/glossary#environment) sets the [sandbox](/glossary#sandbox) (`docker()` by default), starter repository (`workspace: git(...)`), files, project rules, skills, MCP servers, setup steps, and host-brokered [secrets](/glossary#secret).
-- **Graders**: Deterministic checks (`hasFile`, `succeeded`, `usedSkill`, `defineGrader`) and LLM rubric scorers (`judge()`) that score each trial from `0` to `1` after the task completes.
+- **Graders**: Functions that score each trial from `0` to `1` after the task completes: deterministic graders (`hasFile`, `succeeded`, `usedSkill`, `defineGrader`) and `judge()` graders, which ask a model a rubric question.
 
 ## How the evaluation loop works
 
