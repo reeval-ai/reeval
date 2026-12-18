@@ -281,7 +281,8 @@ node evals/dogfood/scripts/check-evals.mjs                               # free:
 ```
 
 [`dogfood.yml`](../.github/workflows/dogfood.yml) runs it nightly on main with 4 trials each, and
-once on a PR when you add the `dogfood` label; remove the label and add it again for another run.
+once on a PR when you add the `dogfood` label, or `dogfood:docs` or `dogfood:skills` to run one
+eval; remove the label and add it again for another run.
 [`scripts/report.mjs`](./dogfood/scripts/report.mjs) compares the run with main's last 7 nightly
 runs, in the job summary and a PR comment, and fails when a pass rate dropped by more than chance
 explains (Fisher's exact test, one-sided, 5%). With 4 trials only a big drop can show. CI doesn't ask

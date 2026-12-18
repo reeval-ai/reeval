@@ -1,7 +1,8 @@
 # Can an agent set reeval up in a real repo from our docs, and from our skills? evals/dogfood on
-# real Claude Code: nightly on main, on demand, and once when a PR is labeled `dogfood` (remove
-# the label and add it again for another run). It spends model credit, about $2 a run, so it never
-# runs a fork's code. Not a required check.
+# real Claude Code: nightly on main, on demand, and once when a PR is labeled `dogfood`, or
+# `dogfood:docs` or `dogfood:skills` for one eval (remove the label and add it again for another
+# run). It spends model credit, about $2 a run and $1 an eval, so it never runs a fork's code. Not
+# a required check.
 #   trials   the paid trials, with the secrets. Red when a trial couldn't run.
 #   check    runs the evals the agents wrote. That is agent-written code, so this job gets no
 #            secret and a read-only token.
@@ -29,7 +30,7 @@ jobs:
     if: >-
       github.repository == 'reeval-ai/reeval' &&
       (github.event_name != 'pull_request' ||
-       (github.event.label.name == 'dogfood' &&
+       (contains(fromJSON('["dogfood","dogfood:docs","dogfood:skills"]'), github.event.label.name) &&
         github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -52,7 +53,10 @@ jobs:
           command: node packages/reeval/dist/cli.js
           config: evals/dogfood/reeval.config.ts
           # reeval diff calls no change on fewer than 4 trials a side.
-          args: --trials 4
+          args: >-
+            --trials 4
+            ${{ github.event.label.name == 'dogfood:docs' && 'docs.eval.ts' || '' }}
+            ${{ github.event.label.name == 'dogfood:skills' && 'skills.eval.ts' || '' }}
           history-path: evals/dogfood/.history
           # Its diff has the graders only; the report job's comment has the check as well.
           comment-on-pr: false
