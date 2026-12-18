@@ -3,13 +3,25 @@ name: setup
 description: >
   Read this first, before the reeval skill, whenever you're asked to set up, install, add,
   try or get started with reeval (the eval runner for coding agents), in a project or an empty
-  directory, including "set up reeval here" and "add evals". It detects what's set up, asks what
-  to evaluate, installs reeval, writes a getting-started eval for the user's product that runs on
-  Claude Sonnet and Claude Opus, then one compare (a skill or rules file, with and without) when
-  the project has one, runs `reeval doctor` for keys and Docker, and explains the results.
+  directory, or to audit, review or check what a project's agent skills, rules files (AGENTS.md,
+  CLAUDE.md, GEMINI.md, .cursor/rules) or docs change for a coding agent: "set up reeval here",
+  "add evals", "how are my skills doing", "does our AGENTS.md do anything". For a setup it
+  detects what's set up, asks what to evaluate, installs reeval, writes a getting-started eval
+  for the user's product that runs on Claude Sonnet and Claude Opus, then one compare (a skill
+  or rules file, with and without) when the project has one, runs `reeval doctor` for keys and
+  Docker, and explains the results. For an audit it checks the guidance against the project,
+  reports what that proves with the edits, then measures the likeliest three.
 ---
 
 # Set up reeval
+
+**Asked about the project's skills, rules files or docs** ("how are my skills doing", "audit
+my skills", "does our AGENTS.md do anything") rather than for a first setup: stop reading here
+and follow [references/audit.md](references/audit.md) from its start. It checks the names and
+links first and sends that as a first message about two minutes in, reports in full before
+anything is installed, and comes back to steps 3 to 5 here once the user picks what to measure.
+
+**Asked to set reeval up:** the rest of this file.
 
 Your job is the user's first good run: the getting-started task of their own product, run on
 Claude Sonnet and Claude Opus (or, in a project with no product to install, one of its skills
@@ -18,8 +30,8 @@ of what the result shows. Small and readable beats complete. On the way, tell th
 learn about their project that they may not know: a quickstart step that fails as written is
 worth more to them than the setup.
 For the authoring API in depth, the reeval skill has it; this file has everything a first setup
-needs. The reeval and audit skills ship in the package: once reeval is installed they are at
-`node_modules/reeval/skills/<name>/SKILL.md` (and in github.com/reeval-ai/reeval).
+needs. The reeval skill ships in the package: once reeval is installed it is at
+`node_modules/reeval/skills/reeval/SKILL.md` (and in github.com/reeval-ai/reeval).
 
 Rules that hold throughout:
 
@@ -29,7 +41,8 @@ Rules that hold throughout:
 - **Never write, print or ask for a key's value.** Name the variable and the file it goes in.
 - **Ask before you build,** then stop and wait (step 2): always, even when reeval is half set
   up or the right eval looks obvious. Only a message that already says what to evaluate
-  ("add an eval for the postgres skill") skips the question.
+  ("add an eval for the postgres skill") skips the question. An audit asks it at the end of
+  its report.
 
 ## 1. Look before you touch anything
 
@@ -65,6 +78,11 @@ repo's manifest or its registry (`npm view <pkg> version`), not from memory, and
 quickstart as its new user would: a step that can't work in the order given, a command that no
 longer exists and a version it still names are findings for the proposal.
 
+When the project has skills or rules files, run the first pass of
+[references/audit.md](references/audit.md) on them now (every name and link they spell, about
+two minutes): a flag the tool no longer has or a link that fails goes in the proposal with its
+`file:line`.
+
 ## 2. Agree what to evaluate
 
 "Set up reeval" says to set reeval up, not what to evaluate, so it doesn't answer this step,
@@ -88,9 +106,9 @@ without, naming the rule you'd test; with several skills, name one or two others
 start with instead, so the user can choose. A project with no product for others to install (a
 repo of skills, an app, an internal service) starts from that second eval, or from a task in
 its code: say so, since there is no Sonnet and Opus comparison then. When the user asks what
-their skills or rules change
-across the project, rather than for a first setup, the audit skill
-(`node_modules/reeval/skills/audit/SKILL.md`) is the one to follow.
+their skills or rules change across the project, rather than for a first setup,
+[references/audit.md](references/audit.md) replaces this step: its report ends with the
+question.
 
 **In an empty directory, or when the user says no,** ask what they want to evaluate (an SDK, an
 API, a library, docs or a skill they're writing, a kind of task) and stop. When they answer,
@@ -161,7 +179,9 @@ does:
 
 A project with no product for others to install (a repo of skills, an app, an internal service)
 has no quickstart: it starts at 2 or 3, or with no skills or rules either, at a small task in
-the real repo, checked by its typecheck, its tests or a hidden test (Template C).
+the real repo, checked by its typecheck, its tests or a hidden test (Template C). After an
+audit, the evals are the measurements the user agreed to, not the getting-started one:
+"Write, check and price" in [references/audit.md](references/audit.md) says what they add.
 
 The getting-started eval:
 
@@ -358,8 +378,8 @@ is kept by `npx reeval run --suite nightly`.
   neither knew the product; one that fetched a page or read the installed package shows where
   agents learn it.
 - The happy path is the floor. For what agents get wrong beyond it (a renamed option, a new
-  feature they don't reach for), the audit skill
-  (`node_modules/reeval/skills/audit/SKILL.md`) is the next step.
+  feature they don't reach for), an audit ([references/audit.md](references/audit.md)) is the
+  next step.
 - Both environments passing is a result, not a broken eval: the agent already does this without the
   skill. Say so, and suggest a harder task or a more specific rule from the skill next.
 - A check that fails every trial on both environments is more often a broken check than a hard task.
