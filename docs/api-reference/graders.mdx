@@ -62,7 +62,7 @@ Every built-in takes a final options object, `BuiltinOptions<Grade>`: `{ name?, 
 | `observed(name, predicate?, options?)` | The last `c.observe(name, …)` value | `predicate` returns `true`. Without one, a boolean value scores `1` or `0` and any other value is recorded. |
 | `turns(options?)` | `number` of turns | Records only. Score it with `score`. |
 | `tokens(options?)` | `number \| null`, the turns' tokens, or `null` when a harness reports none | Records only. |
-| `cost(options?)` | `number \| null`, the turns' cost in US dollars, reported or at list prices | Records only. |
+| `cost(options?)` | `number \| null`, the turns' cost in US dollars, reported or at list prices, which [`REEVAL_PRICES`](/api-reference/cli#environment-variables) can replace | Records only. |
 | `duration(options?)` | `number`, the agent's time over its turns in milliseconds | Records only. |
 
 `withinLimits` raises a `GradeError` when a limit needs a number that the harness did not report, such as `tokens` on a harness that reports no usage, or `cost` when a turn that used tokens has no cost.
@@ -86,7 +86,7 @@ function judge<C = unknown>(
 | `answers` | `readonly string[]` | Yes or no | The answers the judge picks from. The grade is the chosen answer. |
 | `score` | `Record<string, number>` | `true` is `1` and `false` is `0` for a yes or no question | Each answer's score in `[0, 1]`. With several models, the mean of theirs. Without it, answers have no score. |
 | `reference` | `string \| HostFile \| Record<string, HostFile> \| ((item: Case<C>) => …)` | None | A gold answer shown only to the judge, read on the host. A function reads the trial's case. |
-| `model` | `JudgeModel` | The evaluation's or config's `judge.model` | A `'provider/model'` string such as `'google/gemini-3.8-flash'`, or `fakeJudge()` from `reeval/judge`. |
+| `model` | `JudgeModel` | The evaluation's or config's `judge.model` | A decision model's `'provider/model'` string, such as `'typesafe-ai/jev-1.14.0'`, which `reeval/judge` exports as `RECOMMENDED_JUDGE_MODEL`, or `'google/gemini-decision-1'`, or `fakeJudge()` from `reeval/judge`. A language model such as `'google/gemini-3.8-flash'` is refused. |
 | `models` | `readonly JudgeModel[]` | None | Several models, each answering. The grade is their answers in this order. |
 | `name` | `string` | `judge:<question>` | The grader's name. A long question is cut at 80 characters and ends in a hash of it. |
 | `weight` | `number` | `1` | The grader's share of the trial's score. |
@@ -106,6 +106,7 @@ function judge<C = unknown>(
 | `trajectory` | `boolean \| 'tools' \| 'full' \| { detail?, agent?, subagents? }` | The graded turn's [trajectory](/glossary#trajectory) as text lines. |
 | `checks` | `boolean \| string[]` | The `c.exec` results so far. A list shows only those commands. |
 | `observations` | `boolean \| string[]` | The `c.observe()` values so far. A list shows only those names. |
+| `artifacts` | `true \| (Capture \| string)[]` | Screenshots from `c.capture()` as image files: `true` for every capture so far, or captures and their names. A provider that cannot take files fails the call. |
 | `turns` | `'last' \| 'all'` | `'all'` shows every turn. Default `'last'`. |
 | `reference` | `'whole' \| 'diff'` | `'diff'` shows a unified diff from each reference file to the trial's file at its path. Default `'whole'`. |
 

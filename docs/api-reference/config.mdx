@@ -62,6 +62,8 @@ Every option is optional.
 | `egress` | `EgressPolicy \| { setup?, agent? }` | `'proxy'` in both phases | Where the sandbox may connect. An environment's or an evaluation's policy for a phase overrides it. |
 | `judge` | `{ model?, providerOptions?, maxConcurrent?, gateway? }` | None | Defaults for [`judge()`](/api-reference/graders#judge) graders, merged field by field down the cascade. `model` is a `'provider/model'` string or a fake judge. `providerOptions` are AI SDK provider options for the judge's calls, keyed by provider. |
 | `timeout` | `Duration` | `'15m'` | The most time a trial may take. |
+| `capture` | `{ viewport?, timeout?, browser?, model? }` | None | Screenshot defaults for [`c.capture()`](/api-reference/define-eval#the-trialcontext-argument), merged field by field down the cascade: `viewport` (1280 by 720 unless set), `timeout` (`'60s'` unless set), `browser: false` to refuse the host browser, and `model`, the vision model for `instructions`. |
+| `decide` | `{ model?, timeout? }` | None | Experimental, because the AI SDK's `experimental_decide` underneath is. The decision model, as `'provider/model'`, that [`c.decide()`](/api-reference/define-eval#the-trialcontext-argument) calls when the call names none, and how long one call may take. Unset, `c.decide()` asks `explain.model`. |
 | `graders` | `(Grader \| BuiltinGraderData)[]` | None | Graders that run on every evaluation, under each suite's and evaluation's own. A later grader with the same name replaces an earlier one. |
 | `snapshot` | `boolean \| 'turns' \| { compress?, … }` | `true` | When each trial's workspace is copied into `.reeval/runs`: `true` after the graders, `'turns'` after each `c.send` too, `false` never. |
 | `concurrency` | `number` | None | How many trials run at once. `--concurrency` and `REEVAL_CONCURRENCY` override it. |
@@ -75,6 +77,7 @@ Every option is optional.
 | `debug` | `{ keep?, traceBufferMb? }` | `{ keep: 20, traceBufferMb: 8 }` | How many runs of local debug data to keep in `.reeval/debug`, and how many megabytes of raw trace each trial buffers. |
 | `explain` | `ExplainConfig` | None | Settings for `reeval explain`. See [`explain`](#explain). |
 | `gateway` | `GatewayDescriptor[]` | `[direct()]` | The model gateways. See [`gateway`](#gateway). |
+| `provider` | `boat()`, `daytona()`, or `vercel()` | This machine | Remote machines that run every `docker()` sandbox. See [Remote providers](/api-reference/sandboxes#remote-providers). |
 
 > **Good to know:** `egress` layers per phase: each of `setup` and `agent` takes the evaluation's policy, else the environment's, else the config's. A string sets both phases. `env` merges by name down the same cascade.
 
