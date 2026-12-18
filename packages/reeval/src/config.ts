@@ -26,6 +26,7 @@ import { evalRoot } from './eval-id.ts'
 import { EXPORTERS } from './exporters.ts'
 import { gatewayScope, modelGatewayOrNone } from './gateway/models.ts'
 import { DEFAULT_GATEWAYS, gatewayHelper } from './gateway/resolve.ts'
+import { isRoutingGateway } from './gateway/routes.ts'
 import { VERTEX_PROJECT_ENV } from './gateway/vertex.ts'
 import { builtinFromData } from './grade/builtins.ts'
 import { graderDef } from './grade/define.ts'
@@ -45,6 +46,7 @@ import {
   judgeCredentials,
   modelKeyOptions,
   RECOMMENDED_JUDGE_MODEL,
+  ROUTED_KEYS,
 } from './judge/index.ts'
 import { defaultIncludeGlobs } from './language-runner/adapter.ts'
 import { isObjectLike } from './object.ts'
@@ -1467,6 +1469,17 @@ export function neededCredentials(
     add([from], from === name ? name : `${from} (for ${name})`)
   }
   return needed
+}
+
+/**
+ * Every variable `neededCredentials` names, and the keys of the config's routing gateways, which
+ * planning reads to pick a gateway: the saved keys a run loads.
+ */
+export function credentialNames(config: ResolvedConfig, options: CredentialOptions = {}): string[] {
+  const gateways = config.gateway.flatMap((g) =>
+    isRoutingGateway(g.kind) ? ROUTED_KEYS[g.kind] : [],
+  )
+  return [...new Set([...neededCredentials(config, options).flatMap((c) => c.names), ...gateways])]
 }
 
 /**
