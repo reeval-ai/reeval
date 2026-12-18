@@ -7,9 +7,10 @@
  * each needs a proof the checks verify:
  *
  * - `internal`: `hiddenBy` (hidden commands or flags), `internalTag` (`@internal` in the TSDoc
- *   above `needle` in `file`), `setBy` (files where reeval sets the variable for a process it
+ *   above `needle` in `file`, or a comment there that opens with `Internal`), `setBy` (files where reeval sets the variable for a process it
  *   starts) or `testOnly` (set only by tests and scripts and named in no user-facing file).
- * - `hosted`: `hiddenBy` or `internalTag`.
+ * - `hosted`: `hiddenBy`, `internalTag`, or `hostedOrigin` (`module` holds one of reeval's hosted
+ *   origins, and runs the command or reads the variable).
  * - `experimental`: an `experimental_` name or `experimentalTag` (`@experimental` above `needle`).
  * - `removed`: `migration`, a file that throws a message naming it.
  * - `separate-package`: `documentedIn`, a file of another package that names it.
@@ -19,8 +20,9 @@ export const UNDOCUMENTED = {
   commands: {
     try: {
       category: 'hosted',
-      reason: 'Pulls an evaluation from the hosted playground, which is not public.',
-      hiddenBy: ['try'],
+      reason:
+        'Opens an evaluation shared on the hosted playground at try.reeval.ai, which the docs leave out.',
+      hostedOrigin: { module: 'packages/reeval/src/try.ts', origin: 'https://try.reeval.ai' },
     },
   },
   /** `reevalConfigDataSchema` keys with no row in the Options table of `config.mdx`. */
@@ -84,8 +86,16 @@ export const UNDOCUMENTED = {
     REEVAL_VM_TOKEN: hosted('Authorizes hosted cloud machines.', '--cloud'),
     REEVAL_VM_URL: hosted('The hosted cloud machine service.', '--cloud'),
     REEVAL_PLAN_TARGET: hosted('Where a hosted cloud run plans its trials.', '--cloud'),
-    REEVAL_PLAYGROUND: hosted('Switches reeval to the hosted playground.', 'try'),
-    REEVAL_PLAYGROUND_URL: hosted('The hosted playground address.', 'try'),
+    REEVAL_PLAYGROUND: {
+      category: 'internal',
+      reason: 'Set where reeval runs inside a browser playground, which has no loopback servers.',
+      internalTag: { file: 'packages/reeval/src/env.ts', needle: "= 'REEVAL_PLAYGROUND'" },
+    },
+    REEVAL_PLAYGROUND_URL: {
+      category: 'hosted',
+      reason: 'Points `reeval try` at another playground than try.reeval.ai.',
+      hostedOrigin: { module: 'packages/reeval/src/try.ts', origin: 'https://try.reeval.ai' },
+    },
     REEVAL_PROFILE: {
       category: 'removed',
       reason: 'Replaced by `REEVAL_SUITE`.',
@@ -97,14 +107,6 @@ export const UNDOCUMENTED = {
     REEVAL_OFFLINE: python('packages/reeval-python/src/reeval_python/cli.py'),
     REEVAL_VERSION: python('packages/reeval-python/src/reeval_python/cli.py'),
   },
-}
-
-/**
- * Hidden surfaces a `hiddenBy` proof may name before the code hides them, each with the pull
- * request that hides it. The check fails once the surface is hidden, so the entry goes then.
- */
-export const TEMPORARY_EXEMPTIONS = {
-  try: 'TEMPORARY until "fix(cli): hide the try command from help" (branch fix/hide-try-command) merges.',
 }
 
 /**
