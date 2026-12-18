@@ -66,6 +66,7 @@ Every option is optional.
 | `snapshot` | `boolean \| 'turns' \| { compress?, … }` | `true` | When each trial's workspace is copied into `.reeval/runs`: `true` after the graders, `'turns'` after each `c.send` too, `false` never. |
 | `concurrency` | `number` | None | How many trials run at once. `--concurrency` and `REEVAL_CONCURRENCY` override it. |
 | `record` | `'manual' \| 'ci' \| 'always'` | `'ci'` | When runs are copied into the history folder: only with `reeval record`, in CI, or on every run. |
+| `exports` | `'atif'[]` | None | Formats written beside each trial's trajectory as the run ends: `'atif'` writes `atif.json`, a Harbor ATIF trajectory. `reeval export --format` writes the same files for an earlier run. |
 | `history` | `HistoryConfig` | A local folder | Where runs are kept. See [`history`](#history). |
 | `budget` | `{ trials?, duration? }` | None | Caps on a run. See [`budget`](#budget). |
 | `suites` | `Suite[]` | None | Named suites from `defineSuite`. |

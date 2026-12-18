@@ -77,7 +77,7 @@ A command that takes a run accepts `latest`, `latest~N`, a run id or its prefix,
 | `--record` | Also record the run to the history folder. |
 | `--resume [ref]` | Resume a stopped or interrupted run. Default: the newest. |
 | `--retry-errors [ref]` | Run a finished run's infrastructure errors again. Default: the newest. |
-| `--ui <mode>` | The output: `plain` or `agent`. Default: chosen automatically. |
+| `--ui <mode>` | The output: `plain` or `agent`. Default: `auto`, which picks `agent` under a coding agent and `plain` otherwise. |
 | `--log-order <order>` | `stream` or `grouped`. Default: `grouped` in CI, else `stream`. |
 | `--log-prefix <prefix>` | The detail line prefix: `task` or `none`. Default: `task`. |
 | `--output-logs <level>` | The detail lines to print: `full`, `errors-only`, or `none`. Default: `none`. |
@@ -197,6 +197,28 @@ It takes the same `--ui`, `--log-order`, `--log-prefix`, and `--output-logs` opt
 npx reeval checkout latest ../checkout-run
 ```
 
+## `reeval export`
+
+`reeval export [run]` writes a run's archive as a zip. With `--format`, it writes each trial in that format instead.
+
+| Option | Description |
+| --- | --- |
+| `--format <name>` | The format: `atif`, an ATIF trajectory per trial. |
+| `--out <path>` | The zip, or the directory for `--format`. It defaults to `<run>.zip`, or `<run>.<format>` with `--format`. |
+| `--offline` | Read the history store's local copy without pulling. |
+| `--all-branches` | Include every branch's runs, not only `HEAD`'s. |
+| `-s`, `--suite <name>` | The suite whose history store to use. |
+
+## `reeval sync`
+
+`reeval sync` uploads the recorded runs that have not reached a remote [history store](/api-reference/config#history) yet, then pulls the runs recorded elsewhere. With a local store, it has nothing to sync.
+
+| Option | Description |
+| --- | --- |
+| `--push-only` | Upload without pulling. |
+| `--debug` | Also download the debug data of the runs you name. Default: the latest. |
+| `-s`, `--suite <name>` | The suite whose history store to use. |
+
 ## `reeval explain`
 
 `reeval explain [run]` explains a run with a language model. The model comes from the config's [`explain`](/api-reference/config#explain) option, else the judge's model when it is a language model.
@@ -211,6 +233,40 @@ npx reeval checkout latest ../checkout-run
 | `--json` | Output as JSON. |
 | `--md` | Output as Markdown. |
 | `--no-cache` | Call the model even when the answer is cached. |
+| `--offline` | Read the history store's local copy without pulling. |
+| `--all-branches` | Include every branch's runs, not only `HEAD`'s. |
+| `-s`, `--suite <name>` | The suite whose history store to use. |
+
+## `reeval query`
+
+`reeval query [sql | view]` runs one SQL statement, or a named view, over the recorded runs. Without an argument, it lists the views and tables, and a bare view name selects all of its rows.
+
+| Option | Description |
+| --- | --- |
+| `--run <id>` | Bind a run id, or `last`, to `:run` in the statement. |
+| `--json` | Output as JSON. |
+| `--schema` | List every table and column. |
+| `--rebuild` | Rebuild the history database. |
+| `--offline` | Read the history store's local copy without pulling. |
+| `-s`, `--suite <name>` | The suite whose history store to use. |
+
+`Terminal`
+
+```bash
+npx reeval query failing_trials --run last
+npx reeval query "SELECT eval_key, label, verdict FROM check_discrimination"
+```
+
+## `reeval mcp`
+
+`reeval mcp` serves the run history as read-only MCP tools, over stdio for an MCP client to start.
+
+| Option | Description |
+| --- | --- |
+| `--http` | Serve over HTTP at `/mcp` instead. |
+| `--port <n>` | The HTTP port. Default: `4986`. |
+| `--host <addr>` | The HTTP address to listen on. Default: `127.0.0.1`. |
+| `--token <value>` | Require this bearer token with `--http`. `REEVAL_MCP_TOKEN` sets it too. |
 | `--offline` | Read the history store's local copy without pulling. |
 | `--all-branches` | Include every branch's runs, not only `HEAD`'s. |
 | `-s`, `--suite <name>` | The suite whose history store to use. |
