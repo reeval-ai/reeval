@@ -1,0 +1,2 @@
+Cost,Model,Date,Output Tokens,Cache Read,Input (w/o Cache Write),Input (w/ Cache Write)
+"$1.00","claude-opus-5","2026-11-10T08:00:00Z","10","0","90","0"

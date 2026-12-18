@@ -1,12 +1,12 @@
 // jiti as reeval uses it, for the config and eval files.
 
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire, isBuiltin } from 'node:module'
 import { basename, dirname, extname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { Jiti, JitiOptions } from 'jiti'
 import { asOwnReads } from './own-reads.ts'
-import { COMPILED, ownDir, ownRequire, PACKAGE_NAMES, PREVIEW } from './root.ts'
+import { COMPILED, ownDir, ownFileURL, ownRequire, PACKAGE_NAMES, PREVIEW } from './root.ts'
 
 type Transform = NonNullable<JitiOptions['transform']>
 
@@ -184,6 +184,32 @@ export async function reevalJiti(id: string, options: JitiOptions = {}): Promise
   )
 }
 
+let freshImports = 0
+
+/**
+ * Imports the TypeScript or JavaScript file at `path` as it is on disk now, not as an earlier
+ * import cached it: natively where Node can (a cache-busting query, and CommonJS's cache entry
+ * dropped), else through jiti with its module cache off.
+ */
+export async function importFresh(path: string): Promise<Record<string, unknown>> {
+  const abs = resolve(path)
+  if (canNativeImportFile(abs)) {
+    delete ownRequire.cache[abs]
+    try {
+      delete ownRequire.cache[realpathSync(abs)]
+    } catch {}
+    const url = pathToFileURL(abs)
+    url.searchParams.set('r', String(++freshImports))
+    try {
+      return (await import(url.href)) as Record<string, unknown>
+    } catch (error) {
+      if (!shouldFallbackToJiti(error)) throw error
+    }
+  }
+  const jiti = await reevalJiti(ownFileURL('dist/cli.js').href, { moduleCache: false })
+  return (await jiti.import(path)) as Record<string, unknown>
+}
+
 let resolver: Jiti | undefined
 
 /**
@@ -225,6 +251,7 @@ export const OWN_EXPORTS: Record<string, () => Promise<unknown>> = {
   '/judge': () => import('./judge.ts'),
   '/graders': () => import('./graders.ts'),
   '/graders/match': () => import('./graders-match.ts'),
+  '/sessions': () => import('./sessions-spec.ts'),
   '/internal/vm': () => import('./internal-vm.ts'),
   '/internal/vm-api': () => import('./internal-vm-api.ts'),
   '/internal/vm-api/boat': () => import('./internal-vm-api-boat.ts'),

@@ -882,7 +882,7 @@ export async function initCommand(flags: Flags, args: string[], io: InitIO): Pro
   const dir = resolve(io.cwd, args[0] ?? '.')
   const where = posix(relative(io.cwd, dir)) || '.'
   const force = !!flags.force
-  const named = namedAgent(flags.agent)
+  const named = namedAgent(flags.agent?.at(-1))
   const setUp = setUpAlready(dir, { pkg: manifest.name, force, choice: named })
   if (setUp.refusal) {
     throw new UsageError(`reeval is already set up in ${where}: ${setUp.refusal}`)
@@ -929,7 +929,7 @@ export async function initHelloWorldCommand(
   const dir = resolve(io.cwd, args[0] ?? '.')
   const where = posix(relative(io.cwd, dir)) || '.'
   const force = !!flags.force
-  const named = namedAgent(flags.agent)
+  const named = namedAgent(flags.agent?.at(-1))
   const setUp = setUpAlready(dir, {
     pkg: manifest.name,
     force,

@@ -1,0 +1,442 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Generated from SessionsExport in src/contract/sessions-export.ts by `pnpm schema:update`; don't edit. What reeval sessions export sends off the machine: the allowlist, so a new field fails here until added deliberately.",
+  "title": "SessionsExport",
+  "$ref": "#/$defs/SessionsExport",
+  "$defs": {
+    "SessionEventType": {
+      "enum": [
+        "file_edit",
+        "file_read",
+        "session_end",
+        "session_start",
+        "shell_exec",
+        "skill_load",
+        "tool_call",
+        "turn_start"
+      ]
+    },
+    "SessionHarness": {
+      "enum": ["claude-code", "cursor"]
+    },
+    "SessionsExport": {
+      "description": "Everything one export sends: the sessions of one repository.",
+      "type": "object",
+      "properties": {
+        "generatedAt": {
+          "type": "string"
+        },
+        "hashed": {
+          "description": "Paths, directories and skill names are hashed (`sessions.exportHashPaths`). A hash is `h:` and 16 hex characters of an HMAC-SHA256 under a key that stays on the machine.",
+          "type": "boolean"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SessionsExportSession"
+          }
+        }
+      },
+      "required": ["generatedAt", "hashed", "schemaVersion", "sessions"]
+    },
+    "SessionsExportCall": {
+      "description": "One tool call: what ran and how it went, never its arguments, output or error text.",
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "description": "A shell call's directory relative to the repository; hashed when `hashed`.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "durationMs": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "exitCode": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "failureKind": {
+          "anyOf": [
+            {
+              "enum": [
+                "check_failed",
+                "denied",
+                "not_found",
+                "other",
+                "policy",
+                "shell_syntax",
+                "timeout",
+                "tool_error"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ok": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "description": "The file read or edited, relative to the repository; hashed when `hashed`.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "program": {
+          "description": "A shell call's program and subcommand (`git commit`, `pnpm run lint`), rebuilt by a closed rule that keeps short plain names only; `(other)` when the program isn't one.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "skillName": {
+          "description": "Hashed when `hashed`.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "subagent": {
+          "description": "A subagent made the call.",
+          "type": "boolean"
+        },
+        "tool": {
+          "description": "The tool's name, `(other)` when it isn't a short plain name.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "type": {
+          "$ref": "#/$defs/SessionEventType"
+        }
+      },
+      "required": [
+        "cwd",
+        "durationMs",
+        "exitCode",
+        "failureKind",
+        "ok",
+        "path",
+        "program",
+        "skillName",
+        "subagent",
+        "tool",
+        "turn",
+        "type"
+      ]
+    },
+    "SessionsExportSession": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "description": "The branch the session started on, always hashed: branch names often carry a username.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "cacheReadTokens": {
+          "type": "number"
+        },
+        "cacheWriteTokens": {
+          "type": "number"
+        },
+        "calls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SessionsExportCall"
+          }
+        },
+        "compactions": {
+          "type": "number"
+        },
+        "costSource": {
+          "anyOf": [
+            {
+              "enum": ["estimated", "recorded"]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "costUsd": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "durationMs": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "endedAt": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "harness": {
+          "$ref": "#/$defs/SessionHarness"
+        },
+        "inputTokens": {
+          "type": "number"
+        },
+        "model": {
+          "description": "The model's name, `(other)` when it isn't a short plain name (an ARN).",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "outputTokens": {
+          "type": "number"
+        },
+        "sessionId": {
+          "description": "The harness's own session id, an opaque UUID.",
+          "type": "string"
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "subagentCount": {
+          "type": "number"
+        },
+        "toolCalls": {
+          "type": "number"
+        },
+        "toolErrors": {
+          "type": "number"
+        },
+        "turnDetails": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SessionsExportTurn"
+          }
+        },
+        "turns": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "branch",
+        "cacheReadTokens",
+        "cacheWriteTokens",
+        "calls",
+        "compactions",
+        "costSource",
+        "costUsd",
+        "durationMs",
+        "endedAt",
+        "harness",
+        "inputTokens",
+        "model",
+        "outputTokens",
+        "sessionId",
+        "startedAt",
+        "subagentCount",
+        "toolCalls",
+        "toolErrors",
+        "turnDetails",
+        "turns"
+      ]
+    },
+    "SessionsExportTurn": {
+      "description": "One user turn's numbers, reactions and prompt-shape buckets; never its prompt.",
+      "type": "object",
+      "properties": {
+        "activeMs": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "cacheReadTokens": {
+          "type": "number"
+        },
+        "cacheWriteTokens": {
+          "type": "number"
+        },
+        "corrected": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "correctedRule": {
+          "anyOf": [
+            {
+              "enum": ["negation", "repeat", "revert"]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputTokens": {
+          "type": "number"
+        },
+        "interrupted": {
+          "description": "Null when the harness didn't say or the session was recorded before these were read.",
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outputTokens": {
+          "type": "number"
+        },
+        "promptLength": {
+          "anyOf": [
+            {
+              "enum": ["l", "m", "s", "xl", "xs"]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "promptLinksIssue": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "promptNamesPath": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rejectedCalls": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "turn": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "activeMs",
+        "cacheReadTokens",
+        "cacheWriteTokens",
+        "corrected",
+        "correctedRule",
+        "inputTokens",
+        "interrupted",
+        "outputTokens",
+        "promptLength",
+        "promptLinksIssue",
+        "promptNamesPath",
+        "rejectedCalls",
+        "turn"
+      ]
+    }
+  }
+}
