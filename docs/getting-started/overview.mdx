@@ -24,7 +24,7 @@ An eval-driven development loop turns agent failures into concrete product fixes
 
 1. Define the task and agents in a `*.eval.ts` file with realistic prompts.
 2. Isolate each trial in a fresh sandbox with pinned dependencies and brokered credentials.
-3. Score each trial with deterministic and `judge()` graders, and run several trials per cell to estimate `pass^3` and `pass@3`.
+3. Score each trial with deterministic and `judge()` graders, and run several trials per cell to measure how reliably the agent passes.
 4. Inspect failing [trajectories](/glossary#trajectory) to see where the agent went wrong.
 5. Compare a [variant](/glossary#variant) against the [baseline](/glossary#baseline) to measure [lift](/glossary#lift).
 6. Add a [gate](/glossary#gate) that blocks regressions on pull requests.

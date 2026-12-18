@@ -40,7 +40,7 @@ An evaluation file holds one `defineEval` call and exports it as its default. It
 | `questions` | `(string \| { question: string; model?: string; pairwise?: true })[]` | None | Questions a model answers once after all trials finish. They never change a pass or fail. `pairwise: true` requires `compare`. |
 | `oracles` | `readonly Oracle[]` | None | Reference solutions and canaries from `defineOracle`. They run only with `reeval run --oracle`. |
 | `sandbox` | `DockerSandboxDescriptor \| ...` | Docker | The machine used when the resolved environment sets no `sandbox`. See [Sandboxes](/api-reference/sandboxes). |
-| `trials` | `number` | `4` per side for a `compare` with variants, `1` per case when that `compare` has `cases`, else `1` | Trials per cell, a whole number of at least 1. |
+| `trials` | `number` | `4` per side for a `compare` with variants, `1` per case when that `compare` has two or more `cases`, else `1` | Trials per cell, a whole number of at least 1. |
 | `minScore` | `number` | `1` | A trial passes when its score is at least this value, from 0 to 1. |
 | `env` | `Record<string, string \| Secret>` | None | Variables and secrets for the sandbox, merged by name down the cascade. |
 | `egress` | `'proxy' \| 'allow-all' \| 'deny-all' \| { allow: string[] } \| { setup?, agent? }` | `'proxy'` | Where the sandbox may connect. Each phase takes the evaluation's policy, else the environment's, else the config's. A string sets both phases. |
@@ -53,7 +53,7 @@ An evaluation file holds one `defineEval` call and exports it as its default. It
 | `pin` | `('agents' \| 'trials' \| 'compare')[]` | None | Keys a suite may not narrow for this evaluation. |
 | `skip` | `boolean \| string` | `false` | Skips the evaluation. A string is the reason. |
 
-> **Good to know:** A `task` that throws fails the trial before it is graded, and the record keeps the error's message as the trial's `failure`. A timeout, a cancel, or an infrastructure error is a different outcome; see [`reeval run`](/api-reference/cli#reeval-run) for how outcomes set the exit code. Throw `new EvalError('the build fails')`, or `new EvalError({ reason, meta, cause })`, to fail the trial with a stated reason and optional JSON `meta`. `EvalError` is exported from `reeval`.
+> **Good to know:** A `task` that throws fails the trial before it is graded, and the record keeps the error's message as the trial's `failure`. A timeout also fails the trial, and it counts toward the pass rate. A cancel or an infrastructure error is a different outcome, left out of the pass rate; see [`reeval run`](/api-reference/cli#reeval-run) for how outcomes set the exit code. Throw `new EvalError('the build fails')`, or `new EvalError({ reason, meta, cause })`, to fail the trial with a stated reason and optional JSON `meta`. `EvalError` is exported from `reeval`.
 
 ## Returns
 
@@ -145,7 +145,7 @@ export default defineEval({
 
 ```ts
 import { defineEnvironment, defineEval, minLift } from 'reeval'
-import { usedSkill } from 'reeval/graders'
+import { ran, usedSkill } from 'reeval/graders'
 
 const baseline = defineEnvironment('baseline', {})
 
@@ -162,12 +162,14 @@ const withSkill = baseline.extend('with-skill', ({ skill }) => ({
 export default defineEval({
   compare: { baseline, variants: [withSkill] },
   gate: minLift(),
-  graders: [usedSkill('acme-billing', { weight: 0 })],
+  graders: [ran(/\/v1\/invoices/), usedSkill('acme-billing', { weight: 0 })],
   async task(c) {
     await c.send('Create an invoice for 42 USD with the Acme billing API.')
   },
 })
 ```
+
+`ran()` scores whether the agent called the invoices endpoint, and `minLift()` gates on that score. `usedSkill` with `weight: 0` only records whether the agent used the skill. A trial whose graders all have `weight: 0` scores `1`, so both sides tie and `minLift()` never passes.
 
 > **Good to know:** `compare` does not layer environments. Share setup with [`.extend()`](/api-reference/define-environment#extend) before you pass the environments to `compare`. A `compare` object and an `environment` option are mutually exclusive on one evaluation, and `defineEval` rejects both at the type level.
 

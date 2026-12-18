@@ -3,7 +3,7 @@ title: Statistics
 description: How reeval turns graded trials into pass rates, pass^k and pass@k, confidence intervals, lift, and gates, and which tests it uses when samples are small.
 ---
 
-Coding agents are non-deterministic, so one trial says little. `reeval` runs each cell several times and reports what a sample of trials supports: a pass rate with an interval, the odds that every one of k trials passes or that at least one does, and, for a comparison, a lift in mean score whose interval says whether the difference is more than noise.
+Coding agents are non-deterministic, so one trial says little. `reeval` runs each cell several times and reports what a sample of trials supports: a pass rate with an interval, the odds that every one of k trials passes or that at least one does, and, for a comparison, a difference from the baseline with an interval that says whether it is more than noise.
 
 ## How it works
 
@@ -11,7 +11,7 @@ Coding agents are non-deterministic, so one trial says little. `reeval` runs eac
 
 Graders give every trial a score from 0 to 1. A trial passes when `score >= minScore`, and `minScore` defaults to `1`, so by default every grader has to pass.
 
-The pass rate of a cell is passes divided by counted trials. A trial is counted when it passed or failed. Trials that crashed on infrastructure, were canceled, or were skipped are left out, and `reeval` notes how many in a footnote under the table. The same `minScore` decides the pass rate, `trial.outcome`, and the `allPass`, `anyPass`, and `passRate` gates.
+The pass rate of a cell is passes divided by counted trials. A trial is counted when it passed or failed. A trial that timed out is a fail and stays counted. Trials that hit an infrastructure error, were canceled, or were skipped are left out, and `reeval` notes how many in a footnote under the table. The same `minScore` decides the pass rate, `trial.outcome`, and the `allPass`, `anyPass`, and `passRate` gates.
 
 ```text
 pass rate = passes / (passes + fails)
@@ -19,7 +19,9 @@ pass rate = passes / (passes + fails)
 
 ### Wilson score intervals
 
-A pass rate from a handful of trials is imprecise, so `reeval` computes a 95% Wilson score interval for it. The interval is stored with each pass rate in the run's report data, and the lift interval below is built from the two sides' Wilson intervals. The terminal summary and `summary.md` print the observed rate, not the interval: `-v` on `reeval run` and the `Interval` column of the report's pairwise contrasts show the lift interval. Unlike the normal approximation, the Wilson interval stays inside 0 to 1 and gives a useful answer at 0 of n and n of n:
+A pass rate from a handful of trials is imprecise, so `reeval` computes a 95% Wilson score interval for it. The interval is stored with each pass rate in the run's report data, and the lift intervals below are built from the two sides' Wilson intervals. The terminal summary and `summary.md` print the observed rate, not this interval.
+
+Unlike the normal approximation, the Wilson interval stays inside 0 to 1 and gives a useful answer at 0 of n and n of n:
 
 | Trials | Passes | Observed | 95% Wilson interval |
 | ------ | ------ | -------- | ------------------- |
@@ -34,10 +36,10 @@ With no counted trials, the interval is the whole range, 0% to 100%.
 
 Two numbers describe repeated use of an agent:
 
-- **`pass^k`**: The probability that k trials drawn from the cell's trials all pass, a measure of consistency.
-- **`pass@k`**: The probability that at least one of k trials drawn from the cell's trials passes, a measure of capability with retries.
+- **`pass^k`**: The probability that k independent trials of the cell all pass, a measure of consistency.
+- **`pass@k`**: The probability that at least one of k independent trials of the cell passes, a measure of capability with retries.
 
-A high `pass@k` next to a low `pass^k` means the agent can do the task but does not do it reliably. The window `k` defaults to `3` (`DEFAULT_PASS_K`), and `reeval` also records `k` of 1, 3, 5, and 10, the configured `passK`, and `n` itself in the run's metrics.
+A high `pass@k` next to a low `pass^k` means the agent can do the task but does not do it reliably. The window `k` defaults to `3` (`DEFAULT_PASS_K`), and `reeval` also records `k` of 1, 3, 5, and 10, the configured `passK`, and `n` itself in the run's metrics. The unbiased estimator records only the values up to `n`, so at 4 trials that is 1, 3, and 4.
 
 Both numbers are estimated from `n` counted trials with `c` passes. The `estimator` option picks the formula:
 
@@ -46,7 +48,7 @@ Both numbers are estimated from `n` counted trials with `c` passes. The `estimat
 | `'unbiased'` (default) | `C(c,k) / C(n,k)` | `1 - C(n-c,k) / C(n,k)` | `k <= n`    |
 | `'simple'`           | `(c/n)^k`       | `1 - (1 - c/n)^k`        | `k >= 1`    |
 
-With 4 trials and 3 passes, the unbiased estimator gives `pass^3 = 25%` and `pass@3 = 100%`. The simple estimator, which plugs the observed rate in, gives 42% and 98%. The unbiased estimator draws k trials from the n you ran without replacement, so it cannot promise more than the sample showed. It needs `n >= k`. With fewer counted trials than `k`, `reeval` prints `n/a` and a footnote that suggests the simple estimator or more trials.
+With 4 trials and 3 passes, the unbiased estimator gives `pass^3 = 25%` and `pass@3 = 100%`. The simple estimator, which plugs the observed rate in, gives 42% and 98%. The unbiased estimator averages over every way to draw k of the n trials without replacement, so with independent trials its expected value is the true probability. It needs `n >= k`. With fewer counted trials than `k`, `reeval` prints `n/a` and a footnote that suggests the simple estimator or more trials.
 
 Set the window and estimator on `trials`, or on a suite:
 
@@ -72,7 +74,18 @@ interval = Newcombe-Wilson 95% interval of the difference
 
 When every trial scores 0 or 1, as with one pass or fail grader, the mean score is the pass rate and the lift is the pass-rate difference. With several graders, a failing trial keeps partial credit, and the two differ. A variant that passes 4 of 4 against a baseline that fails 4 of 4 with each trial scoring 0.75 has a pass-rate difference of +100 points but a lift of +25 points, with an interval of -28 to +70.
 
-The recorded lift, its interval, `minLift()`, and the report's pairwise contrasts use the mean score. The terminal's `vs baseline` column and the report's headline label use the pass rates. The sample size and the interval decide what the report calls a result, checked in this order:
+Each output compares a variant with its baseline on the pass rate or the mean score:
+
+| Output | Difference | Interval |
+| ------ | ---------- | -------- |
+| The terminal's `vs baseline` column | Pass rate | None |
+| The `-v` line under a variant | Pass rate | The lift interval, on mean score |
+| The label in `summary.md` and `reeval diff --md`, and the pairwise contrasts | Pass rate | Newcombe-Wilson, on pass counts |
+| The recorded lift and `minLift()` | Mean score | The lift interval, on mean score |
+
+When every trial scores 0 or 1, the two intervals are the same. With partial credit they can disagree. In the example above, the report labels the variant Helped from a pass-rate interval of +31 to +100 points, `minLift()` fails on the mean-score interval of -28 to +70, and the `-v` line prints a difference of +100 points beside that interval.
+
+The sample size and the pass-rate interval decide what the report calls a result, checked in this order:
 
 1. **Too few trials**: Either side counted fewer than 4 trials.
 2. **Within noise**: The interval contains 0.
@@ -102,7 +115,7 @@ In the second case, even a reading of no difference rules out nothing you would 
 
 Four is also the smallest equal sample where the exact rank test used for effort can reach its 0.05 threshold: with 3 against 3, the smallest p it can produce is 0.10, and with 4 against 4 it is 0.029.
 
-To find how many trials a side your own rates need, `reeval`'s plan uses `trialsToHold`, the fewest trials a side at which a difference at the observed rates would exclude 0. For 75% against 25%, that is 8 a side. Equal rates have no such number, so the plan leaves them out.
+To find how many trials a side your own rates need, `reeval`'s plan uses `trialsToHold`, the fewest trials a side at which a difference at the observed rates would exclude 0. For 75% against 25%, that is 8 a side. Equal rates have no such number, so the plan leaves them out. `trialsToHold` is not a power calculation: when the true rates are 75% and 25%, the interval excludes 0 in 37% of runs at 4 trials a side, 63% at 8, and 85% at 16.
 
 ### Gates
 
@@ -113,6 +126,8 @@ Gates apply the same numbers as pass or fail checks:
 - `minLift(m)`: the lower bound is at least `m`, for `m` greater than 0.
 
 `minLift` gates on the interval's lower bound, not on the observed lift, so a lucky run with a wide interval does not pass. It requires `compare`, and a suite that turns the compare off drops it.
+
+`minLift` has no trial floor. At 3 of 3 against 0 of 3, the lower bound is +21 points, so `minLift()` passes while the report says Too few trials. With several graders, the mean-score interval treats partial scores as if they were passes and fails, so it stays wide for a small, consistent gain and `minLift()` may never pass one.
 
 ### Comparing over cases
 
@@ -129,7 +144,7 @@ McNemar's test looks only at the discordant cases, where one side passed and the
 
 Pass rate cannot tell a skill that halves the agent's work from no skill at all when both pass. So `reeval` also compares effort between a variant and its baseline: tool calls, agent time, and tokens.
 
-For one cell against another, it runs a two-sided Mann-Whitney (Wilcoxon rank-sum) test, exact for small samples, with mid-ranks for ties. A p below 0.05 (`EFFORT_ALPHA`) reads as `fewer` or `more`, depending on the direction. A larger p reads as `noise`. When the samples are too small for the test to ever reach 0.05, the result is `insufficient`, never `noise`. Across cases, the paired Wilcoxon signed-rank test ranks each case's median difference, and it needs at least 6 non-zero differences.
+Effort covers every counted trial, passes and fails alike, so a variant that fails fast can read as `fewer`. For one cell against another, it runs a two-sided Mann-Whitney (Wilcoxon rank-sum) test, exact for small samples, with mid-ranks for ties. A p below 0.05 (`EFFORT_ALPHA`) reads as `fewer` or `more`, depending on the direction. A larger p reads as `noise`. When the samples are too small for the test to ever reach 0.05, the result is `insufficient`, never `noise`. Across cases, the paired Wilcoxon signed-rank test ranks, for each case, the variant's median minus the baseline's median, and it needs at least 6 non-zero differences.
 
 ## Trade-offs and boundaries
 
@@ -143,11 +158,11 @@ A lift of +50 points from 4 trials a side is within noise. Read the interval, no
 
 ### The unbiased estimator needs `k` trials
 
-Under it, a cell with fewer counted trials than `k` has no `pass^k` or `pass@k`. The simple estimator always answers but overstates what a small sample proves.
+Under it, a cell with fewer counted trials than `k` has no `pass^k` or `pass@k`. The simple estimator always answers, but on average it overstates `pass^k` and understates `pass@k`.
 
-### Crashes shrink the sample
+### Infrastructure errors shrink the sample
 
-A trial that crashed on infrastructure is not a fail. It leaves the denominator, so a run with many crashes reports a narrower sample than you planned.
+A trial that hit an infrastructure error is not a fail. It leaves the denominator, so a run with many such errors reports a smaller sample than you planned. A timeout stays in the denominator as a fail.
 
 ### Cases are the unit when you have them
 

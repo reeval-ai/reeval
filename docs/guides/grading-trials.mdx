@@ -106,7 +106,7 @@ export default defineEval({
 })
 ```
 
-> **Good to know:** A grader's identity includes its code. When you edit a grader, `reeval regrade` detects the change and scores the recorded trials again. See [Inspecting results](/guides/inspecting-results).
+> **Good to know:** A grader's identity includes its code. When you edit a grader, `reeval regrade` detects the change and scores the recorded trials again. At the default artifact level, passing trials keep no trajectory, so a grader that reads one skips them. See [Inspecting results](/guides/inspecting-results#score-recorded-trials-again).
 
 ## Grade with a judge
 
@@ -158,7 +158,7 @@ export default defineConfig({
 export TYPESAFE_AI_API_KEY=...
 ```
 
-The model is a `'provider/model'` string, and its provider reads its own key (`TYPESAFE_AI_API_KEY` for `typesafe-ai`). `reeval doctor` reports a missing judge model.
+The model is a `'provider/model'` string, and its provider reads its own key (`TYPESAFE_AI_API_KEY` for `typesafe-ai`). With only an Anthropic key, an `anthropic/*` model such as `'anthropic/claude-sonnet-5-5'` can judge with `ANTHROPIC_API_KEY`. [`judge()`](/api-reference/graders#judge) lists the models that can judge. `reeval doctor` reports a missing judge model.
 
 > **Good to know:** The judge runs on your machine, outside the sandbox, so its key never enters a trial. Use `fakeJudge()` from `reeval/judge` to test grading without a model.
 

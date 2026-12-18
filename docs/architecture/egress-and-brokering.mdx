@@ -3,7 +3,7 @@ title: Egress and brokering
 description: How reeval's egress gateway controls what a sandbox can reach in each trial phase, and how brokered secrets keep real credentials out of the container.
 ---
 
-Egress is the network traffic a sandbox sends out. `reeval` runs every Docker or Podman trial behind an egress gateway on the host, so the agent's code cannot reach the network except through it, and the gateway can record traffic, enforce an allowlist, and add real credentials to requests the container never holds.
+Egress is the network traffic a sandbox sends out. `reeval` runs every Docker or Podman trial behind an egress gateway on the host. Under every policy except `'allow-all'`, the agent's code cannot reach the network except through it, so the gateway can record traffic, enforce an allowlist, and add real credentials to requests the container never holds.
 
 ## How it works
 
@@ -37,6 +37,8 @@ The `egress` option takes one of four policies:
 | `{ allow: [...] }`  | Only the listed hosts, plus the automatic hosts below. `'*.example.com'` matches subdomains.      |
 | `'deny-all'`        | Nothing, apart from the automatic hosts below.                                                    |
 | `'allow-all'`       | Anywhere, including raw TCP and UDP around the gateway. Unfiltered and unrecorded.                |
+
+The default `'proxy'` records traffic but does not restrict it, so an agent can fetch a reference solution or send the workspace to any HTTP host. Use an `allow` list or `'deny-all'` when a result must not depend on what the agent can look up.
 
 Under `{ allow }` and `'deny-all'`, `reeval` adds the automatic hosts, which the trial cannot work without: the harness's own API hosts, the `hosts` of every brokered secret, and the hosts of remote MCP servers. Any other request gets a 403 refusal and the trial goes on, and the refused hosts appear in the trial's record. To keep package installs working, spread `DEFAULT_EGRESS_ALLOW`, which `reeval` exports and which lists the npm and PyPI registries and GitHub, into your list: `{ allow: [...DEFAULT_EGRESS_ALLOW, 'api.stripe.com'] }`.
 

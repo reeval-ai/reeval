@@ -7,7 +7,7 @@ Every core `reeval` concept has one canonical name across documentation, code ex
 
 ## Agents
 
-The coding agent harnesses (`cursor`, `claudeCode`, `codex`, `antigravity`, `opencode`, `goose`, `pi`, `fx`, `grokBuild`) configured in `reeval.config.ts` or an evaluation file. `reeval` holds coding agents constant while you vary your product so you measure product quality rather than one model's quirks.
+The coding agents (`cursor`, `claudeCode`, `codex`, `antigravity`, `opencode`, `goose`, `pi`, `fx`, `grokBuild`) configured in `reeval.config.ts` or an evaluation file. Each agent is a [harness](#harness) with a model and options. `reeval` holds coding agents constant while you vary your product so you measure product quality rather than one model's quirks.
 
 ## Baseline
 
@@ -19,7 +19,7 @@ One parameterized input entry in an evaluation's `cases` array. Each case genera
 
 ## Cell
 
-One unique combination of evaluation (or case), environment, and agent inside a [run](#run). A cell repeats its task `trials` times. Its key is `<agent>/<environment>/<sandbox>`, such as `claude-code:claude-sonnet-5/with-skill/docker`. The `--cell` option takes it.
+One unique combination of evaluation (or case), agent, environment, and sandbox inside a [run](#run). A cell repeats its task `trials` times. Its key is `<agent>/<environment>/<sandbox>`, such as `claude-code:claude-sonnet-5/with-skill/docker`. The `--cell` option takes it.
 
 ## Egress
 
@@ -35,19 +35,27 @@ One `*.eval.ts` test unit declared with `defineEval`. The short form `eval` appe
 
 ## Gate
 
-A pass/fail CI rule set on an evaluation, suite, or config: `allPass()`, `anyPass()`, `passRate(rate)`, or `minLift(min)`. When no gate is set, `reeval run` prints metrics and exits `0`; when a gate fails, `reeval run` exits `1`. Only a gated evaluation can regress: `reeval diff --fail-on-regression` fails when one that passed in the earlier run fails now. See [Exit codes](/api-reference/cli#exit-codes).
+A pass/fail CI rule set on an evaluation, suite, or config: `allPass()`, `anyPass()`, `passRate(rate)`, or `minLift(min)`. When no gate is set, `reeval run` prints metrics and exits `0`; when a gate fails, `reeval run` exits `1`. Only a gated evaluation can regress: `reeval diff --fail-on-regression` fails when one that passed in the earlier run fails now, or when a new or changed one fails. See [Exit codes](/api-reference/cli#exit-codes).
 
 ## Gateway
 
-A model routing provider (`direct()`, `vercel()`, `openrouter()`, `vertex()`) listed in `reeval.config.ts`. Each harness uses the first gateway in the list that can serve its configured model.
+A model routing provider (`direct()`, `vercel()`, `openrouter()`, `vertex()`) listed in `reeval.config.ts`. Each harness uses the first gateway in the list that can serve its configured model. The egress gateway is a different thing: the proxy a trial's outbound traffic goes through (see [Egress](#egress)).
 
 ## Graders
 
 Functions that score each [trial](#trial) from `0` to `1` after the [task](#task) finishes. Graders include deterministic built-ins from `reeval/graders` (`hasFile`, `succeeded`, `usedSkill`, `inDiff`, `withinLimits`), custom functions created with `defineGrader` or `defineGraders`, and rubric graders created with `judge()`.
 
+## Harness
+
+The coding agent program that `reeval` drives inside the sandbox, such as Claude Code, named by an id such as `claude-code`. An [agent](#agents) is a harness with its model and options, such as `claudeCode({ model: 'claude-sonnet-5-5' })`.
+
 ## History
 
-Recorded run records and trial artifacts stored under `evals/.history` by default. Commands such as `reeval history`, `reeval diff`, `reeval explain`, and `reeval regrade` read from history to compare commits and re-score trials.
+Recorded run records and trial artifacts stored under `evals/.history` by default. `reeval history` and `reeval regrade` read history to compare commits and re-score trials. `reeval show`, `reeval diff`, and `reeval explain` also find unrecorded runs in `.reeval/runs`.
+
+## Judge model
+
+The model a `judge()` grader asks, set with `judge: { model }`. It must answer decisions: `typesafe-ai/jev-1.14.0`, any `anthropic/*` model on `direct()`, or another vendor's decision model, such as `google/gemini-decision-1`. A language model such as `google/gemini-3.8-flash` can write `reeval explain`'s explanations but cannot judge. See [`judge()`](/api-reference/graders#judge).
 
 ## Judgment
 
@@ -55,7 +63,7 @@ The answer a `judge()` grader's model gives about a trial, and the score it maps
 
 ## Lift
 
-The mean-score difference, in percentage points, between a [variant](#variant) and its [baseline](#baseline) in a `compare` evaluation. It equals the pass-rate difference when every trial scores 0 or 1, and with `cases` it pools each case's pass rate instead. `reeval` computes a 95% Newcombe-Wilson confidence interval around lift, and `minLift()` gates on its lower bound.
+The mean-score difference, in percentage points, between a [variant](#variant) and its [baseline](#baseline) in a `compare` evaluation. It equals the pass-rate difference when every trial scores 0 or 1. `reeval` computes a 95% Newcombe-Wilson confidence interval around lift, and `minLift()` gates on its lower bound. With `cases`, it pools each case's pass rate instead, with a paired interval. The report's `Helped`, `Made worse`, `Within noise`, and `Too few trials` labels come from a separate interval on the pass rates. See [Statistics](/architecture/statistics).
 
 ## Oracle
 
@@ -64,8 +72,8 @@ A deterministic reference solution or failing canary declared with `defineOracle
 ## Pass rate, `pass^k`, and `pass@k`
 
 - **Pass rate**: The fraction of counted trials whose score is at least `minScore` (default `1`).
-- **`pass^k`**: The estimated probability that `k` trials drawn from a cell's counted trials all pass (default `k = 3`), measuring reliability.
-- **`pass@k`**: The estimated probability that at least one of `k` trials drawn from a cell's counted trials passes (default `k = 3`), measuring capability.
+- **`pass^k`**: The estimated probability that `k` independent trials of a cell all pass (default `k = 3`), measuring reliability.
+- **`pass@k`**: The estimated probability that at least one of `k` independent trials of a cell passes (default `k = 3`), measuring capability.
 
 Both use every counted trial, not only the first `k`. The default unbiased estimator needs at least `k` counted trials and reports `n/a` below that.
 
@@ -75,11 +83,11 @@ One top-level execution of `npx reeval run` that executes every planned cell and
 
 ## Sandbox
 
-The isolated runtime (`docker()`, `podman()`, `tart()`, `host()`, or `fakeSandbox()`) where each trial executes. Every trial starts in a fresh sandbox instance; `docker()` is the default.
+The runtime where each trial executes: `docker()`, `podman()`, `tart()`, `host()`, or `fakeSandbox()`. Every trial starts in a fresh sandbox instance, and `docker()` is the default. Containers and VMs isolate the trial from your machine, while `host()` and `fakeSandbox()` run it in a temporary directory with no isolation.
 
 ## Secret
 
-A host environment variable declared with `secret.fromEnv(name, { hosts })` inside an environment. The host proxy injects the real credential only on requests to allowlisted `hosts`, keeping the secret value out of container files and agent memory.
+A host environment variable declared in an environment with `secret(options?)` or `secret.fromEnv(name, options?)`. With `hosts`, the container holds a placeholder, and the egress gateway swaps in the real value only on requests to those hosts. Without `hosts`, the secret is unbrokered and its real value enters the container.
 
 ## Suite
 
