@@ -43,5 +43,10 @@ export function pinStartEnv(env: NodeJS.ProcessEnv | null = process.env): void {
   pinned = env ? { ...env } : undefined
 }
 
+/** Adds `vars` to the pinned environment, as they're set in the live one after it was pinned. */
+export function pinVars(vars: Readonly<Record<string, string>>): void {
+  if (pinned) Object.assign(pinned, vars)
+}
+
 /** The environment as last pinned; the live one in a process that never pinned it. */
 export const startEnv = (): NodeJS.ProcessEnv => pinned ?? process.env

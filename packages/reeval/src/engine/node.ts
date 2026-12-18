@@ -1,7 +1,8 @@
 // The engine's main process: finds the eval files, collects each in a worker for the plan,
-// then runs each (reusing warm collect workers when concurrency allows and the run context is
-// unchanged, else spawning a fresh worker), at most `concurrency` at once, handing out the
-// scheduler's leases over IPC and turning what workers report into reeval's events and results.
+// then runs each (reusing warm collect workers when concurrency allows and the run context and
+// environment are unchanged, else spawning a fresh worker), at most `concurrency` at once,
+// handing out the scheduler's leases over IPC and turning what workers report into reeval's
+// events and results.
 import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { UsageError } from '../errors.ts'
@@ -251,7 +252,9 @@ export async function runEngine(options: EngineOptions, spawn?: Spawn): Promise<
     }
     collected.sort((a, b) => Number(a.file > b.file) - Number(a.file < b.file))
     const matchesName = withBaselines(collected, matchesFilters)
-    const beforePlan = warm.size ? JSON.stringify(run) : undefined
+    // A warm worker has the run context and the environment it started with: the plan can change
+    // either (the saved keys the planned trials need are loaded then).
+    const beforePlan = warm.size ? JSON.stringify([run, process.env]) : undefined
 
     if (options.onPlan) {
       const plan = collectPlan(collected, matchesName, nameFilters, specs.length < files.length)
@@ -271,7 +274,7 @@ export async function runEngine(options: EngineOptions, spawn?: Spawn): Promise<
     if (picked.length === 0)
       return { evals: [], unhandledErrors: [], canceled: false, noFiles: true, stopped: false }
 
-    if (warm.size && JSON.stringify(run) !== beforePlan) {
+    if (warm.size && JSON.stringify([run, process.env]) !== beforePlan) {
       await closeAllWarm()
     } else if (warm.size) {
       const pickedFiles = new Set(picked.map((c) => c.file))

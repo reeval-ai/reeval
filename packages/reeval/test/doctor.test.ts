@@ -36,6 +36,8 @@ const SECRET = 'sk-live-doctor-9f8e7d6c5b4a'
 
 const deps = (over: Partial<DoctorDeps> = {}): DoctorDeps => ({
   env: {},
+  envSource: () => 'the environment',
+  useSavedKeys: () => ({}),
   runtime: { name: 'node', version: '24.0.0' },
   nodeVersion: '24.0.0',
   platform: 'linux',
@@ -597,7 +599,7 @@ export default defineEval({ async task() {} })
     assert.deepEqual(statuses(token), ['ok'])
     assert.equal(
       token[0]?.summary,
-      'CLAUDE_CODE_OAUTH_TOKEN for claude-code:opus: set (no auth check for this key)',
+      'CLAUDE_CODE_OAUTH_TOKEN (from the environment) for claude-code:opus: set (no auth check for this key)',
     )
     noSecret(token)
     const both = await checkKeys(
@@ -608,7 +610,7 @@ export default defineEval({ async task() {} })
     )
     assert.equal(
       both[0]?.summary,
-      'ANTHROPIC_API_KEY for claude-code:opus: set (ANTHROPIC_API_KEY wins over CLAUDE_CODE_OAUTH_TOKEN)',
+      'ANTHROPIC_API_KEY (from the environment) for claude-code:opus: set (ANTHROPIC_API_KEY wins over CLAUDE_CODE_OAUTH_TOKEN)',
     )
   })
 
@@ -769,14 +771,20 @@ export default defineEval({ async task() {} })
         '.env.local',
       )
       assert.deepEqual(statuses(direct), ['ok'])
-      assert.equal(direct[0]?.summary, `${key} for ${model} (explain.model): set`)
+      assert.equal(
+        direct[0]?.summary,
+        `${key} (from the environment) for ${model} (explain.model): set`,
+      )
       const both = await checkAnalysis(
         config,
         deps({ env: { [key]: SECRET, AI_GATEWAY_API_KEY: SECRET } }),
         false,
         '.env.local',
       )
-      assert.equal(both[0]?.summary, `${key} for ${model} (explain.model): set`)
+      assert.equal(
+        both[0]?.summary,
+        `${key} (from the environment) for ${model} (explain.model): set`,
+      )
       const unset = await checkAnalysis(
         config,
         deps({ env: { AI_GATEWAY_API_KEY: SECRET } }),
@@ -808,8 +816,8 @@ export default defineEval({ async task() {} })
     assert.deepEqual(
       keys.map((c) => c.summary),
       [
-        'AI_GATEWAY_API_KEY for claude-code:claude-sonnet-5-5: set',
-        'CURSOR_API_KEY for cursor:composer-2.5: set',
+        'AI_GATEWAY_API_KEY (from the environment) for claude-code:claude-sonnet-5-5: set',
+        'CURSOR_API_KEY (from the environment) for cursor:composer-2.5: set',
       ],
       'Claude Code on Vercel needs no ANTHROPIC_API_KEY',
     )
@@ -1319,8 +1327,14 @@ export default defineConfig({ agents: cursor({ model: 'composer-2.5' }), judge: 
       const r = await runCli(p.dir, args, { env })
       assert.equal(r.code, 1, r.stdout + r.stderr)
       assert.ok(!(r.stdout + r.stderr).includes(SECRET.slice(8)), 'no key value in the output')
-      assert.match(r.stdout, /CURSOR_API_KEY for cursor:composer-2\.5: set/)
-      assert.match(r.stdout, /GOOGLE_GENERATIVE_AI_API_KEY for google\/gemini-3\.8-flash: set/)
+      assert.match(
+        r.stdout,
+        /CURSOR_API_KEY \(from the environment\) for cursor:composer-2\.5: set/,
+      )
+      assert.match(
+        r.stdout,
+        /GOOGLE_GENERATIVE_AI_API_KEY \(from \.env\.local\) for google\/gemini-3\.8-flash: set/,
+      )
       assert.match(r.stdout, /\.env\* and \.reeval\/ aren't ignored/)
     }
     const text = await runCli(p.dir, ['doctor'], { env })

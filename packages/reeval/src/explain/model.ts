@@ -10,6 +10,7 @@ import {
   Output,
 } from 'ai'
 import { explainModelOf } from '../config.ts'
+import { loadSavedKeys } from '../env.ts'
 import { UsageError } from '../errors.ts'
 import { gatewayScope, resolveModelGateway } from '../gateway/models.ts'
 import { openRouterFallbacks, openRouterLanguageModel } from '../gateway/openrouter-models.ts'
@@ -20,7 +21,7 @@ import {
   vertexSettings,
   vertexSettingsIn,
 } from '../gateway/vertex.ts'
-import { hostCall, isFakeJudge, judgeRoute } from '../judge/index.ts'
+import { hostCall, isFakeJudge, judgeCredentials, judgeRoute } from '../judge/index.ts'
 import { checkDirectLanguageModel } from '../model-capabilities.ts'
 import type { FakeExplainModel, GatewayName, JudgeModel, ResolvedConfig } from '../types.ts'
 import type { Digest } from './digest.ts'
@@ -109,7 +110,10 @@ export function questionModel(
   return model
 }
 
-/** Checks the model and its credentials before any work; throws a UsageError (exit 2). */
+/**
+ * Checks the model and its credentials before any work, with its saved key loaded; throws a
+ * UsageError (exit 2).
+ */
 export function resolveAnalysisModel(config: ResolvedConfig): ResolvedAnalysisModel {
   const model = analysisModelName(config)
   if (isFake(model)) return { name: 'fake', route: 'fake', fake: model }
@@ -120,6 +124,7 @@ export function resolveAnalysisModel(config: ResolvedConfig): ResolvedAnalysisMo
   }
   const scope = gatewayScope(config)
   const gateway = resolveModelGateway(model, undefined, scope, 'explain.model')
+  loadSavedKeys(judgeCredentials(model, gateway))
   try {
     const route = judgeRoute(model, process.env, 'analysis model', gateway).kind
     return {

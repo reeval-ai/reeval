@@ -5,10 +5,12 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { type Context, Hono } from 'hono'
 import { isEvaluationModel } from '../contract/questions.ts'
+import { loadSavedKeys } from '../env.ts'
 import { resolveModelGateway } from '../gateway/models.ts'
 import { openRouterFallbacks } from '../gateway/openrouter-models.ts'
 import { vertexSettingsIn } from '../gateway/vertex.ts'
 import { readReportInputs } from '../history/report-inputs.ts'
+import { judgeCredentials } from '../judge/index.ts'
 import { checkDirectLanguageModel } from '../model-capabilities.ts'
 import { LocalEvalQuerySource } from '../questions/local-source.ts'
 import { type QuestionModelSpec, runQuestion } from '../questions/runner.ts'
@@ -229,6 +231,7 @@ export function createStudioApi(options: StudioApiOptions) {
       } catch (err) {
         return c.text(err instanceof Error ? err.message : String(err), 400)
       }
+      loadSavedKeys(judgeCredentials(model, gateway))
       if ((gateway ?? 'direct') === 'direct') {
         const problem = await checkDirectLanguageModel(
           model,

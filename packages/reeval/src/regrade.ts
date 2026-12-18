@@ -6,15 +6,16 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { CommandError, lines, reachability } from './commands.ts'
-import { malformedCredentials, missingCredentials } from './config.ts'
+import { credentialNames, malformedCredentials, missingCredentials } from './config.ts'
 import { normalizeQuestion, questionsProblem } from './contract/questions.ts'
 import { matchesEvalId } from './engine/files.ts'
 import { loadEvalFile } from './engine/loader.ts'
 import { getRunContext, setConfigGraders, type TestOptions, useEngine } from './engine/runtime.ts'
+import { loadSavedKeys } from './env.ts'
 import { bodyHash, caseHash, caseJson } from './eval-source.ts'
 import { declareDefault, resetDeclarationCollector, withDefaultGraders } from './evaluate.ts'
 import { questionModel } from './explain/model.ts'
-import { gatewayScope, resolveModelGateway } from './gateway/models.ts'
+import { gatewayScope, modelGatewayOrNone, resolveModelGateway } from './gateway/models.ts'
 import { openRouterFallbacks } from './gateway/openrouter-models.ts'
 import { vertexSettingsIn } from './gateway/vertex.ts'
 import type { GradeInputs } from './grade/context.ts'
@@ -1108,11 +1109,33 @@ export async function regrade(
       if (refused.size) o.out(refusedLine)
       return refused.size ? 1 : 0
     }
+    const scope = gatewayScope(config)
+    const judges = plan.flatMap((r) =>
+      r.evals.flatMap(({ current, trials }) =>
+        typeof current === 'string'
+          ? []
+          : trials.flatMap((p) =>
+              p.steps.flatMap((s) =>
+                runs(s) && s.def?.run.kind === 'judge'
+                  ? judgeModels(s.def.run, current).flatMap((model) =>
+                      typeof model === 'string'
+                        ? [
+                            {
+                              model,
+                              gateway: modelGatewayOrNone(model, current.judge.gateway, scope),
+                            },
+                          ]
+                        : [],
+                    )
+                  : [],
+              ),
+            ),
+      ),
+    )
+    const asking = { harnesses: [], questionModels: [...questionModels] }
+    loadSavedKeys(credentialNames(config, { ...asking, judges }))
     if (questionModels.size) {
-      const missing = missingCredentials(config, process.env, {
-        harnesses: [],
-        questionModels: [...questionModels],
-      })
+      const missing = missingCredentials(config, process.env, asking)
       if (missing.length) {
         throw new CommandError(
           `Missing credentials: ${missing.join('; ')}. Set them in the environment or .env.local.`,
