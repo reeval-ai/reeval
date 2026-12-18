@@ -47,7 +47,6 @@ jobs:
       - uses: ./.github/actions/reeval
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          ACME_READ_TOKEN: ${{ secrets.ACME_READ_TOKEN }}
         with:
           setup: false
           command: node packages/reeval/dist/cli.js
