@@ -162,13 +162,14 @@ export const graders = [
  * question with a tool budget: reeval stops a question at 12 steps, with no answer if it was still
  * reading. CI asks none: a question that runs out of steps costs as much as four trials (#1300).
  */
-export const questions = process.env.CI
-  ? []
-  : [
-      'Read each transcript once, then answer; use at most 8 tool calls. (1) Which errors or wrong ' +
-        'turns did the agents hit while setting reeval up, in how many trials, and which docs page or ' +
-        'skill misled them or left the answer out? Quote the error. (2) Is there a trial whose pass ' +
-        'or fail looks wrong for the work in it, such as an eval no correct solution could pass? (3) ' +
-        'Did the test itself, rather than reeval, mislead or block the agents? Answer each in under ' +
-        '100 words, and say "nothing" where there is nothing.',
-    ]
+export const questions =
+  process.env.CI && process.env.CI !== 'false'
+    ? []
+    : [
+        'Read each transcript once, then answer; use at most 8 tool calls. (1) Which errors or wrong ' +
+          'turns did the agents hit while setting reeval up, in how many trials, and which docs page or ' +
+          'skill misled them or left the answer out? Quote the error. (2) Is there a trial whose pass ' +
+          'or fail looks wrong for the work in it, such as an eval no correct solution could pass? (3) ' +
+          'Did the test itself, rather than reeval, mislead or block the agents? Answer each in under ' +
+          '100 words, and say "nothing" where there is nothing.',
+      ]

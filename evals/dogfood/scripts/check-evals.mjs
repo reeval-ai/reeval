@@ -26,7 +26,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, posix, relative, resolve } from 'node:path'
+import { dirname, join, posix, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 const DOGFOOD = resolve(import.meta.dirname, '..')
@@ -181,7 +181,10 @@ function check(trial, workspace, published) {
       nothing.outcomes.every((o) => o === 'fail') &&
       solved.outcomes.includes('pass'),
     why: `nothing done: ${show(nothing)}; solution: ${show(solved)}`,
-    reasons: solved.reasons,
+    reasons: [
+      ...nothing.reasons.map((r) => `nothing done: ${r}`),
+      ...solved.reasons.map((r) => `solution: ${r}`),
+    ],
     logs: [nothing.log, solved.log],
   }
 }
@@ -220,24 +223,24 @@ const childEnv = {
 console.log(`${id}\nworkspaces and logs: ${out}`)
 const record = JSON.parse(readFileSync(join(RUNS, `${id}.json`), 'utf8'))
 const results = []
-for (const evalDir of dirs(join(RUNS, id)))
-  for (const cell of dirs(join(RUNS, id, evalDir)).filter((name) => name !== 'questions'))
-    for (const n of dirs(join(RUNS, id, evalDir, cell))) {
-      const trial = join(RUNS, id, evalDir, cell, n)
-      if (!existsSync(join(trial, 'workspace.tar.gz'))) continue
-      const { id: evalId, trials } = record.evals.find((e) => e.slug === evalDir)
-      const name = `${evalId}-${n}`
-      const { ok, why, reasons, logs } = check(trial, join(out, evalDir, cell, n), published)
-      results.push({
-        eval: evalId,
-        trial: Number(n),
-        graders: trials.find((t) => t.n === Number(n)).outcome === 'pass',
-        ok,
-        why: [why, ...(ok ? [] : (reasons ?? []))].join('\n'),
-      })
-      console.log(`${ok ? 'ok  ' : 'BAD '} ${name.padEnd(10)} ${why}`)
-      if (!ok && logs) console.log([...reasons, ...logs].map((line) => `       ${line}`).join('\n'))
-    }
+// From the record, so a trial that kept no workspace counts as a failure.
+for (const { id: evalId, trials } of record.evals)
+  for (const t of trials) {
+    const archive = t.finalState?.files?.workspace?.path
+    const name = `${evalId}-${t.n}`
+    const { ok, why, reasons, logs } = archive
+      ? check(join(RUNS, id, dirname(archive)), join(out, dirname(archive)), published)
+      : { ok: false, why: `no workspace.tar.gz: the trial ended in ${t.outcome}` }
+    results.push({
+      eval: evalId,
+      trial: t.n,
+      graders: t.outcome === 'pass',
+      ok,
+      why: [why, ...(ok ? [] : (reasons ?? []))].join('\n'),
+    })
+    console.log(`${ok ? 'ok  ' : 'BAD '} ${name.padEnd(10)} ${why}`)
+    if (!ok && logs) console.log([...reasons, ...logs].map((line) => `       ${line}`).join('\n'))
+  }
 const good = results.filter((r) => r.ok).length
 console.log(`${good}/${results.length} evals tell a solution from no work`)
 if (options.json) writeFileSync(options.json, JSON.stringify({ runId: id, results }, null, 2))
