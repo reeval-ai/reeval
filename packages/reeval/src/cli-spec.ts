@@ -244,6 +244,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
     },
   },
   try: {
+    hidden: true,
     flags: ['dir', 'force'],
     positionals: 1,
     group: 'Get started',

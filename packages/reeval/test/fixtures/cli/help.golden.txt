@@ -4,7 +4,6 @@ Usage: reeval <command> [options]
 
 Get started:
   init [dir]                Create a reeval project
-  try <id|url>              Pull a shared playground eval locally
   doctor                    Check your setup and print fixes
 
 Run evals:

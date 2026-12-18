@@ -107,7 +107,7 @@ describe('cli', () => {
 
   test('hidden commands and flags stay out of help but still parse and print their own', () => {
     const help = helpText('V')
-    for (const name of ['login', 'logout', 'whoami', 'link', 'cloud', 'bundle', 'studio']) {
+    for (const name of ['login', 'logout', 'whoami', 'link', 'cloud', 'bundle', 'studio', 'try']) {
       assert.ok(COMMANDS[name]?.hidden, name)
       assert.doesNotMatch(help, new RegExp(`^ {2}${name}\\b`, 'm'), name)
       assert.match(commandHelpText('V', [name]), new RegExp(`^Usage: reeval ${name}\\b`, 'm'), name)
