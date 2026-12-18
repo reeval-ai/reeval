@@ -68,7 +68,7 @@ Every option is optional.
 | `budget` | `{ trials?, duration? }` | None | Caps on a run. See [`budget`](#budget). |
 | `suites` | `Suite[]` | None | Named suites from `defineSuite`. |
 | `defaultSuite` | `string \| { ci?, local? }` | None | The suite to use when no `--suite`, `--no-suite`, or `REEVAL_SUITE` names one. |
-| `secrets` | `{ unbrokered?: 'warn' \| 'error' }` | `'warn'` | `'error'` refuses Docker secrets without `hosts`, and credential-like MCP headers and `env` values written as plain strings, instead of warning. |
+| `secrets` | `{ unbrokered?: 'warn' \| 'error' }` | `'warn'` | `'error'` refuses secrets without `hosts`, and credential-like MCP headers and `env` values written as plain strings, instead of warning. |
 | `debug` | `{ keep?, traceBufferMb? }` | `{ keep: 20, traceBufferMb: 8 }` | How many runs of local debug data to keep in `.reeval/debug`, and how many megabytes of raw trace each trial buffers. |
 | `explain` | `ExplainConfig` | None | Settings for `reeval explain`. See [`explain`](#explain). |
 | `gateway` | `GatewayDescriptor[]` | `[direct()]` | The model gateways. See [`gateway`](#gateway). |
