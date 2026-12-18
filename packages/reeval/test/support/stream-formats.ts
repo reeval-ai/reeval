@@ -145,13 +145,13 @@ const ANTIGRAVITY_OPTIONAL = [
   'step_update/tool .step_update.tool_info.error.type',
 ]
 
-// codex exec's (0.173.0) `--json` JSONL, as codex-rs/exec/src/exec_events.rs types it: every
+// codex exec's (0.178.0) `--json` JSONL, as codex-rs/exec/src/exec_events.rs types it: every
 // event, item type, key and status it defines is the format, whichever a run shows. A command the
 // model ran that exited non-zero is `failed`; a turn that ends on a refused key is `error` events
 // (Codex retrying) and `turn.failed`; reasoning, to-do list, web search and sub-agent items come
 // with the model, the prompt and the features on.
 const CODEX_ITEM_KEYS: Record<string, readonly string[]> = {
-  agent_message: ['text'],
+  agent_message: ['text', 'phase'],
   reasoning: ['text'],
   command_execution: ['command', 'aggregated_output', 'exit_code', 'status'],
   file_change: ['changes', 'changes[].path', 'changes[].kind', 'status'],
@@ -164,15 +164,19 @@ const CODEX_ITEM_KEYS: Record<string, readonly string[]> = {
     'agents_states',
     'status',
   ],
-  web_search: ['query', 'action', 'results'],
+  web_search: ['call_id', 'query', 'action', 'results'],
   todo_list: ['items'],
-  error: ['message'],
+  error: ['message', 'severity'],
+  tool_call: ['tool'],
+  function_call_output: ['name'],
+  hook_prompt: [],
+  sub_agent_activity: ['kind'],
 }
 const CODEX_STATUS: Record<string, readonly string[]> = {
   command_execution: ['in_progress', 'completed', 'failed', 'declined'],
   file_change: ['in_progress', 'completed', 'failed'],
   mcp_tool_call: ['in_progress', 'completed', 'failed'],
-  collab_tool_call: ['in_progress', 'completed', 'failed'],
+  collab_tool_call: ['in_progress', 'completed', 'failed', 'interrupted'],
 }
 const CODEX_ITEM_KINDS = ['item.started', 'item.updated', 'item.completed'].flatMap((event) =>
   Object.keys(CODEX_ITEM_KEYS).map((item) => [`${event}/${item}`, item] as const),
@@ -183,6 +187,13 @@ const CODEX_DEFINED = Object.fromEntries(
     ...(item === 'file_change'
       ? [[`${kind} .item.changes[].kind`, ['add', 'delete', 'update']]]
       : []),
+    ...(item === 'agent_message'
+      ? [[`${kind} .item.phase`, ['commentary', 'partial_answer', 'final_answer']]]
+      : []),
+    ...(item === 'sub_agent_activity'
+      ? [[`${kind} .item.kind`, ['interacted', 'interrupted', 'completed']]]
+      : []),
+    ...(item === 'error' ? [[`${kind} .item.severity`, ['warning']]] : []),
   ]),
 )
 const CODEX_OPTIONAL = [
@@ -397,7 +408,7 @@ const FORMATS: Record<string, Format> = {
       'agents_states',
       'prompt',
     ],
-    values: ['status', 'kind'],
+    values: ['status', 'kind', 'phase', 'severity'],
     lists: [],
     defined: CODEX_DEFINED,
     optional: CODEX_OPTIONAL,

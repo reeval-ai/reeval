@@ -1,6 +1,6 @@
 {
   "name": "@reeval/harness-pi",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "private": true,
   "description": "An AI SDK harness adapter for pi on its providers' API keys or a gateway, running pi --mode json in the sandbox",
   "license": "Apache-2.0",
@@ -36,9 +36,9 @@
     "test": "node --test --experimental-strip-types --no-warnings test/*.test.ts"
   },
   "dependencies": {
-    "@ai-sdk/harness": "1.0.200",
-    "@ai-sdk/provider": "4.0.40",
-    "@ai-sdk/provider-utils": "5.0.87",
+    "@ai-sdk/harness": "1.0.211",
+    "@ai-sdk/provider": "4.0.41",
+    "@ai-sdk/provider-utils": "5.0.93",
     "zod": "4.6.7"
   }
 }

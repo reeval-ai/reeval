@@ -21,12 +21,12 @@ import { GooseLedger } from './goose-usage.ts'
 
 export const GOOSE_HARNESS_ID = 'goose'
 /** The Goose release the bootstrap installs, checked against its published sha256s. */
-export const GOOSE_CLI_VERSION = '1.62.0'
+export const GOOSE_CLI_VERSION = '1.63.0'
 /** Linux's build for each arch, and macOS's for Apple Silicon (a Tart VM). */
 export const GOOSE_CLI_SHA256 = {
-  x86_64: '816785d30921e8aa116e4492461f53af9d4e5719e769ffeb6e031c8bb78148e2',
-  aarch64: '8e6a7b25c2ab982db8d6fde91f31f1e2d76ae80fb43ce3cb98f4ee9ecd8fbcd0',
-  'darwin-aarch64': 'cf716ea1590822f5cd8481703d759d14867d7f78a91e23e2afe139b28b9ad79c',
+  x86_64: '8d193e48ebb5deb9fe8f1f151b49127d04c7cfa8d174beb9084ab0c7e7f0842e',
+  aarch64: '7b86555205552bd91c17d5e27c57adff5b4202b88194a177500ab57c5d363958',
+  'darwin-aarch64': '853313024acb9430620321b9df012bb4de7fd11d62614e1b95012a86fe5563ca',
 } as const
 export const GEMINI_API_URL = 'https://generativelanguage.googleapis.com'
 /** The header Goose's `google` provider sends the key in. */
