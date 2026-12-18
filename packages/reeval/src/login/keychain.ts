@@ -3,6 +3,7 @@
 // a command line another user's `ps` could read. With neither, the token goes in the credentials
 // file instead.
 import { spawn } from 'node:child_process'
+import { userEnv } from '../startup.ts'
 
 /** The keychain item's service; its account is the platform's origin (`platformKey`). */
 const SERVICE = 'reeval'
@@ -89,11 +90,13 @@ const secretService = (env: NodeJS.ProcessEnv): Keychain => ({
 
 /**
  * This machine's keychain, or null when it has none reeval uses: `REEVAL_NO_KEYCHAIN` is set,
- * it's Windows, or Linux without a D-Bus session (the Secret Service needs one).
+ * it's Windows, or Linux without a D-Bus session (the Secret Service needs one). Read from
+ * `userEnv`, so a project's `.env` can neither turn it off nor put another tool first on `PATH`.
  */
 export function keychain(env: NodeJS.ProcessEnv = process.env): Keychain | null {
-  if (env.REEVAL_NO_KEYCHAIN) return null
-  if (process.platform === 'darwin') return macos(env)
-  if (process.platform === 'linux' && env.DBUS_SESSION_BUS_ADDRESS) return secretService(env)
+  const user = userEnv(env)
+  if (user.REEVAL_NO_KEYCHAIN) return null
+  if (process.platform === 'darwin') return macos(user)
+  if (process.platform === 'linux' && user.DBUS_SESSION_BUS_ADDRESS) return secretService(user)
   return null
 }

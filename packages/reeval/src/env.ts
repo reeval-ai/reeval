@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { parseEnv } from 'node:util'
-import { pinStartEnv } from './startup.ts'
+import { pinStartEnv, userEnv } from './startup.ts'
 import { withoutBom } from './text.ts'
 
 /**
@@ -9,6 +9,35 @@ import { withoutBom } from './text.ts'
  * a repository's `.env` or `.env.local` file.
  */
 const ENV_FILE_BLOCKLIST = new Set(['REEVAL_ALLOW_HOST_SANDBOX'])
+
+/**
+ * The variables `userEnv` reads to find this user's credentials. A child `reeval` keeps its own
+ * copy of them as it starts, so `childEnv` gives it this process's copy.
+ */
+const USER_ENV_VARS = [
+  'XDG_CONFIG_HOME',
+  'APPDATA',
+  'HOME',
+  'USERPROFILE',
+  'REEVAL_NO_KEYCHAIN',
+  'DBUS_SESSION_BUS_ADDRESS',
+  'PATH',
+]
+
+/**
+ * The environment a child `reeval` starts with: this process's, with `extra`. The variables that
+ * say where the user's credentials are have the values this process started with, not a project
+ * `.env` file's.
+ */
+export function childEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const env = { ...process.env }
+  const user = userEnv()
+  for (const name of USER_ENV_VARS) {
+    if (user[name] === undefined) delete env[name]
+    else env[name] = user[name]
+  }
+  return { ...env, ...extra }
+}
 
 /**
  * Loads .env.local, then .env, from the config file's directory (the current one only without a
