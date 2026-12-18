@@ -34,8 +34,8 @@ With no counted trials, the interval is the whole range, 0% to 100%.
 
 Two numbers describe repeated use of an agent:
 
-- `pass^k` is the probability that k trials drawn from the cell's trials all pass. It measures consistency.
-- `pass@k` is the probability that at least one of k trials drawn from the cell's trials passes. It measures capability with retries.
+- **`pass^k`**: The probability that k trials drawn from the cell's trials all pass, a measure of consistency.
+- **`pass@k`**: The probability that at least one of k trials drawn from the cell's trials passes, a measure of capability with retries.
 
 A high `pass@k` next to a low `pass^k` means the agent can do the task but does not do it reliably. The window `k` defaults to `3` (`DEFAULT_PASS_K`), and `reeval` also records `k` of 1, 3, 5, and 10, the configured `passK`, and `n` itself in the run's metrics.
 
@@ -96,7 +96,9 @@ A compare with variants runs 4 trials per side (`COMPARE_TRIALS`) when no level 
 `reeval` flags a contrast as resting on a small sample in two cases:
 
 - Either side counted fewer than 4 trials.
-- The interval contains 0 and still reaches more than 20 points either way (`SMALL_SAMPLE_MARGIN`), so even a reading of no difference rules out nothing you would act on.
+- The interval contains 0 and still reaches more than 20 points either way (`SMALL_SAMPLE_MARGIN`).
+
+In the second case, even a reading of no difference rules out nothing you would act on.
 
 Four is also the smallest equal sample where the exact rank test used for effort can reach its 0.05 threshold: with 3 against 3, the smallest p it can produce is 0.10, and with 4 against 4 it is 0.029.
 
@@ -133,12 +135,29 @@ For one cell against another, it runs a two-sided Mann-Whitney (Wilcoxon rank-su
 
 ## Trade-offs and boundaries
 
-- **Small samples are wide.** With 4 trials, even a 4 of 4 pass rate has a Wilson interval that starts at 51%. Raise `trials` when a decision rests on the number.
-- **Intervals beat point estimates.** A lift of +50 points from 4 trials a side is within noise. Read the interval, not only the headline.
-- **The unbiased estimator needs `k` trials.** Under it, a cell with fewer counted trials than `k` has no `pass^k` or `pass@k`. The simple estimator always answers but overstates what a small sample proves.
-- **Crashes shrink the sample.** A trial that crashed on infrastructure is not a fail. It leaves the denominator, so a run with many crashes reports a narrower sample than you planned.
-- **Cases are the unit when you have them.** A thousand trials of one case measure that case, not the task family. Add cases to generalize.
-- **Intervals use a 95% level.** Over many comparisons, some intervals exclude 0 by chance. Gate on a stable `minLift` and rerun a surprising result before you act on it.
+### Small samples are wide
+
+With 4 trials, even a 4 of 4 pass rate has a Wilson interval that starts at 51%. Raise `trials` when a decision rests on the number.
+
+### Intervals beat point estimates
+
+A lift of +50 points from 4 trials a side is within noise. Read the interval, not only the headline.
+
+### The unbiased estimator needs `k` trials
+
+Under it, a cell with fewer counted trials than `k` has no `pass^k` or `pass@k`. The simple estimator always answers but overstates what a small sample proves.
+
+### Crashes shrink the sample
+
+A trial that crashed on infrastructure is not a fail. It leaves the denominator, so a run with many crashes reports a narrower sample than you planned.
+
+### Cases are the unit when you have them
+
+A thousand trials of one case measure that case, not the task family. Add cases to generalize.
+
+### Intervals use a 95% level
+
+Over many comparisons, some intervals exclude 0 by chance. Gate on a stable `minLift` and rerun a surprising result before you act on it.
 
 ## Related pages
 

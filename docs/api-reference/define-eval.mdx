@@ -52,6 +52,8 @@ An evaluation file holds one `defineEval` call and exports it as its default. It
 | `pin` | `('agents' \| 'trials' \| 'compare')[]` | None | Keys a suite may not narrow for this evaluation. |
 | `skip` | `boolean \| string` | `false` | Skips the evaluation. A string is the reason. |
 
+> **Good to know:** A `task` that throws fails the trial before it is graded, and the record keeps the error's message as the trial's `failure`. A timeout, a cancel, or an infrastructure error is a different outcome; see [`reeval run`](/api-reference/cli#reeval-run) for how outcomes set the exit code. Throw `new EvalError('the build fails')`, or `new EvalError({ reason, meta, cause })`, to fail the trial with a stated reason and optional JSON `meta`. `EvalError` is exported from `reeval`.
+
 ## Returns
 
 `defineEval` returns the spec it received, typed as `EvalSpec`, or as `CaseEvalSpec<T>` when you pass `cases`. It throws a `UsageError` for anything other than one object.
@@ -83,6 +85,8 @@ The `c` argument to `task` is a `TrialContext`. The sandbox and the agent sessio
 | `label` | `string` | None | A name the record keeps with the result, which [`succeeded()`](/api-reference/graders#built-in-graders) can find it by. |
 
 A `Turn` holds `prompt`, `text` (the final message), `status` (`'completed' | 'aborted' | 'error'`), `startedAt`, `durationMs`, `trajectory`, `usage` (`null` when the harness reports no tokens), `model`, `unreported` (the web event types the harness could not report for the turn, usually `[]`), and `diff` (`{ patch, files }`). It also has `exec` and `readFile` methods that run in the same sandbox.
+
+> **Good to know:** `c.observe` values, `c.exec` results, and `c.turns` are the data [graders](/api-reference/graders#gradercontext) read after the task returns. A grader cannot send a turn or run a command in the trial's sandbox.
 
 ## Examples
 
@@ -128,6 +132,8 @@ export default defineEval({
 })
 ```
 
+> **Good to know:** A case `key` is 1 to 80 characters, unique within the evaluation, and has no surrounding whitespace, `#`, `›`, or control characters.
+
 ### Compare a variant against a baseline and gate on lift
 
 `evals/skill-lift.eval.ts`
@@ -157,6 +163,8 @@ export default defineEval({
   },
 })
 ```
+
+> **Good to know:** `compare` does not layer environments. Share setup with [`.extend()`](/api-reference/define-environment#extend) before you pass the environments to `compare`. A `compare` object and an `environment` option are mutually exclusive on one evaluation, and `defineEval` rejects both at the type level.
 
 ### Ask questions after the trials
 
@@ -224,16 +232,6 @@ export default defineEval({
 | `timeout` | `Duration` | The evaluation's `timeout` | The limit for each turn. |
 
 `OracleContext` has `prompt`, `turn` (1-based), `exec(command)`, `readFile(path)`, `writeFile(path, contents)`, `writeFiles(files)`, `file(path)`, and `directory(path, options?)`. With `cases`, it also has `case`.
-
-## Good to know
-
-> **Good to know:** `compare` does not layer environments. Share setup with [`.extend()`](/api-reference/define-environment#extend) before you pass the environments to `compare`.
-
-- A `compare` object and an `environment` option are mutually exclusive on one evaluation, and `defineEval` rejects both at the type level.
-- A case `key` is 1 to 80 characters, unique within the evaluation, and has no surrounding whitespace, `#`, `›`, or control characters.
-- `c.observe` values, `c.exec` results, and `c.turns` are the data [graders](/api-reference/graders#gradercontext) read after the task returns. A grader cannot send a turn or run a command in the trial's sandbox.
-- A `task` that throws fails the trial before it is graded, and the record keeps the error's message as the trial's `failure`. A timeout, a cancel, or an infrastructure error is a different outcome. See [`reeval run`](/api-reference/cli#reeval-run) for how outcomes set the exit code.
-- `EvalError` is exported from `reeval`. Throw `new EvalError('the build fails')`, or `new EvalError({ reason, meta, cause })`, to fail the trial with a stated reason and optional JSON `meta`.
 
 ## Next steps
 

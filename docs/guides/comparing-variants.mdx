@@ -72,9 +72,16 @@ baseline         0% (0/4)    0%         0%      0%      –            180ms    
 with-skill       100% (4/4)  100%       100%    100%    –            135ms       –             –            +100 pts · helped
 ```
 
-- `pass rate` is the fraction of trials whose score reached `minScore`.
-- `pass^3` is the estimated probability that 3 trials drawn from the cell's trials all pass, a measure of reliability. `pass@3` is the estimated probability that at least one of 3 passes, a measure of capability.
-- `vs baseline` is the lift in percentage points and the direction of the observed pass rates: `helped` when the variant's rate is higher, `made it worse` when it is lower, and `same` when they are equal. The terminal prints the direction at any sample size, so read it with the trial counts beside it.
+The comparison columns mean:
+
+| Column | Meaning |
+| --- | --- |
+| `pass rate` | The fraction of trials whose score reached `minScore`. |
+| `pass^3` | The estimated probability that 3 trials drawn from the cell's trials all pass, a measure of reliability. |
+| `pass@3` | The estimated probability that at least one of 3 trials passes, a measure of capability. |
+| `vs baseline` | The lift in percentage points and the direction of the observed pass rates: `helped` when the variant's rate is higher, `made it worse` when it is lower, and `same` when they are equal. |
+
+> **Good to know:** The terminal prints the direction at any sample size, so read it with the trial counts beside it.
 
 Add `-v` to print the difference with its 95% confidence interval under each variant row:
 

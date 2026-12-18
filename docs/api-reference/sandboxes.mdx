@@ -75,6 +75,8 @@ At run time the agent, setup steps, and checks run as the unprivileged `reeval` 
 
 `tart()` has no `from`, `dockerfile`, `install`, `root`, `capabilities`, `devices`, `swap`, or `pids`. Put install commands in the environment's `setup`.
 
+> **Good to know:** `tart()` refuses `docker()` and `podman()` options that a VM has no use for, such as `from` and `install`.
+
 ## `host()`
 
 `host(options?)` runs the harness directly on this machine with your user's permissions. It has no container isolation and no credential brokering. Each trial gets its own temporary `HOME` and workspace directory.
@@ -170,9 +172,7 @@ Run it with `npx reeval run --allow-host`.
 
 ## Good to know
 
-- `reeval image build` builds the sandbox images that an evaluation needs, and pulls the VM image for `tart()`. See [`reeval image`](/api-reference/cli#reeval-image-build).
-- `reeval doctor` checks your setup and prints fixes. See [`reeval doctor`](/api-reference/cli#reeval-doctor).
-- `docker()` and `podman()` options that a `tart()` VM has no use for, such as `from` and `install`, are refused by `tart()`.
+Run [`reeval doctor`](/api-reference/cli#reeval-doctor) to check your setup and print fixes, and [`reeval image build`](/api-reference/cli#reeval-image-build) to build the sandbox images an evaluation needs and pull the VM image for `tart()`.
 
 ## Next steps
 

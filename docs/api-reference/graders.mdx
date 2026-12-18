@@ -258,9 +258,9 @@ The `c` argument to `grade` is a `GraderContext<C>`: the trial as it ended, from
 
 ## Good to know
 
-- Changing a grader and running `reeval regrade` re-scores recorded trials without running the agents again. See [`reeval regrade`](/api-reference/cli#reeval-regrade).
-- A grader's fingerprint includes its code and data. For a change they do not show, bump `revision`.
-- A built-in with no `score` function is plain data, so a YAML config can list one. A grader from `defineGrader` needs a TypeScript config.
+- Changing a grader and running [`reeval regrade`](/api-reference/cli#reeval-regrade) re-scores recorded trials without running the agents again.
+- A grader's fingerprint includes its code and data, so bump `revision` for a change they do not show.
+- A built-in with no `score` function is plain data that a YAML config can list, while a `defineGrader` grader needs a TypeScript config.
 - The config's `graders` run on every evaluation, beside the evaluation's own.
 
 ## Next steps

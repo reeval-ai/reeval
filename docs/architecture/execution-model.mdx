@@ -32,12 +32,16 @@ cursor:composer-2.5/baseline/docker
 cursor:composer-2.5/with-skill/docker
 ```
 
-A few rules decide which cells exist:
+The evaluation's shape decides which cells exist:
 
-- Without `environment` or `compare`, an evaluation runs one empty environment named `-` per agent, so the cell key reads `cursor:composer-2.5/-/docker`.
-- With an `environment` list, each environment is its own cell beside each agent.
-- With `compare: { baseline, variants }`, the cells are the baseline plus each variant, per agent. Each variant is its own environment with its own sandbox, and its lift is measured against the baseline cell on the same agent and sandbox. `compare.agents` can limit the comparison to some of the agents.
-- With `cases`, the same expansion repeats for every case. A compare over cases defaults to one trial per case, because the lift pairs cases instead of trials.
+| Evaluation shape | Cells |
+| --- | --- |
+| No `environment` or `compare` | One empty environment named `-` per agent, so the cell key reads `cursor:composer-2.5/-/docker`. |
+| An `environment` list | Each environment beside each agent. |
+| `compare: { baseline, variants }` | The baseline plus each variant, per agent, each in its own sandbox. `compare.agents` can limit the comparison to some of the agents. |
+| `cases` | The same expansion, repeated for every case. |
+
+A variant's lift is measured against the baseline cell on the same agent and sandbox. A compare over cases defaults to one trial per case, because the lift pairs cases instead of trials.
 
 ### Scheduling trials
 
@@ -149,11 +153,25 @@ export default defineEval({
 
 ## Trade-offs and boundaries
 
-- **Isolation costs a start per trial.** A fresh sandbox for every trial is why concurrency is bounded by CPU and memory instead of by API rate limits alone.
-- **Trials share nothing.** A flaky agent shows up as a pass rate below 100%, not as state that leaks between trials. To measure that spread, raise `trials`.
-- **The default is 1 trial.** One trial cannot separate a pass from luck. Compares default to 4 per side, the fewest that can come back as Helped or Made worse (see [Statistics](/architecture/statistics)).
-- **`host()` sandboxes are not isolated.** They run on your machine, so `reeval` runs them only with `--allow-host`.
-- **Egress is per phase, not per option.** Environment, config, and evaluation each contribute a layer. [Egress and brokering](/architecture/egress-and-brokering) covers how the layers combine.
+### Isolation costs a start per trial
+
+A fresh sandbox for every trial is why concurrency is bounded by CPU and memory instead of by API rate limits alone.
+
+### Trials share nothing
+
+A flaky agent shows up as a pass rate below 100%, not as state that leaks between trials. To measure that spread, raise `trials`.
+
+### The default is 1 trial
+
+One trial cannot separate a pass from luck. Compares default to 4 per side, the fewest that can come back as Helped or Made worse (see [Statistics](/architecture/statistics)).
+
+### `host()` sandboxes are not isolated
+
+They run on your machine, so `reeval` runs them only with `--allow-host`.
+
+### Egress is per phase, not per option
+
+Environment, config, and evaluation each contribute a layer. [Egress and brokering](/architecture/egress-and-brokering) covers how the layers combine.
 
 ## Related pages
 

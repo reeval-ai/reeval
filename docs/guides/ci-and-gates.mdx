@@ -7,10 +7,10 @@ A [gate](/glossary#gate) is a pass or fail rule on an evaluation's results. With
 
 ## Prerequisites
 
-- A project with evaluations and a `reeval.config.ts`. See [Writing evaluations](/guides/writing-evaluations).
-- API keys for your agents, stored as repository secrets.
-- A place for the history that holds the baseline. The Action keeps it in the Actions cache by default, and a committed `evals/.history` folder works too.
-- A committed lockfile. A pnpm project also needs `packageManager` in `package.json`.
+- A project with evaluations and a `reeval.config.ts`, as in [Writing evaluations](/guides/writing-evaluations)
+- API keys for your agents, stored as repository secrets
+- A place for the baseline history: the Actions cache, which is the default, or a committed `evals/.history` folder
+- A committed lockfile, plus `packageManager` in `package.json` for a pnpm project
 
 ## Default behavior
 
@@ -27,10 +27,12 @@ Other exit codes: `2` for a usage error, `3` for an infrastructure error in a tr
 
 Set `gate` on an evaluation. `reeval` ships four gates:
 
-- `allPass()`: every counted trial passes. In a `compare` evaluation, this applies to each variant.
-- `anyPass()`: at least one counted trial passes.
-- `passRate(rate)`: at least `rate` (from 0 to 1) of counted trials pass.
-- `minLift(min)`: the lower bound of the 95% confidence interval for lift over the baseline beats `min`. Only valid on `compare` evaluations.
+| Gate | Passes when |
+| --- | --- |
+| `allPass()` | Every counted trial passes. In a `compare` evaluation, this applies to each variant. |
+| `anyPass()` | At least one counted trial passes. |
+| `passRate(rate)` | At least `rate` (from 0 to 1) of counted trials pass. |
+| `minLift(min)` | The lower bound of the 95% confidence interval for lift over the baseline beats `min`. Only valid on `compare` evaluations. |
 
 `evals/checkout.eval.ts`
 
@@ -84,13 +86,16 @@ export default defineConfig({
 
 The `pr` suite runs one trial per cell and sets no gate, because one trial is too few for a pass-rate bar. On pull requests, the Action's regression check against the baseline decides instead. The `nightly` suite runs 8 trials, enough for `passRate(0.8)` to mean something.
 
-A suite narrows what runs and adds gates. It does not carry infrastructure settings such as the sandbox or egress policy, which stay in the config.
+A suite narrows what runs and adds gates. It does not carry infrastructure settings such as the sandbox or egress policy, which stay in the config. A suite takes these fields:
 
-- `tags` and `files` select evaluations. Tag your fast evaluations with `tags: ['smoke']`.
-- `trials` sets the default for evaluations that set none, and an evaluation's own `trials` wins over it. `maxTrials` caps every evaluation's trials, which is how the `pr` suite stays cheap. An evaluation that sets `pin: ['trials']` keeps its own count, and `--trials` overrides both.
-- `compare: false` runs only the baseline of each `compare` evaluation and drops `minLift` gates, which saves the cost of every variant.
-- A suite's `gate` adds to each evaluation's own gate. Both must pass.
-- `budget` stops a run that exceeds its limits. `reeval run --force` runs past a `budget.trials` check.
+| Field | Effect |
+| --- | --- |
+| `tags`, `files` | Select evaluations. Tag your fast evaluations with `tags: ['smoke']`. |
+| `trials` | Sets the default for evaluations that set none. An evaluation's own `trials` wins over it. |
+| `maxTrials` | Caps every evaluation's trials, which keeps the `pr` suite cheap. An evaluation with `pin: ['trials']` keeps its own count, and `--trials` overrides both. |
+| `compare: false` | Runs only the baseline of each `compare` evaluation and drops `minLift` gates, which saves the cost of every variant. |
+| `gate` | Adds to each evaluation's own gate. Both must pass. |
+| `budget` | Stops a run that exceeds its limits. `reeval run --force` runs past a `budget.trials` check. |
 
 Select a suite with `--suite`, the `REEVAL_SUITE` environment variable, or `defaultSuite`. With `{ ci: 'pr' }`, a run in CI uses `pr` when you pick none.
 
@@ -132,11 +137,13 @@ Runs in CI are recorded by default (the config's `record: 'ci'`). With the defau
 
 The inputs you are most likely to set:
 
-- `suite`: the suite to run.
-- `args`: more arguments for `reeval run`, split on whitespace, such as `--trials 3`.
-- `fail-on-regression`: fail the step when `reeval diff` finds a regression. Default `'true'`.
-- `fail-on-gate`: fail the job when the run fails its gate: `'true'`, `'false'`, or `'auto'`. Default `'auto'`, which is on except for pull requests, where only a regression fails.
-- `history`: `'cache'` or `'none'`, for a committed history folder or a remote store. Default `'cache'`.
+| Input | Default | Effect |
+| --- | --- | --- |
+| `suite` | None | The suite to run. |
+| `args` | None | More arguments for `reeval run`, split on whitespace, such as `--trials 3`. |
+| `fail-on-regression` | `'true'` | Fails the step when `reeval diff` finds a regression. |
+| `fail-on-gate` | `'auto'` | Fails the job when the run fails its gate: `'true'`, `'false'`, or `'auto'`, which is on except for pull requests, where only a regression fails. |
+| `history` | `'cache'` | `'cache'` keeps the history in the Actions cache. `'none'` leaves it to a committed history folder or a remote store. |
 
 See the [GitHub Action reference](/api-reference/cli#github-action) for every input.
 

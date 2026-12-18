@@ -50,6 +50,10 @@ Every field is optional.
 | `plugins` | `PluginSource[]` | Plugins in Claude Code's layout, from the `plugin` helper. |
 | `traits` | `Record<string, string \| string[]>` | Filter facts for `where` and `--trait`, such as `{ stack: 'next' }`. They are recorded on the cell and never reach the sandbox, the prompt, or the judge. |
 
+A `traits` key starts with a lowercase letter and has at most 32 letters, digits, `_`, or `-`. An environment has at most 16 traits.
+
+> **Good to know:** Under `'deny-all'` or an `allow` list, the automatic hosts stay reachable: the harness's own hosts, brokered secrets' `hosts`, and remote MCP servers' hosts. Every other request is refused, and the trial goes on. See [Egress](/glossary#egress).
+
 ## Returns
 
 An `Environment`: plain data plus a non-enumerable `extend` method.
@@ -83,6 +87,8 @@ An `Environment`: plain data plus a non-enumerable `extend` method.
 ## Helpers
 
 A callback receives these helpers. Relative paths resolve against the file that calls them.
+
+> **Good to know:** Host paths in `file()`, `directory()`, `skill.local()`, and `docker({ dockerfile })` must exist when the file loads. A missing path throws, naming the path it resolved.
 
 ### `git`
 
@@ -160,6 +166,8 @@ A secret is a host variable that `reeval` redacts everywhere it writes and recor
 | `to` | `'agent' \| 'graders'` | `'agent'` | `'graders'` limits the secret to `c.exec`, graders, and setup steps, so the agent never sees it. |
 | `optional` | `boolean` | `false` | Skips the secret when the host variable is unset, and the record says so, instead of failing. |
 
+> **Good to know:** `env` refuses a literal string under a name that matches `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, or `CREDENTIAL`. Use `secret.fromEnv()` so the value is redacted and never recorded. `OTEL_*` variables are refused in `env`, in secrets, and in MCP configuration.
+
 ## Examples
 
 ### A pinned repository with a brokered secret
@@ -213,14 +221,6 @@ export const offlineAgent = defineEnvironment('offline-agent', {
   egress: { setup: 'proxy', agent: 'deny-all' },
 })
 ```
-
-## Good to know
-
-- Host paths in `file()`, `directory()`, `skill.local()`, and `docker({ dockerfile })` must exist when the file loads. A missing path throws, naming the path it resolved.
-- `env` refuses a literal string under a name that matches `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, or `CREDENTIAL`. Use `secret.fromEnv()` so the value is redacted and never recorded.
-- Under `'deny-all'` or an `allow` list, the automatic hosts stay reachable: the harness's own hosts, brokered secrets' `hosts`, and remote MCP servers' hosts. Every other request is refused, and the trial goes on. See [Egress](/glossary#egress).
-- `OTEL_*` variables are refused in `env`, in secrets, and in MCP configuration.
-- A `traits` key starts with a lowercase letter and has at most 32 letters, digits, `_`, or `-`. An environment has at most 16 traits.
 
 ## Next steps
 

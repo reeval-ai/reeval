@@ -40,19 +40,23 @@ export default defineEval({
 
 The built-ins group by what they read:
 
-- Files and diff: `hasFile`, `inDiff`, `notInDiff`, and `wrote`.
-- Commands: `succeeded` grades the exit code of a `c.exec` command by its `label` or its text, and `ran` grades whether the agent ran a command.
-- Tools and skills: `usedSkill`, `calledTool`, and `calledMcp`.
-- Web: `searched` and `fetched`.
-- Limits and measures: `withinLimits`, `turns`, `tokens`, `cost`, and `duration`.
-- Observations: `observed` grades a value your task recorded with `c.observe`.
+| Group | Graders |
+| --- | --- |
+| Files and diff | `hasFile`, `inDiff`, `notInDiff`, `wrote` |
+| Commands | `succeeded` grades the exit code of a `c.exec` command by its `label` or its text. `ran` grades whether the agent ran a command. |
+| Tools and skills | `usedSkill`, `calledTool`, `calledMcp` |
+| Web | `searched`, `fetched` |
+| Limits and measures | `withinLimits`, `turns`, `tokens`, `cost`, `duration` |
+| Observations | `observed` grades a value your task recorded with `c.observe`. |
 
 Every built-in takes the same options as its last argument:
 
-- `weight` is the grader's share of the trial's score. Default `1`. A weight of `0` records the result without scoring it, as `usedSkill` does above.
-- `required` makes a score under `1` set the whole trial's score to `0`. Default `false`.
-- `name` replaces the default name (`has-file:src/routes/checkout.ts`) to tell two graders of one kind apart.
-- `score` maps the grade to a score from 0 to 1 in place of pass or fail.
+| Option | Default | Effect |
+| --- | --- | --- |
+| `weight` | `1` | The grader's share of the trial's score. A weight of `0` records the result without scoring it, as `usedSkill` does above. |
+| `required` | `false` | A score under `1` sets the whole trial's score to `0`. |
+| `name` | A default such as `has-file:src/routes/checkout.ts` | Tells two graders of one kind apart. |
+| `score` | Pass is `1`, fail is `0` | Maps the grade to a score from 0 to 1. |
 
 ## Write a grader with code
 

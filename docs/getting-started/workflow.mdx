@@ -7,9 +7,11 @@ Turn real coding-agent failures into verified product improvements across six re
 
 ## Prerequisites
 
-- Completed [Quickstart](/getting-started/quickstart) with Node.js `>=24` and Docker (or Podman `>=4`).
-- API keys in your shell or in `.env.local`: `CURSOR_API_KEY` and `ANTHROPIC_API_KEY` for the agents, `TYPESAFE_AI_API_KEY` for the judge, and `STRIPE_TEST_KEY` for the project under test.
-- For the CI gate in step 6, a committed lockfile. A `pnpm` project also needs `packageManager` in `package.json`.
+- Completed [Quickstart](/getting-started/quickstart), with Node.js `>=24` and Docker or Podman `>=4`
+- API keys for the agents, the judge, and the project under test, in your shell or `.env.local`
+- A committed lockfile for the CI gate in step 6, plus `packageManager` in `package.json` for a `pnpm` project
+
+The keys are `CURSOR_API_KEY` and `ANTHROPIC_API_KEY` for the agents, `TYPESAFE_AI_API_KEY` for the judge, and `STRIPE_TEST_KEY` for the project under test.
 
 ## 1. Define the task and agents
 
@@ -152,8 +154,10 @@ npx reeval show --md
 npx reeval explain
 ```
 
-- `npx reeval show` prints the run summary, per-trial failure reasons, and grader breakdowns. Add `--md` for Markdown or `--json` for the raw record.
-- `npx reeval explain` asks the `explain` model why trials failed across cells. Pass `--context` to print the digest without calling a model.
+- `npx reeval show` prints the run summary, per-trial failure reasons, and grader breakdowns.
+- `npx reeval explain` asks the `explain` model why trials failed across cells.
+
+`show` takes `--md` for Markdown or `--json` for the raw record, and `explain --context` prints the digest without calling a model.
 
 If you discover that a grader was too strict or missed an edge case, edit the grader and run `npx reeval regrade` to re-score the recorded trials without paying to run the coding agents again:
 
