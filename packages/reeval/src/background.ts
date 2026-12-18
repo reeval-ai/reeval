@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process'
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { constants } from 'node:os'
 import { join } from 'node:path'
+import { childEnv } from './env.ts'
 import { DIST_DIR, reevalCommand } from './root.ts'
 
 /** Set in the engine's environment, which `reeval run` there takes as being the engine. */
@@ -71,7 +72,7 @@ export async function startEngine(
   const child = spawn(command, args, {
     detached: true,
     stdio: ['ignore', fd, fd, 'ipc'],
-    env: { ...process.env, [ENGINE_ENV]: '1' },
+    env: childEnv({ [ENGINE_ENV]: '1' }),
     serialization: 'json',
   })
   closeSync(fd)

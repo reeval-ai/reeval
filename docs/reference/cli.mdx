@@ -118,6 +118,8 @@ Save a provider's API key for every project, in the OS keychain or a file only y
 On macOS, any program you run can read the keychain item without a prompt.
 The key comes from a hidden prompt or stdin. The environment, .env.local and .env win over it,
 and CI never reads it.
+Loading only the keys a run needs is not a security boundary: any project you run reeval in can
+name a saved key or read the store itself, and a loaded key reaches its workers and host() agents.
 ```
 
 [//]: # (/generated:cli-help:auth-login)

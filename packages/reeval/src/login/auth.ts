@@ -20,8 +20,10 @@ export type AuthIo = {
   err: (line: string) => void
   /** The key, from stdin or a prompt that doesn't echo it. */
   readValue: (what: string) => Promise<string>
-  /** The variables the command sees; `status` names a saved key's only when they hold it. */
+  /** The environment that says where the keys are saved, and what is set without them. */
   env?: NodeJS.ProcessEnv
+  /** The variables `status` reports, with the saved keys a command would load; `env` without it. */
+  vars?: NodeJS.ProcessEnv
 }
 
 const CI_NOTE = 'CI is set, and reeval reads no saved key in CI.'
@@ -91,14 +93,20 @@ export type KeyStatus = {
   usesSaved: boolean
 }
 
-/** Each provider's variables: whether each is set here, from where, and the saved key's store. */
-export function keyStatuses(env: NodeJS.ProcessEnv = process.env): KeyStatus[] {
+/**
+ * Each provider's variables: whether `vars` sets each, from where, and the saved key's store,
+ * which `env` locates.
+ */
+export function keyStatuses(
+  env: NodeJS.ProcessEnv = process.env,
+  vars: NodeJS.ProcessEnv = env,
+): KeyStatus[] {
   const saved = savedKeys(env)
   return Object.entries(KEY_PROVIDERS).flatMap(([provider, names]) =>
     names.map((variable) => {
       const stored = saved[provider]
-      const set = !!env[variable]
-      const source = env[variable] !== undefined ? envSource(variable) : undefined
+      const set = !!vars[variable]
+      const source = vars[variable] !== undefined ? envSource(variable) : undefined
       return {
         provider,
         variable,
@@ -125,7 +133,7 @@ function statusText(status: KeyStatus, ci: boolean): string {
 /** `reeval auth status`: which keys are set here and where each comes from, never a value. */
 export function authStatusCommand(flags: Flags, io: AuthIo): number {
   const env = io.env ?? process.env
-  const statuses = keyStatuses(env)
+  const statuses = keyStatuses(env, io.vars)
   if (flags.json) {
     io.out(JSON.stringify({ keys: statuses }, null, 2))
     return 0

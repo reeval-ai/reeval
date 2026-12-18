@@ -353,7 +353,7 @@ async function run(argv: string[]): Promise<number> {
       out: (s: string) => console.log(s),
       err: (s: string) => console.error(dim(s)),
       readValue: readSecretValue,
-      ...(action === 'status' && { env: { ...process.env, ...savedKeyVars() } }),
+      ...(action === 'status' && { vars: { ...process.env, ...savedKeyVars() } }),
     }
     if (action === 'login') return auth.authLoginCommand(args, io)
     if (action === 'logout') return auth.authLogoutCommand(args, io)

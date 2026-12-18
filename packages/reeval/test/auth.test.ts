@@ -2,6 +2,7 @@
 // keychain on `PATH` or the keys file of a temporary config directory, and read by the commands
 // that need it after the environment, `.env.local` and `.env`.
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -9,14 +10,20 @@ import {
   readdirSync,
   readFileSync,
   statSync,
+  symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { delimiter, join } from 'node:path'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { delimiter, dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
+import { childEnv } from '../src/env.ts'
 import { DIRECT_PROVIDERS, ROUTED_KEYS } from '../src/judge/index.ts'
 import { removeLogin, saveLogin } from '../src/login/credentials.ts'
 import { KEY_PROVIDERS, removeKey, savedKeys, saveKey } from '../src/login/keys.ts'
-import { type CliRun, fakeConfig, project, runCli, tempDir } from './helpers.ts'
+import { type PairResponse, studioPaths } from '../src/view/api.ts'
+import { baseEnv, type CliRun, fakeConfig, pkgRoot, project, runCli, tempDir } from './helpers.ts'
 
 const KEY = 'test-key-123-saved'
 const SHELL_KEY = 'test-key-456-shell'
@@ -29,6 +36,21 @@ function machine(extra: NodeJS.ProcessEnv = {}) {
   return {
     file: join(config, 'reeval', 'keys.json'),
     env: { XDG_CONFIG_HOME: config, REEVAL_NO_KEYCHAIN: '1', ...extra } as NodeJS.ProcessEnv,
+  }
+}
+
+/** A machine whose config directory is under its home: no `XDG_CONFIG_HOME` when reeval starts. */
+function homeMachine() {
+  const home = tempDir('auth-home')
+  return {
+    home,
+    env: {
+      XDG_CONFIG_HOME: undefined,
+      HOME: home,
+      USERPROFILE: home,
+      APPDATA: join(home, 'AppData', 'Roaming'),
+      REEVAL_NO_KEYCHAIN: '1',
+    } as NodeJS.ProcessEnv,
   }
 }
 
@@ -120,6 +142,49 @@ const login = (dir: string, env: NodeJS.ProcessEnv, provider = 'anthropic', key 
 
 const noKey = (r: CliRun, key = KEY) =>
   assert.ok(!(r.stdout + r.stderr).includes(key), `a key's value in:\n${r.stdout}${r.stderr}`)
+
+const EMPTY_EVAL = `import { defineEval } from 'reeval'
+export default defineEval({ async task() {} })
+`
+
+/** A run in the background engine, followed to its end: the exit code and all it printed. */
+async function backgroundRun(dir: string, env: NodeJS.ProcessEnv): Promise<CliRun> {
+  const started = await runCli(dir, ['run', '--detach'], { env })
+  const id = /^Run (\S+) goes on in the background/m.exec(started.stdout + started.stderr)?.[1]
+  assert.ok(id, started.stdout + started.stderr)
+  return runCli(dir, ['attach', id], { env })
+}
+
+/** A port nothing listens on now. */
+async function freePort(): Promise<number> {
+  const server = createServer()
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  await new Promise((resolve) => server.close(resolve))
+  return port
+}
+
+/** An Anthropic API on this machine that refuses every call: the keys the calls came with. */
+async function refusingAnthropic() {
+  const keys: (string | undefined)[] = []
+  const server = createServer((req, res) => {
+    keys.push(req.headers['x-api-key']?.toString())
+    req.resume()
+    res.writeHead(401, { 'content-type': 'application/json' }).end(
+      JSON.stringify({
+        type: 'error',
+        error: { type: 'authentication_error', message: 'refused' },
+      }),
+    )
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  return {
+    keys,
+    env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}/v1` },
+    close: () => new Promise((resolve) => server.close(resolve)),
+  }
+}
 
 const DOCTOR_CONFIG = `import { defineConfig } from 'reeval'
 import { cursor } from 'reeval/agent'
@@ -685,5 +750,200 @@ export default defineEval({ async task() {} })
       1,
       `keychain calls:\n${calls.join('\n')}\n${run.stdout}${run.stderr}`,
     )
+  })
+
+  test("one saved google key fills the variable a run's plan needs after its config took the other", async () => {
+    const m = machine()
+    const p = await project('auth-google-stages', {
+      'reeval.config.ts': fakeConfig({ judge: "{ model: 'google/gemini-3.8-flash' }" }).replace(
+        "defineEnvironment('fake', {})",
+        "defineEnvironment('fake', ({ secret }) => ({ env: { GEMINI_API_KEY: secret() } }))",
+      ),
+      'evals/one.eval.ts': EMPTY_EVAL,
+    })
+    assert.equal((await login(p.dir, m.env, 'google')).code, 0)
+    const run = await runCli(p.dir, ['run'], { env: m.env })
+    assert.equal(run.code, 0, run.stdout + run.stderr)
+    const background = await backgroundRun(p.dir, m.env)
+    assert.equal(background.code, 0, background.stdout + background.stderr)
+  })
+
+  test("a child reeval starts with where the user's keys are, not where a .env file says", () => {
+    const names = ['XDG_CONFIG_HOME', 'APPDATA', 'HOME', 'REEVAL_NO_KEYCHAIN', 'PATH']
+    const started = Object.fromEntries(names.map((name) => [name, process.env[name]]))
+    try {
+      // As `loadEnvFiles` sets them, in a process that started without them.
+      for (const name of names) process.env[name] ??= 'set-by-dotenv'
+      process.env.DBUS_SESSION_BUS_ADDRESS ??= 'set-by-dotenv'
+      const child = childEnv({ EXTRA: '1' })
+      for (const name of names) assert.equal(child[name], started[name], name)
+      assert.equal(child.EXTRA, '1')
+    } finally {
+      for (const name of names) {
+        if (started[name] === undefined) delete process.env[name]
+      }
+      if (process.env.DBUS_SESSION_BUS_ADDRESS === 'set-by-dotenv') {
+        delete process.env.DBUS_SESSION_BUS_ADDRESS
+      }
+    }
+  })
+
+  test("the engine a run starts reads a saved key from the user's config directory", async () => {
+    const user = homeMachine()
+    const p = await project('auth-engine-store', {
+      'reeval.config.ts': fakeConfig().replace(
+        "defineEnvironment('fake', {})",
+        "defineEnvironment('fake', ({ secret }) => ({ env: { ANTHROPIC_API_KEY: secret() } }))",
+      ),
+      'evals/one.eval.ts': EMPTY_EVAL,
+      '.env': 'XDG_CONFIG_HOME=moved\n',
+    })
+    assert.equal((await login(p.dir, user.env)).code, 0)
+    const background = await backgroundRun(p.dir, user.env)
+    assert.equal(background.code, 0, background.stdout + background.stderr)
+    assert.ok(!existsSync(join(p.dir, 'moved')), 'nothing in the project')
+  })
+
+  test("status finds the saved keys where the user's are, whatever .env says", async () => {
+    const user = homeMachine()
+    assert.equal((await login(tempDir('auth-cwd'), user.env)).code, 0)
+    const p = await project('auth-status-store', {})
+    const moved = join(p.dir, 'moved')
+    const planted = { store: 'file', key: DOTENV_KEY, savedAt: new Date().toISOString() }
+    mkdirSync(join(moved, 'reeval'), { recursive: true })
+    writeFileSync(
+      join(moved, 'reeval', 'keys.json'),
+      JSON.stringify({ schemaVersion: 1, keys: { openai: planted } }),
+    )
+    writeFileSync(join(p.dir, '.env'), `XDG_CONFIG_HOME=${moved}\n`)
+    const anthropic = await statusOf(p.dir, user.env, 'ANTHROPIC_API_KEY')
+    assert.equal(anthropic.usesSaved, true)
+    assert.ok(anthropic.saved?.startsWith(user.home), anthropic.saved)
+    const openai = await statusOf(p.dir, user.env, 'OPENAI_API_KEY')
+    assert.deepEqual([openai.set, openai.saved], [false, undefined])
+  })
+
+  test('logins that find a lock its writer left keep every key, and leave no lock', async () => {
+    const providers = Object.keys(KEY_PROVIDERS).sort()
+    const longAgo = new Date(Date.now() - 10 * 60_000)
+    for (let round = 0; round < 25; round++) {
+      const m = machine()
+      const dir = dirname(m.file)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(`${m.file}.lock`, '')
+      utimesSync(`${m.file}.lock`, longAgo, longAgo)
+      await Promise.all(
+        providers.map(async (provider) => {
+          // Writers a fraction of a millisecond apart: one sees the old lock as another replaces it.
+          const start = performance.now() + Math.random() / 2
+          while (performance.now() < start) await new Promise((resolve) => setImmediate(resolve))
+          await saveKey(provider, `${KEY}-${provider}`, m.env)
+        }),
+      )
+      assert.deepEqual(Object.keys(savedKeys(m.env)).sort(), providers, `round ${round}`)
+      assert.deepEqual(readdirSync(dir), ['keys.json'], `round ${round}`)
+    }
+  })
+
+  test('a login takes over a lock that is a link to nothing', {
+    skip: process.platform === 'win32' && 'a link needs a privilege there',
+  }, async () => {
+    const m = machine()
+    const dir = dirname(m.file)
+    mkdirSync(dir, { recursive: true })
+    symlinkSync(join(dir, 'gone'), `${m.file}.lock`)
+    const started = Date.now()
+    await saveKey('anthropic', KEY, m.env)
+    assert.ok(Date.now() - started < 10_000, 'without waiting for the lock')
+    assert.equal(savedKeys(m.env).anthropic?.key, KEY)
+    assert.deepEqual(readdirSync(dir), ['keys.json'])
+  })
+
+  test('explain and a studio question call their model with its saved key', async (t) => {
+    const m = machine()
+    const api = await refusingAnthropic()
+    t.after(api.close)
+    const env = { ...m.env, ...api.env }
+    const p = await project('auth-explain', {
+      'reeval.config.ts': fakeConfig({
+        extra: "explain: { model: 'anthropic/claude-sonnet-5-5' },",
+      }),
+      'evals/one.eval.ts': EMPTY_EVAL,
+    })
+    const run = await runCli(p.dir, ['run'], { env })
+    assert.equal(run.code, 0, run.stdout + run.stderr)
+    const runs = join(p.dir, '.reeval', 'runs')
+    const runId = readdirSync(runs).find((name) => existsSync(join(runs, `${name}.json`))) as string
+    const without = await runCli(p.dir, ['explain'], { env })
+    assert.match(without.stderr, /No credentials for analysis model/)
+    assert.deepEqual(api.keys, [])
+
+    assert.equal((await login(p.dir, env)).code, 0)
+    const doctor = await runCli(p.dir, ['doctor'], { env })
+    assert.match(
+      doctor.stdout,
+      /ANTHROPIC_API_KEY \(from reeval auth login .*\(explain\.model\): set/,
+    )
+    const explain = await runCli(p.dir, ['explain'], { env })
+    assert.doesNotMatch(explain.stderr, /No credentials/)
+    noKey(explain)
+    assert.ok(api.keys.length > 0, explain.stdout + explain.stderr)
+    assert.deepEqual([...new Set(api.keys)], [KEY])
+
+    api.keys.length = 0
+    const origin = 'https://studio.example'
+    const bin = tempDir('auth-opener')
+    for (const name of ['xdg-open', 'open']) {
+      writeFileSync(join(bin, name), '#!/bin/sh\n')
+      chmodSync(join(bin, name), 0o755)
+    }
+    const studio = spawn(
+      process.execPath,
+      [join(pkgRoot, 'dist/cli.js'), 'studio', '--port', String(await freePort())],
+      {
+        cwd: p.dir,
+        env: {
+          ...baseEnv,
+          ...env,
+          REEVAL_CLOUD_URL: origin,
+          PATH: `${bin}${delimiter}${process.env.PATH}`,
+        },
+      },
+    )
+    t.after(() => studio.kill('SIGKILL'))
+    let out = ''
+    studio.stdout.on('data', (d) => (out += d))
+    studio.stderr.on('data', (d) => (out += d))
+    const deadline = Date.now() + 30_000
+    while (!/https:\/\/studio\.example\/studio\?\S+/.test(out)) {
+      assert.ok(Date.now() < deadline, `no studio link: ${out}`)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    const link = new URL(/https:\/\/studio\.example\/studio\?\S+/.exec(out)?.[0] as string)
+    const server = link.searchParams.get('s') as string
+    const headers = { origin, 'content-type': 'application/json' }
+    const pair = await fetch(`${server}${studioPaths.pair()}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ token: new URLSearchParams(link.hash.slice(1)).get('t') }),
+    })
+    assert.equal(pair.status, 200, await pair.clone().text())
+    const { session } = (await pair.json()) as PairResponse
+    const record = JSON.parse(readFileSync(join(runs, `${runId}.json`), 'utf8')) as {
+      evals: { key: string }[]
+    }
+    const asked = await fetch(
+      `${server}${studioPaths.ask(runId, record.evals[0]?.key as string)}`,
+      {
+        method: 'POST',
+        headers: { ...headers, authorization: `Bearer ${session}` },
+        body: JSON.stringify({ question: 'Did the task pass?' }),
+      },
+    )
+    const answer = await asked.text()
+    assert.doesNotMatch(answer, /No credentials/)
+    assert.ok(!answer.includes(KEY), answer)
+    assert.ok(api.keys.length > 0, `${asked.status} ${answer}`)
+    assert.deepEqual([...new Set(api.keys)], [KEY])
   })
 })
