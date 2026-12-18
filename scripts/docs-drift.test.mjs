@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { driftProblems, variableNames } from './docs-drift.mjs'
-import { TEMPORARY_EXEMPTIONS, UNDOCUMENTED } from './docs-drift-map.mjs'
+import { UNDOCUMENTED } from './docs-drift-map.mjs'
 import { untouchedPages } from './docs-touched.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -26,13 +26,10 @@ async function problemsAfter(path, edit) {
 }
 
 /** The problems with the allowlist entry `group.name` set to `entry`, or removed when undefined. */
-function problemsWith(group, name, entry, exemptions = TEMPORARY_EXEMPTIONS) {
+function problemsWith(group, name, entry) {
   const entries = { ...UNDOCUMENTED[group], [name]: entry }
   if (entry === undefined) delete entries[name]
-  return driftProblems(root, mdxFiles, {
-    allowlist: { ...UNDOCUMENTED, [group]: entries },
-    exemptions,
-  })
+  return driftProblems(root, mdxFiles, { allowlist: { ...UNDOCUMENTED, [group]: entries } })
 }
 
 const only = (problems, pattern) => {
@@ -155,23 +152,48 @@ test('a hosted entry whose surface is not hidden', async () => {
   )
 })
 
-test('a hosted command and its variables held only by a temporary exemption', async () => {
-  const problems = await problemsWith('commands', 'try', UNDOCUMENTED.commands.try, {})
-  assert.deepEqual(
-    problems.map((p) => / UNDOCUMENTED\.(\S+) is hosted, but try is not hidden$/.exec(p)?.[1]),
-    ['commands.try', 'envVars.REEVAL_PLAYGROUND', 'envVars.REEVAL_PLAYGROUND_URL'],
+test('a public command allowlisted as hosted by hidden help', async () => {
+  only(
+    await problemsWith('commands', 'try', {
+      category: 'hosted',
+      reason: 'Hosted.',
+      hiddenBy: ['try'],
+    }),
+    /UNDOCUMENTED\.commands\.try is hosted, but try is not hidden/,
   )
 })
 
-test('a temporary exemption for a surface that is already hidden', async () => {
+test('a hosted origin outside the hosted services reeval talks to', async () => {
   only(
-    await problemsWith(
-      'commands',
-      'try',
-      { ...UNDOCUMENTED.commands.try, hiddenBy: ['try', 'studio'] },
-      { ...TEMPORARY_EXEMPTIONS, studio: 'Hidden already.' },
-    ),
-    /TEMPORARY_EXEMPTIONS names studio, which is now hidden: remove the exemption/,
+    await problemsWith('commands', 'try', {
+      ...UNDOCUMENTED.commands.try,
+      hostedOrigin: { module: 'packages/reeval/src/try.ts', origin: 'https://docs.reeval.ai' },
+    }),
+    /UNDOCUMENTED\.commands\.try names https:\/\/docs\.reeval\.ai, which is not one of/,
+  )
+})
+
+test('a hosted origin in a module the command does not run', async () => {
+  only(
+    await problemsWith('commands', 'try', {
+      ...UNDOCUMENTED.commands.try,
+      hostedOrigin: {
+        module: 'packages/reeval/src/cloud-run.ts',
+        origin: 'https://cloud.reeval.ai',
+      },
+    }),
+    /UNDOCUMENTED\.commands\.try needs reeval try to run packages\/reeval\/src\/cloud-run\.ts/,
+  )
+})
+
+test('an internal tag on a comment that does not say internal', async () => {
+  only(
+    await problemsWith('envVars', 'REEVAL_ENGINE', {
+      category: 'internal',
+      reason: 'Internal.',
+      internalTag: { file: 'packages/reeval/src/background.ts', needle: "= 'REEVAL_ENGINE'" },
+    }),
+    /UNDOCUMENTED\.envVars\.REEVAL_ENGINE needs @internal above = 'REEVAL_ENGINE'/,
   )
 })
 

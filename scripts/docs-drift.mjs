@@ -13,7 +13,6 @@ import {
   OUTPUT_PAGES,
   QUOTED_OUTPUT,
   SOURCE_MAP,
-  TEMPORARY_EXEMPTIONS,
   UNDOCUMENTED,
   VARIABLE_FAMILIES,
 } from './docs-drift-map.mjs'
@@ -220,9 +219,8 @@ const mapAt = (needle) => `${MAP}:${mapLines.findIndex((line) => line.includes(n
 
 /** Page text by root-relative path that replaces the file's, so tests can check a drifted page. */
 let pageEdits = {}
-/** The allowlist and exemptions the checks use, which tests replace. */
+/** The allowlist the checks use, which tests replace. */
 let allowlist = UNDOCUMENTED
-let exemptions = TEMPORARY_EXEMPTIONS
 
 /** A page's or skill reference's text, or `''` when it doesn't exist. */
 function readPage(root, path) {
@@ -649,27 +647,45 @@ function variableProblems(docs, skills, files) {
 /** The proofs each allowlist category accepts. */
 const CATEGORIES = {
   internal: ['hiddenBy', 'internalTag', 'setBy', 'testOnly'],
-  hosted: ['hiddenBy', 'internalTag'],
+  hosted: ['hiddenBy', 'internalTag', 'hostedOrigin'],
   experimental: ['experimentalTag'],
   removed: ['migration'],
   'separate-package': ['documentedIn'],
 }
 const PROOFS = new Set(Object.values(CATEGORIES).flat())
 
+/** The hosted services reeval's source talks to, which a `hostedOrigin` proof may name. */
+const HOSTED_ORIGINS = ['https://try.reeval.ai', 'https://cloud.reeval.ai']
+
 /** Files a user reads, where a variable set only by tests must not appear. */
 const USER_FACING = ['README.md', 'CHANGELOG.md', 'packages/reeval/README.md']
 const USER_FACING_DIRS = ['docs', 'skills', 'examples']
+
+/** Whether a source line carries `tag`; a comment that opens with `Internal` counts as `@internal`. */
+const marks = (line, tag) =>
+  line.includes(tag) || (tag === '@internal' && /^\s*(\/\*\*|\*|\/\/)\s*Internal\b/.test(line))
 
 /** Whether the TSDoc or comment block that ends just above the first line holding `needle` has `tag`. */
 function tagged(text, needle, tag) {
   const lines = text.split('\n')
   const at = lines.findIndex((line) => line.includes(needle))
   if (at < 0) return false
-  if (lines[at].includes(tag)) return true
+  if (marks(lines[at], tag)) return true
   for (let i = at - 1; i >= 0 && /^\s*(\/\*\*|\*|\/\/)/.test(lines[i]); i--) {
-    if (lines[i].includes(tag)) return true
+    if (marks(lines[i], tag)) return true
   }
   return false
+}
+
+/** Whether `cli.ts` runs `reeval <command>` by importing `module` (under `packages/reeval/src/`). */
+function dispatches(cli, command, module) {
+  const lines = cli.split('\n')
+  const target = `import('./${module.replace(/^packages\/reeval\/src\//, '')}')`
+  return lines.some(
+    (line, i) =>
+      line.includes(`command === '${command}'`) &&
+      lines.slice(i, i + 4).some((l) => l.includes(target)),
+  )
 }
 
 const asPattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -729,7 +745,6 @@ function allowlistProblems(root, s, files) {
     ),
     ...walk(join(root, 'scripts'), (n) => /\.m?[jt]s$/.test(n) && !n.startsWith('docs-drift')),
   ].map((f) => readFileSync(f, 'utf8'))
-  const usedExemptions = new Set()
 
   for (const [group, entries] of Object.entries(allowlist)) {
     for (const [name, entry] of Object.entries(entries)) {
@@ -764,15 +779,24 @@ function allowlistProblems(root, s, files) {
       const bare = name.replace(/\*$/, '')
 
       for (const surface of entry.hiddenBy ?? []) {
-        if (Object.hasOwn(exemptions, surface)) {
-          usedExemptions.add(surface)
-          if (hidden.has(surface)) {
-            problems.push(
-              `${mapAt(`${surface}:`)} TEMPORARY_EXEMPTIONS names ${surface}, which is now hidden: remove the exemption`,
-            )
-          }
-        } else if (!known.has(surface)) fail(`names ${surface}, which is not a command or flag`)
+        if (!known.has(surface)) fail(`names ${surface}, which is not a command or flag`)
         else if (!hidden.has(surface)) fail(`is ${entry.category}, but ${surface} is not hidden`)
+      }
+      if (entry.hostedOrigin) {
+        const { module, origin } = entry.hostedOrigin
+        const text = read(module) ?? ''
+        if (!HOSTED_ORIGINS.includes(origin)) {
+          fail(`names ${origin}, which is not one of ${HOSTED_ORIGINS.join(', ')}`)
+        } else if (!text.includes(`'${origin}'`) && !text.includes(`"${origin}"`)) {
+          fail(`needs ${module} to target ${origin}`)
+        }
+        if (group === 'commands') {
+          if (!dispatches(read('packages/reeval/src/cli.ts') ?? '', name, module)) {
+            fail(`needs reeval ${name} to run ${module}`)
+          }
+        } else if (group === 'envVars') {
+          if (!variableNames(text).includes(bare)) fail(`needs ${module} to read ${name}`)
+        } else fail(`proves hostedOrigin, which applies only to commands and variables`)
       }
       for (const [proof, tag] of [
         ['internalTag', '@internal'],
@@ -815,13 +839,6 @@ function allowlistProblems(root, s, files) {
           fail(`names ${file}, which is not another package's file`)
         } else if (!(read(file) ?? '').includes(bare)) fail(`needs ${file} to name ${name}`)
       }
-    }
-  }
-  for (const surface of Object.keys(exemptions)) {
-    if (!usedExemptions.has(surface)) {
-      problems.push(
-        `${mapAt(`${surface}:`)} TEMPORARY_EXEMPTIONS names ${surface}, which no hiddenBy uses`,
-      )
     }
   }
   return problems
@@ -1202,11 +1219,10 @@ function sourceMapProblems(root) {
 export async function driftProblems(
   root,
   mdxFiles,
-  { edits = {}, allowlist: list = UNDOCUMENTED, exemptions: exempt = TEMPORARY_EXEMPTIONS } = {},
+  { edits = {}, allowlist: list = UNDOCUMENTED } = {},
 ) {
   pageEdits = edits
   allowlist = list
-  exemptions = exempt
   const s = await loadSources(root)
   const files = sourceFiles(root)
   const docs = mdxFiles.map((f) => load(root, relative(root, f).replaceAll('\\', '/')))
