@@ -203,6 +203,16 @@ export const SOURCE_MAP = [
     pages: ['docs/api-reference/graders.mdx', 'docs/guides/grading-trials.mdx'],
   },
   {
+    sources: ['packages/reeval/src/history/files.ts', 'packages/reeval/src/regrade.ts'],
+    pages: [
+      'docs/guides/inspecting-results.mdx',
+      'docs/guides/grading-trials.mdx',
+      'docs/getting-started/workflow.mdx',
+      'docs/api-reference/config.mdx',
+      'skills/reeval/references/cli.md',
+    ],
+  },
+  {
     sources: ['packages/reeval/src/gate.ts', 'packages/reeval/src/suite.ts'],
     pages: ['docs/api-reference/gates-and-suites.mdx', 'docs/guides/ci-and-gates.mdx'],
   },
