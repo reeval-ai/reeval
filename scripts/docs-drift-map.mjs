@@ -1,98 +1,120 @@
-// The decisions and facts the docs drift checks (`scripts/docs-drift.mjs`) hold the docs to. Every
-// surface the code has and the docs leave out is named here with its reason, so a new command,
-// flag, key or variable fails `pnpm docs:check` until someone documents it or records why not.
+// The decisions and facts the docs drift checks (`scripts/docs-drift.mjs`) hold the docs to. A
+// public surface the docs leave out is a docs bug: UNDOCUMENTED names only surfaces users are not
+// meant to reach, each with a category the checks prove from the source.
 
-/** Public surfaces the docs leave out on purpose, each with the reason. */
+/**
+ * Surfaces the docs leave out, as `{ category, reason, ...proof }`. The categories are closed, and
+ * each needs a proof the checks verify:
+ *
+ * - `internal`: `hiddenBy` (hidden commands or flags), `internalTag` (`@internal` in the TSDoc
+ *   above `needle` in `file`), `setBy` (files where reeval sets the variable for a process it
+ *   starts) or `testOnly` (set only by tests and scripts and named in no user-facing file).
+ * - `hosted`: `hiddenBy` or `internalTag`.
+ * - `experimental`: an `experimental_` name or `experimentalTag` (`@experimental` above `needle`).
+ * - `removed`: `migration`, a file that throws a message naming it.
+ * - `separate-package`: `documentedIn`, a file of another package that names it.
+ */
 export const UNDOCUMENTED = {
-  /** Non-hidden `cli-spec.ts` commands with no `reeval <command>` on the CLI page. */
+  /** Non-hidden `cli-spec.ts` commands with no `reeval <command>` section on the CLI page. */
   commands: {
-    try: 'Pulls an evaluation shared on the reeval playground, a service the docs do not cover.',
-    report:
-      'Support tooling, not part of the evaluation loop. The bug report issue template and `reeval --help` point to it.',
-    'image list': 'Lists `boat()` and `daytona()` snapshots; the docs cover local sandboxes only.',
-    'image clean':
-      'Deletes `boat()` and `daytona()` snapshots; the docs cover local sandboxes only.',
+    try: {
+      category: 'hosted',
+      reason: 'Pulls an evaluation from the hosted playground, which is not public.',
+      hiddenBy: ['try'],
+    },
   },
   /** `reevalConfigDataSchema` keys with no row in the Options table of `config.mdx`. */
   configKeys: {
-    capture: 'Screenshot defaults for `c.capture()`, which the docs leave to the shipped skill.',
-    decide: 'The model for `c.decide()`, which the docs leave to the shipped skill.',
-    cloud: 'Runs on the hosted cloud, which the docs do not cover.',
-    provider: 'Remote sandbox providers (`boat()`, `daytona()`), which the docs do not cover.',
+    cloud: {
+      category: 'hosted',
+      reason: 'Sends runs to the hosted cloud, as the hidden `--cloud` flag does.',
+      hiddenBy: ['--cloud'],
+    },
   },
   /** `EVAL_OPTION_KEYS` with no row in the `defineEval` options table. */
-  evalOptions: {
-    capture: 'Screenshot defaults for `c.capture()`, which the docs leave to the shipped skill.',
-  },
+  evalOptions: {},
   /** `EXIT` codes in `src/cli.ts` with no row in the CLI page's exit code table. */
   exitCodes: {
-    4: 'Only a hosted cloud run returns it, which the docs do not cover.',
+    4: {
+      category: 'hosted',
+      reason: 'Only a hosted cloud run (`--cloud`) returns it.',
+      hiddenBy: ['--cloud'],
+    },
   },
-  /**
-   * `REEVAL_*` variables the source reads that no docs page names. Grouped by reason; a variable
-   * a user would set and the docs omit is a candidate for a future reference section.
-   */
+  /** `REEVAL_*` variables the source reads that no docs page names. */
   envVars: {
-    ...reason(
-      'Set by reeval for its own processes, or read only by reeval maintainers.',
-      'REEVAL_BACKGROUND',
-      'REEVAL_BASE_ARG',
-      'REEVAL_DEV_CLI',
-      'REEVAL_ENGINE',
-      'REEVAL_EVENTS_HEARTBEAT',
-      'REEVAL_EXEC_ID',
-      'REEVAL_FAKE_EXEC',
-      'REEVAL_FOREGROUND_TUI',
-      'REEVAL_IN_PROCESS_WORKER',
-      'REEVAL_NO_KEYCHAIN',
-      'REEVAL_PLAN_TARGET',
-      'REEVAL_PROJECT_ROOT',
-      'REEVAL_PYTHON_MODULE',
-      'REEVAL_PYTHON_SDK',
-      'REEVAL_RUNNER',
-      'REEVAL_RUNNER_PROTOCOL',
-      'REEVAL_SECRETS_FILE',
-      'REEVAL_SKIP_WORKSPACE_ARCHIVE',
+    REEVAL_BACKGROUND: setBy('packages/reeval/src/trial/capture.ts'),
+    REEVAL_ENGINE: setBy('packages/reeval/src/background.ts'),
+    REEVAL_EXEC_ID: setBy(
+      'packages/sandbox-docker/src/session.ts',
+      'packages/sandbox-docker/src/shells.ts',
+      'packages/reeval/src/sandbox/vercel-session.ts',
     ),
-    ...reason('Read only by reeval test suites.', 'REEVAL_TEST_*'),
-    ...reason(
-      'Hosted cloud, sign-in and playground settings, which the docs do not cover.',
-      'REEVAL_CLOUD_URL',
-      'REEVAL_PLAYGROUND',
-      'REEVAL_PLAYGROUND_URL',
-      'REEVAL_TOKEN',
-      'REEVAL_VM_TOKEN',
-      'REEVAL_VM_URL',
+    REEVAL_FAKE_EXEC: setBy('packages/reeval/src/sandbox/fake.ts'),
+    REEVAL_GOOSE_ENV: setBy('packages/harness-goose/src/goose-harness.ts'),
+    REEVAL_OPENCODE_ENV: setBy('packages/harness-opencode/src/opencode-harness.ts'),
+    REEVAL_OPENCODE_MCP_SERVERS: setBy('packages/harness-opencode/src/opencode-harness.ts'),
+    REEVAL_PROJECT_ROOT: setBy('packages/reeval/src/language-runner/adapter.ts'),
+    REEVAL_RUNNER: setBy('packages/reeval/src/language-runner/transport.ts'),
+    REEVAL_RUNNER_PROTOCOL: setBy('packages/reeval/src/language-runner/transport.ts'),
+    REEVAL_TUNNEL_SECRET: setBy(
+      'packages/sandbox-docker/src/egress/gateway.ts',
+      'packages/reeval/src/sandbox/vercel.ts',
     ),
-    ...reason('Removed; setting it fails with a migration message.', 'REEVAL_PROFILE'),
-    ...reason(
-      'The Python launcher, which the docs do not cover.',
-      'REEVAL_BINARY',
-      'REEVAL_DOWNLOAD',
-      'REEVAL_PYTHON',
-      'REEVAL_VERSION',
-    ),
-    ...reason(
-      'Mirrors a documented `reeval run` or history flag; the docs name the flag.',
-      'REEVAL_LOG_ORDER',
-      'REEVAL_LOG_PREFIX',
-      'REEVAL_OFFLINE',
-      'REEVAL_OUTPUT_LOGS',
-      'REEVAL_UI',
-    ),
-    ...reason(
-      'User-facing operational setting the docs omit for now; a candidate for a reference section.',
-      'REEVAL_CAPTURE_BROWSER',
-      'REEVAL_DEBUG',
-      'REEVAL_DEFAULT_REGISTRY',
-      'REEVAL_HEARTBEAT',
-      'REEVAL_NO_HOST_WARNING',
-      'REEVAL_NO_REPORT_HINT',
-      'REEVAL_OTEL_*',
-      'REEVAL_PRICES',
-      'REEVAL_RAW_TRAJECTORY',
-      'REEVAL_SANDBOX_LABELS',
-    ),
+    REEVAL_FOREGROUND_TUI: testOnly(),
+    REEVAL_IN_PROCESS_WORKER: testOnly(),
+    REEVAL_PYTHON_SDK: testOnly(),
+    REEVAL_RAW_TRAJECTORY: testOnly(),
+    REEVAL_SKIP_WORKSPACE_ARCHIVE: testOnly(),
+    'REEVAL_TEST_*': testOnly(),
+    REEVAL_EVENTS_HEARTBEAT: {
+      category: 'internal',
+      reason: 'Paces the heartbeat in an events stream, which only hidden flags write.',
+      hiddenBy: ['--events', '--events-file', '--events-url'],
+    },
+    REEVAL_DEV_CLI: {
+      category: 'internal',
+      reason: 'Carries a development build of reeval in a hosted cloud bundle.',
+      hiddenBy: ['--cloud'],
+    },
+    REEVAL_CLOUD_URL: hosted('The hosted cloud address.', 'login', 'link', '--cloud'),
+    REEVAL_TOKEN: hosted('The hosted cloud token that `reeval login` stores.', 'login', '--cloud'),
+    REEVAL_NO_KEYCHAIN: hosted('Keeps `reeval login` credentials out of the keychain.', 'login'),
+    REEVAL_SECRETS_FILE: hosted('The secrets a hosted cloud run receives.', 'bundle', '--cloud'),
+    REEVAL_VM_TOKEN: hosted('Authorizes hosted cloud machines.', '--cloud'),
+    REEVAL_VM_URL: hosted('The hosted cloud machine service.', '--cloud'),
+    REEVAL_PLAN_TARGET: hosted('Where a hosted cloud run plans its trials.', '--cloud'),
+    REEVAL_PLAYGROUND: hosted('Switches reeval to the hosted playground.', 'try'),
+    REEVAL_PLAYGROUND_URL: hosted('The hosted playground address.', 'try'),
+    REEVAL_PROFILE: {
+      category: 'removed',
+      reason: 'Replaced by `REEVAL_SUITE`.',
+      migration: 'packages/reeval/src/config.ts',
+    },
+    REEVAL_PYTHON: python('packages/reeval-python/README.md'),
+    REEVAL_BINARY: python('packages/reeval-python/src/reeval_python/cli.py'),
+    REEVAL_DOWNLOAD: python('packages/reeval-python/src/reeval_python/cli.py'),
+    REEVAL_OFFLINE: python('packages/reeval-python/src/reeval_python/cli.py'),
+    REEVAL_VERSION: python('packages/reeval-python/src/reeval_python/cli.py'),
+  },
+}
+
+/**
+ * Hidden surfaces a `hiddenBy` proof may name before the code hides them, each with the pull
+ * request that hides it. The check fails once the surface is hidden, so the entry goes then.
+ */
+export const TEMPORARY_EXEMPTIONS = {
+  try: 'TEMPORARY until "fix(cli): hide the try command from help" (branch fix/hide-try-command) merges.',
+}
+
+/**
+ * Variable families the source reads by prefix, each with the `file` and `needle` that read it.
+ * The docs name the family, and any name under its prefix counts as read.
+ */
+export const VARIABLE_FAMILIES = {
+  REEVAL_OTEL_: {
+    file: 'packages/reeval/src/cli.ts',
+    needle: "otelEnv(process.env, 'REEVAL_')",
   },
 }
 
@@ -215,6 +237,18 @@ export const SOURCE_MAP = [
 /** The phrase in a pull request body that silences the docs-touched warning. */
 export const DOCS_NONE = 'docs: none'
 
-function reason(why, ...names) {
-  return Object.fromEntries(names.map((name) => [name, why]))
+function setBy(...files) {
+  return { category: 'internal', reason: 'Set by reeval for a process it starts.', setBy: files }
+}
+
+function testOnly() {
+  return { category: 'internal', reason: 'Set only by reeval tests and scripts.', testOnly: true }
+}
+
+function hosted(reason, ...hiddenBy) {
+  return { category: 'hosted', reason, hiddenBy }
+}
+
+function python(documentedIn) {
+  return { category: 'separate-package', reason: 'Read by the Python launcher.', documentedIn }
 }

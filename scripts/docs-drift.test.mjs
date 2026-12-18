@@ -6,7 +6,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { driftProblems } from './docs-drift.mjs'
+import { driftProblems, variableNames } from './docs-drift.mjs'
+import { TEMPORARY_EXEMPTIONS, UNDOCUMENTED } from './docs-drift-map.mjs'
 import { untouchedPages } from './docs-touched.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -22,6 +23,16 @@ async function problemsAfter(path, edit) {
   const after = edit(before)
   assert.notEqual(after, before, `the edit must change ${path}`)
   return driftProblems(root, mdxFiles, { edits: { [path]: after } })
+}
+
+/** The problems with the allowlist entry `group.name` set to `entry`, or removed when undefined. */
+function problemsWith(group, name, entry, exemptions = TEMPORARY_EXEMPTIONS) {
+  const entries = { ...UNDOCUMENTED[group], [name]: entry }
+  if (entry === undefined) delete entries[name]
+  return driftProblems(root, mdxFiles, {
+    allowlist: { ...UNDOCUMENTED, [group]: entries },
+    exemptions,
+  })
 }
 
 const only = (problems, pattern) => {
@@ -104,6 +115,107 @@ test('an environment variable no source reads', async () => {
       (t) => `${t}\nSet \`REEVAL_NO_SUCH_SWITCH\`.\n`,
     ),
     /REEVAL_NO_SUCH_SWITCH, which no source reads/,
+  )
+})
+
+test('a variable the source reads, the docs never name and nothing allowlists', async () => {
+  only(
+    await problemsWith('envVars', 'REEVAL_ENGINE', undefined),
+    /reads REEVAL_ENGINE, which docs\/ never names/,
+  )
+})
+
+test('the variable scan counts env reads and exact string literals, not identifiers or prose', () => {
+  assert.deepEqual(
+    variableNames(
+      "const REEVAL_BASE_ARG = 'REEVAL_BASE'; env.REEVAL_SUITE; env?.REEVAL_UI; 'Set REEVAL_X first'",
+    ),
+    ['REEVAL_BASE', 'REEVAL_SUITE', 'REEVAL_UI'],
+  )
+})
+
+test('an allowlist category outside the closed set, such as not documented yet', async () => {
+  only(
+    await problemsWith('envVars', 'REEVAL_ENGINE', {
+      category: 'todo',
+      reason: 'Not documented yet.',
+    }),
+    /UNDOCUMENTED\.envVars\.REEVAL_ENGINE has category todo, which is not one of internal, hosted/,
+  )
+})
+
+test('a hosted entry whose surface is not hidden', async () => {
+  only(
+    await problemsWith('configKeys', 'cloud', {
+      category: 'hosted',
+      reason: 'Hosted.',
+      hiddenBy: ['--suite'],
+    }),
+    /UNDOCUMENTED\.configKeys\.cloud is hosted, but --suite is not hidden/,
+  )
+})
+
+test('a hosted command and its variables held only by a temporary exemption', async () => {
+  const problems = await problemsWith('commands', 'try', UNDOCUMENTED.commands.try, {})
+  assert.deepEqual(
+    problems.map((p) => / UNDOCUMENTED\.(\S+) is hosted, but try is not hidden$/.exec(p)?.[1]),
+    ['commands.try', 'envVars.REEVAL_PLAYGROUND', 'envVars.REEVAL_PLAYGROUND_URL'],
+  )
+})
+
+test('a temporary exemption for a surface that is already hidden', async () => {
+  only(
+    await problemsWith(
+      'commands',
+      'try',
+      { ...UNDOCUMENTED.commands.try, hiddenBy: ['try', 'studio'] },
+      { ...TEMPORARY_EXEMPTIONS, studio: 'Hidden already.' },
+    ),
+    /TEMPORARY_EXEMPTIONS names studio, which is now hidden: remove the exemption/,
+  )
+})
+
+test('an internal variable the named file does not set', async () => {
+  only(
+    await problemsWith('envVars', 'REEVAL_ENGINE', {
+      category: 'internal',
+      reason: 'Set by reeval.',
+      setBy: ['packages/reeval/src/cli.ts'],
+    }),
+    /says packages\/reeval\/src\/cli\.ts sets REEVAL_ENGINE, which it does not/,
+  )
+})
+
+test('an experimental entry with no @experimental marker', async () => {
+  only(
+    await problemsWith('configKeys', 'cloud', {
+      category: 'experimental',
+      reason: 'Experimental.',
+      experimentalTag: { file: 'packages/reeval/src/types.ts', needle: 'cloud?: boolean' },
+    }),
+    /needs @experimental above cloud\?: boolean in packages\/reeval\/src\/types\.ts/,
+  )
+})
+
+test('a removed variable the named file does not refuse', async () => {
+  only(
+    await problemsWith('envVars', 'REEVAL_PROFILE', {
+      category: 'removed',
+      reason: 'Removed.',
+      migration: 'packages/reeval/src/cli.ts',
+    }),
+    /needs packages\/reeval\/src\/cli\.ts to throw a message naming REEVAL_PROFILE/,
+  )
+})
+
+test('a separate-package variable the named file does not name', async () => {
+  only(
+    await problemsWith('envVars', 'REEVAL_BINARY', {
+      category: 'separate-package',
+      reason: 'Python.',
+      documentedIn: 'packages/reeval-python/README.md',
+    }),
+    /needs packages\/reeval-python\/README\.md to name REEVAL_BINARY/,
   )
 })
 
