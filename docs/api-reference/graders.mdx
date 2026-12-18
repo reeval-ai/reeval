@@ -3,7 +3,7 @@ title: Graders
 description: The built-in graders in reeval/graders, the judge() rubric grader, defineGrader, defineGraders, and the GraderContext a grader reads.
 ---
 
-[Graders](/glossary#graders) score each [trial](/glossary#trial) from `0` to `1` after its [task](/glossary#task) returns. `reeval/graders` exports built-in graders and `judge()`. `reeval` exports `defineGrader` and `defineGraders` for your own.
+[Graders](/glossary#graders) score each [trial](/glossary#trial) from `0` to `1` after its [task](/glossary#task) returns. `reeval/graders` exports the built-in deterministic graders and the `judge()` grader. `reeval` exports `defineGrader` and `defineGraders` for your own.
 
 ## Import and basic usage
 
@@ -69,7 +69,7 @@ Every built-in takes a final options object, `BuiltinOptions<Grade>`: `{ name?, 
 
 ## `judge()`
 
-`judge(question, options)` returns a grader that asks `reeval`'s judge a question about the stored trial. The judge answers once per model.
+`judge(question, options)` returns a grader that asks a judge model a question about the stored trial. The judge answers once per model.
 
 {/* no-typecheck */}
 
