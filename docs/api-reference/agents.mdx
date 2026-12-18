@@ -34,7 +34,7 @@ Without `agents`, an evaluation runs on `cursor({ model: 'composer-2.5' })`.
 | `goose(options)` | Goose | `<provider>/<model>` on Goose's `google`, `anthropic`, `openai`, or `xai` provider. | The model provider's key |
 | `pi(options)` | pi | `<provider>/<model>` on one of pi's providers that sends its key in a header on a fixed host. | The model provider's key |
 | `codex(options)` | OpenAI's Codex CLI | An OpenAI model id that Codex runs on the Responses API, such as `gpt-5.6-luna`. | `OPENAI_API_KEY` |
-| `fx(options)` | fx | A Vercel AI Gateway id such as `anthropic/claude-sonnet-5`, or a bare OpenAI id such as `gpt-5.5`. | `AI_GATEWAY_API_KEY` or `OPENAI_API_KEY`, by model id |
+| `fx(options)` | fx | A bare OpenAI id such as `gpt-5.5`, or on `vercel()` or `openrouter()` a gateway id such as `anthropic/claude-sonnet-5`. `direct()` refuses a gateway id. | `OPENAI_API_KEY` |
 | `grokBuild(options)` | xAI's Grok Build | An xAI model id, such as `grok-4.6`. | `XAI_API_KEY` |
 
 > **Good to know:** `codex()`, `opencode()`, `goose()`, `pi()`, and `fx()` refuse an SSE MCP server, so give them an HTTP or stdio one. `cursor()`, `claudeCode()`, `antigravity()`, and `grokBuild()` take SSE servers.
@@ -59,15 +59,15 @@ Every factory takes one options object. `model` is required on all of them, beca
 
 | Factory | Values | What `effort` sets |
 | --- | --- | --- |
-| `claudeCode` | `'low'`, `'medium'`, `'high'`, `'xhigh'`, `'max'` | The Agent SDK `/effort` setting. A model that takes no effort is refused. |
+| `claudeCode` | `'low'`, `'medium'`, `'high'`, `'xhigh'`, `'max'` | The Agent SDK `/effort` setting. A model that takes no effort is refused. Not taken on `openrouter()`. |
 | `cursor` | The catalog's values for the model | The catalog parameter that `Cursor.models.list()` names for the model. It is not Fast. |
 | `antigravity` | `low`, `medium`, `high`, `max` | `agy --effort`. A model slug that names its effort (`-low`, `-medium`, `-high`) is refused beside `effort`. |
-| `opencode` | The provider's values | `options.reasoningEffort` (OpenAI) or `options.thinking` (Anthropic). Not taken on `vercel()`. |
-| `goose` | `off`, `low`, `medium`, `high`, `max` | `GOOSE_THINKING_EFFORT`. Not taken on `vercel()`. |
-| `pi` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | pi's `--thinking` flag. |
+| `opencode` | The provider's values | The provider's effort field, such as `options.reasoningEffort` (OpenAI) or `options.thinking` (Anthropic). On `direct()`, a model on Google, Vertex AI, Anthropic, OpenAI, or OpenRouter. On `vercel()` and `openrouter()`, Gemini models only. |
+| `goose` | `off`, `low`, `medium`, `high`, `max` | `GOOSE_THINKING_EFFORT`. Not taken on `vercel()`, and on `openrouter()` for Gemini models only. |
+| `pi` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | pi's `--thinking` flag. On `vercel()` and `openrouter()`, Gemini models only. |
 | `codex` | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` | `model_reasoning_effort`. |
 | `fx` | What the model takes | `reasoning_effort`, taken on `vertex()` only. |
-| `grokBuild` | `low`, `medium`, `high` | Grok's `default_reasoning_effort`, for a model that takes one. Not taken on `vercel()`. |
+| `grokBuild` | `low`, `medium`, `high` | Grok's `default_reasoning_effort`, for a model that takes one. |
 
 ### Shared options
 

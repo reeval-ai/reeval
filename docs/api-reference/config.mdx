@@ -63,9 +63,9 @@ Every option is optional.
 | `judge` | `{ model?, providerOptions?, maxConcurrent?, gateway? }` | None | Defaults for [`judge()`](/api-reference/graders#judge) graders, merged field by field down the cascade. `model` is a `'provider/model'` string or a fake judge. `providerOptions` are AI SDK provider options for the judge's calls, keyed by provider. |
 | `timeout` | `Duration` | `'15m'` | The most time a trial may take. |
 | `capture` | `{ viewport?, timeout?, browser?, model? }` | None | Screenshot defaults for [`c.capture()`](/api-reference/define-eval#the-trialcontext-argument), merged field by field down the cascade: `viewport` (1280 by 720 unless set), `timeout` (`'60s'` unless set), `browser: false` to refuse the host browser, and `model`, the vision model for `instructions`. |
-| `decide` | `{ model?, timeout? }` | None | Experimental, because the AI SDK's `experimental_decide` underneath is. The decision model, as `'provider/model'`, that [`c.decide()`](/api-reference/define-eval#the-trialcontext-argument) calls when the call names none, and how long one call may take. Unset, `c.decide()` asks `explain.model`. |
+| `decide` | `{ model?, timeout? }` | None | Experimental, because the AI SDK's `experimental_decide` underneath is. The decision model, as `'provider/model'`, that [`c.decide()`](/api-reference/define-eval#the-trialcontext-argument) calls when the call names none, and how long one call may take. Unset, `c.decide()` asks `explain.model`, which must then be a decision model: `reeval init`'s `google/gemini-3.8-flash` is refused. |
 | `graders` | `(Grader \| BuiltinGraderData)[]` | None | Graders that run on every evaluation, under each suite's and evaluation's own. A later grader with the same name replaces an earlier one. |
-| `snapshot` | `boolean \| 'turns' \| { compress?, … }` | `true` | When each trial's workspace is copied into `.reeval/runs`: `true` after the graders, `'turns'` after each `c.send` too, `false` never. |
+| `snapshot` | `boolean \| 'turns' \| { compress?, … }` | `true` | When each trial's workspace is copied into `.reeval/runs`: `true` after the task ends, before the sandbox is removed and the graders run, `'turns'` after each `c.send` too, `false` never. |
 | `concurrency` | `number` | None | How many trials run at once. `--concurrency` and `REEVAL_CONCURRENCY` override it. |
 | `record` | `'manual' \| 'ci' \| 'always'` | `'ci'` | When runs are copied into the history folder: only with `reeval record`, in CI, or on every run. |
 | `exports` | `'atif'[]` | None | Formats written beside each trial's trajectory as the run ends: `'atif'` writes `atif.json`, a Harbor ATIF trajectory. `reeval export --format` writes the same files for an earlier run. |
@@ -73,7 +73,7 @@ Every option is optional.
 | `budget` | `{ trials?, duration? }` | None | Caps on a run. See [`budget`](#budget). |
 | `suites` | `Suite[]` | None | Named suites from `defineSuite`. |
 | `defaultSuite` | `string \| { ci?, local? }` | None | The suite to use when no `--suite`, `--no-suite`, or `REEVAL_SUITE` names one. |
-| `secrets` | `{ unbrokered?: 'warn' \| 'error' }` | `'warn'` | `'error'` refuses secrets without `hosts`, and credential-like MCP headers and `env` values written as plain strings, instead of warning. |
+| `secrets` | `{ unbrokered?: 'warn' \| 'error' }` | `'warn'` | `'error'` refuses secrets without `hosts`, credential-like MCP headers, and plain `env` strings that look like credentials, instead of warning. A plain string under a name containing `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, or `CREDENTIAL` is refused under either setting. |
 | `debug` | `{ keep?, traceBufferMb? }` | `{ keep: 20, traceBufferMb: 8 }` | How many runs of local debug data to keep in `.reeval/debug`, and how many megabytes of raw trace each trial buffers. |
 | `explain` | `ExplainConfig` | None | Settings for `reeval explain`. See [`explain`](#explain). |
 | `gateway` | `GatewayDescriptor[]` | `[direct()]` | The model gateways. See [`gateway`](#gateway). |
@@ -130,7 +130,7 @@ Import the factories from `reeval/gateway`.
 | Store | Import | Options |
 | --- | --- | --- |
 | `local(options?)` | `reeval/store/local` | `dir`: the folder, relative to the config's directory. Default: `.history` in the directory the evaluations live in. |
-| `s3(options)` | `reeval/store/s3` | `bucket`, `endpoint`, `region` (default `auto`), `prefix` (default none), and `env`. |
+| `s3(options)` | `reeval/store/s3` | `bucket`, `endpoint`, `region` (default `us-east-1`, or `auto` for an R2 endpoint), `prefix` (default none), and `env`. |
 
 An `s3()` store works with any S3-compatible bucket, such as AWS S3, Cloudflare R2, or MinIO. `reeval` keeps a copy of it in `.reeval/store/` that every history command reads. The `env` option names the host variables that hold credentials, never the values:
 
@@ -139,7 +139,7 @@ An `s3()` store works with any S3-compatible bucket, such as AWS S3, Cloudflare 
 | `accessKeyId` | `AWS_ACCESS_KEY_ID` |
 | `secretAccessKey` | `AWS_SECRET_ACCESS_KEY` |
 | `sessionToken` | `AWS_SESSION_TOKEN`, when set |
-| `endpoint` | `AWS_ENDPOINT_URL_S3`, then `AWS_ENDPOINT_URL`, when `endpoint` is not set |
+| `endpoint` | `AWS_ENDPOINT_URL_S3`, when `endpoint` is not set |
 | `region` | `AWS_REGION`, then `AWS_DEFAULT_REGION`, when `region` is not set |
 | `bucket` | None, when `bucket` is not set |
 

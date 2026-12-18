@@ -37,8 +37,6 @@ Every field is optional.
 | Field | Type | Description |
 | --- | --- | --- |
 | `sandbox` | `docker()`, `podman()`, `tart()`, `host()`, or `fakeSandbox()` | Where the trial runs. Without one, the evaluation's or config's `sandbox` applies, and then Docker. See [Sandboxes](/api-reference/sandboxes). |
-| `label` | `string` | The name reports show. Defaults to `name`. |
-| `description` | `string` | A short description shown beside the environment in reports. |
 | `workspace` | `GitWorkspace` | The code the workspace starts as, from the `git` helper. It lands before `files`, `rules`, and `setup`. |
 | `env` | `Record<string, string \| Secret>` | Variables and secrets for the sandbox. |
 | `egress` | `'proxy' \| 'allow-all' \| 'deny-all' \| { allow: string[] } \| { setup?, agent? }` | Where the sandbox may connect. A plain policy sets both phases, and `{ setup, agent }` sets the phases it names. It overrides the config's policy for those phases, and an evaluation's policy overrides it. Default `'proxy'`. |
@@ -73,7 +71,8 @@ An `Environment`: plain data plus a non-enumerable `extend` method.
 | Field | What a child does |
 | --- | --- |
 | `sandbox` | Replaces the parent's entirely when it sets one, and keeps the parent's when it does not. `install` steps are not merged onto the parent image. |
-| `label`, `description`, `workspace`, `rules`, `egress` | Replace the parent's value. |
+| `workspace`, `rules` | Replace the parent's value. |
+| `egress` | Replaces each phase the child sets: a plain policy replaces both, and `{ agent }` keeps the parent's `setup` policy. |
 | `env` | Merges by variable name. |
 | `files` | Merges by path. |
 | `mcp` | Merges by server name. |
@@ -163,7 +162,7 @@ A secret is a host variable that `reeval` redacts everywhere it writes and recor
 | --- | --- | --- | --- |
 | `hosts` | `string[]` | None | Brokers the secret. The sandbox gets a per-trial placeholder, and the egress gateway swaps in the real value only on HTTPS requests to these hosts. `*.example.com` matches subdomains. Without `hosts`, the sandbox gets the real value. |
 | `in` | `('header' \| 'query' \| 'body')[]` | `['header']` | Where in a request the gateway substitutes. Requires `hosts`. |
-| `to` | `'agent' \| 'graders'` | `'agent'` | `'graders'` limits the secret to `c.exec`, graders, and setup steps, so the agent never sees it. |
+| `to` | `'agent' \| 'graders'` | `'agent'` | `'graders'` limits the secret to setup steps, `c.exec`, and `c.serve`, so the agent never sees it. A grader's own sandbox from `defineGrader({ env })` does not get it. |
 | `optional` | `boolean` | `false` | Skips the secret when the host variable is unset, and the record says so, instead of failing. |
 
 > **Good to know:** `env` refuses a literal string under a name that matches `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, or `CREDENTIAL`. Use `secret.fromEnv()` so the value is redacted and never recorded. `OTEL_*` variables are refused in `env`, in secrets, and in MCP configuration.

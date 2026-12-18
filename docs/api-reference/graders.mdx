@@ -61,6 +61,8 @@ Every built-in takes a final options object, `BuiltinOptions<Grade>`: `{ name?, 
 | `hasFile(path, content?, options?)` | `boolean` | The final workspace has `path`, with `content` (a string or a regular expression) in it when given. The trial keeps the file for the grader. |
 | `succeeded(commandOrLabel, options?)` | `number`, the exit code of the last `c.exec` with that label, else the last that ran that command | The exit code is `0`. |
 | `withinLimits(limits, options?)` | `{ tokens?, toolCalls?, duration?, cost? }`, what the turns used | Each limit holds. `limits` takes `tokens`, `toolCalls` (a number, or a number per tool), `duration`, and `cost` in US dollars. |
+| `pageStatus(capture, status, options?)` | `number \| null`, the HTTP status of the page a `c.capture()` by that name loaded, or `null` with no response | The status is `status`: a code from `100` to `599`, or a range such as `'2xx'`. |
+| `noPageErrors(capture, options?)` | `number` of uncaught errors on that capture's page | There are none. |
 | `observed(name, predicate?, options?)` | The last `c.observe(name, …)` value | `predicate` returns `true`. Without one, a boolean value scores `1` or `0` and any other value is recorded. |
 | `turns(options?)` | `number` of turns | Records only. Score it with `score`. |
 | `tokens(options?)` | `number \| null`, the turns' tokens, or `null` when a harness reports none | Records only. |
@@ -252,7 +254,9 @@ The `c` argument to `grade` is a `GraderContext<C>`: the trial as it ended, from
 | `skills` | `readonly string[]` | The names of the skills the environment placed. |
 | `observation(name)` | `JSONValue` | The last `c.observe(name, value)` value. Throws when the trial made none by that name. |
 | `observation(name, { optional: true })` | `JSONValue \| undefined` | The same, but returns `undefined` instead of throwing. |
+| `artifact(name)` | `Promise<{ name, png, capture? }>` | A `c.capture()` screenshot as a PNG `Buffer`. Throws when the trial has none by that name. |
 | `readFile(path)` | `Promise<string>` | A file of the kept workspace, masked. Throws for a path outside the grader's `files`, or one the trial did not keep. |
+| `decisions` | `readonly DecisionRecord[]` | The trial's `c.decide()` calls in call order, as recorded, masked. |
 | `data` | `Record<string, string \| Record<string, string>>` | The grader's `data` files, read from the host. |
 | `sandbox` | `{ exec, readFile, writeFile }` | The grader's own sandbox from `env`. Throws for a grader without `env`. |
 | `signal` | `AbortSignal` | Aborts when the grader times out or the run is canceled. |

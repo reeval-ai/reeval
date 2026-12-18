@@ -18,7 +18,7 @@ Codex, fx or Grok Build) on a task in a fresh Docker sandbox, then grades the re
 deterministic graders and an LLM judge. You write evals in TypeScript; `reeval run` runs them.
 
 The package and CLI are `reeval`. Full docs: the `docs/` folder of github.com/reeval-ai/reeval (a docs.page
-site; its Reference tab has every option, flag and error).
+site; its API Reference tab has every option and flag).
 
 This file covers the common work: set up a project, write an eval with graders and a judge,
 compare a skill, fix a config, read a failure. Read a reference file when the task needs it:

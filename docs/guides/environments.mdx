@@ -122,7 +122,8 @@ A child merges with its parent field by field:
 | `files`, `skills`, `mcp` | Merge by path or name. A child entry with the same path or name replaces the parent's. |
 | `setup` | Steps run in order: the parent's, then the child's. |
 | `env` | Merges by variable name, with the child's value winning. |
-| `rules`, `workspace`, `sandbox`, `egress`, `label` | Replaced when the child sets them. |
+| `rules`, `workspace`, `sandbox` | Replaced when the child sets them. |
+| `egress` | Replaced phase by phase: a plain policy replaces both phases, and `{ agent }` keeps the parent's `setup` policy. |
 
 > **Good to know:** `compare` does not layer environments. Each of `baseline` and the variants runs as its own environment, so share setup through `extend` instead. See [Comparing variants](/guides/comparing-variants).
 

@@ -55,10 +55,12 @@ trial timeline
 
   sandbox starts ---- setup phase ---------+---- agent phase ---------------> destroy
                       files, setup steps   |     harness start, every turn,
-                                           |     every check (c.exec, graders)
+                                           |     every c.exec and c.serve
                       egress.setup         |     egress.agent
                                   switch at the snapshot
 ```
+
+Graders run after the sandbox is destroyed, against the stored trial. A grader with `env` starts its own sandbox.
 
 A plain policy such as `egress: 'deny-all'` applies to both phases. A phased value sets either or both, and a phase you leave out keeps the policy it inherits:
 
@@ -106,9 +108,9 @@ Otherwise the placeholder goes out as it is. `reeval` warns when a request carri
 
 Responses are scrubbed the same way in reverse, so an API that echoes the key does not put it in the agent's context. The harness's own model credential is brokered by the same mechanism, with its hosts allowed automatically.
 
-The `to` option decides who gets the secret. `to: 'agent'` (the default) sets the variable in the container's environment. `to: 'graders'` keeps it away from the agent: it is available only to `c.exec`, graders, and `setup` steps. Brokered, a `to: 'graders'` secret has its real value swapped in only while a check or setup step is running, so a request the agent makes between them gets the placeholder.
+The `to` option decides who gets the secret. `to: 'agent'` (the default) sets the variable in the container's environment. `to: 'graders'` keeps it away from the agent: it is available only to `setup` steps, `c.exec`, and `c.serve`, and not to a grader's own sandbox from `defineGrader({ env })`. Brokered, a `to: 'graders'` secret has its real value swapped in only while a check or setup step is running, so a request the agent makes between them gets the placeholder.
 
-A secret without `hosts` is not brokered: its real value goes into the container, and `reeval` warns. Set `secrets: { unbrokered: 'error' }` in `defineConfig` to refuse that instead, along with credential-like MCP headers and `env` values written as plain strings:
+A secret without `hosts` is not brokered: its real value goes into the container, and `reeval` warns. A plain `env` string under a name containing `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, or `CREDENTIAL` is always refused. Set `secrets: { unbrokered: 'error' }` in `defineConfig` to refuse an unbrokered secret too, along with credential-like MCP headers and other plain `env` strings that look like credentials:
 
 `reeval.config.ts`
 
@@ -141,7 +143,7 @@ The container keeps its networks, so anything that ignores the proxy goes out di
 
 ### Brokering protects the value, not the capability
 
-While the agent runs, it can still make authorized requests to a listed host, with the real key added by the gateway. List only the hosts the agent needs.
+While the agent runs, it can still make authorized requests to a listed host, with the real key added by the gateway. List only the hosts the agent needs. In a `tart()` VM, the agent runs as the VM's user with passwordless `sudo`, so it can also stop or replace the in-VM forwarder; only the real credentials, which stay on the host, are out of its reach.
 
 ### Clients must honor the proxy
 
