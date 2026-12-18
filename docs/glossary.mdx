@@ -64,8 +64,10 @@ A deterministic reference solution or failing canary declared with `defineOracle
 ## Pass rate, `pass^k`, and `pass@k`
 
 - **Pass rate**: The fraction of counted trials whose score is at least `minScore` (default `1`).
-- **`pass^k`**: The probability that `k` consecutive trials all pass (default `k = 3`), measuring reliability.
-- **`pass@k`**: The probability that at least one of `k` trials passes (default `k = 3`), measuring capability.
+- **`pass^k`**: The estimated probability that `k` trials drawn from a cell's counted trials all pass (default `k = 3`), measuring reliability.
+- **`pass@k`**: The estimated probability that at least one of `k` trials drawn from a cell's counted trials passes (default `k = 3`), measuring capability.
+
+Both use every counted trial, not only the first `k`. The default unbiased estimator needs at least `k` counted trials and reports `n/a` below that.
 
 ## Run
 

@@ -3,7 +3,7 @@ title: Statistics
 description: How reeval turns graded trials into pass rates, pass^k and pass@k, confidence intervals, lift, and gates, and which tests it uses when samples are small.
 ---
 
-Coding agents are non-deterministic, so one trial says little. `reeval` runs each cell several times and reports what a sample of trials supports: a pass rate with an interval, the odds of passing in a row or at least once, and, for a comparison, a lift whose interval says whether the difference is more than noise.
+Coding agents are non-deterministic, so one trial says little. `reeval` runs each cell several times and reports what a sample of trials supports: a pass rate with an interval, the odds that every one of k trials passes or that at least one does, and, for a comparison, a lift whose interval says whether the difference is more than noise.
 
 ## How it works
 
@@ -34,8 +34,8 @@ With no counted trials, the interval is the whole range, 0% to 100%.
 
 Two numbers describe repeated use of an agent:
 
-- `pass^k` is the probability that k trials in a row all pass. It measures consistency.
-- `pass@k` is the probability that at least one of k trials passes. It measures capability with retries.
+- `pass^k` is the probability that k trials drawn from the cell's trials all pass. It measures consistency.
+- `pass@k` is the probability that at least one of k trials drawn from the cell's trials passes. It measures capability with retries.
 
 A high `pass@k` next to a low `pass^k` means the agent can do the task but does not do it reliably. The window `k` defaults to `3` (`DEFAULT_PASS_K`), and `reeval` also records `k` of 1, 3, 5, and 10, the configured `passK`, and `n` itself in the run's metrics.
 
