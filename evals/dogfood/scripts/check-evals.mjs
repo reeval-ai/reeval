@@ -13,6 +13,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -27,7 +28,8 @@ import { join, posix, relative, resolve } from 'node:path'
 const DOGFOOD = resolve(import.meta.dirname, '..')
 const REEVAL = resolve(DOGFOOD, '../../packages/reeval')
 const RUNS = join(DOGFOOD, '.reeval/runs')
-const PROBE = 'reeval.dogfood-probe.config.ts'
+// Matches the `!reeval.config.*` that environments copying the workspace leave out.
+const PROBE = 'reeval.config.dogfood-probe.ts'
 const KEPT_ENV = ['PATH', 'TMPDIR']
 
 const dirs = (path) =>
@@ -46,8 +48,11 @@ const walk = (dir) =>
 
 /** The config `reeval doctor` found in the trial. */
 function configOf(trial) {
-  const execs = readFileSync(join(trial, 'execs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse)
   try {
+    const execs = readFileSync(join(trial, 'execs.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(JSON.parse)
     return JSON.parse(execs.find((e) => e.label === 'doctor').stdout).config
   } catch {
     return undefined
@@ -91,19 +96,32 @@ export default defineConfig((helpers) => ({
 function probe(workspace, config, label, agent, judgeScore) {
   const path = posix.join(posix.dirname(config), PROBE)
   writeFileSync(join(workspace, path), probeConfig(config, agent, judgeScore))
-  const run = spawnSync(
-    process.execPath,
-    [join(REEVAL, 'dist/cli.js'), 'run', '--config', path, '--no-suite', '--trials', '1', '--json'],
-    {
-      cwd: workspace,
-      encoding: 'utf8',
-      env: childEnv,
-      maxBuffer: 64 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 15 * 60_000,
-    },
-  )
-  rmSync(join(workspace, path))
+  let run
+  try {
+    run = spawnSync(
+      process.execPath,
+      [
+        join(REEVAL, 'dist/cli.js'),
+        'run',
+        '--config',
+        path,
+        '--no-suite',
+        '--trials',
+        '1',
+        '--json',
+      ],
+      {
+        cwd: workspace,
+        encoding: 'utf8',
+        env: childEnv,
+        maxBuffer: 64 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 15 * 60_000,
+      },
+    )
+  } finally {
+    rmSync(join(workspace, path))
+  }
   const log = `${workspace}.${label}.log`
   writeFileSync(log, `${run.stderr}\n${run.stdout}`)
   try {
@@ -125,6 +143,7 @@ const show = ({ outcomes }) => outcomes.join(', ') || 'did not run'
 function check(trial, workspace, published) {
   const config = configOf(trial)
   if (!config) return { ok: false, why: 'reeval doctor found no config' }
+  if (!/\.[cm]?[jt]s$/.test(config)) return { ok: false, why: `can't load ${config} into a probe` }
   mkdirSync(workspace, { recursive: true })
   execFileSync('tar', ['-xzf', join(trial, 'workspace.tar.gz'), '-C', workspace])
   usePublished(workspace, published)
@@ -132,7 +151,9 @@ function check(trial, workspace, published) {
   symlinkSync(REEVAL, join(workspace, 'node_modules/reeval'))
 
   const solution = join(workspace, 'evals/solution')
-  if (!existsSync(solution)) return { ok: false, why: 'no evals/solution/' }
+  const isDir = (path) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory()
+  if (!isDir(join(workspace, 'evals')) || !isDir(solution))
+    return { ok: false, why: 'no evals/solution/ directory' }
   const write = Object.fromEntries(
     walk(solution).map((path) => [relative(solution, path), readFileSync(path, 'utf8')]),
   )
@@ -196,7 +217,7 @@ for (const evalDir of dirs(join(RUNS, id)))
       const trial = join(RUNS, id, evalDir, cell, n)
       if (!existsSync(join(trial, 'workspace.tar.gz'))) continue
       const name = `${evalDir.replace(/-[0-9a-f]{6}$/, '')}-${n}`
-      const { ok, why, details } = check(trial, join(out, name), published)
+      const { ok, why, details } = check(trial, join(out, evalDir, cell, n), published)
       checked++
       if (!ok) bad++
       console.log(`${ok ? 'ok  ' : 'BAD '} ${name.padEnd(10)} ${why}`)

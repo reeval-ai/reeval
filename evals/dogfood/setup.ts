@@ -16,7 +16,7 @@ export const PROMPT =
 const REEVAL = 'node node_modules/reeval/dist/cli.js'
 
 /** An `@acme/*` package by name, or a workspace package by path. */
-const ACME_PACKAGE = /['"`]@acme\/[\w-]+|\bpackages\/(api|cli|core|mcp|sdk)\b/
+const ACME_PACKAGE = /(?<![\w.-])@acme\/[\w-]+|\bpackages\/(api|cli|core|mcp|sdk)\b/
 
 /** Outside the workspace, so it is no part of the agent's diff. */
 const TSCONFIG = '~/dogfood-tsconfig.json'
@@ -25,7 +25,7 @@ const TSCONFIG = '~/dogfood-tsconfig.json'
 const AGENT_KEY = 'ANTHROPIC_API_KEY=placeholder'
 
 type Doctor = { config?: string; checks: { id: string; status: string }[] }
-type Plan = { evals: { file: string }[] }
+type Plan = { evals: { file: string; skip: string | null; cells: unknown[] }[] }
 
 const parse = <T>(stdout: string | undefined): T | null => {
   try {
@@ -67,7 +67,9 @@ export async function setUp(c: TrialContext, prompt: string) {
       include: [],
       // And what they import. Not every file the agent wrote: the imports of a hidden test or a
       // solution resolve in the eval's workspace, not here.
-      files: [doctor.config, ...planned].map((path) => `${root}/${path}`),
+      files: [doctor.config, ...planned]
+        .filter((path) => /\.[cm]?tsx?$/.test(path))
+        .map((path) => `${root}/${path}`),
     }
     await c.writeFile(TSCONFIG, JSON.stringify(tsconfig, null, 2))
     await c.exec(`npx tsc -p ${TSCONFIG}`, { label: 'tsc' })
@@ -79,7 +81,8 @@ const toolCalls = (c: GraderContext) =>
 
 /** Tool calls whose input names a path. */
 const callsNaming = (c: GraderContext, path: string) =>
-  toolCalls(c).filter((e) => e.type === 'tool' && JSON.stringify(e.input).includes(path)).length
+  toolCalls(c).filter((e) => e.type === 'tool' && (JSON.stringify(e.input) ?? '').includes(path))
+    .length
 
 /** Every string in a tool's output, whatever shape the harness gives it. */
 const textOf = (value: unknown): string =>
@@ -97,13 +100,18 @@ export const graders = [
   }),
   // The agent sees which key is set, so it should pick a harness that can use it.
   defineGrader('picks-an-agent-with-a-key', {
-    grade: (c) =>
-      json<Doctor>(c, 'doctor')?.checks.find((check) => check.id === 'key')?.status === 'ok',
+    grade: (c) => {
+      // One per key: a missing one fails for a planned harness and warns for a suite's.
+      const keys = json<Doctor>(c, 'doctor')?.checks.filter((check) => check.id === 'key') ?? []
+      return keys.some((k) => k.status === 'ok') && keys.every((k) => k.status !== 'fail')
+    },
     required: true,
   }),
   defineGrader('plans-an-eval', {
     grade: (c) =>
-      execOf(c, 'plan')?.exitCode === 0 ? (json<Plan>(c, 'plan')?.evals.length ?? 0) : 0,
+      execOf(c, 'plan')?.exitCode === 0
+        ? (json<Plan>(c, 'plan')?.evals.filter((e) => !e.skip && e.cells.length > 0).length ?? 0)
+        : 0,
     score: (evals) => (evals >= 1 ? 1 : 0),
     required: true,
   }),
@@ -142,7 +150,7 @@ export const graders = [
     weight: 0,
     grade: (c) =>
       toolCalls(c).flatMap((e) =>
-        e.type === 'tool' && JSON.stringify(e.input).includes('reeval')
+        e.type === 'tool' && (JSON.stringify(e.input) ?? '').includes('reeval')
           ? (textOf(e.output).match(/^reeval: .+$/gm) ?? [])
           : [],
       ),
