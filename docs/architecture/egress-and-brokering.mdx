@@ -96,9 +96,11 @@ response echoes the key                   gateway swaps it back to the placehold
 
 The placeholder is random for every trial. The real value stays in the `reeval` process on the host, and it is swapped in only when all of these hold:
 
-- The request is HTTPS. Over plain HTTP the placeholder is sent as it is, and `reeval` warns.
-- The destination matches one of the secret's `hosts`. A request to any other host carries the placeholder, not the value, and `reeval` warns that the secret is not brokered there.
-- The request carries the placeholder in a place the secret allows. `in` defaults to `['header']`. Add `'query'` or `'body'` when the API takes its key there.
+- The request is HTTPS.
+- The destination matches one of the secret's `hosts`.
+- The request carries the placeholder in a place the secret's `in` option allows, by default `['header']`.
+
+Otherwise the placeholder goes out as it is. `reeval` warns when a request carries it over plain HTTP or to a host the secret does not list. Add `'query'` or `'body'` to `in` when the API takes its key there.
 
 Responses are scrubbed the same way in reverse, so an API that echoes the key does not put it in the agent's context. The harness's own model credential is brokered by the same mechanism, with its hosts allowed automatically.
 
@@ -119,12 +121,29 @@ export default defineConfig({
 
 ## Trade-offs and boundaries
 
-- **`'proxy'` is a recording boundary, not an allowlist.** Any host is reachable over HTTP(S). To stop an agent from exfiltrating data to arbitrary hosts, use `{ allow: [...] }` or `'deny-all'` for the agent phase.
-- **`'deny-all'` still allows the automatic hosts.** The harness has to reach its model provider, so its hosts, your brokered hosts, and your MCP servers stay reachable. The trial's plan lists them.
-- **`'allow-all'` removes the boundary.** The container keeps its networks, so anything that ignores the proxy goes out directly, unfiltered and unrecorded. On a cloud VM or CI runner, the sandbox can reach the cloud metadata service and the host's network. Use it for a trial that needs raw TCP or UDP, such as a database driver, and nothing else.
-- **Brokering needs an egress gateway.** `fakeSandbox()` and `host()` run no gateway, so they cannot broker a secret, and a provider that cannot enforce a policy refuses a trial that needs it instead of running it unprotected.
-- **Brokering protects the value, not the capability.** While the agent runs, it can still make authorized requests to a listed host, with the real key added by the gateway. List only the hosts the agent needs.
-- **Clients must honor the proxy.** Node's built-in `fetch`, `curl`, `git`, and `requests` do once `reeval` sets the environment. A client with its own trust store or its own network stack needs the proxy and CA settings applied.
+### `'proxy'` records traffic but allows every host
+
+Any host is reachable over HTTP(S). To stop an agent from exfiltrating data to arbitrary hosts, use `{ allow: [...] }` or `'deny-all'` for the agent phase.
+
+### `'deny-all'` still allows the automatic hosts
+
+The harness has to reach its model provider, so its hosts, your brokered hosts, and your MCP servers stay reachable. The trial's plan lists them.
+
+### `'allow-all'` removes the boundary
+
+The container keeps its networks, so anything that ignores the proxy goes out directly, unfiltered and unrecorded. On a cloud VM or CI runner, the sandbox can reach the cloud metadata service and the host's network. Use it for a trial that needs raw TCP or UDP, such as a database driver, and nothing else.
+
+### Brokering needs an egress gateway
+
+`fakeSandbox()` and `host()` run no gateway, so they cannot broker a secret. A provider that cannot enforce a policy refuses a trial that needs it instead of running it unprotected.
+
+### Brokering protects the value, not the capability
+
+While the agent runs, it can still make authorized requests to a listed host, with the real key added by the gateway. List only the hosts the agent needs.
+
+### Clients must honor the proxy
+
+Node's built-in `fetch`, `curl`, `git`, and `requests` do once `reeval` sets the environment. A client with its own trust store or its own network stack needs the proxy and CA settings applied.
 
 ## Related pages
 

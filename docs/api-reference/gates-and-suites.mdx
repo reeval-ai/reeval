@@ -46,6 +46,8 @@ A gate applies to each cell it targets, and every gate must pass on every target
 | No targeted cell has counted trials, and none had an infrastructure error | `skipped` |
 | `minLift` with several variants | The lowest lower bound across the variants is the one measured. |
 
+> **Good to know:** A gate failure makes `reeval run` exit `1`. `minLift` passes only when the lower bound of the interval clears `min`, so it depends on the number of trials as well as on the lift; see [Statistics](/architecture/statistics). A `minLift` gate on an evaluation without `compare` is refused.
+
 ### Where a gate comes from
 
 | Source | Effect |
@@ -155,12 +157,6 @@ export default defineEval({
   },
 })
 ```
-
-## Good to know
-
-- `minLift` passes only when the lower bound of the interval clears `min`, so it depends on the number of trials as well as on the lift. See [Statistics](/architecture/statistics).
-- A gate failure makes `reeval run` exit `1`. See [`reeval run`](/api-reference/cli#reeval-run).
-- A `minLift` gate on an evaluation without `compare` is refused.
 
 ## Next steps
 

@@ -7,9 +7,11 @@ Scaffold a `reeval` project, verify your local container runtime and API keys, a
 
 ## Prerequisites
 
-- **Node.js `>=24`**
-- **Docker** (default [sandbox](/glossary#sandbox)) or **Podman `>=4`** running locally
-- **One coding agent API key**: `ANTHROPIC_API_KEY` for Claude Code, the agent in these steps. Cursor, the default agent, reads `CURSOR_API_KEY`.
+- Node.js `>=24`
+- Docker (the default [sandbox](/glossary#sandbox)) or Podman `>=4`, running locally
+- An `ANTHROPIC_API_KEY` for Claude Code, the agent in these steps
+
+Cursor, the default agent, reads `CURSOR_API_KEY` instead.
 
 ## Initialize a project
 
@@ -23,7 +25,7 @@ npx reeval init --bare --agent claude-code
 
 With `--bare`, `init` writes three files and installs `reeval`:
 
-- `reeval.config.ts`, with Claude Code as the agent, an `explain` model, and `pr` and `nightly` suites.
+- `reeval.config.ts`, with Claude Code as the agent, an explain model, and the `pr` and `nightly` suites.
 - `.gitignore`, with `.reeval/` and `.env*` added.
 - `package.json`, with `reeval` as a dev dependency.
 
@@ -135,11 +137,14 @@ Done in 2m 31s · 1 eval
 
 Each column reports one dimension of agent performance:
 
-- **pass rate**: Fraction of trials scoring at least `minScore` (default `1`).
-- **avg score**: Mean score across trials, combining weighted graders.
-- **steps (med)**: Median number of model calls per trial. Harnesses that report each call, such as `claudeCode`, fill it. Harnesses that stream their calls, such as the default `cursor`, and `fakeAgent` print `–`.
-- **time (med)**: Median agent time per trial.
-- **tokens (med)** and **cost / pass**: Median token consumption and effective spend per passing trial.
+| Column | Meaning |
+| --- | --- |
+| `pass rate` | Fraction of trials scoring at least `minScore` (default `1`). |
+| `avg score` | Mean score across trials, combining weighted graders. |
+| `steps (med)` | Median number of model calls per trial. Harnesses that stream their calls, such as the default `cursor`, and `fakeAgent` print `–`. |
+| `time (med)` | Median agent time per trial. |
+| `tokens (med)` | Median token consumption per trial. |
+| `cost / pass` | Effective spend per passing trial. |
 
 > **Good to know:** By default, a non-comparison evaluation runs `1` trial per [cell](/glossary#cell) and has no [gate](/glossary#gate), so `npx reeval run` exits `0` even when a trial fails. Increase `trials` to measure reliability and add a gate when you are ready to enforce pass criteria in CI.
 

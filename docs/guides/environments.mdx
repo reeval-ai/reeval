@@ -115,12 +115,14 @@ export const withDocs = baseline.extend('with-docs', {
 })
 ```
 
-A child merges with its parent as follows:
+A child merges with its parent field by field:
 
-- `files`, `skills`, and `mcp` merge by path or name. The child's entries are added to the parent's, and a child file, skill, or MCP server with the same path or name replaces the parent's.
-- `setup` steps run in order: the parent's, then the child's.
-- `env` merges by variable name, with the child's value winning.
-- `rules`, `workspace`, `sandbox`, `egress`, and `label` are replaced when the child sets them.
+| Field | Merge behavior |
+| --- | --- |
+| `files`, `skills`, `mcp` | Merge by path or name. A child entry with the same path or name replaces the parent's. |
+| `setup` | Steps run in order: the parent's, then the child's. |
+| `env` | Merges by variable name, with the child's value winning. |
+| `rules`, `workspace`, `sandbox`, `egress`, `label` | Replaced when the child sets them. |
 
 > **Good to know:** `compare` does not layer environments. Each of `baseline` and the variants runs as its own environment, so share setup through `extend` instead. See [Comparing variants](/guides/comparing-variants).
 

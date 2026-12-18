@@ -30,6 +30,8 @@ npx reeval show
 
 A command that takes a run accepts `latest`, `latest~N`, a run id or its prefix, or a git SHA prefix.
 
+> **Good to know:** A command that reads history pulls the history store first. `--offline` reads the local copy without pulling.
+
 ## `reeval init`
 
 `reeval init [dir]` creates a `reeval` project in `dir`, which defaults to the current directory.
@@ -134,6 +136,8 @@ It takes the same `--ui`, `--log-order`, `--log-prefix`, and `--output-logs` opt
 | `--all-branches` | Include every branch's runs, not only `HEAD`'s. |
 | `-s`, `--suite <name>` | The suite whose history store to use. |
 
+> **Good to know:** `reeval diff` needs full git history to find its base, so a CI checkout needs `fetch-depth: 0`. The action does this when `setup` is on.
+
 ## `reeval history`
 
 `reeval history [filter]` shows pass and fail per evaluation over recent runs.
@@ -174,6 +178,8 @@ It takes the same `--ui`, `--log-order`, `--log-prefix`, and `--output-logs` opt
 | `--allow-incomplete` | Allow an incomplete run with `--artifacts`. |
 | `--skip-secret-scan` | Record despite secret scan findings. |
 | `-s`, `--suite <name>` | The suite whose history store to use. |
+
+> **Good to know:** `reeval run` records a run to `.reeval/runs`. `reeval record`, `--record`, or the config's `record` option copies it to the history folder that `show`, `diff`, `history`, and `explain` read.
 
 ## `reeval checkout`
 
@@ -291,12 +297,6 @@ Pass the harness keys as `env:` on the step. The action needs a committed lockfi
 | `history-path` | `evals/.history` | The history folder, relative to `working-directory`. |
 
 When `reeval run` exits `0` or `1`, the action diffs, comments, and uploads. With `1`, a regression decides the diff step, and `fail-on-gate` decides whether the job fails at the end. With `2` or more, the action comments that the run stopped, fails, and neither uploads nor saves history.
-
-## Good to know
-
-- `reeval run` records a run to `.reeval/runs`. `reeval record`, or `--record`, or the config's `record` option copies it to the history folder that `show`, `diff`, `history`, and `explain` read.
-- `reeval diff` needs full git history to find its base, so a CI checkout needs `fetch-depth: 0`. The action does this when `setup` is on.
-- A command that reads history pulls the history store first. `--offline` reads the local copy without pulling.
 
 ## Next steps
 

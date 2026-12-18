@@ -37,6 +37,10 @@ Without `agents`, an evaluation runs on `cursor({ model: 'composer-2.5' })`.
 | `fx(options)` | fx | A Vercel AI Gateway id such as `anthropic/claude-sonnet-5`, or a bare OpenAI id such as `gpt-5.5`. | `AI_GATEWAY_API_KEY` or `OPENAI_API_KEY`, by model id |
 | `grokBuild(options)` | xAI's Grok Build | An xAI model id, such as `grok-4.6`. | `XAI_API_KEY` |
 
+> **Good to know:** `codex()`, `opencode()`, `goose()`, `pi()`, and `fx()` refuse an SSE MCP server, so give them an HTTP or stdio one. `cursor()`, `claudeCode()`, `antigravity()`, and `grokBuild()` take SSE servers.
+
+> **Good to know:** `opencode()` refuses a model id that is not `<provider>/<model>`, and on `direct()` a provider whose key `reeval` cannot broker. It reports each turn's token usage from its ACP response, which covers the whole turn. When a turn's stream reports none, such as an aborted turn, `reeval` sums the tokens of each model call that OpenCode stored in its `opencode.db` database.
+
 ## Options
 
 Every factory takes one options object. `model` is required on all of them, because a CLI's default model changes under you.
@@ -89,6 +93,8 @@ Some harnesses can enforce options that describe the agent's behavior in the sam
 | `grokBuild` | Yes | No | No | No |
 
 A `commands` prefix is a plain command with no shell operators (`;`, `&`, `|`, a backtick, `$`, parentheses, `<`, `>`, a backslash, or a newline) and no leading or trailing spaces. `commands` run in the `bash` tool, so a `tools` list that sets `commands` must include `'bash'`.
+
+> **Good to know:** On `direct()`, each harness reads its provider's own key from the host. With `vercel()`, `openrouter()`, or `vertex()`, the harnesses that the gateway serves use the gateway's credentials instead. See [Config](/api-reference/config#gateway).
 
 ## `withOptions`
 
@@ -145,13 +151,6 @@ export default defineEval({
 | `failWith` | `string` | None | Throws before the first turn starts, to simulate an infrastructure failure. |
 
 The `FakeAgent` type lists its other options, such as `script`, `delayMs`, `flakeRate`, and `layout`.
-
-## Good to know
-
-- On `direct()`, each harness reads its provider's own key from the host. With `vercel()`, `openrouter()`, or `vertex()`, the harnesses that the gateway serves use the gateway's credentials instead. See [Config](/api-reference/config#gateway).
-- `opencode()` refuses a model id that is not `<provider>/<model>`, and on `direct()` a provider whose key `reeval` cannot broker.
-- `codex()`, `opencode()`, `goose()`, `pi()`, and `fx()` refuse an SSE MCP server, so use an HTTP or stdio one. `cursor()`, `claudeCode()`, `antigravity()`, and `grokBuild()` take SSE servers.
-- OpenCode reports each turn's token usage from its ACP response, which covers the whole turn. When a turn's stream reports none, such as an aborted turn, `reeval` sums the tokens of each model call that OpenCode stored in its `opencode.db` database.
 
 ## Next steps
 
