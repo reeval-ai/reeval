@@ -8,7 +8,7 @@ import type { BundleManifest } from '../bundle/types.ts'
 import { foldCases } from '../history/cases.ts'
 import type { ExecLine, RegradeRecord, RunRecord, WorkspaceManifest } from '../history/types.ts'
 import { SCHEMA_VERSION } from '../history/types.ts'
-import type { CredentialsFile } from '../login/types.ts'
+import type { CredentialsFile, KeysFile } from '../login/types.ts'
 import type { CliInvocation } from '../report/types.ts'
 import { DEFAULT_PASS_ESTIMATOR, DEFAULT_PASS_K } from '../stats.ts'
 import type { CapturePageFile, DecisionRecord } from '../types.ts'
@@ -34,6 +34,7 @@ export type ShapeName =
   | 'bundle-manifest'
   | 'archive-manifest'
   | 'credentials'
+  | 'keys'
   | 'run-report'
   | 'run-span'
   | 'exec-line'
@@ -63,6 +64,7 @@ export const READ_DEFAULTS: Record<ShapeName, ReadDefault[]> = {
   'bundle-manifest': [],
   'archive-manifest': [],
   credentials: [],
+  keys: [],
   'run-report': [],
   'run-span': [],
   'exec-line': [],
@@ -333,6 +335,7 @@ export const SCHEMA_VERSIONS = {
   'bundle-manifest': 3,
   'archive-manifest': 1,
   credentials: 1,
+  keys: 1,
   'cloud-origin': 1,
   'workspace-manifest': 1,
   regrade: 3,
@@ -452,6 +455,10 @@ export const readableCredentials = (
   doc: CredentialsFile,
   what = 'The credentials file',
 ): CredentialsFile => fillDefaults('credentials', upgrade('credentials', doc, what))
+
+/** `reeval auth login`'s `keys.json` as reeval reads it; one from a newer reeval throws. */
+export const readableKeys = (doc: KeysFile, what = 'The keys file'): KeysFile =>
+  fillDefaults('keys', upgrade('keys', doc, what))
 
 /** A download's `.reeval/cloud/<run>.json` as `reeval run --resume` sees it; one from a newer reeval throws. */
 export const readableCloudOrigin = <T>(doc: T, what = 'This marker'): T =>

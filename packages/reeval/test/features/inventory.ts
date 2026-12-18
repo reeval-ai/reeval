@@ -413,6 +413,17 @@ export const inventory: InventoryFeature[] = [
     ],
   },
   {
+    id: 'cli.auth',
+    area: 'Config and selection',
+    name: "`reeval auth login <provider>`, `status` and `logout <provider>`: an API key saved once per user, from a hidden prompt or stdin and never an argument, in the OS keychain (macOS, or `secret-tool` on Linux), else in `credentials.json` in reeval's config directory (mode 0600); every command reads it after the environment, `.env.local` and `.env`, never in CI, and asks the keychain only for a key no other source has; status and `reeval doctor` name each key's source and never print a value; a keychain that fails or doesn't answer leaves the key unset",
+    unit: [
+      'reeval/test/auth.test.ts',
+      'reeval/test/doctor.test.ts',
+      'reeval/test/schema.test.ts',
+      'reeval/test/cli.test.ts',
+    ],
+  },
+  {
     id: 'cloud.login',
     area: 'Config and selection',
     name: "`reeval login`, `logout` and `whoami` against the cloud platform at `REEVAL_CLOUD_URL`: login prints a page and a code to approve, waits for the approval and keeps the token in the OS keychain (macOS, or `secret-tool` on Linux, never on a command line), else in `credentials.json` in reeval's config directory (mode 0600); cloud runs and `reeval attach` send it as a bearer token, with `REEVAL_TOKEN` over it; logout revokes it on the platform and removes it; whoami asks the platform who it is (exit 2 when signed out or refused, 3 when the platform doesn't answer)",

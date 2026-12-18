@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Generated from KeysFile in src/login/types.ts by `pnpm schema:update`; don't edit. keys.json in reeval's config directory, each provider's reeval auth login API key.",
+  "title": "KeysFile",
+  "$ref": "#/$defs/KeysFile",
+  "$defs": {
+    "KeysFile": {
+      "description": "`keys.json` in reeval's config directory, beside `credentials.json`, mode `0600`: each provider's API key from `reeval auth login`, keyed by the provider's name.",
+      "type": "object",
+      "properties": {
+        "keys": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": {
+            "$ref": "#/$defs/StoredKey"
+          }
+        },
+        "schemaVersion": {
+          "const": 1
+        }
+      },
+      "required": ["keys", "schemaVersion"]
+    },
+    "StoredKey": {
+      "description": "One provider's API key from `reeval auth login`.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "description": "The API key, only when `store` is `file`.",
+          "type": "string"
+        },
+        "savedAt": {
+          "description": "When `reeval auth login` saved it, as an ISO timestamp.",
+          "type": "string"
+        },
+        "store": {
+          "description": "Where the key is: `keychain`, the OS keychain (the macOS keychain, or the Secret Service through `secret-tool` on Linux) under the provider's name, or `file`, in `key`.",
+          "enum": ["file", "keychain"]
+        }
+      },
+      "required": ["savedAt", "store"]
+    }
+  },
+  "x-schemaVersion": 1
+}

@@ -28,3 +28,25 @@ export type CredentialsFile = {
   schemaVersion: 1
   logins: Record<string, StoredLogin>
 }
+
+/** One provider's API key from `reeval auth login`. */
+export type StoredKey = {
+  /**
+   * Where the key is: `keychain`, the OS keychain (the macOS keychain, or the Secret Service
+   * through `secret-tool` on Linux) under the provider's name, or `file`, in `key`.
+   */
+  store: 'keychain' | 'file'
+  /** The API key, only when `store` is `file`. */
+  key?: string
+  /** When `reeval auth login` saved it, as an ISO timestamp. */
+  savedAt: string
+}
+
+/**
+ * `keys.json` in reeval's config directory, beside `credentials.json`, mode `0600`: each
+ * provider's API key from `reeval auth login`, keyed by the provider's name.
+ */
+export type KeysFile = {
+  schemaVersion: 1
+  keys: Record<string, StoredKey>
+}
