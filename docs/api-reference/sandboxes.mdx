@@ -32,7 +32,7 @@ When nothing sets a `sandbox`, a trial runs in `docker()`. The environment's own
 
 ## `docker()` and `podman()`
 
-`podman()` takes the same options as `docker()` and runs the containers with the `podman` CLI. Every container is on the engine's bridge network with its default seccomp profile, so a restricted egress policy leaves it no route out. Under Podman, a `from` image or a Dockerfile `FROM` name that Podman cannot resolve needs its registry, such as `docker.io/library/python:3.12-slim`.
+`podman()` takes the same options as `docker()` and runs the containers with the `podman` CLI. Under every egress policy except `'allow-all'`, `reeval` detaches each container from every network, so the egress gateway is its only way out. Podman containers start on the bridge network with Docker's seccomp profile, because Podman's own lets a process unshare a user and network namespace. Under Podman, a `from` image or a Dockerfile `FROM` name that Podman cannot resolve needs its registry, such as `docker.io/library/python:3.12-slim`.
 
 Choose at most one base:
 
@@ -61,7 +61,7 @@ At run time the agent, setup steps, and checks run as the unprivileged `reeval` 
 
 ## `tart()`
 
-`tart(options)` runs each trial in a macOS VM on Apple Silicon. The VM keeps Tart's network, so a trial must run under `egress: 'allow-all'`. Brokered secrets stay on the host. At most two macOS VMs run at once on one Mac.
+`tart(options)` runs each trial in a macOS VM on Apple Silicon. The VM keeps Tart's network, so a trial must run under `egress: 'allow-all'`. Brokered secrets stay on the host, but the agent runs as the VM's user with passwordless `sudo`, so it can stop or replace the in-VM forwarder: only the real credentials are out of its reach. At most two macOS VMs run at once on one Mac.
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -118,7 +118,7 @@ export default defineConfig({ provider: boat({ type: 'large' }) })
 | --- | --- | --- | --- |
 | `boat(options?)` | `reeval/provider/boat` | `npm i @boatdev/sdk`, `BOAT_API_KEY`, and an OpenSSH client | Any policy |
 | `daytona(options?)` | `reeval/provider/daytona` | `npm i @daytona/sdk`, `DAYTONA_API_KEY`, and an OpenSSH client | `'allow-all'` only |
-| `vercel(options?)` | `reeval/provider/vercel` | `npm i @vercel/sandbox`, Node 22.19 or later, and `VERCEL_TOKEN` with `VERCEL_TEAM_ID` or the Vercel CLI's login | Any policy |
+| `vercel(options?)` | `reeval/provider/vercel` | `npm i @vercel/sandbox` and `VERCEL_TOKEN` with `VERCEL_TEAM_ID` or the Vercel CLI's login | Any policy |
 
 Brokered secrets and harness keys stay on this machine behind the egress gateway on every provider.
 
@@ -126,7 +126,7 @@ Brokered secrets and harness keys stay on this machine behind the egress gateway
 | --- | --- | --- | --- |
 | `type` | `'small' \| 'default' \| 'large' \| 'xlarge'` | `'small'` | `boat()` only. The machine size. |
 | `size` | `'small' \| 'medium' \| 'large'` | `'medium'` | `daytona()` only. 1 vCPU and 1 GiB, 2 vCPUs and 4 GiB, or 4 vCPUs and 8 GiB. |
-| `vcpus` | `number` | `2` | `vercel()` only. `1`, or an even number up to `32`, with 2 GB of memory per vCPU. |
+| `vcpus` | `number` | `2`, or `4` when `trialsPerMachine` is above `1` | `vercel()` only. `1`, or an even number up to `32`, with 2 GB of memory per vCPU. |
 | `region` | `string` | None | `vercel()` only. The preferred region, such as `'iad1'`. |
 | `failoverRegions` | `string[]` | None | `vercel()` only. Regions to try in order when `region` has no capacity. |
 | `maxConcurrent` | `number` | The sandbox's `maxConcurrent` | The most trials on the provider at once, across the run. |
