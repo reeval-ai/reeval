@@ -22,7 +22,7 @@ An eval-driven development loop turns agent failures into concrete product fixes
 
 1. **Define the task and agents**: Write a `*.eval.ts` file with realistic prompts and select the coding agents your developers use.
 2. **Isolate the environment**: Start every trial in a fresh container with pinned dependencies, `'proxy'` [egress](/glossary#egress), and host-brokered credentials.
-3. **Grade and repeat**: Score each trial with deterministic [graders](/glossary#graders) and run several trials per [cell](/glossary#cell), from which `reeval` computes reliability (`pass^3`) and capability (`pass@3`).
+3. **Grade and repeat**: Score each trial with deterministic [graders](/glossary#graders) and run several trials per [cell](/glossary#cell), from which `reeval` estimates reliability (`pass^3`) and capability (`pass@3`) using every counted trial.
 4. **Inspect failing trajectories**: Read the chronological [trajectory](/glossary#trajectory) with `npx reeval show` or `npx reeval explain`, and refine graders without re-running the agent using `npx reeval regrade`.
 5. **Compare variants**: Derive a [variant](/glossary#variant) from your [baseline](/glossary#baseline) with `.extend()` and run both under `compare: { baseline, variants }` to measure statistical [lift](/glossary#lift).
 6. **Graduate to CI gates**: Add a [gate](/glossary#gate) such as `passRate(0.8)` or `minLift(0.2)`, define `pr` and `nightly` [suites](/glossary#suite), and block regressions on pull requests with `npx reeval diff --md --fail-on-regression`.

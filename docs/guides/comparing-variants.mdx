@@ -73,7 +73,7 @@ with-skill       100% (4/4)  100%       100%    100%    –            135ms    
 ```
 
 - `pass rate` is the fraction of trials whose score reached `minScore`.
-- `pass^3` is the probability that 3 consecutive trials all pass, a measure of reliability. `pass@3` is the probability that at least one of 3 passes, a measure of capability.
+- `pass^3` is the estimated probability that 3 trials drawn from the cell's trials all pass, a measure of reliability. `pass@3` is the estimated probability that at least one of 3 passes, a measure of capability.
 - `vs baseline` is the lift in percentage points and the direction of the observed pass rates: `helped` when the variant's rate is higher, `made it worse` when it is lower, and `same` when they are equal. The terminal prints the direction at any sample size, so read it with the trial counts beside it.
 
 Add `-v` to print the difference with its 95% confidence interval under each variant row:

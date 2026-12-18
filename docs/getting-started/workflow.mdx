@@ -139,7 +139,7 @@ Run it:
 npx reeval run checkout
 ```
 
-With multiple trials, `reeval` adds `pass^3` (the probability that 3 consecutive trials all pass) and `pass@3` (the probability that at least 1 of 3 trials passes) to the output table. A high `pass@3` paired with a low `pass^3` signals an inconsistent developer experience that your docs, SDK types, or skills can stabilize.
+With multiple trials, `reeval` adds `pass^3` (the estimated probability that 3 trials all pass) and `pass@3` (the estimated probability that at least 1 of 3 trials passes) to the output table. Both are estimated from all 5 trials, and they need at least 3 counted trials. A high `pass@3` paired with a low `pass^3` signals an inconsistent developer experience that your docs, SDK types, or skills can stabilize.
 
 ## 4. Inspect failing trajectories
 
