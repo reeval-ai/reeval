@@ -35,7 +35,7 @@ One `*.eval.ts` test unit declared with `defineEval`. The short form `eval` appe
 
 ## Gate
 
-A pass/fail CI rule set on an evaluation, suite, or config: `allPass()`, `anyPass()`, `passRate(rate)`, or `minLift(min)`. When no gate is set, `reeval run` prints metrics and exits `0`; when a gate fails, `reeval run` exits `1`. See [Exit codes](/api-reference/cli#exit-codes).
+A pass/fail CI rule set on an evaluation, suite, or config: `allPass()`, `anyPass()`, `passRate(rate)`, or `minLift(min)`. When no gate is set, `reeval run` prints metrics and exits `0`; when a gate fails, `reeval run` exits `1`. Only a gated evaluation can regress: `reeval diff --fail-on-regression` fails when one that passed in the earlier run fails now. See [Exit codes](/api-reference/cli#exit-codes).
 
 ## Gateway
 
@@ -55,7 +55,7 @@ The answer a `judge()` grader's model gives about a trial, and the score it maps
 
 ## Lift
 
-The pass-rate difference, in percentage points, between a [variant](#variant) and its [baseline](#baseline) in a `compare` evaluation. `reeval` computes a 95% Newcombe-Wilson confidence interval around lift so `minLift()` gates only on statistically meaningful improvements.
+The mean-score difference, in percentage points, between a [variant](#variant) and its [baseline](#baseline) in a `compare` evaluation. It equals the pass-rate difference when every trial scores 0 or 1, and with `cases` it pools each case's pass rate instead. `reeval` computes a 95% Newcombe-Wilson confidence interval around lift, and `minLift()` gates on its lower bound.
 
 ## Oracle
 

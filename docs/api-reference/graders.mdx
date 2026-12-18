@@ -39,7 +39,7 @@ A grader's grade turns into a score from `0` to `1`. A built-in has a natural pa
 | `required` | `boolean` | `false` | A score under `1`, or an error, makes the trial's score `0`. |
 | `score` | `(grade) => number` | The natural pass, or none | Maps the grade to a score in `[0, 1]`. |
 
-A trial passes when its score is at least `minScore` (default `1`). See [`defineEval`](/api-reference/define-eval).
+A trial passes when its score is at least `minScore` (default `1`). A failing trial keeps its score, which counts toward the mean score that [lift](/glossary#lift) compares. See [`defineEval`](/api-reference/define-eval).
 
 ## Built-in graders
 

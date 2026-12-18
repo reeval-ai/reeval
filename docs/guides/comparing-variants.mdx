@@ -3,7 +3,7 @@ title: Comparing variants
 description: Measure what one change to your product does to agent success, across trials and agents.
 ---
 
-A `compare` evaluation holds the agent and the task constant and changes one thing in the environment. `reeval` runs a [baseline](/glossary#baseline) and each [variant](/glossary#variant) with the same prompt and graders, then reports the [lift](/glossary#lift): how much the change moved the pass rate, with a confidence interval.
+A `compare` evaluation holds the agent and the task constant and changes one thing in the environment. `reeval` runs a [baseline](/glossary#baseline) and each [variant](/glossary#variant) with the same prompt and graders, then reports the [lift](/glossary#lift): how much the change moved the mean score, with a confidence interval. When every trial scores 0 or 1, the mean score is the pass rate.
 
 ## Prerequisites
 
@@ -11,7 +11,7 @@ Two or more [environments](/guides/environments), one of which is the baseline, 
 
 ## Default behavior
 
-A `compare` evaluation with variants runs 4 trials on each side, the fewest per side at which the report can label the lift `Helped` or `Made worse`. With `cases`, it runs 1 trial per case instead, because the lift pairs cases. Set `trials` on the evaluation, the suite, or the config to change it. The evaluation's value wins over the suite's and the config's, a suite's `maxTrials` caps it, and `--trials` overrides all of them for one run. Each environment runs as its own cell: `reeval` does not layer variants onto the baseline for you, so build them with `.extend()`.
+A `compare` evaluation with variants runs 4 trials on each side, the fewest per side at which the report can label the lift `Helped` or `Made worse`. With two or more `cases`, it runs 1 trial per case instead, because the lift pairs cases. Set `trials` on the evaluation, the suite, or the config to change it. The evaluation's value wins over the suite's and the config's, a suite's `maxTrials` caps it, and `--trials` overrides all of them for one run. Each environment runs as its own cell: `reeval` does not layer variants onto the baseline for you, so build them with `.extend()`.
 
 ## Compare a baseline with a variant
 
@@ -79,11 +79,11 @@ The comparison columns mean:
 | `pass rate` | The fraction of trials whose score reached `minScore`. |
 | `pass^3` | The estimated probability that 3 trials drawn from the cell's trials all pass, a measure of reliability. |
 | `pass@3` | The estimated probability that at least one of 3 trials passes, a measure of capability. |
-| `vs baseline` | The lift in percentage points and the direction of the observed pass rates: `helped` when the variant's rate is higher, `made it worse` when it is lower, and `same` when they are equal. |
+| `vs baseline` | The pass-rate difference in percentage points and its direction: `helped` when the variant's rate is higher, `made it worse` when it is lower, and `same` when they are equal. |
 
 > **Good to know:** The terminal prints the direction at any sample size, so read it with the trial counts beside it.
 
-Add `-v` to print the difference with its 95% confidence interval under each variant row:
+Add `-v` to print the pass-rate difference and the lift's 95% confidence interval under each variant row:
 
 `Terminal`
 
@@ -96,6 +96,8 @@ with-skill       100% (4/4)  100%       100%    100%    –            122ms    
   difference +100 points, 95% interval +31…+100
 ```
 
+The interval is on the mean score, so with several graders it can sit apart from the pass-rate difference beside it.
+
 The run's `summary.md` and `reeval diff --md` label the lift from that interval instead:
 
 - `Helped`: the interval sits above zero.
@@ -103,7 +105,7 @@ The run's `summary.md` and `reeval diff --md` label the lift from that interval 
 - `Within noise`: the interval includes zero.
 - `Too few trials`: either side counted fewer than 4 trials, even when the interval excludes zero.
 
-With 4 trials per side, the interval excludes zero only for large effects: the variant passes 4 of 4 while the baseline passes at most 1, or it passes 3 of 4 while the baseline passes none. Raise `trials` to detect smaller effects.
+With 4 trials per side and trials that score 0 or 1, the interval excludes zero only for large effects: the variant passes 4 of 4 while the baseline passes at most 1, or it passes 3 of 4 while the baseline passes none. Raise `trials` to detect smaller effects.
 
 > **Good to know:** The `error` line under a row names the grader that cost the trials their score. Start there when a variant does not help.
 
@@ -168,7 +170,7 @@ npx reeval run checkout --dry-run
 
 ## Gate on lift
 
-`minLift()` fails the run unless the lift's confidence interval lower bound beats a minimum, so a lucky run cannot pass a change that does nothing.
+`minLift()` fails the run unless the lower bound of the lift's confidence interval, in mean score, beats a minimum, so a lucky run cannot pass a change that does nothing.
 
 `evals/checkout.eval.ts`
 

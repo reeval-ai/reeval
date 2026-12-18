@@ -114,7 +114,7 @@ export default defineConfig({
   `AI_GATEWAY_API_KEY` with `vercel()` or `OPENROUTER_API_KEY` with `openrouter()` in `gateway`), `grokBuild` (`XAI_API_KEY`), `fakeAgent`. Details
   and `effort` in [references/config.md](references/config.md).
 - Judge models: `'typesafe-ai/jev-1.14.0'` (`TYPESAFE_AI_API_KEY`, recommended),
-  `'google/gemini-3.8-flash'` (`GOOGLE_GENERATIVE_AI_API_KEY`), `anthropic/*` (`ANTHROPIC_API_KEY`)
+  `'google/gemini-decision-1'` (`GOOGLE_GENERATIVE_AI_API_KEY`), `anthropic/*` (`ANTHROPIC_API_KEY`)
   and `'openai/gpt-6-luna'` (`OPENAI_API_KEY`; OpenAI's Decisions API takes only its decision
   model, so not `openai/gpt-5.5`), each on its provider's own key. reeval uses no gateway by
   default: `AI_GATEWAY_API_KEY` is read only with `gateway: [vercel()]` in the config (or a judge
@@ -359,7 +359,7 @@ server: [references/cli.md](references/cli.md).
 | `environment: [a, b]` to measure b, or `compare: [b]` | `compare: { baseline: a, variants: [b] }` |
 | `compare: { control: a, … }` | `compare: { baseline: a, … }` |
 | `repeat: 3` / `times` | `trials: 3` |
-| Judge model `'gemini-3.8-flash'` | `'google/gemini-3.8-flash'` |
+| Judge model `'gemini-3.8-flash'` | `'google/gemini-decision-1'` |
 | `cursor()` with `fakeSandbox()` | Use `fakeAgent()` or `docker()` |
 | Test file named `*.test.ts` | `*.eval.ts` under `evals/` |
 
