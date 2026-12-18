@@ -1,7 +1,8 @@
 // Checks that hold the hand-written docs and the shipped skill references to the code they
 // describe. Each check reads the source of truth (cli-spec.ts, the config contract, the stats
 // module, the action, the output goldens, the harness catalog) and fails on a fact the docs get
-// wrong or a surface they miss that UNDOCUMENTED (docs-drift-map.mjs) does not name.
+// wrong or a surface they miss that UNDOCUMENTED (docs-drift-map.mjs) does not name. Each
+// UNDOCUMENTED entry's category is proved from the source.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, relative } from 'node:path'
@@ -12,7 +13,9 @@ import {
   OUTPUT_PAGES,
   QUOTED_OUTPUT,
   SOURCE_MAP,
+  TEMPORARY_EXEMPTIONS,
   UNDOCUMENTED,
+  VARIABLE_FAMILIES,
 } from './docs-drift-map.mjs'
 
 const GLOBAL_FLAGS = ['config', 'help', 'version']
@@ -217,6 +220,9 @@ const mapAt = (needle) => `${MAP}:${mapLines.findIndex((line) => line.includes(n
 
 /** Page text by root-relative path that replaces the file's, so tests can check a drifted page. */
 let pageEdits = {}
+/** The allowlist and exemptions the checks use, which tests replace. */
+let allowlist = UNDOCUMENTED
+let exemptions = TEMPORARY_EXEMPTIONS
 
 /** A page's or skill reference's text, or `''` when it doesn't exist. */
 function readPage(root, path) {
@@ -264,7 +270,7 @@ function cliProblems(root, s, docs, skills) {
   }
   for (const [path, command] of commands) {
     if (command.hidden) continue
-    const omitted = UNDOCUMENTED.commands[path]
+    const omitted = allowlist.commands[path]
     if (!documented(path) && !omitted) {
       at(
         1,
@@ -278,7 +284,7 @@ function cliProblems(root, s, docs, skills) {
       )
     }
   }
-  for (const path of Object.keys(UNDOCUMENTED.commands)) {
+  for (const path of Object.keys(allowlist.commands)) {
     if (!commands.get(path) || commands.get(path).hidden) {
       problems.push(
         `${mapAt(`'${path}'`)} UNDOCUMENTED.commands names reeval ${path}, which is not a public command`,
@@ -383,7 +389,7 @@ function cliProblems(root, s, docs, skills) {
     const rows = tables(cli.scanned, exitSection.from, exitSection.to)[0]?.rows ?? []
     const shown = new Map(rows.map((r) => [Number(firstCode(r.cells[0])), r.number]))
     for (const code of s.exitCodes) {
-      const omitted = UNDOCUMENTED.exitCodes[code]
+      const omitted = allowlist.exitCodes[code]
       if (!shown.has(code) && !omitted) {
         at(
           exitSection.number,
@@ -500,7 +506,7 @@ function optionProblems(root, s) {
         keys: s.configKeys,
         rows: configTable.rows,
         tableNumber: configTable.number,
-        omitted: UNDOCUMENTED.configKeys,
+        omitted: allowlist.configKeys,
         omittedName: 'UNDOCUMENTED.configKeys',
         what: 'config key',
       }),
@@ -519,7 +525,7 @@ function optionProblems(root, s) {
         keys: [...new Set(s.evalKeys)],
         rows: evalTable.rows,
         tableNumber: evalTable.number,
-        omitted: UNDOCUMENTED.evalOptions,
+        omitted: allowlist.evalOptions,
         omittedName: 'UNDOCUMENTED.evalOptions',
         what: 'defineEval option',
       }),
@@ -552,42 +558,56 @@ function optionProblems(root, s) {
   return problems
 }
 
-/** Every `REEVAL_*` name in the TypeScript and Python sources, with the `file:line` that first names it. */
-function sourceVariables(root) {
-  const files = [
-    ...walk(join(root, 'packages/reeval/src'), (n) => /\.tsx?$/.test(n)),
-    ...walk(join(root, 'packages/reeval-python/src'), (n) => n.endsWith('.py')),
-  ]
+/** The TypeScript and Python sources of every package, as root-relative path and text. */
+function sourceFiles(root) {
+  return readdirSync(join(root, 'packages'))
+    .map((name) => join(root, 'packages', name, 'src'))
+    .filter((dir) => existsSync(dir))
+    .flatMap((dir) => walk(dir, (n) => /\.(tsx?|py)$/.test(n)))
+    .map((file) => ({
+      path: relative(root, file).replaceAll('\\', '/'),
+      text: readFileSync(file, 'utf8'),
+    }))
+}
+
+/**
+ * The `REEVAL_*` variables a source reads or sets: an `env.NAME` access or a string literal that is
+ * exactly the name. A name inside an identifier or a longer string doesn't count.
+ */
+const VARIABLE = /\benv(?:\?)?\.(REEVAL_[A-Z][A-Z0-9_]*)\b|(['"`])(REEVAL_[A-Z][A-Z0-9_]*)\2/g
+
+export function variableNames(text) {
+  return [...text.matchAll(VARIABLE)].map((m) => m[1] ?? m[3])
+}
+
+/** Every `REEVAL_*` variable in the sources, with the `file:line` that first names it. */
+function sourceVariables(files) {
   const found = new Map()
-  for (const file of files) {
-    readFileSync(file, 'utf8')
-      .split('\n')
-      .forEach((line, i) => {
-        for (const m of line.matchAll(/\bREEVAL_[A-Z][A-Z0-9_]*\b/g)) {
-          if (!found.has(m[0]))
-            found.set(m[0], `${relative(root, file).replaceAll('\\', '/')}:${i + 1}`)
-        }
-      })
+  for (const { path, text } of files) {
+    text.split('\n').forEach((line, i) => {
+      for (const name of variableNames(line)) {
+        if (!found.has(name)) found.set(name, `${path}:${i + 1}`)
+      }
+    })
   }
   return found
 }
 
+const family = (name) => Object.keys(VARIABLE_FAMILIES).find((prefix) => name.startsWith(prefix))
+
 const omittedVariable = (name) =>
-  Object.keys(UNDOCUMENTED.envVars).find((entry) =>
+  Object.keys(allowlist.envVars).find((entry) =>
     entry.endsWith('*') ? name.startsWith(entry.slice(0, -1)) : entry === name,
   )
 
-function variableProblems(root, docs, skills) {
+function variableProblems(docs, skills, files) {
   const problems = []
-  const source = sourceVariables(root)
+  const source = sourceVariables(files)
   const named = new Map()
   for (const page of [...docs, ...skills]) {
     for (const l of page.scanned) {
       for (const m of l.line.matchAll(/\bREEVAL_[A-Z][A-Z0-9_]*\b/g)) {
-        if (
-          !source.has(m[0]) &&
-          !(m[0].endsWith('_') && [...source.keys()].some((v) => v.startsWith(m[0])))
-        ) {
+        if (!source.has(m[0]) && !family(m[0])) {
           problems.push(`${page.path}:${l.number} names ${m[0]}, which no source reads`)
         }
         if (docs.includes(page) && !named.has(m[0])) named.set(m[0], `${page.path}:${l.number}`)
@@ -598,7 +618,7 @@ function variableProblems(root, docs, skills) {
     const entry = omittedVariable(name)
     if (!named.has(name) && !entry) {
       problems.push(
-        `${source.get(name)} reads ${name}, which docs/ never names: document it or add it to UNDOCUMENTED.envVars with a reason (${MAP})`,
+        `${source.get(name)} reads ${name}, which docs/ never names: document it, or add it to UNDOCUMENTED.envVars only if users are not meant to set it (${MAP})`,
       )
     }
     if (named.has(name) && entry && !entry.endsWith('*')) {
@@ -607,11 +627,200 @@ function variableProblems(root, docs, skills) {
       )
     }
   }
-  for (const entry of Object.keys(UNDOCUMENTED.envVars)) {
+  for (const entry of Object.keys(allowlist.envVars)) {
     const prefix = entry.endsWith('*') ? entry.slice(0, -1) : null
     if (prefix ? ![...source.keys()].some((v) => v.startsWith(prefix)) : !source.has(entry)) {
       problems.push(
         `${mapAt(entry.replace(/\*$/, ''))} UNDOCUMENTED.envVars names ${entry}, which no source reads`,
+      )
+    }
+  }
+  for (const [prefix, { file, needle }] of Object.entries(VARIABLE_FAMILIES)) {
+    if (!files.some((f) => f.path === file && f.text.includes(needle))) {
+      problems.push(`${mapAt(prefix)} VARIABLE_FAMILIES: ${file} no longer has ${needle}`)
+    }
+    if (![...named.keys()].some((name) => name.startsWith(prefix))) {
+      problems.push(`${mapAt(prefix)} docs/ never names the ${prefix}* variables`)
+    }
+  }
+  return problems
+}
+
+/** The proofs each allowlist category accepts. */
+const CATEGORIES = {
+  internal: ['hiddenBy', 'internalTag', 'setBy', 'testOnly'],
+  hosted: ['hiddenBy', 'internalTag'],
+  experimental: ['experimentalTag'],
+  removed: ['migration'],
+  'separate-package': ['documentedIn'],
+}
+const PROOFS = new Set(Object.values(CATEGORIES).flat())
+
+/** Files a user reads, where a variable set only by tests must not appear. */
+const USER_FACING = ['README.md', 'CHANGELOG.md', 'packages/reeval/README.md']
+const USER_FACING_DIRS = ['docs', 'skills', 'examples']
+
+/** Whether the TSDoc or comment block that ends just above the first line holding `needle` has `tag`. */
+function tagged(text, needle, tag) {
+  const lines = text.split('\n')
+  const at = lines.findIndex((line) => line.includes(needle))
+  if (at < 0) return false
+  if (lines[at].includes(tag)) return true
+  for (let i = at - 1; i >= 0 && /^\s*(\/\*\*|\*|\/\/)/.test(lines[i]); i--) {
+    if (lines[i].includes(tag)) return true
+  }
+  return false
+}
+
+const asPattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Whether `text` sets `name` (or a constant holding it) as an environment variable. */
+function setsVariable(text, name, aliases) {
+  const names = [name, ...aliases].map(asPattern).join('|')
+  return new RegExp(
+    [
+      `\\b${asPattern(name)}:`,
+      `\\b${asPattern(name)}=`,
+      `\\[\\s*(?:${names})\\s*\\]\\s*(?::|=(?!=))`,
+      `\\$\\{(?:${names})\\}=`,
+      `\\benv\\.${asPattern(name)}\\s*=(?!=)`,
+    ].join('|'),
+  ).test(text)
+}
+
+/** Every hidden surface `hiddenBy` may name: hidden commands, and flags hidden wherever parsed. */
+function hiddenSurfaces(s) {
+  const commands = commandPaths(s.cliSpec)
+  const hidden = new Set()
+  const flags = new Map()
+  for (const [path, command] of commands) {
+    if (command.hidden) hidden.add(path)
+    for (const flag of command.parsed) {
+      const shown = !command.hidden && command.shown.includes(flag)
+      flags.set(flag, (flags.get(flag) ?? true) && !shown)
+    }
+  }
+  for (const [flag, isHidden] of flags) if (isHidden) hidden.add(`--${flag}`)
+  return { hidden, known: new Set([...commands.keys(), ...[...flags.keys()].map((f) => `--${f}`)]) }
+}
+
+function allowlistProblems(root, s, files) {
+  const problems = []
+  const { hidden, known } = hiddenSurfaces(s)
+  const aliases = (name) =>
+    files.flatMap(({ text }) =>
+      [...text.matchAll(new RegExp(`\\bconst (\\w+) = ['"]${asPattern(name)}['"]`, 'g'))].map(
+        (m) => m[1],
+      ),
+    )
+  const read = (path) =>
+    existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : null
+  const userFacing = [
+    ...USER_FACING.map(read).filter((text) => text !== null),
+    ...USER_FACING_DIRS.flatMap((dir) =>
+      walk(join(root, dir), (n) => /\.(mdx?|ts|js|json)$/.test(n)).map((f) =>
+        readFileSync(f, 'utf8'),
+      ),
+    ),
+  ]
+  const testTexts = [
+    ...readdirSync(join(root, 'packages')).flatMap((name) =>
+      walk(join(root, 'packages', name, 'test'), (n) => /\.(tsx?|py|m?js)$/.test(n)),
+    ),
+    ...walk(join(root, 'scripts'), (n) => /\.m?[jt]s$/.test(n) && !n.startsWith('docs-drift')),
+  ].map((f) => readFileSync(f, 'utf8'))
+  const usedExemptions = new Set()
+
+  for (const [group, entries] of Object.entries(allowlist)) {
+    for (const [name, entry] of Object.entries(entries)) {
+      const key = /^([A-Za-z_$][\w$]*|\d+)$/.test(name) ? name : `'${name}'`
+      const where = `${mapAt(`${key}:`)} UNDOCUMENTED.${group}.${name}`
+      const fail = (rule) => problems.push(`${where} ${rule}`)
+      if (
+        typeof entry !== 'object' ||
+        !entry ||
+        typeof entry.reason !== 'string' ||
+        !entry.reason.trim()
+      ) {
+        fail('needs { category, reason }')
+        continue
+      }
+      const accepted = CATEGORIES[entry.category]
+      if (!accepted) {
+        fail(
+          `has category ${entry.category}, which is not one of ${Object.keys(CATEGORIES).join(', ')}: a surface users are meant to reach is documented, not allowlisted`,
+        )
+        continue
+      }
+      const proofs = Object.keys(entry).filter((key) => PROOFS.has(key))
+      for (const proof of proofs) {
+        if (!accepted.includes(proof))
+          fail(`proves ${proof}, which does not show ${entry.category}`)
+      }
+      const named = entry.category === 'experimental' && /^experimental_/.test(name)
+      if (!named && !proofs.some((proof) => accepted.includes(proof))) {
+        fail(`is ${entry.category}, which needs one of: ${accepted.join(', ')}`)
+      }
+      const bare = name.replace(/\*$/, '')
+
+      for (const surface of entry.hiddenBy ?? []) {
+        if (Object.hasOwn(exemptions, surface)) {
+          usedExemptions.add(surface)
+          if (hidden.has(surface)) {
+            problems.push(
+              `${mapAt(`${surface}:`)} TEMPORARY_EXEMPTIONS names ${surface}, which is now hidden: remove the exemption`,
+            )
+          }
+        } else if (!known.has(surface)) fail(`names ${surface}, which is not a command or flag`)
+        else if (!hidden.has(surface)) fail(`is ${entry.category}, but ${surface} is not hidden`)
+      }
+      for (const [proof, tag] of [
+        ['internalTag', '@internal'],
+        ['experimentalTag', '@experimental'],
+      ]) {
+        if (!entry[proof]) continue
+        const { file, needle } = entry[proof]
+        const text = read(file)
+        if (text === null || !tagged(text, needle, tag)) {
+          fail(`needs ${tag} above ${needle} in ${file}`)
+        }
+      }
+      for (const file of entry.setBy ?? []) {
+        const text = read(file)
+        if (text === null || !setsVariable(text, bare, aliases(bare))) {
+          fail(`says ${file} sets ${name}, which it does not`)
+        }
+      }
+      if (entry.testOnly) {
+        if (userFacing.some((text) => text.includes(bare))) {
+          fail(`is test-only, but a user-facing file names ${name}`)
+        }
+        if (!testTexts.some((text) => text.includes(bare))) {
+          fail(`is test-only, but no test or script sets ${name}`)
+        }
+      }
+      if (entry.migration) {
+        const lines = (read(entry.migration) ?? '').split('\n')
+        const throws = lines.some(
+          (line, i) =>
+            line.includes(bare) &&
+            /['"`]/.test(line) &&
+            lines.slice(Math.max(0, i - 4), i + 1).some((l) => /\bthrow\b/.test(l)),
+        )
+        if (!throws) fail(`needs ${entry.migration} to throw a message naming ${name}`)
+      }
+      if (entry.documentedIn) {
+        const file = entry.documentedIn
+        if (!file.startsWith('packages/') || file.startsWith('packages/reeval/')) {
+          fail(`names ${file}, which is not another package's file`)
+        } else if (!(read(file) ?? '').includes(bare)) fail(`needs ${file} to name ${name}`)
+      }
+    }
+  }
+  for (const surface of Object.keys(exemptions)) {
+    if (!usedExemptions.has(surface)) {
+      problems.push(
+        `${mapAt(`${surface}:`)} TEMPORARY_EXEMPTIONS names ${surface}, which no hiddenBy uses`,
       )
     }
   }
@@ -990,9 +1199,16 @@ function sourceMapProblems(root) {
  * Every drift problem in `docs/` and `skills/`, as `file:line rule`. `edits` maps a root-relative
  * page path to text read in place of the file.
  */
-export async function driftProblems(root, mdxFiles, { edits = {} } = {}) {
+export async function driftProblems(
+  root,
+  mdxFiles,
+  { edits = {}, allowlist: list = UNDOCUMENTED, exemptions: exempt = TEMPORARY_EXEMPTIONS } = {},
+) {
   pageEdits = edits
+  allowlist = list
+  exemptions = exempt
   const s = await loadSources(root)
+  const files = sourceFiles(root)
   const docs = mdxFiles.map((f) => load(root, relative(root, f).replaceAll('\\', '/')))
   const skills = walk(join(root, 'skills'), (n) => n.endsWith('.md')).map((f) =>
     load(root, relative(root, f).replaceAll('\\', '/')),
@@ -1000,7 +1216,8 @@ export async function driftProblems(root, mdxFiles, { edits = {} } = {}) {
   return [
     ...cliProblems(root, s, docs, skills),
     ...optionProblems(root, s),
-    ...variableProblems(root, docs, skills),
+    ...variableProblems(docs, skills, files),
+    ...allowlistProblems(root, s, files),
     ...factProblems(root, s),
     ...outputProblems(root, s),
     ...(await harnessProblems(root, s)),
