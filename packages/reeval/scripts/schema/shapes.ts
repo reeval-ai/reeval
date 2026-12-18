@@ -171,6 +171,13 @@ export const SHAPES: PersistedShape[] = [
     where: "credentials.json in reeval's config directory, each platform's reeval login sign-in",
     versionField: 'schemaVersion',
   },
+  {
+    name: 'keys',
+    file: 'src/login/types.ts',
+    type: 'KeysFile',
+    where: "keys.json in reeval's config directory, each provider's reeval auth login API key",
+    versionField: 'schemaVersion',
+  },
 ]
 
 /** Where the plan shapes' snapshots live: `schema/plan/<name>.schema.json`. */

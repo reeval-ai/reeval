@@ -106,6 +106,8 @@ export const baseEnv: NodeJS.ProcessEnv = {
   ...Object.fromEntries(PASSTHROUGH.flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : []))),
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_CONFIG_GLOBAL: join(tmpRoot, '.gitconfig-empty'),
+  // reeval's config directory, so no test reads the keys or the sign-in of whoever runs it.
+  XDG_CONFIG_HOME: join(tmpRoot, 'xdg-config'),
   NO_COLOR: '1',
   REEVAL_UI: 'plain',
   // The dry run's cost estimate would fetch models.dev; a test that wants prices supplies a file.

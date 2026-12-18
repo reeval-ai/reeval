@@ -58,16 +58,22 @@ async function readCredentials(env: NodeJS.ProcessEnv): Promise<CredentialsFile>
   return doc
 }
 
-/** Writes the file through a temporary one, readable by this user alone. */
-async function writeCredentials(doc: CredentialsFile, env: NodeJS.ProcessEnv): Promise<void> {
-  const file = credentialsPath(env)
+/**
+ * Writes `doc` to `file` in reeval's config directory through a temporary file: both readable by
+ * this user alone, the directory too when it was there already.
+ */
+export async function writePrivateJson(file: string, doc: unknown): Promise<void> {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+  await chmod(dirname(file), 0o700)
   const partial = `${file}.${process.pid}.tmp`
   await rm(partial, { force: true })
   await writeFile(partial, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 })
   await chmod(partial, 0o600)
   await rename(partial, file)
 }
+
+const writeCredentials = (doc: CredentialsFile, env: NodeJS.ProcessEnv) =>
+  writePrivateJson(credentialsPath(env), doc)
 
 /**
  * The platform's key in the file and the keychain: its URL's bare origin (`https://cloud.reeval.ai`),

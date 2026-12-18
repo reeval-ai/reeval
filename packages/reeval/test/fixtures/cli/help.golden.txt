@@ -6,6 +6,7 @@ Get started:
   init [dir]                Create a reeval project
   try <id|url>              Pull a shared playground eval locally
   doctor                    Check your setup and print fixes
+  auth                      Save API keys once for every project
 
 Run evals:
   run [filter...]           Run evals

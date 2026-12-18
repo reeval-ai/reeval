@@ -361,6 +361,7 @@ describe('read defaults', () => {
       'bundle-manifest': [],
       'archive-manifest': [],
       credentials: [],
+      keys: [],
     }
     for (const [name, defaults] of Object.entries(READ_DEFAULTS)) {
       for (const d of defaults) {
