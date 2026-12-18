@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.36.0](https://github.com/reeval-ai/reeval/compare/v0.35.1...v0.36.0) (2026-12-18)
+
+
+### Features
+
+* **evals:** dogfood evals that set up reeval in a stripped acme ([#1287](https://github.com/reeval-ai/reeval/issues/1287)) ([07458b4](https://github.com/reeval-ai/reeval/commit/07458b4a53fe07c75b334bf6165ba55beeb6bcae))
+
+
+### Bug Fixes
+
+* **evals:** update root configs and self-eval suites to current APIs ([#1283](https://github.com/reeval-ai/reeval/issues/1283)) ([bc14b03](https://github.com/reeval-ai/reeval/commit/bc14b03cefa0703fda313d06adc0ceaa2f130caa))
+* **history:** keep trajectory.jsonl on passing trials under evidence ([#1314](https://github.com/reeval-ai/reeval/issues/1314)) ([a3cb2e8](https://github.com/reeval-ai/reeval/commit/a3cb2e8f1b2bd4d32f77c2b4d2df5375549155d6))
+
 ## [0.35.1](https://github.com/reeval-ai/reeval/compare/v0.35.0...v0.35.1) (2026-12-09)
 
 
