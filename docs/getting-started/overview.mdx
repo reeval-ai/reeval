@@ -11,14 +11,12 @@ Traditional unit tests verify what your code does when called correctly. `reeval
 
 Every `reeval` project combines four primitives:
 
-| Primitive | What it does | Defined with |
-| --- | --- | --- |
-| [Task](/glossary#task) | Drives one [trial](/glossary#trial): sends prompts to the agent and runs verification commands. | `async task(c)` in `defineEval` |
-| [Agents](/glossary#agents) | Run the same task across coding agent harnesses, so you can separate product issues from one model's quirks. | `agents` in `reeval.config.ts` or on an evaluation |
-| [Environment](/glossary#environment) | Declares the product under test: its sandbox, starter repository, files, rules, skills, MCP servers, setup steps, and secrets. | `defineEnvironment` |
-| [Graders](/glossary#graders) | Score each trial from 0 to 1 after the task completes, with deterministic checks or a judge model's answer. | Built-in graders, `defineGrader`, `judge()` |
+- **[Task](/glossary#task)**: Drives one [trial](/glossary#trial) by prompting the agent and running verification commands.
+- **[Agents](/glossary#agents)**: Run the same task across coding agent harnesses, separating product issues from one model's quirks.
+- **[Environment](/glossary#environment)**: Declares the product under test, from its sandbox and starter repository to its skills and secrets.
+- **[Graders](/glossary#graders)**: Score each trial from 0 to 1 with deterministic checks or a judge model's answer.
 
-[Agents](/api-reference/agents) lists every supported harness.
+[Agents](/api-reference/agents) lists the supported harnesses.
 
 ## How the evaluation loop works
 
@@ -27,9 +25,9 @@ An eval-driven development loop turns agent failures into concrete product fixes
 1. Define the task and agents in a `*.eval.ts` file with realistic prompts.
 2. Isolate each trial in a fresh sandbox with pinned dependencies and brokered credentials.
 3. Score each trial with deterministic and `judge()` graders, and run several trials per cell to estimate `pass^3` and `pass@3`.
-4. Inspect failing [trajectories](/glossary#trajectory) with `reeval show` and `reeval explain`.
+4. Inspect failing [trajectories](/glossary#trajectory) to see where the agent went wrong.
 5. Compare a [variant](/glossary#variant) against the [baseline](/glossary#baseline) to measure [lift](/glossary#lift).
-6. Add a [gate](/glossary#gate) such as `passRate(0.8)` and block regressions on pull requests.
+6. Add a [gate](/glossary#gate) that blocks regressions on pull requests.
 
 [Eval-driven development](/getting-started/workflow) walks through each step with its commands.
 

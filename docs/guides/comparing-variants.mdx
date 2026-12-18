@@ -98,12 +98,10 @@ with-skill       100% (4/4)  100%       100%    100%    –            122ms    
 
 The run's `summary.md` and `reeval diff --md` label the lift from that interval instead:
 
-| Label | Meaning |
-| --- | --- |
-| `Helped` | The interval sits above zero. |
-| `Made worse` | The interval sits below zero. |
-| `Within noise` | The interval includes zero. |
-| `Too few trials` | Either side counted fewer than 4 trials, so the label is withheld even when the interval excludes zero. |
+- `Helped`: the interval sits above zero.
+- `Made worse`: the interval sits below zero.
+- `Within noise`: the interval includes zero.
+- `Too few trials`: either side counted fewer than 4 trials, even when the interval excludes zero.
 
 With 4 trials per side, the interval excludes zero only for large effects: the variant passes 4 of 4 while the baseline passes at most 1, or it passes 3 of 4 while the baseline passes none. Raise `trials` to detect smaller effects.
 
