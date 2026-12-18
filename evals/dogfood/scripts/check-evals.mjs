@@ -5,7 +5,8 @@
 // container has no Docker, and an eval may grade in a `docker()` sandbox of its own.
 //
 // This loads config the agents wrote into a process on the host. Run it where no secret is in
-// reach: the child gets no key from the environment, but could read a file.
+// reach: the child gets no key from the environment, an empty home directory and `CI`, so reeval
+// loads no saved key or sign-in for it, but its code could still read a file by its path.
 //
 // Usage: node evals/dogfood/scripts/check-evals.mjs [run id]    (default: the latest run)
 // Needs `pnpm build`. Exits 1 when an eval can't tell the two apart, or there is nothing to check.
@@ -17,7 +18,6 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -28,7 +28,7 @@ const DOGFOOD = resolve(import.meta.dirname, '..')
 const REEVAL = resolve(DOGFOOD, '../../packages/reeval')
 const RUNS = join(DOGFOOD, '.reeval/runs')
 const PROBE = 'reeval.dogfood-probe.config.ts'
-const KEPT_ENV = ['PATH', 'HOME', 'TMPDIR', 'DOCKER_HOST', 'DOCKER_CONFIG', 'DOCKER_CONTEXT']
+const KEPT_ENV = ['PATH', 'TMPDIR']
 
 const dirs = (path) =>
   readdirSync(path, { withFileTypes: true })
@@ -36,10 +36,12 @@ const dirs = (path) =>
     .map((d) => d.name)
     .sort()
 
+/** The files under `dir`. A link is skipped: it could point anywhere on the host. */
 const walk = (dir) =>
-  readdirSync(dir).flatMap((name) => {
-    const path = join(dir, name)
-    return statSync(path).isDirectory() ? walk(path) : [path]
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) return walk(path)
+    return entry.isFile() ? [path] : []
   })
 
 /** The config `reeval doctor` found in the trial. */
@@ -95,9 +97,7 @@ function probe(workspace, config, label, agent, judgeScore) {
     {
       cwd: workspace,
       encoding: 'utf8',
-      env: Object.fromEntries(
-        KEPT_ENV.flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])),
-      ),
+      env: childEnv,
       maxBuffer: 64 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 15 * 60_000,
@@ -171,6 +171,22 @@ if (!response.ok) throw new Error(`the npm registry answered ${response.status} 
 const published = (await response.json()).dist
 
 const out = mkdtempSync(join(tmpdir(), 'dogfood-check-'))
+const home = join(out, '.home')
+mkdirSync(home)
+// The child's Docker is the daemon this one uses: without the home directory it can't read the
+// current context from Docker's config.
+const dockerHost =
+  process.env.DOCKER_HOST ??
+  execFileSync('docker', ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'], {
+    encoding: 'utf8',
+  }).trim()
+const childEnv = {
+  ...Object.fromEntries(KEPT_ENV.flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : []))),
+  HOME: home,
+  XDG_CONFIG_HOME: join(home, '.config'),
+  CI: '1',
+  DOCKER_HOST: dockerHost,
+}
 console.log(`${id}\nworkspaces and logs: ${out}`)
 let checked = 0
 let bad = 0

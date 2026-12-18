@@ -269,7 +269,8 @@ agents: with one that changes nothing every trial must fail, and with one that w
 `evals/solution/` at least one must pass. It exits 1 when an eval can't tell the two apart.
 
 **It loads config the agents wrote into a process on the host.** Run it where no secret is in reach:
-it passes on no keys, but that process can read files.
+it passes on no keys, an empty home directory and `CI`, so reeval loads no saved key or sign-in, but
+that process can still read a file by its path.
 
 ```bash
 pnpm build && node evals/skill/scripts/vendor.mjs
