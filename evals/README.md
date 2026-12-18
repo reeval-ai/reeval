@@ -285,7 +285,8 @@ once on a PR when you add the `dogfood` label, or `dogfood:docs` or `dogfood:ski
 eval; remove the label and add it again for another run.
 [`scripts/report.mjs`](./dogfood/scripts/report.mjs) compares the run with main's last 7 nightly
 runs, in the job summary and a PR comment, and fails when a pass rate dropped by more than chance
-explains (Fisher's exact test, one-sided, 5%). With 4 trials only a big drop can show. CI doesn't ask
+explains (Fisher's exact test, one-sided, 5%). Only a nightly run that didn't drop joins that
+baseline. With 4 trials only a big drop can show. CI doesn't ask
 the question about the transcripts ([#1300](https://github.com/reeval-ai/reeval/issues/1300)).
 
 Neither root config includes it. The sandbox image holds acme's packages,

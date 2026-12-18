@@ -24,7 +24,7 @@ permissions:
 
 concurrency:
   # Every dogfood label shares a group, so two runs can't both post the PR comment.
-  group: dogfood-${{ github.event.pull_request.number || github.ref }}-${{ startsWith(github.event.label.name, 'dogfood') && 'dogfood' || github.event.label.name }}
+  group: dogfood-${{ github.event.pull_request.number || github.ref }}-${{ contains(fromJSON('["dogfood","dogfood:docs","dogfood:skills"]'), github.event.label.name) && 'dogfood' || github.event.label.name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -113,7 +113,7 @@ jobs:
           restore-keys: dogfood-baseline-
       - id: report
         env:
-          APPEND: ${{ github.ref == 'refs/heads/main' && 'true' || '' }}
+          APPEND: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' && 'true' || '' }}
         run: |
           status=0
           node evals/dogfood/scripts/report.mjs results.json baseline.jsonl ${APPEND:+--append} > report.md || status=$?
@@ -138,8 +138,8 @@ jobs:
           else
             gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@comment.md --silent
           fi
-      # Only main's runs are a baseline: a PR's must not become another PR's.
-      - if: github.ref == 'refs/heads/main'
+      # Only main's nightly runs are a baseline: a PR's must not become another PR's.
+      - if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: baseline.jsonl
