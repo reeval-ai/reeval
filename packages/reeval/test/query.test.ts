@@ -646,10 +646,21 @@ export default defineEval({
     )
     assert.deepEqual(rows, [{ skill: 'house-greeting', reads: 1, opened: 1 }])
 
-    // Recorded with history.artifacts' default, the passing trial keeps no trajectory: its
-    // reads are unknown, so it has no row rather than a row saying it never read the skill.
+    // Recorded with history.artifacts' default ('evidence'), the passing trial keeps its trajectory.
     assert.equal((await runCli(p.dir, ['record'])).code, 0)
-    assert.deepEqual(await query(p.dir, 'SELECT skill FROM skill_reads'), [])
+    assert.deepEqual(await query(p.dir, 'SELECT skill FROM skill_reads'), [
+      { skill: 'house-greeting' },
+    ])
+
+    // Recorded with 'failures', the passing trial keeps no trajectory: its reads are unknown,
+    // so it has no row rather than a row saying it never read the skill.
+    assert.equal((await runCli(p.dir)).code, 0)
+    const secondId = readRun(p.dir).run.runId
+    assert.equal((await runCli(p.dir, ['record', secondId, '--artifacts', 'failures'])).code, 0)
+    assert.deepEqual(
+      await query(p.dir, `SELECT skill FROM skill_reads WHERE run_id = '${secondId}'`),
+      [],
+    )
   })
 
   const unplacedProject = async (name: string, tools: unknown[], files = {}) => {
@@ -995,7 +1006,7 @@ export const skilled = defineEnvironment('skilled', ({ skill }) => ({
     const scratch = await runCli(p.dir, ['query', 'tool_calls'])
     assert.doesNotMatch(scratch.stderr, /note:/, 'a scratch run keeps every trajectory')
 
-    assert.equal((await runCli(p.dir, ['record', 'latest'])).code, 0)
+    assert.equal((await runCli(p.dir, ['record', 'latest', '--artifacts', 'failures'])).code, 0)
     const recorded = await runCli(p.dir, [
       'query',
       'SELECT * FROM tool_calls JOIN skill_uses USING (run_id)',
@@ -1003,15 +1014,21 @@ export const skilled = defineEnvironment('skilled', ({ skill }) => ({
     assert.equal(recorded.code, 0, recorded.stderr)
     assert.match(
       recorded.stderr,
-      /note: tool_calls, skill_uses cover 2 of the 4 trials that made tool calls; .* history\.artifacts: 'all'/,
+      /note: tool_calls, skill_uses cover 2 of the 4 trials that made tool calls; .* history\.artifacts: 'failures' or 'none'/,
     )
     const run = await runCli(p.dir, ['query', 'SELECT * FROM trials', '--json'])
     assert.doesNotMatch(run.stderr, /note:/, 'a view not read from trajectories has no note')
 
     assert.equal((await runCli(p.dir, ['run'])).code, 0)
-    const whole = await runCli(p.dir, ['query', 'tool_calls', '--run', readRun(p.dir).run.runId])
+    const secondId = readRun(p.dir).run.runId
+    assert.equal((await runCli(p.dir, ['record', secondId])).code, 0)
+    const whole = await runCli(p.dir, ['query', 'tool_calls', '--run', secondId])
     assert.equal(whole.code, 0, whole.stderr)
-    assert.doesNotMatch(whole.stderr, /note:/, '--run counts only the run it names')
+    assert.doesNotMatch(
+      whole.stderr,
+      /note:/,
+      '--run counts only the run it names, and default evidence keeps every trajectory',
+    )
     assert.match((await runCli(p.dir, ['query', 'tool_calls'])).stderr, /covers 6 of the 8/)
   })
 

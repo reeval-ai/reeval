@@ -690,7 +690,7 @@ export type TrialIndexRow = {
   costUsd: Figure
   /**
    * What its trajectory shows it did, from the report's `facts`; absent when the report had none
-   * for it, such as a passing trial whose trajectory `evidence` didn't keep.
+   * for it, such as a passing trial whose trajectory `failures` didn't keep.
    */
   facts?: TrialFacts
   /** `TrialRecord.score`; absent when it has none. */

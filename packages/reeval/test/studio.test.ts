@@ -1476,13 +1476,9 @@ describe('studio data server', () => {
     assert.equal(index.runId, runId)
   })
 
-  test("a run recorded at evidence links only the trajectories it kept: a passing trial's is null", async () => {
-    const p = await project('studio-evidence', {
+  test("a run recorded at evidence keeps every trial's trajectory; failures drops passing ones", async () => {
+    const files = {
       '.gitignore': '.reeval/\nnode_modules/\nsandboxes/\n',
-      'reeval.config.ts': fakeConfig({
-        harness: agent,
-        extra: "history: { artifacts: 'evidence' },",
-      }),
       'evals/hello.eval.ts': `import assert from 'node:assert/strict'
 import { defineEval } from 'reeval'
 export default defineEval({
@@ -1501,6 +1497,13 @@ export default defineEval({
   },
 })
 `,
+    }
+    const p = await project('studio-evidence', {
+      ...files,
+      'reeval.config.ts': fakeConfig({
+        harness: agent,
+        extra: "history: { artifacts: 'evidence' },",
+      }),
     })
     const r = await runCli(p.dir, ['run', '--record'])
     assert.equal(r.code, 1, r.stderr + r.stdout)
@@ -1518,17 +1521,40 @@ export default defineEval({
       !!a.finalState.files.trajectory,
     ])
     assert.deepEqual(outcomes.sort(), [
-      ['hello', 'pass', false],
+      ['hello', 'pass', true],
       ['writes-bye', 'fail', true],
     ])
-    const failed = report.trials.find((a) => a.outcome === 'fail')?.finalState.files
-      .trajectory as string
-    const page = await json<TrajectoryPage>(
-      await api.get(`${failed}?limit=${TRAJECTORY_LIMIT.max}`),
-    )
-    assert.ok(
-      page.items.some((l) => l.type === 'prompt'),
-      'the failing trajectory pages',
+    for (const t of report.trials) {
+      const page = await json<TrajectoryPage>(
+        await api.get(`${t.finalState.files.trajectory}?limit=${TRAJECTORY_LIMIT.max}`),
+      )
+      assert.ok(
+        page.items.some((l) => l.type === 'prompt'),
+        `${t.evalId} (${t.outcome}) trajectory pages`,
+      )
+    }
+
+    const pf = await project('studio-failures', {
+      ...files,
+      'reeval.config.ts': fakeConfig({
+        harness: agent,
+        extra: "history: { artifacts: 'failures' },",
+      }),
+    })
+    const rf = await runCli(pf.dir, ['run', '--record'])
+    assert.equal(rf.code, 1, rf.stderr + rf.stdout)
+    const srcF = { root: pf.dir, historyDir: join(pf.dir, 'evals/.history'), scratch: false }
+    const [hf] = await listHeaders(srcF)
+    assert.ok(hf)
+    const apiF = await paired(srcF)
+    const { report: reportF } = await servedReport(apiF.get, hf.runId)
+    assert.equal(reportF.provenance.artifacts, 'failures')
+    assert.deepEqual(
+      reportF.trials.map((a) => [a.evalId, a.outcome, !!a.finalState.files.trajectory]).sort(),
+      [
+        ['hello', 'pass', false],
+        ['writes-bye', 'fail', true],
+      ],
     )
   })
 })

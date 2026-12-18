@@ -2579,8 +2579,9 @@ export type HistoryConfig = {
    */
   store?: HistoryStoreDescriptor
   /**
-   * Artifacts recorded next to each run: every trial's, failed trials' only (the default), or
-   * none. The setup log and each `c.exec` log are a trial's artifacts too.
+   * Artifacts recorded next to each run: `'all'`, `'evidence'` (the default: every trial's
+   * trajectory, diff, captures, `c.exec` results, `c.decide` calls and kept workspace; failed
+   * trials' setup and check logs too), `'failures'`, or `'none'`.
    */
   artifacts?: ArtifactLevel
   /**

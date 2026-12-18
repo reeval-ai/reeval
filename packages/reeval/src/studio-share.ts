@@ -145,12 +145,12 @@ const listLine = (s: Share) =>
 
 /** Why a `--full` share lacks some trajectories, from the level the run was recorded at. */
 function missingTrajectories(run: ScannedRun): string | null {
-  if (run.artifacts === 'all') return null
+  if (run.artifacts === 'all' || run.artifacts === 'evidence') return null
   const which =
     run.artifacts === 'none'
       ? 'no trial keeps its trajectory'
       : "passing trials' trajectories weren't kept"
-  return `Run ${run.runId} was recorded with artifacts ${run.artifacts}, so ${which}: for future runs, history.artifacts: 'all' or reeval record --artifacts all records every trial's.`
+  return `Run ${run.runId} was recorded with artifacts ${run.artifacts}, so ${which}: for future runs, history.artifacts: 'evidence' or 'all' (or reeval record --artifacts all) records every trial's.`
 }
 
 /**

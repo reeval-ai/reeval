@@ -323,7 +323,7 @@ export default defineEval({
     assert.ok(parsed.success, JSON.stringify(parsed.error?.issues, null, 2))
     assert.equal(parsed.data.session_id, record.runId)
 
-    // At the default `evidence` level a passing trial keeps neither its trajectory nor its export.
+    // At the default `evidence` level a passing trial keeps its trajectory but drops its ATIF export.
     writeFileSync(
       join(p.dir, 'reeval.config.ts'),
       fakeConfig({ extra: "exports: ['atif'], record: 'always'," }),
@@ -334,9 +334,11 @@ export default defineEval({
     const [kept] = (
       JSON.parse(readFileSync(join(history, runs[0] as string), 'utf8')) as RunRecord
     ).evals.flatMap((e) => e.trials)
-    assert.deepEqual(
-      [kept?.finalState.files.trajectory, kept?.finalState.files.atif],
-      [undefined, undefined],
+    assert.ok(kept?.finalState.files.trajectory, 'evidence keeps trajectory.jsonl on passing trial')
+    assert.equal(
+      kept?.finalState.files.atif,
+      undefined,
+      'evidence drops ATIF export on passing trial',
     )
   })
 })

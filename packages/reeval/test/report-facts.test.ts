@@ -191,7 +191,7 @@ describe("the report's facts", () => {
     assert.ok((await readReportInputs(runDir, record)).facts?.size)
   })
 
-  test("are absent, not empty, on the passing trials whose trajectories 'evidence' drops", async () => {
+  test("are kept under 'evidence' and absent, not empty, on passing trials whose trajectories 'failures' drops", async () => {
     const entry = entries.find((e) => e.name === 'with-layouts') ?? entries[0]
     assert.ok(entry)
     const run = entry.runs[0]
@@ -217,7 +217,20 @@ describe("the report's facts", () => {
     targetTrial.finalState.files.trajectory = { ...donor.finalState.files.trajectory }
     writeFileSync(join(dir, `${record.runId}.json`), JSON.stringify(record))
 
-    const made = await leveledArchiveFiles(dir, record.runId, 'evidence', { skipSecretScan: true })
+    const evidence = await leveledArchiveFiles(dir, record.runId, 'evidence', {
+      skipSecretScan: true,
+    })
+    assert.ok('files' in evidence)
+    const evidenceFile = evidence.files.find((f) => f.path === `${record.runId}/report.json`)
+    assert.ok(evidenceFile, 'the evidence archive has report.json')
+    const evidenceReport = readableRunReport(JSON.parse(Buffer.from(evidenceFile.data).toString()))
+    const evidencePassRow = evidenceReport.trials.find((r) => r.key === targetTrial.key)
+    assert.ok(
+      evidencePassRow?.facts,
+      `${targetTrial.key} passed, and evidence keeps its trajectory and its facts`,
+    )
+
+    const made = await leveledArchiveFiles(dir, record.runId, 'failures', { skipSecretScan: true })
     assert.ok('files' in made)
     const file = made.files.find((f) => f.path === `${record.runId}/report.json`)
     assert.ok(file, 'the archive has report.json')
@@ -228,7 +241,7 @@ describe("the report's facts", () => {
     assert.equal(
       'facts' in passRow,
       false,
-      `${passRow.key} passed, so evidence dropped its trajectory`,
+      `${passRow.key} passed, so failures dropped its trajectory`,
     )
     assert.ok(failRow.facts, `${failRow.key} failed, so it keeps its trajectory and its facts`)
   })
