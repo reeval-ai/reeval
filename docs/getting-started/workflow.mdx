@@ -159,17 +159,20 @@ npx reeval explain
 
 `show` takes `--md` for Markdown or `--json` for the raw record, and `explain --context` prints the digest without calling a model.
 
-If you discover that a grader was too strict or missed an edge case, edit the grader and run `npx reeval regrade` to re-score the recorded trials without paying to run the coding agents again:
+If you discover that a grader was too strict or missed an edge case, edit the grader and run `npx reeval regrade` to re-score the recorded trials without paying to run the coding agents again. `regrade` reads only the history folder, and a local run isn't recorded by default, so record the run first:
 
 `Terminal`
 
 ```bash
+npx reeval record
 npx reeval regrade --yes
 ```
 
+`npx reeval record` copies the latest run to the history folder; `npx reeval run --record` records as it runs. With nothing recorded, `regrade` prints `Nothing to regrade` and exits `0`.
+
 ## 5. Compare a product variant against the baseline
 
-Once you draft a fix, such as an agent skill, updated `AGENTS.md` rules, or an improved SDK helper, layer it onto the baseline with `.extend()`. Then replace `environment` with `compare: { baseline, variants }` so both sides run with the same task and graders.
+Once you draft a fix, such as an agent skill, updated `AGENTS.md` rules, or an improved SDK helper, layer it onto the baseline with `.extend()`. To compare two versions of your SDK or CLI, give the variant a `setup` step that installs the other version, such as `npm install acme-billing@2`. Then replace `environment` with `compare: { baseline, variants }` so both sides run with the same task and graders.
 
 `evals/checkout.eval.ts`
 
@@ -208,13 +211,13 @@ export default defineEval({
 npx reeval run checkout
 ```
 
-The summary adds a row per variant and a `vs baseline` column with the lift in percentage points. The terminal labels it `helped`, `made it worse`, or `same` from the observed pass rates, at any sample size, and `-v` prints the 95% confidence interval under the row. The run's `summary.md` and `reeval diff --md` label the lift from that interval instead: `Helped`, `Made worse`, `Within noise`, or `Too few trials` when either side counted fewer than 4 trials. See [Comparing variants](/guides/comparing-variants) for captured output.
+The summary adds a row per variant and a `vs baseline` column with the pass-rate difference in percentage points. The terminal labels it `helped`, `made it worse`, or `same` from the observed pass rates, at any sample size. `-v` prints the 95% confidence interval of the [lift](/glossary#lift), which compares mean scores, so this evaluation's partial judge scores count toward it. The run's `summary.md` and `reeval diff --md` label the lift from that interval instead: `Helped`, `Made worse`, `Within noise`, or `Too few trials` when either side counted fewer than 4 trials. See [Comparing variants](/guides/comparing-variants) for captured output.
 
 > **Good to know:** This evaluation sets `trials: 5`, so each side runs 5 trials. A `compare` without `trials` runs 4 per side, the fewest at which the report can label a lift `Helped` or `Made worse`. See [Statistics](/architecture/statistics).
 
 ## 6. Graduate to a CI gate
 
-After the variant proves reliable, ship it: make `withSkill` the evaluation's environment and drop `compare`. Keep 5 trials, enough for a pass-rate gate to mean something, and set the gate in the config.
+After the variant proves reliable, ship it: make `withSkill` the evaluation's environment and drop `compare`. Set the gate in the config, and choose the trial count for the agent you expect: at 5 trials, `passRate(0.8)` still fails an agent that truly passes 90% of trials about 8% of the time.
 
 `evals/checkout.eval.ts`
 

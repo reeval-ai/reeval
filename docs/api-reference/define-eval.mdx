@@ -117,7 +117,7 @@ export default defineEval({
 
 ### Run one task over several cases
 
-`cases` takes objects with a unique `key`. The task receives each case as its second argument, typed from the list. Each case's trials show as `<evaluation>#<key>` and pool into one pass rate.
+`cases` takes objects with a unique `key`. The task receives each case as its second argument, typed from the list. Each case's trials show as `<evaluation>#<key>`, and a `passRate` gate checks the mean of the cases' pass rates.
 
 `evals/routes.eval.ts`
 

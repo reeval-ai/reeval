@@ -3,7 +3,7 @@ title: Gating CI
 description: Fail a build when agent success drops, with gates, suites for pull requests and nightly runs, and the GitHub Action.
 ---
 
-A [gate](/glossary#gate) is a pass or fail rule on an evaluation's results. With gates and the `reeval` GitHub Action, every pull request runs a small set of evaluations and fails when it makes agent success worse than the branch it targets.
+A [gate](/glossary#gate) is a pass or fail rule on an evaluation's results. With gates and the `reeval` GitHub Action, every pull request runs a small set of evaluations and fails when a gated evaluation that passes on the branch it targets fails on the pull request.
 
 ## Prerequisites
 
@@ -51,7 +51,7 @@ export default defineEval({
 
 Pass a list to require several gates at once. A list is an AND: `gate: [passRate(0.8), minLift(0.1)]`. `gate: false` reports without gating.
 
-> **Good to know:** Trials are stochastic. A gate on one trial per cell fails on noise, so pair a pass-rate gate with at least 5 trials. A regression check on pull requests, described below, compares against the previous run instead of a fixed bar.
+> **Good to know:** A gate compares each cell's observed pass rate with its bar, with no interval, and must hold in every cell. At 5 trials, `passRate(0.8)` fails an agent that truly passes 90% of trials 8% of the time per cell, and at 8 trials 19%, so set the bar below the rate you expect.
 
 ## Split pull request and nightly runs
 
@@ -60,7 +60,7 @@ A suite is a named profile that selects evaluations and sets how strict a run is
 `reeval.config.ts`
 
 ```ts
-import { defineConfig, defineSuite, passRate } from 'reeval'
+import { allPass, defineConfig, defineSuite, passRate } from 'reeval'
 import { claudeCode, cursor } from 'reeval/agent'
 
 export default defineConfig({
@@ -71,6 +71,7 @@ export default defineConfig({
       tags: ['smoke'],
       compare: false,
       maxTrials: 1,
+      gate: allPass(),
     }),
     defineSuite('nightly', {
       trials: 8,
@@ -82,7 +83,7 @@ export default defineConfig({
 })
 ```
 
-The `pr` suite runs one trial per cell and sets no gate, because one trial is too few for a pass-rate bar. On pull requests, the Action's regression check against the baseline decides instead. The `nightly` suite runs 8 trials, enough for `passRate(0.8)` to mean something.
+The `pr` suite runs one trial per cell and adds `allPass()`, so every evaluation it runs is gated. An ungated evaluation never counts as a regression. On a pull request, the Action fails on a regression, not on a failed gate: a gated evaluation that passed in the baseline run and fails now, or a new or changed gated evaluation that fails. With one trial per cell, a regression can be noise, so rerun it before you act on it. The `nightly` suite runs 8 trials and gates on `passRate(0.8)`.
 
 A suite narrows what runs and adds gates. It does not carry infrastructure settings such as the sandbox or egress policy, which stay in the config. A suite takes these fields:
 
@@ -131,7 +132,7 @@ jobs:
           CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
 ```
 
-Runs in CI are recorded by default (the config's `record: 'ci'`). With the default `history: 'cache'`, the Action restores the history from the Actions cache before each run and saves it after runs on the default branch, so each push to the default branch becomes the next baseline. On pull requests, `reeval diff` compares the pull request's run with that baseline, and a worse result fails the check. The Action skips pull requests from forks, which get no secrets.
+Runs in CI are recorded by default (the config's `record: 'ci'`). With the default `history: 'cache'`, the Action restores the history from the Actions cache before each run and saves it after runs on the default branch, so each push to the default branch becomes the next baseline. On pull requests, `reeval diff` compares the pull request's run with that baseline, and a regression in a gated evaluation fails the check. The Action skips pull requests from forks, which get no secrets.
 
 The inputs you are most likely to set:
 

@@ -29,11 +29,13 @@ With `--bare`, `init` writes three files and installs `reeval`:
 - `.gitignore`, with `.reeval/` and `.env*` added.
 - `package.json`, with `reeval` as a dev dependency.
 
+`init` never overwrites a config: in a project whose `reeval.config.ts` differs from the one it writes, it stops and writes nothing, and `--force` replaces the file. Other existing files are merged into or left as they are.
+
 > **Good to know:** Without `--bare`, `init` also writes `tsconfig.json` and a starter evaluation in `evals/environments.ts` and `evals/greet.eval.ts`. Any coding agent harness (`cursor`, `claude-code`, `codex`, `antigravity`, `opencode`, `goose`, `pi`, `fx`, `grok-build`) works with `--agent`.
 
 ## Configure your agent
 
-`reeval.config.ts` sets the default [agents](/glossary#agents), file discovery globs, and timeout for every [evaluation](/glossary#evaluation) in the repository. By default, `reeval` discovers `evals/**/*.eval.ts`, isolates trials in `docker()`, and sets a `15m` per-trial timeout. The generated file also sets suites and an `explain` model. The agent is the part a first run needs, so this smaller config is enough:
+`reeval.config.ts` sets the default [agents](/glossary#agents), file discovery globs, and timeout for every [evaluation](/glossary#evaluation) in the repository. By default, `reeval` discovers `evals/**/*.eval.ts`, isolates trials in `docker()`, and sets a `15m` per-trial timeout. The generated file also sets suites and an `explain` model. The agent is the part a first run needs, so you can replace the generated file with this smaller config. If you keep the generated file, `doctor` warns until the `explain` model's key is set:
 
 `reeval.config.ts`
 
@@ -104,13 +106,15 @@ Set your API key in the shell, or put the same line without `export` in `.env.lo
 export ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-Then run `npx reeval doctor` before your first [run](/glossary#run) to check Node.js, Docker or Podman, and configured credentials. Add `--online` to test each API key with a live request.
+Then run `npx reeval doctor` before your first [run](/glossary#run) to check Node.js, Docker or Podman, the sandbox image, and configured credentials. Add `--online` to test each API key with a live request.
 
 `Terminal`
 
 ```bash
 npx reeval doctor --online
 ```
+
+On a new machine, `doctor` reports the Claude Code sandbox image as not built and exits `1`. In a terminal, it then asks whether to build the image now. Answer `y`, or run `npx reeval image build` first, and then run `npx reeval doctor` again.
 
 ## Run the evaluation
 
@@ -122,7 +126,7 @@ Execute the evaluation with `npx reeval run`. `reeval` builds or pulls the harne
 npx reeval run
 ```
 
-The first run builds the Claude Code sandbox image, which takes about 1 to 2 minutes. Later runs reuse it.
+When the image isn't built, the first run pulls `reeval`'s published Claude Code image, or builds it when none matches, which takes about 1 to 2 minutes. Later runs reuse it.
 
 When the run finishes, `reeval` prints a summary table per evaluation. The output below is illustrative: your agent's steps, time, tokens, and cost differ from run to run.
 

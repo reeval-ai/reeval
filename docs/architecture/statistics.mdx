@@ -3,7 +3,7 @@ title: Statistics
 description: How reeval turns graded trials into pass rates, pass^k and pass@k, confidence intervals, lift, and gates, and which tests it uses when samples are small.
 ---
 
-Coding agents are non-deterministic, so one trial says little. `reeval` runs each cell several times and reports what a sample of trials supports: a pass rate with an interval, the odds that every one of k trials passes or that at least one does, and, for a comparison, a lift whose interval says whether the difference is more than noise.
+Coding agents are non-deterministic, so one trial says little. `reeval` runs each cell several times and reports what a sample of trials supports: a pass rate with an interval, the odds that every one of k trials passes or that at least one does, and, for a comparison, a lift in mean score whose interval says whether the difference is more than noise.
 
 ## How it works
 
@@ -11,7 +11,7 @@ Coding agents are non-deterministic, so one trial says little. `reeval` runs eac
 
 Graders give every trial a score from 0 to 1. A trial passes when `score >= minScore`, and `minScore` defaults to `1`, so by default every grader has to pass.
 
-The pass rate of a cell is passes divided by counted trials. A trial is counted when it passed or failed. Trials that crashed on infrastructure, were canceled, or were skipped are left out, and `reeval` notes how many in a footnote under the table. The same `minScore` decides the pass rate, `trial.outcome`, and every gate.
+The pass rate of a cell is passes divided by counted trials. A trial is counted when it passed or failed. Trials that crashed on infrastructure, were canceled, or were skipped are left out, and `reeval` notes how many in a footnote under the table. The same `minScore` decides the pass rate, `trial.outcome`, and the `allPass`, `anyPass`, and `passRate` gates.
 
 ```text
 pass rate = passes / (passes + fails)
@@ -63,21 +63,23 @@ export default defineConfig({
 
 ### Lift between a baseline and a variant
 
-For a `compare` evaluation, the lift is the variant's pass rate minus the baseline's, in percentage points. `reeval` puts a 95% Newcombe-Wilson interval on it. Newcombe's hybrid score method combines each side's Wilson interval, so the lift inherits Wilson's behavior at 0% and 100%.
+For a `compare` evaluation, the lift is the variant's mean score minus the baseline's, in percentage points. A cell's mean score is the average of its counted trials' scores, the `avg score` column. `reeval` puts a 95% Newcombe-Wilson interval on the lift, taking each side's mean score times its counted trials as that side's passes. Newcombe's hybrid score method combines the two Wilson intervals, so the lift inherits Wilson's behavior at 0 and 1.
 
 ```text
-lift     = variant pass rate - baseline pass rate
+lift     = variant mean score - baseline mean score
 interval = Newcombe-Wilson 95% interval of the difference
 ```
 
-The sample size and the interval decide what `reeval` calls the result, checked in this order:
+When every trial scores 0 or 1, as with one pass or fail grader, the mean score is the pass rate and the lift is the pass-rate difference. With several graders, a failing trial keeps partial credit, and the two differ. A variant that passes 4 of 4 against a baseline that fails 4 of 4 with each trial scoring 0.75 has a pass-rate difference of +100 points but a lift of +25 points, with an interval of -28 to +70.
+
+The recorded lift, its interval, `minLift()`, and the report's pairwise contrasts use the mean score. The terminal's `vs baseline` column and the report's headline label use the pass rates. The sample size and the interval decide what the report calls a result, checked in this order:
 
 1. **Too few trials**: Either side counted fewer than 4 trials.
 2. **Within noise**: The interval contains 0.
 3. **Helped**: The interval is entirely above 0.
 4. **Made worse**: The interval is entirely below 0.
 
-A few cells show how much the interval says:
+A few cells where every trial scores 0 or 1 show how much the interval says:
 
 | Baseline | Variant | Lift     | 95% interval       | Result       |
 | -------- | ------- | -------- | ------------------ | ------------ |
@@ -107,14 +109,14 @@ To find how many trials a side your own rates need, `reeval`'s plan uses `trials
 Gates apply the same numbers as pass or fail checks:
 
 - `passRate(r)`: the cell's pass rate is at least `r`.
-- `minLift()`: the lower bound of the lift's 95% interval is above 0.
+- `minLift()`: the lower bound of the lift's 95% interval, in mean score, is above 0.
 - `minLift(m)`: the lower bound is at least `m`, for `m` greater than 0.
 
 `minLift` gates on the interval's lower bound, not on the observed lift, so a lucky run with a wide interval does not pass. It requires `compare`, and a suite that turns the compare off drops it.
 
 ### Comparing over cases
 
-When an evaluation has `cases`, each case is one unit, and `reeval` pools the lift over cases so repeated trials within a case never count as independent samples. The method depends on the trials per case:
+When an evaluation has `cases`, each case is one unit, and `reeval` pools the lift over cases so repeated trials within a case never count as independent samples. The pooled lift compares pass rates, not mean scores, and `minLift()` gates on its interval. The method depends on the trials per case:
 
 | Trials per case | Interval                                                                | Test                         |
 | --------------- | ----------------------------------------------------------------------- | ---------------------------- |

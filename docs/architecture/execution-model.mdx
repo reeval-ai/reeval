@@ -41,7 +41,7 @@ The evaluation's shape decides which cells exist:
 | `compare: { baseline, variants }` | The baseline plus each variant, per agent, each in its own sandbox. `compare.agents` can limit the comparison to some of the agents. |
 | `cases` | The same expansion, repeated for every case. |
 
-A variant's lift is measured against the baseline cell on the same agent and sandbox. A compare over cases defaults to one trial per case, because the lift pairs cases instead of trials.
+A variant's lift is measured against the baseline cell on the same agent and sandbox. A compare over two or more cases defaults to one trial per case, because the lift pairs cases instead of trials.
 
 ### Scheduling trials
 

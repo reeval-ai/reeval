@@ -136,7 +136,7 @@ export default defineEval({
 })
 ```
 
-Each case is its own [cell](/glossary#cell) and reports its own pass rate. Without `trials` set at any level, an evaluation with cases runs each case once.
+Each case runs as its own [cell](/glossary#cell) with its own pass rate, and a `passRate` gate checks the mean of the cases' rates. Without `trials` set at any level, an evaluation with cases runs each case once, unless it is a `compare` with a single case.
 
 > **Good to know:** Graders can read the current case with `c.case` in a custom grader, so one grader set can score every case. See [Grading trials](/guides/grading-trials).
 
