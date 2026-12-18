@@ -5,7 +5,7 @@
 //   results.json     from check-evals.mjs --json
 //   baseline.jsonl   main's earlier runs, one a line; may not exist yet
 //   --append         add this run to the baseline, as the nightly does
-// Exits 1 when an eval's pass rate dropped by more than chance explains.
+// Exits 2 when an eval's pass rate dropped by more than chance explains; 1 is a crash.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 
@@ -46,6 +46,9 @@ function chanceOfDrop(run, base) {
   return p
 }
 
+/** An eval's name as it goes into Markdown: it comes from a file the job can't vouch for. */
+const label = (name) => String(name).replace(/[^\w.:/-]/g, '_')
+
 const rate = ({ passed, total }) => `${passed}/${total} (${Math.round((100 * passed) / total)}%)`
 let dropped = false
 const rows = Object.entries(counts).map(([name, run]) => {
@@ -54,10 +57,10 @@ const rows = Object.entries(counts).map(([name, run]) => {
     base.passed += night.counts[name]?.passed ?? 0
     base.total += night.counts[name]?.total ?? 0
   }
-  if (base.total === 0) return `| \`${name}\` | ${rate(run)} | none yet | |`
+  if (base.total === 0) return `| \`${label(name)}\` | ${rate(run)} | none yet | |`
   const worse = chanceOfDrop(run, base) < ALPHA
   dropped ||= worse
-  return `| \`${name}\` | ${rate(run)} | ${rate(base)} | ${worse ? '**worse**' : 'within noise'} |`
+  return `| \`${label(name)}\` | ${rate(run)} | ${rate(base)} | ${worse ? '**worse**' : 'within noise'} |`
 })
 
 // The text comes from what an agent wrote, so it stays inside a code block.
@@ -65,12 +68,19 @@ const failures = results
   .filter((r) => !(r.graders && r.ok))
   .map((r) => {
     const why = [...(r.graders ? [] : ['failed a required grader']), r.why].join('\n')
-    return `${r.eval} ${r.trial}: ${why.replaceAll('`', "'").slice(0, 500)}`
+    return `${label(r.eval)} ${label(r.trial)}: ${why.replaceAll('`', "'").slice(0, 500)}`
   })
+
+const nights =
+  baseline.length === 0
+    ? 'Main, nightly runs'
+    : baseline.length === 1
+      ? 'Main, last nightly run'
+      : `Main, last ${baseline.length} nightly runs`
 
 console.log(`## Dogfood: can an agent set reeval up?
 
-| Agent gets | This run | Main, last ${baseline.length} nightly runs | |
+| Agent gets | This run | ${nights} | |
 |---|---|---|---|
 ${rows.join('\n')}
 
@@ -93,4 +103,4 @@ if (values.append)
       .map((night) => JSON.stringify(night))
       .join('\n')}\n`,
   )
-process.exit(dropped ? 1 : 0)
+process.exit(dropped ? 2 : 0)

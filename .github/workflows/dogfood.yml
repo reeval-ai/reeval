@@ -1,11 +1,13 @@
 # Can an agent set reeval up in a real repo from our docs, and from our skills? evals/dogfood on
 # real Claude Code: nightly on main, on demand, and once when a PR is labeled `dogfood`, or
 # `dogfood:docs` or `dogfood:skills` for one eval (remove the label and add it again for another
-# run). It spends model credit, about $2 a run and $1 an eval, so it never runs a fork's code. Not
-# a required check.
+# run). It spends model credit, about $2 a run and $1 an eval (reeval estimates up to $8 and $4),
+# so it never runs a fork's code. Not a required check.
 #   trials   the paid trials, with the secrets. Red when a trial couldn't run.
 #   check    runs the evals the agents wrote. That is agent-written code, so this job gets no
-#            secret and a read-only token.
+#            secret and a read-only token. It runs on the runner, which has passwordless sudo, so
+#            it could write this repo's Actions caches; on main, other workflows restore those.
+#            Accepted: the code comes from Claude in a sandbox, from our docs and public acme.
 #   report   compares with main's last nightly runs, in the job summary and a PR comment. Red when
 #            a pass rate dropped by more than chance explains.
 name: dogfood
@@ -21,7 +23,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: dogfood-${{ github.event.pull_request.number || github.ref }}-${{ github.event.label.name }}
+  # Every dogfood label shares a group, so two runs can't both post the PR comment.
+  group: dogfood-${{ github.event.pull_request.number || github.ref }}-${{ startsWith(github.event.label.name, 'dogfood') && 'dogfood' || github.event.label.name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -114,6 +117,8 @@ jobs:
         run: |
           status=0
           node evals/dogfood/scripts/report.mjs results.json baseline.jsonl ${APPEND:+--append} > report.md || status=$?
+          [ "$status" -le 2 ] || exit "$status"
+          [ "$status" -ne 1 ] || { echo '::error::report.mjs failed'; exit 1; }
           cat report.md >> "$GITHUB_STEP_SUMMARY"
           echo "status=$status" >> "$GITHUB_OUTPUT"
           [ -s report.md ]
