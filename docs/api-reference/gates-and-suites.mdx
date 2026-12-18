@@ -123,7 +123,7 @@ const pr = defineSuite('pr', {
 
 const nightly = defineSuite('nightly', {
   trials: { count: 5, passK: 3 },
-  gate: passRate(0.8),
+  gate: passRate(0.6),
   agents: [cursor({ model: 'composer-2.5' }), claudeCode({ model: 'claude-sonnet-5-5' })],
   budget: { trials: 200, duration: '2h' },
 })

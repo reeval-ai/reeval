@@ -221,7 +221,7 @@ The summary adds a row per variant and a `vs baseline` column with the pass-rate
 
 ## 6. Graduate to a CI gate
 
-After the variant proves reliable, ship it: make `withSkill` the evaluation's environment and drop `compare`. Set the gate in the config, and choose the trial count for the agent you expect: at 5 trials, `passRate(0.8)` still fails an agent that truly passes 90% of trials about 8% of the time.
+After the variant proves reliable, ship it: make `withSkill` the evaluation's environment and drop `compare`. Set the gate in the config, with a bar well below the pass rate you expect, because a gate reads the observed rate with no interval.
 
 `evals/checkout.eval.ts`
 
@@ -269,11 +269,11 @@ export default defineConfig({
   judge: { model: 'typesafe-ai/jev-1.14.0' },
   explain: { model: 'anthropic/claude-sonnet-5-5' },
   timeout: '15m',
-  gate: passRate(0.8),
+  gate: passRate(0.6),
 })
 ```
 
-`passRate(0.8)` fails the run unless at least 4 of each cell's 5 trials pass. Wire the GitHub Action into your workflow so every pull request runs the evaluation, posts a Markdown diff (`reeval diff --md`) against the default branch's last run, and fails on a regression. Pushes to the default branch record the next baseline and also fail on a failed gate.
+`passRate(0.6)` fails the run unless at least 3 of each cell's 5 trials pass, so an agent that truly passes 90% of trials fails a cell less than 1% of the time. Wire the GitHub Action into your workflow so every pull request runs the evaluation, posts a Markdown diff (`reeval diff --md`) against the default branch's last run, and fails on a regression. Pushes to the default branch record the next baseline and also fail on a failed gate.
 
 `.github/workflows/evals.yml`
 

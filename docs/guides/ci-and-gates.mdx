@@ -41,7 +41,7 @@ import { hasFile, succeeded } from 'reeval/graders'
 export default defineEval({
   tags: ['smoke'],
   trials: 5,
-  gate: passRate(0.8),
+  gate: passRate(0.6),
   graders: [hasFile('src/routes/checkout.ts', /createCheckoutSession/), succeeded('typecheck')],
   async task(c) {
     await c.send('Add a Stripe checkout route to src/routes/checkout.ts.')
@@ -50,9 +50,9 @@ export default defineEval({
 })
 ```
 
-The `smoke` tag puts this evaluation in the `pr` suite below. Pass a list to require several gates at once. A list is an AND: `gate: [passRate(0.8), minLift(0.1)]`. `gate: false` reports without gating.
+The `smoke` tag puts this evaluation in the `pr` suite below. Pass a list to require several gates at once. A list is an AND: `gate: [passRate(0.6), minLift(0.1)]`. `gate: false` reports without gating.
 
-> **Good to know:** A gate compares each cell's observed pass rate with its bar, with no interval, and must hold in every cell. At 5 trials, `passRate(0.8)` fails an agent that truly passes 90% of trials 8% of the time per cell, and at 8 trials 19%, so set the bar below the rate you expect.
+> **Good to know:** A gate compares each cell's observed pass rate with its bar, with no interval, and must hold in every cell, so set the bar well below the rate you expect. At 5 trials, `passRate(0.6)` fails an agent that truly passes 90% of trials less than 1% of the time per cell, where `passRate(0.8)` fails it 8% of the time.
 
 ## Split pull request and nightly runs
 
@@ -75,9 +75,9 @@ export default defineConfig({
       gate: allPass(),
     }),
     defineSuite('nightly', {
-      trials: 8,
+      trials: 20,
       agents: [cursor({ model: 'composer-2.5' }), claudeCode({ model: 'claude-sonnet-5-5' })],
-      gate: passRate(0.8),
+      gate: passRate(0.7),
       budget: { duration: '2h' },
     }),
   ],
@@ -88,7 +88,7 @@ The `pr` suite runs one trial per cell and adds `allPass()`, so every evaluation
 
 On a pull request, the Action fails on a regression, not on a failed gate. With one trial per cell, a regression is often noise: for an agent that truly passes 90% of trials, each gated evaluation shows a false regression on about 9% of pull requests, and 10 of them on about 61%. Rerun a regression before you act on it.
 
-The `nightly` suite runs 8 trials and gates on `passRate(0.8)`. For an agent that truly passes 90% of trials, that bar fails a cell 19% of the time, so a nightly with 10 cells goes red on about 87% of nights with no real change. Lower the bar or raise `trials` to fit the rate you expect: at 10 trials, `passRate(0.7)` fails such a cell about 1% of the time.
+The `nightly` suite runs 20 trials and gates on `passRate(0.7)`, so with 10 cells of an agent that truly passes 90% of trials, it goes red on about 2% of nights with no real change.
 
 A suite narrows what runs and adds gates. It does not carry infrastructure settings such as the sandbox or egress policy, which stay in the config. A suite takes these fields:
 
