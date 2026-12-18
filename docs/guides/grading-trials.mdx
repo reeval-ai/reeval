@@ -106,7 +106,7 @@ export default defineEval({
 })
 ```
 
-> **Good to know:** A grader's identity includes its code. When you edit a grader, `reeval regrade` detects the change and scores the recorded trials again. At the default artifact level, passing trials keep no trajectory, so a grader that reads one skips them. See [Inspecting results](/guides/inspecting-results#score-recorded-trials-again).
+> **Good to know:** A grader's identity includes its code. When you edit a grader, `reeval regrade` detects the change and scores the recorded trials again. Under `history.artifacts: 'failures'` or `'none'`, passing trials usually keep no trajectory, so a grader that reads one skips them. See [Inspecting results](/guides/inspecting-results#score-recorded-trials-again).
 
 ## Grade with a judge
 

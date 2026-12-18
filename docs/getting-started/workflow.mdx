@@ -161,7 +161,7 @@ npx reeval explain
 
 `show` takes `--md` for Markdown or `--json` for the raw record, and `explain --context` prints the digest without calling a model.
 
-If you discover that a grader was too strict or missed an edge case, edit the grader and run `npx reeval regrade` to re-score the recorded trials without paying to run the coding agents again. A passing trial keeps no trajectory by default, so `regrade` re-scores it only for graders that read the diff, files, or commands, such as `succeeded()` and the `judge()` here. `regrade` reads only the history folder, and a local run isn't recorded by default, so record the run first:
+If you discover that a grader was too strict or missed an edge case, edit the grader and run `npx reeval regrade` to re-score the recorded trials without paying to run the coding agents again. `regrade` reads only the history folder, and a local run isn't recorded by default, so record the run first:
 
 `Terminal`
 

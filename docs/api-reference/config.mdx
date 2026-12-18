@@ -122,7 +122,7 @@ Import the factories from `reeval/gateway`.
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `store` | `local(options?) \| s3(options)` | `local()` | Where recorded runs are kept. |
-| `artifacts` | `'all' \| 'evidence' \| 'failures' \| 'none'` | `'evidence'` | Which trials keep their artifacts next to the run. The setup log and each `c.exec` log count as a trial's artifacts. Under `'evidence'`, a passing trial keeps its diff, captures, `c.exec` results, and final workspace, and drops its trajectory, setup log, check logs, and judge input. |
+| `artifacts` | `'all' \| 'evidence' \| 'failures' \| 'none'` | `'evidence'` | Which trials keep their artifacts next to the run. The setup log and each `c.exec` log count as a trial's artifacts. Under `'evidence'`, a passing trial keeps its trajectory, diff, captures, `c.exec` results, and final workspace, and drops its setup log, check logs, judge input, and ATIF export. Under `'failures'`, a passing trial keeps no trajectory unless its cell failed with no failed trial, such as on `minLift()`. Under `'none'`, no trial keeps one. |
 | `debug` | `'none' \| 'requests' \| 'all'` | `'none'` | The debug data uploaded with a run to a remote store: its gateway requests (`requests.ndjson`, which holds prompts and responses), or all of it (`debug.log` and `trace.ndjson` too). It is scanned for secrets first. A `local()` store takes `'none'` only. |
 | `archive` | `boolean` | `false` | Also writes each recorded run as one zip, `<runId>.zip`, beside its record. `local()` only. |
 | `debugArchive` | `boolean` | `false` | Also writes each recorded run's debug data as `.reeval/debug/<runId>.zip`. It is never committed with the history. `local()` only. |

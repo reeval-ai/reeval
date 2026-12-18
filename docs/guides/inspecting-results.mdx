@@ -161,7 +161,7 @@ has-file:src/routes/checkout.ts  4/8 → 4/8 passed
 trials                           4/8 → 4/8 passed
 ```
 
-At the default `history.artifacts: 'evidence'`, a passing trial keeps no trajectory. `regrade` skips such trials for a custom grader, a trajectory built-in such as `usedSkill` or `calledTool`, or a judge that reads the trajectory, and counts them under `can't be regraded`. So it can turn a recorded fail into a pass but not a recorded pass into a fail. Record with [`artifacts: 'all'`](/api-reference/config#history) to regrade every trial.
+At the default `history.artifacts: 'evidence'`, every trial keeps its trajectory, so `regrade` can turn a recorded pass into a fail as well as a fail into a pass. Under [`artifacts: 'failures'` or `'none'`](/api-reference/config#history), a passing trial usually keeps no trajectory: `regrade` skips it for a custom grader, a trajectory built-in such as `usedSkill` or `calledTool`, or a judge that reads the trajectory, and counts it under `can't be regraded`.
 
 By default `regrade` covers each evaluation's latest recorded run. Narrow it with `--grader <name>` or `--tag <tag>`, and widen it with `--since 30d`. `reeval show --regrades` lists a run's regrades, and `reeval diff` and `reeval history` read the regraded grades unless you pass `--original`.
 
