@@ -77,10 +77,10 @@ CLI with its own NDJSON stream; Antigravity for one that recovers data from disk
 7. **Feature fixtures**: the per-harness rows in `test/features.test.ts` (`perHarness`: rules,
    skills, image), a Docker fixture for its image, `inventory.ts` entries, then
    `pnpm features:matrix --write`.
-8. **Generated matrix**: `pnpm build && pnpm docs:gen` writes the harness matrix
-   (`scripts/harness-matrix.mjs`) from the catalog, the tool catalog and the contract row, and
-   fails when they disagree (for example `plugin.parts` against `pluginParts`). Docs beyond the
-   generated blocks follow AGENTS.md's docs rule.
+8. **Docs**: add the factory's row to `docs/api-reference/agents.mdx`. `pnpm build && pnpm docs:check`
+   (`harnessProblems` in `scripts/docs-drift.mjs`) checks the catalog against the contract row
+   (for example `plugin.parts` against `pluginParts`) and the page's row against the catalog's
+   credential, and fails when they disagree.
 
 ## Telemetry traps
 
@@ -108,4 +108,4 @@ signal `captured`.
 - [ ] An aborted turn keeps its parts and its usage.
 - [ ] The contract row and the core contract row pass on a real key; formats and captures are
       committed; `pnpm test:replay` and `pnpm --filter @reeval/agents test` pass key-free.
-- [ ] `pnpm docs:gen && pnpm docs:check`, `pnpm lint`, `typos`, `pnpm typecheck` pass.
+- [ ] `pnpm docs:check`, `pnpm lint`, `typos`, `pnpm typecheck` pass.

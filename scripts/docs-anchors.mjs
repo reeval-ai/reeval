@@ -1,4 +1,4 @@
-// Holds every internal docs link's #anchor to a heading on the page it points at. docs.mjs --check
+// Holds every internal docs link's #anchor to a heading on the page it points at. docs.mjs
 // calls it. The heading ids are docs.page's own: packages/mdx-bundler/src/markdown/headings.ts in
 // https://github.com/invertase/docs.page (extractHeadingNodes, slugifyHeading), copied here so a
 // slug differs only when docs.page changes its rules.

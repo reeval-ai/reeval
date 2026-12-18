@@ -11,7 +11,7 @@ typos
 pnpm typecheck
 pnpm build
 cd packages/reeval && node --test --experimental-strip-types --no-warnings test/<area>.test.ts && cd -
-pnpm docs:gen && pnpm docs:check
+pnpm docs:check && pnpm docs:test
 ```
 
 - After touching `src/contract/` or persisted shapes, run `pnpm --filter reeval schema:check` (put field docs in TypeScript TSDoc, not Zod `.describe()`).
@@ -36,7 +36,7 @@ Keep persisted shapes additive (optional or `READ_DEFAULTS`), update snapshots w
 ## Docs
 
 - Canonical terminology lives in `docs/glossary.mdx` and is enforced across `docs/` by Vale rules in `.vale/styles/Reeval/`.
-- Run `pnpm build && pnpm docs:check` after user-visible or docs changes. `pnpm docs:check` runs Vale (requires Vale `3.25.1` on `PATH` or `~/.local/bin`), TypeScript snippet compilation (`tsc --noEmit`), sidebar/anchor verification, retired-model checks, and public-boundary checks.
+- Run `pnpm build && pnpm docs:check` after user-visible or docs changes. `pnpm docs:check` runs Vale (requires Vale `3.25.1` on `PATH` or `~/.local/bin`), TypeScript snippet compilation (`tsc --noEmit`), sidebar/anchor verification, retired-model checks, public-boundary checks, and drift checks against the source (`scripts/docs-drift.mjs`). A command, flag, config key, action input or `REEVAL_*` variable left out of the docs on purpose goes in `UNDOCUMENTED` in `scripts/docs-drift-map.mjs` with a reason; `pnpm docs:test` proves each check still catches its drift.
 - Also run `npx -y @docs.page/cli@2.1.0 check --external-links warn` before opening a PR that touches `docs/` or `docs.json`.
 - Fit content to the page type: overview and concept pages say what and why, and name an identifier only when their own snippet shows it; guides carry procedures; API Reference carries identifiers, signatures, defaults, and options.
 - Choose a format by asking in order: does order matter (numbered list or `<Steps>`), is it reasoning or a trade-off (prose, or an H3 per point), is it navigation (link list or `CardGroup`), are 3+ items compared on 2+ attributes besides their name (table)? Otherwise use bullets with a bold or code term and a one-sentence definition. Keep items parallel in grammar and punctuation.
