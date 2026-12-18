@@ -36,7 +36,7 @@ Each `*.eval.ts` file exports a single `defineEval` call. The file path becomes 
 ```ts
 import { defineEnvironment, defineEval } from 'reeval'
 import { claudeCode, cursor } from 'reeval/agent'
-import { hasFile, succeeded, usedSkill } from 'reeval/graders'
+import { hasFile, judge, succeeded, usedSkill } from 'reeval/graders'
 
 const base = defineEnvironment('baseline', ({ git }) => ({
   workspace: git('github:acme/billing-starter', { ref: 'v1.4.0' }),
@@ -64,9 +64,14 @@ export default defineEval({
     hasFile('src/routes/checkout.ts'),
     succeeded('pnpm test'),
     usedSkill('acme-billing'),
+    judge('Does the checkout route use the Stripe SDK instead of raw fetch calls?', {
+      inputs: { diff: true },
+    }),
   ],
 })
 ```
+
+The `judge()` grader asks the judge model, set with `judge: { model }` in `reeval.config.ts`, a yes-or-no question about the diff, and the model's provider needs its API key on your machine. See [Graders](/api-reference/graders#judge).
 
 > **Good to know:** `compare` does not layer `variants` onto `baseline`. Call `base.extend(...)` so variants inherit the baseline workspace, setup steps, and environment variables before adding the change under test.
 
