@@ -3,13 +3,13 @@ title: Egress and brokering
 description: How reeval's egress gateway controls what a sandbox can reach in each trial phase, and how brokered secrets keep real credentials out of the container.
 ---
 
-Egress is the network traffic a sandbox sends out. `reeval` runs every Docker trial behind an egress gateway on the host, so the agent's code cannot reach the network except through it, and the gateway can record traffic, enforce an allowlist, and add real credentials to requests the container never holds.
+Egress is the network traffic a sandbox sends out. `reeval` runs every Docker or Podman trial behind an egress gateway on the host, so the agent's code cannot reach the network except through it, and the gateway can record traffic, enforce an allowlist, and add real credentials to requests the container never holds.
 
 ## How it works
 
 ### The egress gateway
 
-For a Docker sandbox, `reeval` starts a gateway on the host. The container gets proxy variables (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, and the system CA bundle variables), and a small forwarder inside the sandbox relays proxy traffic to the host. The host proxy decrypts HTTPS with a certificate authority made for that one gateway. The container trusts the authority's certificate, and its private key exists only in the memory of the `reeval` process.
+For a Docker or Podman sandbox, `reeval` starts a gateway on the host. The container gets proxy variables (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, and the system CA bundle variables), and a small forwarder inside the sandbox relays proxy traffic to the host. The host proxy decrypts HTTPS with a certificate authority made for that one gateway. The container trusts the authority's certificate, and its private key exists only in the memory of the `reeval` process.
 
 ```text
 sandbox container (detached from every network)
@@ -25,7 +25,7 @@ sandbox container (detached from every network)
                                           the internet
 ```
 
-Under every policy except `'allow-all'`, `reeval` detaches the container from all Docker networks, so the gateway is its only way out. Traffic from a client that ignores the proxy, such as a database driver or SSH, has no route and fails.
+Under every policy except `'allow-all'`, `reeval` detaches the container from all of its networks, so the gateway is its only way out. Traffic from a client that ignores the proxy, such as a database driver or SSH, has no route and fails.
 
 ### Egress policies
 
@@ -40,7 +40,7 @@ The `egress` option takes one of four policies:
 
 Under `{ allow }` and `'deny-all'`, `reeval` adds the automatic hosts, which the trial cannot work without: the harness's own API hosts, the `hosts` of every brokered secret, and the hosts of remote MCP servers. Any other request gets a 403 refusal and the trial goes on, and the refused hosts appear in the trial's record. To keep package installs working, spread `DEFAULT_EGRESS_ALLOW`, which `reeval` exports and which lists the npm and PyPI registries and GitHub, into your list: `{ allow: [...DEFAULT_EGRESS_ALLOW, 'api.stripe.com'] }`.
 
-> **Warning:** `'allow-all'` removes the network boundary. The container keeps its Docker networks, so traffic that ignores the proxy goes out directly, unfiltered and unrecorded, and on a cloud VM or CI runner it can reach the cloud metadata service. Use it only for a trial that needs raw TCP or UDP.
+> **Warning:** `'allow-all'` removes the network boundary. The container stays on its networks, so traffic that ignores the proxy goes out directly, unfiltered and unrecorded, and on a cloud VM or CI runner it can reach the cloud metadata service. Use it only for a trial that needs raw TCP or UDP.
 
 Some addresses are unreachable whatever the policy. Loopback and link-local addresses, which include the cloud metadata service at `169.254.169.254`, are always refused. Private, carrier-grade NAT, multicast, and unique-local ranges are refused too, unless an allowlist lists the address itself. A `*.` pattern cannot resolve into a private address, and a name that is not on the allowlist is never resolved at all, because a DNS lookup alone can carry data out.
 
@@ -122,7 +122,7 @@ export default defineConfig({
 - **`'proxy'` is a recording boundary, not an allowlist.** Any host is reachable over HTTP(S). To stop an agent from exfiltrating data to arbitrary hosts, use `{ allow: [...] }` or `'deny-all'` for the agent phase.
 - **`'deny-all'` still allows the automatic hosts.** The harness has to reach its model provider, so its hosts, your brokered hosts, and your MCP servers stay reachable. The trial's plan lists them.
 - **`'allow-all'` removes the boundary.** The container keeps its networks, so anything that ignores the proxy goes out directly, unfiltered and unrecorded. On a cloud VM or CI runner, the sandbox can reach the cloud metadata service and the host's network. Use it for a trial that needs raw TCP or UDP, such as a database driver, and nothing else.
-- **Brokering needs the Docker gateway.** `fakeSandbox()` and `host()` run no gateway, so they cannot broker a secret, and a provider that cannot enforce a policy refuses a trial that needs it instead of running it unprotected.
+- **Brokering needs an egress gateway.** `fakeSandbox()` and `host()` run no gateway, so they cannot broker a secret, and a provider that cannot enforce a policy refuses a trial that needs it instead of running it unprotected.
 - **Brokering protects the value, not the capability.** While the agent runs, it can still make authorized requests to a listed host, with the real key added by the gateway. List only the hosts the agent needs.
 - **Clients must honor the proxy.** Node's built-in `fetch`, `curl`, `git`, and `requests` do once `reeval` sets the environment. A client with its own trust store or its own network stack needs the proxy and CA settings applied.
 
