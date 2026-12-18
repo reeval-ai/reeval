@@ -8,7 +8,10 @@
 // reach: the child gets no key from the environment, an empty home directory and `CI`, so reeval
 // loads no saved key or sign-in for it, but its code could still read a file by its path.
 //
-// Usage: node evals/dogfood/scripts/check-evals.mjs [run id]    (default: the latest run)
+// Usage: node evals/dogfood/scripts/check-evals.mjs [run id] [--runs <dir>] [--json <file>]
+//   run id   default: the latest run
+//   --runs   the folder of runs, default evals/dogfood/.reeval/runs; CI passes the recorded copy
+//   --json   also write each trial's result, for report.mjs
 // Needs `pnpm build`. Exits 1 when an eval can't tell the two apart, or there is nothing to check.
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
@@ -23,11 +26,11 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, posix, relative, resolve } from 'node:path'
+import { dirname, join, posix, relative, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
 
 const DOGFOOD = resolve(import.meta.dirname, '..')
 const REEVAL = resolve(DOGFOOD, '../../packages/reeval')
-const RUNS = join(DOGFOOD, '.reeval/runs')
 // Matches the `!reeval.config.*` that environments copying the workspace leave out.
 const PROBE = 'reeval.config.dogfood-probe.ts'
 const KEPT_ENV = ['PATH', 'TMPDIR']
@@ -178,11 +181,20 @@ function check(trial, workspace, published) {
       nothing.outcomes.every((o) => o === 'fail') &&
       solved.outcomes.includes('pass'),
     why: `nothing done: ${show(nothing)}; solution: ${show(solved)}`,
-    details: [...solved.reasons, nothing.log, solved.log],
+    reasons: [
+      ...nothing.reasons.map((r) => `nothing done: ${r}`),
+      ...solved.reasons.map((r) => `solution: ${r}`),
+    ],
+    logs: [nothing.log, solved.log],
   }
 }
 
-const id = process.argv[2] ?? (existsSync(RUNS) ? dirs(RUNS).at(-1) : undefined)
+const { values: options, positionals } = parseArgs({
+  allowPositionals: true,
+  options: { runs: { type: 'string' }, json: { type: 'string' } },
+})
+const RUNS = resolve(options.runs ?? join(DOGFOOD, '.reeval/runs'))
+const id = positionals[0] ?? (existsSync(RUNS) ? dirs(RUNS).at(-1) : undefined)
 if (!id || !existsSync(join(RUNS, id))) {
   console.error(`no run ${id ?? ''} in ${RUNS}`)
   process.exit(1)
@@ -209,19 +221,27 @@ const childEnv = {
   DOCKER_HOST: dockerHost,
 }
 console.log(`${id}\nworkspaces and logs: ${out}`)
-let checked = 0
-let bad = 0
-for (const evalDir of dirs(join(RUNS, id)))
-  for (const cell of dirs(join(RUNS, id, evalDir)).filter((name) => name !== 'questions'))
-    for (const n of dirs(join(RUNS, id, evalDir, cell))) {
-      const trial = join(RUNS, id, evalDir, cell, n)
-      if (!existsSync(join(trial, 'workspace.tar.gz'))) continue
-      const name = `${evalDir.replace(/-[0-9a-f]{6}$/, '')}-${n}`
-      const { ok, why, details } = check(trial, join(out, evalDir, cell, n), published)
-      checked++
-      if (!ok) bad++
-      console.log(`${ok ? 'ok  ' : 'BAD '} ${name.padEnd(10)} ${why}`)
-      if (!ok && details) console.log(details.map((line) => `       ${line}`).join('\n'))
-    }
-console.log(`${checked - bad}/${checked} evals tell a solution from no work`)
-process.exit(checked > 0 && bad === 0 ? 0 : 1)
+const record = JSON.parse(readFileSync(join(RUNS, `${id}.json`), 'utf8'))
+const results = []
+// From the record, so a trial that kept no workspace counts as a failure.
+for (const { id: evalId, trials } of record.evals)
+  for (const t of trials) {
+    const archive = t.finalState?.files?.workspace?.path
+    const name = `${evalId}-${t.n}`
+    const { ok, why, reasons, logs } = archive
+      ? check(join(RUNS, id, dirname(archive)), join(out, dirname(archive)), published)
+      : { ok: false, why: `no workspace.tar.gz: the trial ended in ${t.outcome}` }
+    results.push({
+      eval: evalId,
+      trial: t.n,
+      graders: t.outcome === 'pass',
+      ok,
+      why: [why, ...(ok ? [] : (reasons ?? []))].join('\n'),
+    })
+    console.log(`${ok ? 'ok  ' : 'BAD '} ${name.padEnd(10)} ${why}`)
+    if (!ok && logs) console.log([...reasons, ...logs].map((line) => `       ${line}`).join('\n'))
+  }
+const good = results.filter((r) => r.ok).length
+console.log(`${good}/${results.length} evals tell a solution from no work`)
+if (options.json) writeFileSync(options.json, JSON.stringify({ runId: id, results }, null, 2))
+process.exit(results.length > 0 && good === results.length ? 0 : 1)
