@@ -1,11 +1,12 @@
 // Documentation verifier for reeval (`pnpm docs:check` and `pnpm docs:gen`).
 //
-// Runs five checks over docs/ and docs.json:
+// Runs six checks over docs/ and docs.json:
 //   1. Vale style and Glossary terminology lint (`node .vale/lint.mjs`)
 //   2. TypeScript compilation of fenced `ts`/`tsx` snippets against built workspace `reeval` types
 //   3. Sidebar completeness and redirect target integrity in `docs.json`
 //   4. Internal links and `#anchor` verification (`scripts/docs-anchors.mjs`)
 //   5. Retired Anthropic model IDs (`scripts/retired-models.mjs`) and public-boundary checks
+//   6. List length, density and nesting limits (`scripts/docs-lists.mjs`)
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -20,6 +21,7 @@ import os from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { anchorProblems } from './docs-anchors.mjs'
+import { listProblems } from './docs-lists.mjs'
 import { retiredModelProblems } from './retired-models.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -297,6 +299,7 @@ const problems = [
   ...sidebarProblems(docsJson, mdxFiles),
   ...anchorProblems({ root, docsDir }),
   ...boundaryProblems(mdxFiles),
+  ...listProblems(root, mdxFiles),
   ...retiredModelProblems(root),
   ...typecheckSnippets(mdxFiles),
   ...runVale(),
@@ -308,5 +311,5 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `docs:check passed (${mdxFiles.length} page(s): sidebar, anchors, boundary, models, TypeScript snippets, Vale).`,
+  `docs:check passed (${mdxFiles.length} page(s): sidebar, anchors, boundary, lists, models, TypeScript snippets, Vale).`,
 )
