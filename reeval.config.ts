@@ -4,7 +4,7 @@ import { defineConfig } from 'reeval'
 import { cursor } from 'reeval/agent'
 
 export default defineConfig({
-  // evals/dogfood fetches private acme and limits the agent's egress, so only its own config runs it.
+  // evals/dogfood fetches acme and limits the agent's egress, so only its own config runs it.
   include: ['evals/*/*.eval.ts', '!evals/dogfood/**'],
   agents: cursor({ model: 'composer-2.5', params: { fast: 'false' } }),
   judge: { model: 'google/gemini-3.8-flash' },
