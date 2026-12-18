@@ -27,8 +27,8 @@
     "knip": "knip --no-progress",
     "images": "node scripts/sandbox-images.mjs",
     "smoke:real": "bash scripts/real-smoke.sh",
-    "docs:gen": "node --experimental-strip-types --no-warnings scripts/docs.mjs",
-    "docs:check": "node --experimental-strip-types --no-warnings scripts/docs.mjs --check"
+    "docs:check": "node --experimental-strip-types --no-warnings scripts/docs.mjs",
+    "docs:test": "node --test --experimental-strip-types --no-warnings scripts/docs-drift.test.mjs"
   },
   "devDependencies": {
     "@bcoe/v8-coverage": "1.0.2",
