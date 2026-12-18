@@ -1,0 +1,134 @@
+---
+title: Configuring environments
+description: Define the code, files, rules, skills, and tools an agent starts with, and extend them into variants.
+---
+
+An [environment](/glossary#environment) is the product under test: the code, files, rules, skills, and MCP servers an agent finds in its sandbox when a trial starts. Define it once with `defineEnvironment`, then reuse and extend it across evaluations.
+
+## Prerequisites
+
+Docker running locally for the default sandbox. See [Sandboxes and secrets](/guides/sandboxes-and-secrets) to change it.
+
+## Default behavior
+
+An evaluation with no environment runs against an empty workspace. Name an environment to give the agent a starting point. Each trial gets a fresh copy, so one trial never sees another's files.
+
+## Define an environment
+
+Start from a repository with the `git` helper. The callback form of `defineEnvironment` hands you the typed helpers (`git`, `file`, `directory`, `skill`, `mcp`, and `secret`).
+
+`evals/environments.ts`
+
+```ts
+import { defineEnvironment } from 'reeval'
+
+export const billingStarter = defineEnvironment('billing-starter', ({ git }) => ({
+  workspace: git('github:acme/billing-starter', { ref: 'v1.4.0' }),
+  setup: ['pnpm install --frozen-lockfile'],
+}))
+```
+
+`workspace` is the code the trial starts as. `setup` runs shell commands in every trial before the agent starts, outside the evaluation's timeout. Put dependency installs there so the agent's time goes to the task.
+
+Use the environment from an evaluation:
+
+`evals/checkout.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { succeeded } from 'reeval/graders'
+import { billingStarter } from './environments.ts'
+
+export default defineEval({
+  environment: billingStarter,
+  graders: [succeeded('build')],
+  async task(c) {
+    await c.send('Add a Stripe checkout route to src/routes/checkout.ts.')
+    await c.exec('pnpm build', { label: 'build' })
+  },
+})
+```
+
+> **Good to know:** `git` takes `ref` (a branch, tag, or commit SHA), `path` (a subdirectory that becomes the workspace), `init` (give the workspace a fresh `.git`) and `token` (the name of a host variable that holds a fetch token). Pin `ref` to a tag or commit SHA: a branch name moves, so `reeval` warns that results are not comparable over time.
+
+## Add files and rules
+
+`files` writes files into the workspace before the agent starts. A value is a string or a file read from the host with the `file` helper. `rules` writes project instructions where the agent reads them: `AGENTS.md`, or `CLAUDE.md` for Claude Code.
+
+`evals/environments.ts`
+
+```ts
+import { defineEnvironment } from 'reeval'
+
+export const withRules = defineEnvironment('with-rules', ({ file }) => ({
+  files: { '.env.example': 'STRIPE_TEST_KEY=\n' },
+  rules: file('../fixtures/AGENTS.md'),
+}))
+```
+
+Relative host paths resolve from the file that calls the helper, so `../fixtures/AGENTS.md` is `fixtures/AGENTS.md` at the project root. Use `directory('./fixtures', { into: 'app' })` to copy a whole folder.
+
+## Add skills and MCP servers
+
+`skills` places agent skills (a directory with a `SKILL.md`). `mcp` gives the agent MCP servers by name.
+
+`evals/environments.ts`
+
+```ts
+import { defineEnvironment } from 'reeval'
+
+export const fullStack = defineEnvironment('full-stack', ({ git, skill, mcp }) => ({
+  workspace: git('github:acme/billing-starter', { ref: 'v1.4.0' }),
+  skills: [
+    skill.local('../skills/acme-billing'),
+    skill.git('github:acme/agent-skills', { ref: 'v0.3.0', path: 'skills/stripe' }),
+  ],
+  mcp: {
+    docs: mcp.http('https://docs.acme.dev/mcp'),
+    billing: mcp.stdio('npx', ['-y', '@acme/billing-mcp']),
+  },
+}))
+```
+
+`skill.local` takes a directory with a `SKILL.md`, or a directory of them, relative to the calling file. `skill.git`, `skill.registry`, `skill.npm`, and `skill.inline` pull skills from other places. Keep a skill pinned (a `ref`, a `version`, or an exact package spec) so a run measures the skill you meant.
+
+## Extend an environment into variants
+
+`.extend(name, spec)` makes a child environment that inherits everything from its parent and changes only what it sets. This is how you measure one change at a time.
+
+`evals/environments.ts`
+
+```ts
+import { defineEnvironment } from 'reeval'
+
+export const baseline = defineEnvironment('baseline', ({ git }) => ({
+  workspace: git('github:acme/billing-starter', { ref: 'v1.4.0' }),
+  setup: ['pnpm install --frozen-lockfile'],
+}))
+
+export const withSkill = baseline.extend('with-skill', ({ skill }) => ({
+  skills: [skill.local('../skills/acme-billing')],
+}))
+
+export const withDocs = baseline.extend('with-docs', {
+  files: { 'docs/BILLING.md': '# Billing\n\nCall createCheckoutSession() to start a checkout.\n' },
+})
+```
+
+A child merges with its parent field by field:
+
+| Field | Merge behavior |
+| --- | --- |
+| `files`, `skills`, `mcp` | Merge by path or name. A child entry with the same path or name replaces the parent's. |
+| `setup` | Steps run in order: the parent's, then the child's. |
+| `env` | Merges by variable name, with the child's value winning. |
+| `rules`, `workspace`, `sandbox` | Replaced when the child sets them. |
+| `egress` | Replaced phase by phase: a plain policy replaces both phases, and `{ agent }` keeps the parent's `setup` policy. |
+
+> **Good to know:** `compare` does not layer environments. Each of `baseline` and the variants runs as its own environment, so share setup through `extend` instead. See [Comparing variants](/guides/comparing-variants).
+
+## Next steps
+
+- [Run trials in a sandbox with secrets](/guides/sandboxes-and-secrets) and restrict network access.
+- [Compare variants](/guides/comparing-variants) to measure what one change does.
+- Read the [`defineEnvironment` reference](/api-reference/define-environment) for every field.

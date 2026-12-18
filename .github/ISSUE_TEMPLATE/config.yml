@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Documentation
-    url: https://docs.reeval.ai/overview
-    about: Read the guides, recipes, and reference documentation.
+    url: https://docs.reeval.ai/getting-started/overview
+    about: Read the guides and API reference.

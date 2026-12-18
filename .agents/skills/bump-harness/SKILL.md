@@ -91,8 +91,8 @@ then names one cause.
    Run a [telemetry audit](../telemetry-audit/SKILL.md) on the new version for any signal the
    release notes touch, and update the row's cells (then
    `REEVAL_UPDATE_SNAPSHOTS=1 node --test --experimental-strip-types --no-warnings test/contract-telemetry.test.ts`).
-7. **Finish** with AGENTS.md's "Before you finish" block, including `pnpm docs:gen` (the harness
-   matrix and versions in generated blocks) and `pnpm docs:check`.
+7. **Finish** with AGENTS.md's "Before you finish" block, including `pnpm docs:check`, which
+   checks the catalog against the contract rows.
 
 ## Traps
 

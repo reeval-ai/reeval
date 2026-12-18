@@ -1,0 +1,407 @@
+---
+title: CLI
+description: The reeval commands for creating a project, running evaluations, and reading, comparing, and re-scoring runs, plus the exit codes and the GitHub Action inputs.
+---
+
+The `reeval` CLI creates a project, runs [evaluations](/glossary#evaluation), and reads what they recorded. Most commands work from the nearest `reeval.config.ts`, found in the current directory or a directory above it.
+
+## Basic usage
+
+`Terminal`
+
+```bash
+npx reeval init
+npx reeval doctor
+npx reeval run
+npx reeval show
+```
+
+`reeval --help` lists every command, and `reeval <command> --help` lists a command's options.
+
+### Global options
+
+| Option | Description |
+| --- | --- |
+| `--config <path>` | The config file. Default: the nearest `reeval.config.ts`. |
+| `-h`, `--help` | Show help. |
+| `--version` | Print the version. |
+
+### Run references
+
+A command that takes a run accepts `latest`, `latest~N`, a run id or its prefix, or a git SHA prefix.
+
+> **Good to know:** A command that reads history pulls the history store first. `--offline` reads the local copy without pulling.
+
+## `reeval init`
+
+`reeval init [dir]` creates a `reeval` project in `dir`, which defaults to the current directory.
+
+| Option | Description |
+| --- | --- |
+| `--agent <name>` | The agent: `cursor`, `claude-code`, `antigravity`, `opencode`, `goose`, `pi`, `codex`, `fx`, or `grok-build`. Default: `cursor`. |
+| `-y`, `--yes` | Accept all defaults without prompting. |
+| `--bare` | Write only `reeval.config.ts`, `.gitignore`, and `package.json`. |
+| `--force` | Overwrite an existing `reeval.config.ts`. |
+| `--dry-run` | Show what would be written. |
+| `--no-install` | Skip installing dependencies. |
+
+`reeval init hello-world [dir]` creates a minimal starter. It takes `--agent`, `--force`, `--dry-run`, and `--no-install`, and its default agent is `claude-code`.
+
+## `reeval doctor`
+
+`reeval doctor` checks your setup and prints fixes. It exits `0` when no check fails and `1` when one does. A warning, such as a missing `explain` model key, does not fail it.
+
+| Option | Description |
+| --- | --- |
+| `--online` | Also test each API key with a live request. |
+| `--json` | Output as JSON. |
+
+## `reeval report`
+
+`reeval report [run]` collects a redacted bug report about the newest command and a run, the latest by default. The report holds versions, the `reeval doctor` result, the config's shape, the run's failures, and the debug logs behind them. It reads local files only, and nothing is uploaded until you pass `--issue`.
+
+| Option | Description |
+| --- | --- |
+| `--out <dir\|file>` | Where to write `report.md`, `report.json`, and the logs. Default: `.reeval/reports`. |
+| `--json` | Print the report as JSON instead. |
+| `--last` | Report the newest command that failed. |
+| `--issue` | Open a GitHub issue with the report, through `gh` when it is installed or a pre-filled link. |
+| `-y`, `--yes` | File the issue without prompting. |
+
+After a crash or an infrastructure error, `reeval` prints a hint that names this command. `REEVAL_NO_REPORT_HINT=1` hides it.
+
+## `reeval run`
+
+`reeval run [filter...]` runs the evaluations that match each `filter`, by path, name, or cell. It plans the run, runs the trials, grades them, and writes the run. Its [exit code](#exit-codes) is `1` when a gate fails.
+
+| Option | Description |
+| --- | --- |
+| `-s`, `--suite <name>` | The suite from `reeval.config.ts`. Default: the config's `defaultSuite`. |
+| `--no-suite` | Run without any suite, bypassing `defaultSuite` and `REEVAL_SUITE`. |
+| `--dry-run` | Show the plan without running. |
+| `--json` | Print results as JSON on stdout. |
+| `--force` | Run even when the plan is over `budget.trials`. |
+| `--trials <n>` | Trials per cell. It overrides every level. |
+| `--concurrency <n>` | Trials at once. Default: `min(8, cpus, floor(memoryBytes / 1e9))`, at least `1`. See [Execution model](/architecture/execution-model#scheduling-trials). |
+| `--registry <prefix>` | A registry to pull sandbox images from before building. Without it, `reeval` pulls its published image for each harness from `ghcr.io/reeval-ai/sandbox`, unless `REEVAL_DEFAULT_REGISTRY=none`. |
+| `--tag <tag>` | Only evaluations with this tag. `!tag` excludes. Repeatable. |
+| `--trait <key=value>` | Only cells with this environment trait. Repeatable. |
+| `--cell <key>` | Only this cell key or `cell#n` trial id. Repeatable. |
+| `--oracle [name]` | Run [oracles](/glossary#oracle) instead of agents: all of them, or one by name. |
+| `--record` | Also record the run to the history folder. |
+| `--resume [ref]` | Resume a stopped or interrupted run. Default: the newest. |
+| `--retry-errors [ref]` | Run a finished run's infrastructure errors again. Default: the newest. |
+| `--ui <mode>` | The output: `plain` or `agent`. Default: `auto`, which picks `agent` under a coding agent and `plain` otherwise. |
+| `--log-order <order>` | `stream` or `grouped`. Default: `grouped` in CI, else `stream`. |
+| `--log-prefix <prefix>` | The detail line prefix: `task` or `none`. Default: `task`. |
+| `--output-logs <level>` | The detail lines to print: `full`, `errors-only`, or `none`. Default: `none`. |
+| `-v`, `--verbose` | Print each trial's trace. |
+| `-vv` | Also print raw payloads and keep every trace. |
+| `-d`, `--detach` | Run in the background. `reeval attach` follows it. |
+| `--allow-host` | Allow unisolated [`host()`](/api-reference/sandboxes#host) sandboxes to run on this machine. |
+
+Examples:
+
+`Terminal`
+
+```bash
+npx reeval run                          # every evaluation, with the default suite
+npx reeval run hello --trials 3         # one evaluation, three trials per cell
+npx reeval run -s nightly --record      # a named suite, recorded to history
+npx reeval run --dry-run --json         # the plan as JSON
+```
+
+`REEVAL_SUITE` names a suite, `REEVAL_CONCURRENCY` sets the concurrency, and `REEVAL_ALLOW_HOST_SANDBOX=1` allows `host()`. `REEVAL_UI`, `REEVAL_LOG_ORDER`, `REEVAL_LOG_PREFIX`, and `REEVAL_OUTPUT_LOGS` set the four output options for every command, so CI can set them once, and a flag wins over its variable.
+
+## `reeval attach`
+
+`reeval attach [run|file|url]` follows a run's output. Without an argument, it follows the run in progress. It exits with the run's exit code.
+
+It takes the same `--ui`, `--log-order`, `--log-prefix`, and `--output-logs` options as `reeval run`.
+
+## `reeval show`
+
+`reeval show [run]` shows a run.
+
+| Option | Description |
+| --- | --- |
+| `--md` | Output as Markdown. |
+| `--json` | Output the record as JSON. |
+| `--trace` | Write a Perfetto trace of the run. |
+| `--out <file>` | The trace output file. Default: `.reeval/traces/<run>.json`. |
+| `--original` | Show grades as recorded, without regrades. |
+| `--regrades` | List the run's regrades. |
+| `--offline` | Read the history store's local copy without pulling. |
+| `--all-branches` | Include every branch's runs, not only `HEAD`'s. |
+| `-s`, `--suite <name>` | The suite whose history store to use. |
+
+## `reeval diff`
+
+`reeval diff [base] [head]` compares two runs. The default `base` is the nearest recorded ancestor.
+
+| Option | Description |
+| --- | --- |
+| `--md` | Output as Markdown. |
+| `--json` | Output as JSON. |
+| `--fail-on-regression` | Exit `1` on a regression. |
+| `-v`, `--verbose` | Also show lift, effort, and variant comparisons. |
+| `--original` | Diff grades as recorded, without regrades. |
+| `--offline` | Read the history store's local copy without pulling. |
+| `--all-branches` | Include every branch's runs, not only `HEAD`'s. |
+| `-s`, `--suite <name>` | The suite whose history store to use. |
+
+> **Good to know:** `reeval diff` needs full git history to find its base, so a CI checkout needs `fetch-depth: 0`. The action does this when `setup` is on.
+
+## `reeval history`
+
+`reeval history [filter]` shows pass and fail per evaluation over recent runs.
+
+| Option | Description |
+| --- | --- |
+| `--limit <n>` | The number of runs to show. |
+| `--all` | Include unrecorded runs. |
+| `--json` | Output as JSON. |
+| `--original` | Show grades as recorded, without regrades. |
+| `--offline` | Read the history store's local copy without pulling. |
+| `--all-branches` | Include every branch's runs, not only `HEAD`'s. |
+| `-s`, `--suite <name>` | The suite whose history store to use. |
+
+## `reeval regrade`
+
+`reeval regrade [filter...]` grades recorded trials again with today's [graders](/api-reference/graders), without running an agent. By default it regrades each evaluation's latest run.
+
+| Option | Description |
+| --- | --- |
+| `--tag <tag>` | Only evaluations with this tag. `!tag` excludes. Repeatable. |
+| `--grader <name>` | Only this grader. Repeatable. |
+| `--since <duration>` | Every recorded run in the last duration, such as `30d`. |
+| `--at <ref>` | The runs at a git ref: a tag, a branch, or a SHA. |
+| `--questions` | Run the evaluations' questions again against the regraded results. |
+| `--dry-run` | Show the plan without regrading. |
+| `-y`, `--yes` | Regrade without asking. |
+| `-s`, `--suite <name>` | The suite whose graders and history to use. |
+| `--all-branches` | Include every branch's runs, not only `HEAD`'s. |
+
+## `reeval record`
+
+`reeval record [run...]` copies runs to the history folder. The default is the latest run.
+
+| Option | Description |
+| --- | --- |
+| `--artifacts <level>` | The artifacts to include: `all`, `evidence`, `failures`, or `none`. |
+| `--allow-incomplete` | Allow an incomplete run with `--artifacts`. |
+| `--skip-secret-scan` | Record despite secret scan findings. |
+| `-s`, `--suite <name>` | The suite whose history store to use. |
+
+> **Good to know:** `reeval run` writes each run to `.reeval/runs`, where `show`, `diff`, and `explain` find it. `reeval record`, `--record`, or the config's `record` option copies it to the history folder, which `regrade` and `history` read. `history --all` also lists unrecorded runs.
+
+## `reeval checkout`
+
+`reeval checkout [run] [dir]` checks out the code a run evaluated as a git worktree, so you can inspect or rerun it. The default `dir` is `.reeval/checkouts/<run>`.
+
+| Option | Description |
+| --- | --- |
+| `--offline` | Read the history store's local copy without pulling. |
+| `--all-branches` | Include every branch's runs, not only `HEAD`'s. |
+| `-s`, `--suite <name>` | The suite whose history store to use. |
+
+`Terminal`
+
+```bash
+npx reeval checkout latest ../checkout-run
+```
+
+## `reeval export`
+
+`reeval export [run]` writes a run's archive as a zip. With `--format`, it writes each trial in that format instead.
+
+| Option | Description |
+| --- | --- |
+| `--format <name>` | The format: `atif`, an ATIF trajectory per trial. |
+| `--out <path>` | The zip, or the directory for `--format`. It defaults to `<run>.zip`, or `<run>.<format>` with `--format`. |
+| `--offline` | Read the history store's local copy without pulling. |
+| `--all-branches` | Include every branch's runs, not only `HEAD`'s. |
+| `-s`, `--suite <name>` | The suite whose history store to use. |
+
+## `reeval sync`
+
+`reeval sync` uploads the recorded runs that have not reached a remote [history store](/api-reference/config#history) yet, then pulls the runs recorded elsewhere. With a local store, it has nothing to sync.
+
+| Option | Description |
+| --- | --- |
+| `--push-only` | Upload without pulling. |
+| `--debug` | Also download the debug data of the runs you name. Default: the latest. |
+| `-s`, `--suite <name>` | The suite whose history store to use. |
+
+## `reeval explain`
+
+`reeval explain [run]` explains a run with a language model. The model comes from the config's [`explain`](/api-reference/config#explain) option, else the judge's model unless it is a `typesafe-ai/*` model. The model's provider reads its own key, such as `GOOGLE_GENERATIVE_AI_API_KEY` for the `google/gemini-3.8-flash` that `init` sets.
+
+| Option | Description |
+| --- | --- |
+| `--vs <run>` | The run to compare with, or `none`. Default: the nearest recorded ancestor. |
+| `--eval <filter>` | Only matching evaluations. |
+| `--save` | Save the explanation to the run's history folder. |
+| `--context` | Print the digest for your own agent, without calling a model. |
+| `--dry-run` | Show the digest size and the cache key. |
+| `--json` | Output as JSON. |
+| `--md` | Output as Markdown. |
+| `--no-cache` | Call the model even when the answer is cached. |
+| `--offline` | Read the history store's local copy without pulling. |
+| `--all-branches` | Include every branch's runs, not only `HEAD`'s. |
+| `-s`, `--suite <name>` | The suite whose history store to use. |
+
+## `reeval query`
+
+`reeval query [sql | view]` runs one SQL statement, or a named view, over the recorded runs. Without an argument, it lists the views and tables, and a bare view name selects all of its rows.
+
+| Option | Description |
+| --- | --- |
+| `--run <id>` | Bind a run id, or `last`, to `:run` in the statement. |
+| `--json` | Output as JSON. |
+| `--schema` | List every table and column. |
+| `--rebuild` | Rebuild the history database. |
+| `--offline` | Read the history store's local copy without pulling. |
+| `-s`, `--suite <name>` | The suite whose history store to use. |
+
+`Terminal`
+
+```bash
+npx reeval query failing_trials --run last
+npx reeval query "SELECT eval_key, label, verdict FROM check_discrimination"
+```
+
+## `reeval mcp`
+
+`reeval mcp` serves the run history as read-only MCP tools, over stdio for an MCP client to start.
+
+| Option | Description |
+| --- | --- |
+| `--http` | Serve over HTTP at `/mcp` instead. |
+| `--port <n>` | The HTTP port. Default: `4986`. |
+| `--host <addr>` | The HTTP address to listen on. Default: `127.0.0.1`. |
+| `--token <value>` | Require this bearer token with `--http`. `REEVAL_MCP_TOKEN` sets it too. |
+| `--offline` | Read the history store's local copy without pulling. |
+| `--all-branches` | Include every branch's runs, not only `HEAD`'s. |
+| `-s`, `--suite <name>` | The suite whose history store to use. |
+
+## `reeval clean`
+
+`reeval clean` removes local debug data, snapshots, and event streams.
+
+| Option | Description |
+| --- | --- |
+| `--keep <n>` | Keep the newest `n` runs' data. Default: `0`. |
+| `--images` | Also remove unused images that `reeval` built. |
+| `--staging` | Also remove stopped runs' staging. |
+
+## `reeval image build`
+
+`reeval image build [filter...]` builds the sandbox images that the evaluations need, so the first run does not wait on a build.
+
+| Option | Description |
+| --- | --- |
+| `-s`, `--suite <name>` | The suite to plan with. |
+| `--no-suite` | Plan without any suite. |
+| `--force` | Rebuild every image. |
+| `--registry <prefix>` | A registry to pull images from before building. Without it, `reeval` pulls its published image for each harness from `ghcr.io/reeval-ai/sandbox`, unless `REEVAL_DEFAULT_REGISTRY=none`. |
+| `--push` | Push built images to `--registry`. |
+| `--dry-run` | List images without building. |
+
+## `reeval image list`
+
+`reeval image list [filter...]` lists the image snapshots that [`boat()` and `daytona()`](/api-reference/sandboxes#remote-providers) saved for the planned evaluations, with when each was last used.
+
+| Option | Description |
+| --- | --- |
+| `-s`, `--suite <name>` | The suite to plan with. |
+| `--json` | Output as JSON. |
+
+## `reeval image clean`
+
+`reeval image clean` deletes the `boat()` and `daytona()` image snapshots that no evaluation uses and that have not been used for a while. It keeps any snapshot used in the last hour, and only touches snapshots under the provider's name prefix.
+
+| Option | Description |
+| --- | --- |
+| `-s`, `--suite <name>` | The suite to plan with. |
+| `--provider <name>` | Only `boat` or `daytona`. |
+| `--older-than <duration>` | Only snapshots unused this long, such as `12h` or `30d`. Default: `14d`. |
+| `--all` | Also delete snapshots that an evaluation uses. |
+| `--dry-run` | List what would be deleted. |
+
+## Environment variables
+
+These variables apply to every command.
+
+| Variable | Effect |
+| --- | --- |
+| `REEVAL_DEBUG` | Any value prints image builds, preflight and sandbox logs, and full error stacks to stderr. |
+| `REEVAL_HEARTBEAT` | How often plain output prints a progress line while trials run, such as `30s`. It is `60s` unless set, and `0` turns it off. |
+| `REEVAL_OTEL_*` | OpenTelemetry settings for `reeval`'s own spans, logs, and metrics, such as `REEVAL_OTEL_EXPORTER_OTLP_ENDPOINT`. Each agent's export reads the standard `OTEL_*` names. Neither set reaches a sandbox. |
+| `REEVAL_PRICES` | A JSON file of your own model prices by model id, which wins over the prices that `reeval` fetches from models.dev for cost figures. `none` shows tokens without costs. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success. |
+| `1` | The command found a failure: `reeval run` with a failed gate, an error outside any trial, or a budget stop; `reeval diff --fail-on-regression` with a regression. |
+| `2` | A usage error: a refused flag, config, or plan. |
+| `3` | An infrastructure error: a trial or a store that `reeval` could not reach, or a crash. |
+| `130` | Stopped by `SIGINT`. |
+| `143` | Stopped by `SIGTERM`. |
+
+A run with no gate that has no other failure exits `0`, and a run that has infrastructure errors in trials but no failed gate exits `3`.
+
+## GitHub action
+
+`.github/actions/reeval/action.yml` runs `reeval run`, then `reeval diff --md` against the nearest recorded run on an ancestor commit. It writes the diff to the job summary, posts or edits one comment on a pull request, and uploads the recorded run as an artifact for 14 days. It skips a pull request from a fork, because a fork gets no secrets.
+
+`.github/workflows/evals.yml`
+
+```yaml
+name: evals
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  evals:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: reeval-ai/reeval/.github/actions/reeval@main
+        with:
+          suite: pr
+          args: --trials 3
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+Pass the harness keys as `env:` on the step. The action needs a committed lockfile, and a `pnpm` project needs `"packageManager"` in `package.json`.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `setup` | `'true'` | Check out with full history, set up Node, and install the project. Set `'false'` when the job already did. |
+| `node-version` | `'24'` | The Node version that `setup` installs. |
+| `working-directory` | `.` | The project folder, with its lockfile and config, relative to the workspace. |
+| `config` | The nearest `reeval.config.ts` | The config to run. |
+| `suite` | None | The suite to run, from the config. |
+| `args` | None | More arguments for `reeval run`, split on whitespace. |
+| `command` | `npx --no-install reeval` | How to start `reeval`. |
+| `fail-on-regression` | `'true'` | Fail the step when `reeval diff` finds a regression. |
+| `comment-on-pr` | `'true'` | On a `pull_request` event, post the diff as a comment that later runs edit in place. It needs `pull-requests: write`. |
+| `fail-on-gate` | `'auto'` | Fail the job when the run fails its gate, after the diff, comment, and upload: `'true'`, `'false'`, or `'auto'`. `'auto'` is on except on `pull_request`, where only a regression fails the job. |
+| `history` | `'cache'` | `'cache'` keeps the run history in the Actions cache, restored before each run and saved after runs on the default branch. `'none'` leaves it to you, for a `history.store` or a committed folder. |
+| `history-path` | `evals/.history` | The history folder, relative to `working-directory`. |
+
+When `reeval run` exits `0` or `1`, the action diffs, comments, and uploads. With `1`, a regression decides the diff step, and `fail-on-gate` decides whether the job fails at the end. With `2` or more, the action comments that the run stopped, fails, and neither uploads nor saves history.
+
+## Next steps
+
+- Go from install to a first result in [Quickstart](/getting-started/quickstart).
+- Turn a run into a CI gate in [Gating CI](/guides/ci-and-gates).
+- Diagnose failures with [Inspecting results](/guides/inspecting-results).

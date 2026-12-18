@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.page/schema.json",
   "name": "reeval",
-  "description": "Evals for coding agents: does an agent use your SDK, skills and docs correctly?",
+  "description": "Evaluation harness for developer products: hold coding agents constant while you test your SDK, CLI, MCP servers, skills, and docs.",
   "favicon": "/assets/reeval-mark-teal.svg",
   "logo": {
     "light": "/assets/reeval-lockup-teal-light.svg",
@@ -13,12 +13,6 @@
   },
   "header": {
     "showName": false
-  },
-  "variables": {
-    "pkg": "reeval",
-    "cli": "reeval",
-    "node": "24",
-    "podman": "4"
   },
   "agent": {
     "key": "a54c1b85-c613-433a-a009-15c93df4339f"
@@ -39,576 +33,119 @@
     }
   ],
   "redirects": {
-    "/": "/overview",
-    "/reference/matchers": "/evaluations/grading/assertions",
-    "/evals/evaluate": "/evaluations/evaluate",
-    "/evals/turns": "/evaluations/task/turns",
-    "/evals/checks": "/evaluations/grading/assertions",
-    "/evals/judges": "/evaluations/grading/judgments",
-    "/evals/questions": "/evaluations/grading/questions",
-    "/evals/groups": "/evaluations/task/groups",
-    "/evals/cases": "/evaluations/task/cases",
-    "/evals/servers": "/evaluations/task/apps",
-    "/harnesses": "/configuration/agents",
-    "/harnesses/models": "/configuration/agents/model",
-    "/gateways": "/configuration/gateways",
-    "/environments/workspaces": "/configuration/environments/repositories",
-    "/evals/compare": "/results/compare/lift",
-    "/results/regressions": "/results/compare/past-runs",
-    "/evals/statistics": "/reference/statistics",
-    "/results/analysis": "/results/explain",
-    "/results/analyze": "/results/explain",
-    "/sandboxes": "/configuration/sandboxes",
-    "/sandboxes/toolchains": "/configuration/environments/toolchains",
-    "/sandboxes/docker": "/configuration/sandboxes/docker",
-    "/sandboxes/podman": "/configuration/sandboxes/podman",
-    "/harnesses/cursor": "/configuration/agents/cursor",
-    "/harnesses/claude-code": "/configuration/agents/claude-code",
-    "/harnesses/codex": "/configuration/agents/codex",
-    "/harnesses/antigravity": "/configuration/agents/antigravity",
-    "/harnesses/opencode": "/configuration/agents/opencode",
-    "/harnesses/goose": "/configuration/agents/goose",
-    "/harnesses/pi": "/configuration/agents/pi",
-    "/harnesses/grok-build": "/configuration/agents/grok-build",
-    "/gateways/direct": "/configuration/gateways/direct",
-    "/gateways/vercel": "/configuration/gateways/vercel-ai-gateway",
-    "/gateways/openrouter": "/configuration/gateways/openrouter",
-    "/gateways/vertex": "/configuration/gateways/vertex-ai",
-    "/integrations/sandboxes/toolchains": "/configuration/environments/toolchains",
-    "/core-concepts": "/reference/glossary",
-    "/harnesses/fx": "/configuration/agents/fx",
-    "/comparisons/compare": "/results/compare/lift",
-    "/comparisons/statistics": "/reference/statistics",
-    "/evals/ci": "/evaluations/runs/ci",
-    "/evals/profiles": "/evaluations/runs/profiles",
-    "/evals/running": "/evaluations/runs/running",
-    "/history": "/evaluations/runs/recording",
-    "/history/queries": "/results/inspection/queries",
-    "/history/studio": "/results/inspection/studio",
-    "/concepts": "/reference/glossary",
-    "/concepts/trial-lifecycle": "/evaluations/evaluate",
-    "/concepts/concurrency": "/evaluations/runs/running",
-    "/concepts/credential-brokering": "/configuration/environments/secrets",
-    "/concepts/egress": "/configuration/environments/egress",
-    "/concepts/fingerprints": "/results/compare/past-runs",
-    "/concepts/insights": "/results/explain",
-    "/concepts/judges": "/evaluations/grading/judgments",
-    "/concepts/lift": "/results/compare/lift",
-    "/concepts/matrix": "/reference/glossary",
-    "/concepts/options": "/reference/options",
-    "/concepts/output": "/results/output",
-    "/guide/analysis": "/results/explain",
-    "/guide/analyze": "/results/explain",
-    "/guide/binary": "/getting-started/quickstart",
-    "/guide/ci": "/evaluations/runs/ci",
-    "/guide/compare": "/results/compare/lift",
-    "/guide/debugging": "/results/inspection/debugging",
-    "/guide/environments": "/configuration/environments",
-    "/guide/first-real-run": "/getting-started/quickstart",
-    "/guide/harnesses": "/configuration/agents",
-    "/guide/history": "/evaluations/runs/recording",
-    "/guide/multi-turn": "/evaluations/task/turns",
-    "/guide/profiles": "/evaluations/runs/profiles",
-    "/guide/questions": "/evaluations/grading/questions",
-    "/guide/sandboxes": "/configuration/sandboxes",
-    "/guide/secrets-and-egress": "/configuration/environments/secrets",
-    "/guide/studio": "/results/inspection/studio",
-    "/guide/writing-evals": "/evaluations/evaluate",
-    "/recipes": "/evaluations/recipes/measure-a-skill",
-    "/recipes/agent-mcp": "/reference/history-mcp-server",
-    "/recipes/capturing-ui": "/evaluations/task/apps",
-    "/recipes/case-study-dogfood": "/evaluations/recipes/measure-a-skill",
-    "/recipes/compare-agents": "/evaluations/recipes/compare-harnesses",
-    "/recipes/eval-each": "/evaluations/task/cases",
-    "/recipes/eval-for": "/evaluations/task/cases",
-    "/recipes/existing-codebase": "/configuration/environments/repositories",
-    "/recipes/fake-harness": "/reference/options",
-    "/recipes/github-pr-gate": "/evaluations/recipes/gate-pull-requests",
-    "/recipes/mcp-server": "/evaluations/recipes/measure-mcp-servers",
-    "/recipes/nightly-pages": "/evaluations/runs/ci",
-    "/recipes/offline": "/configuration/agents",
-    "/recipes/pr-lift": "/results/compare/lift",
-    "/recipes/skill-lift": "/evaluations/recipes/measure-a-skill",
-    "/recipes/toolchains": "/configuration/environments/toolchains",
-    "/recipes/vertex": "/configuration/gateways/vertex-ai",
-    "/reference": "/reference/authoring-api",
-    "/reference/agent-skills": "/configuration/environments/skills",
-    "/reference/cli/analyze": "/reference/cli",
-    "/reference/cli/doctor": "/reference/cli",
-    "/reference/cli/history": "/reference/cli",
-    "/reference/cli/image-clean": "/reference/cli",
-    "/reference/cli/init": "/reference/cli",
-    "/reference/cli/mcp": "/reference/history-mcp-server",
-    "/reference/cli/query": "/reference/query-views",
-    "/reference/cli/record": "/reference/cli",
-    "/reference/cli/report": "/reference/cli",
-    "/reference/cli/run": "/reference/cli",
-    "/reference/cli/studio": "/reference/cli",
-    "/reference/debug-data": "/results/inspection/debugging",
-    "/reference/egress": "/configuration/environments/egress",
-    "/reference/errors": "/results/inspection/debugging",
-    "/reference/gateway": "/configuration/gateways",
-    "/reference/group-evaluate": "/reference/authoring-api",
-    "/reference/harness/antigravity": "/configuration/agents/antigravity",
-    "/reference/harness/claude-code": "/configuration/agents/claude-code",
-    "/reference/harness/codex": "/configuration/agents/codex",
-    "/reference/harness/cursor": "/configuration/agents/cursor",
-    "/reference/harness/fake": "/reference/options",
-    "/reference/harness/fx": "/configuration/agents/fx",
-    "/reference/harness/goose": "/configuration/agents/goose",
-    "/reference/harness/grok-build": "/configuration/agents/grok-build",
-    "/reference/harness/opencode": "/configuration/agents/opencode",
-    "/reference/harness/pi": "/configuration/agents/pi",
-    "/reference/helpers": "/reference/environment-helpers",
-    "/reference/judges": "/evaluations/grading/judgments",
-    "/reference/sandbox/docker": "/configuration/sandboxes/docker",
-    "/reference/sandbox/fake": "/configuration/sandboxes",
-    "/reference/sandbox/podman": "/configuration/sandboxes/podman",
-    "/reference/sandbox/providers": "/configuration/sandboxes",
-    "/reference/transcript": "/evaluations/task/turns",
-    "/evals": "/evaluations/evaluate",
-    "/quickstart": "/getting-started/quickstart",
-    "/write": "/evaluations/evaluate",
-    "/write/turns": "/evaluations/task/turns",
-    "/write/cases": "/evaluations/task/cases",
-    "/write/groups": "/evaluations/task/groups",
-    "/write/apps": "/evaluations/task/apps",
-    "/write/assertions": "/evaluations/grading/assertions",
-    "/write/judgments": "/evaluations/grading/judgments",
-    "/write/questions": "/evaluations/grading/questions",
-    "/runs/running": "/evaluations/runs/running",
-    "/runs/profiles": "/evaluations/runs/profiles",
-    "/runs/recording": "/evaluations/runs/recording",
-    "/runs/ci": "/evaluations/runs/ci",
-    "/recipes/skill-comparison": "/evaluations/recipes/measure-a-skill",
-    "/recipes/docs-comparison": "/evaluations/recipes/measure-your-docs",
-    "/recipes/mcp-comparison": "/evaluations/recipes/measure-mcp-servers",
-    "/recipes/sdk": "/evaluations/recipes/test-an-sdk",
-    "/recipes/cli": "/evaluations/recipes/test-a-cli",
-    "/recipes/recommendation": "/evaluations/recipes/test-recommendations",
-    "/recipes/app-check": "/evaluations/recipes/judge-an-app",
-    "/recipes/agent-comparison": "/evaluations/recipes/compare-harnesses",
-    "/recipes/ci-gate": "/evaluations/recipes/gate-pull-requests",
-    "/recipes/results-over-time": "/evaluations/recipes/track-past-runs",
-    "/agents/gateways": "/configuration/gateways",
-    "/integrations/gateways/direct": "/configuration/gateways/direct",
-    "/integrations/gateways/vercel": "/configuration/gateways/vercel-ai-gateway",
-    "/integrations/gateways/openrouter": "/configuration/gateways/openrouter",
-    "/integrations/gateways/vertex": "/configuration/gateways/vertex-ai",
-    "/agents": "/configuration/agents",
-    "/agents/model": "/configuration/agents/model",
-    "/integrations/agents/cursor": "/configuration/agents/cursor",
-    "/integrations/agents/claude-code": "/configuration/agents/claude-code",
-    "/integrations/agents/codex": "/configuration/agents/codex",
-    "/integrations/agents/antigravity": "/configuration/agents/antigravity",
-    "/integrations/agents/opencode": "/configuration/agents/opencode",
-    "/integrations/agents/goose": "/configuration/agents/goose",
-    "/integrations/agents/pi": "/configuration/agents/pi",
-    "/integrations/agents/fx": "/configuration/agents/fx",
-    "/integrations/agents/grok-build": "/configuration/agents/grok-build",
-    "/integrations/sandboxes": "/configuration/sandboxes",
-    "/integrations/sandboxes/docker": "/configuration/sandboxes/docker",
-    "/integrations/sandboxes/podman": "/configuration/sandboxes/podman",
-    "/environments": "/configuration/environments",
-    "/environments/files": "/configuration/environments/files",
-    "/environments/repositories": "/configuration/environments/repositories",
-    "/environments/skills": "/configuration/environments/skills",
-    "/environments/rules": "/configuration/environments/rules",
-    "/environments/mcp": "/configuration/environments/mcp-servers",
-    "/environments/toolchains": "/configuration/environments/toolchains",
-    "/environments/setup": "/configuration/environments/setup-commands",
-    "/environments/secrets": "/configuration/environments/secrets",
-    "/environments/egress": "/configuration/environments/egress",
-    "/results/studio": "/results/inspection/studio",
-    "/results/debugging": "/results/inspection/debugging",
-    "/results/queries": "/results/inspection/queries",
-    "/reference/api": "/reference/authoring-api",
-    "/reference/context": "/reference/trial-context",
-    "/reference/environment": "/reference/environment-helpers",
-    "/reference/config": "/reference/configuration",
-    "/reference/env-vars": "/reference/environment-variables",
-    "/reference/record": "/reference/run-record",
-    "/reference/query": "/reference/query-views",
-    "/reference/mcp-tools": "/reference/history-mcp-server",
-    "/results/compare/statistics": "/reference/statistics"
+    "/": "/getting-started/overview"
   },
   "sidebar": [
     {
-      "group": "Getting started",
+      "group": "Getting Started",
       "pages": [
         {
           "title": "Overview",
-          "href": "/overview"
+          "href": "/getting-started/overview"
         },
         {
           "title": "Quickstart",
           "href": "/getting-started/quickstart"
+        },
+        {
+          "title": "Eval-driven development",
+          "href": "/getting-started/workflow"
         }
       ]
     },
     {
-      "group": "Evaluations",
+      "group": "Guides",
       "pages": [
         {
-          "title": "Evaluate",
-          "href": "/evaluations/evaluate"
+          "title": "Writing evaluations",
+          "href": "/guides/writing-evaluations"
         },
         {
-          "group": "Task",
-          "pages": [
-            {
-              "title": "Turns",
-              "href": "/evaluations/task/turns"
-            },
-            {
-              "title": "Cases",
-              "href": "/evaluations/task/cases"
-            },
-            {
-              "title": "Groups",
-              "href": "/evaluations/task/groups"
-            },
-            {
-              "title": "Apps",
-              "href": "/evaluations/task/apps"
-            }
-          ]
+          "title": "Configuring environments",
+          "href": "/guides/environments"
         },
         {
-          "group": "Grading",
-          "pages": [
-            {
-              "title": "Assertions",
-              "href": "/evaluations/grading/assertions"
-            },
-            {
-              "title": "Judgments",
-              "href": "/evaluations/grading/judgments"
-            },
-            {
-              "title": "Questions",
-              "href": "/evaluations/grading/questions"
-            }
-          ]
+          "title": "Sandboxes and secrets",
+          "href": "/guides/sandboxes-and-secrets"
         },
         {
-          "group": "Runs",
-          "pages": [
-            {
-              "title": "Running",
-              "href": "/evaluations/runs/running"
-            },
-            {
-              "title": "Profiles",
-              "href": "/evaluations/runs/profiles"
-            },
-            {
-              "title": "Recording",
-              "href": "/evaluations/runs/recording"
-            },
-            {
-              "title": "CI",
-              "href": "/evaluations/runs/ci"
-            }
-          ]
+          "title": "Grading trials",
+          "href": "/guides/grading-trials"
         },
         {
-          "group": "Recipes",
-          "pages": [
-            {
-              "title": "Measure a skill",
-              "href": "/evaluations/recipes/measure-a-skill"
-            },
-            {
-              "title": "Measure your docs",
-              "href": "/evaluations/recipes/measure-your-docs"
-            },
-            {
-              "title": "Measure MCP servers",
-              "href": "/evaluations/recipes/measure-mcp-servers"
-            },
-            {
-              "title": "Test an SDK",
-              "href": "/evaluations/recipes/test-an-sdk"
-            },
-            {
-              "title": "Test a CLI",
-              "href": "/evaluations/recipes/test-a-cli"
-            },
-            {
-              "title": "Test recommendations",
-              "href": "/evaluations/recipes/test-recommendations"
-            },
-            {
-              "title": "Judge an app",
-              "href": "/evaluations/recipes/judge-an-app"
-            },
-            {
-              "title": "Compare harnesses",
-              "href": "/evaluations/recipes/compare-harnesses"
-            },
-            {
-              "title": "Gate pull requests",
-              "href": "/evaluations/recipes/gate-pull-requests"
-            },
-            {
-              "title": "Track past runs",
-              "href": "/evaluations/recipes/track-past-runs"
-            }
-          ]
+          "title": "Comparing variants",
+          "href": "/guides/comparing-variants"
+        },
+        {
+          "title": "Inspecting results",
+          "href": "/guides/inspecting-results"
+        },
+        {
+          "title": "Gating CI",
+          "href": "/guides/ci-and-gates"
         }
       ]
     },
     {
-      "group": "Configuration",
+      "group": "API Reference",
       "pages": [
         {
-          "group": "Gateways",
-          "href": "/configuration/gateways",
-          "pages": [
-            {
-              "title": "Direct",
-              "href": "/configuration/gateways/direct"
-            },
-            {
-              "title": "Vercel AI Gateway",
-              "href": "/configuration/gateways/vercel-ai-gateway"
-            },
-            {
-              "title": "OpenRouter",
-              "href": "/configuration/gateways/openrouter"
-            },
-            {
-              "title": "Vertex AI",
-              "href": "/configuration/gateways/vertex-ai"
-            }
-          ]
+          "title": "defineEval",
+          "href": "/api-reference/define-eval"
         },
         {
-          "group": "Agents",
-          "href": "/configuration/agents",
-          "pages": [
-            {
-              "title": "Model",
-              "href": "/configuration/agents/model"
-            },
-            {
-              "title": "Cursor",
-              "href": "/configuration/agents/cursor"
-            },
-            {
-              "title": "Claude Code",
-              "href": "/configuration/agents/claude-code"
-            },
-            {
-              "title": "Codex",
-              "href": "/configuration/agents/codex"
-            },
-            {
-              "title": "Antigravity",
-              "href": "/configuration/agents/antigravity"
-            },
-            {
-              "title": "OpenCode",
-              "href": "/configuration/agents/opencode"
-            },
-            {
-              "title": "Goose",
-              "href": "/configuration/agents/goose"
-            },
-            {
-              "title": "pi",
-              "href": "/configuration/agents/pi"
-            },
-            {
-              "title": "fx",
-              "href": "/configuration/agents/fx"
-            },
-            {
-              "title": "Grok Build",
-              "href": "/configuration/agents/grok-build"
-            }
-          ]
+          "title": "defineEnvironment",
+          "href": "/api-reference/define-environment"
         },
         {
-          "group": "Sandboxes",
-          "href": "/configuration/sandboxes",
-          "pages": [
-            {
-              "title": "Docker",
-              "href": "/configuration/sandboxes/docker"
-            },
-            {
-              "title": "Podman",
-              "href": "/configuration/sandboxes/podman"
-            },
-            {
-              "title": "Tart",
-              "href": "/configuration/sandboxes/tart"
-            },
-            {
-              "title": "Boat",
-              "href": "/configuration/sandboxes/boat"
-            },
-            {
-              "title": "Daytona",
-              "href": "/configuration/sandboxes/daytona"
-            }
-          ]
+          "title": "Agents",
+          "href": "/api-reference/agents"
         },
         {
-          "group": "Environments",
-          "href": "/configuration/environments",
-          "pages": [
-            {
-              "title": "Files",
-              "href": "/configuration/environments/files"
-            },
-            {
-              "title": "Repositories",
-              "href": "/configuration/environments/repositories"
-            },
-            {
-              "title": "Skills",
-              "href": "/configuration/environments/skills"
-            },
-            {
-              "title": "Rules",
-              "href": "/configuration/environments/rules"
-            },
-            {
-              "title": "MCP servers",
-              "href": "/configuration/environments/mcp-servers"
-            },
-            {
-              "title": "Toolchains",
-              "href": "/configuration/environments/toolchains"
-            },
-            {
-              "title": "Setup commands",
-              "href": "/configuration/environments/setup-commands"
-            },
-            {
-              "title": "Secrets",
-              "href": "/configuration/environments/secrets"
-            },
-            {
-              "title": "Egress",
-              "href": "/configuration/environments/egress"
-            }
-          ]
+          "title": "Graders",
+          "href": "/api-reference/graders"
+        },
+        {
+          "title": "Sandboxes",
+          "href": "/api-reference/sandboxes"
+        },
+        {
+          "title": "Gates and suites",
+          "href": "/api-reference/gates-and-suites"
+        },
+        {
+          "title": "Config",
+          "href": "/api-reference/config"
+        },
+        {
+          "title": "CLI",
+          "href": "/api-reference/cli"
         }
       ]
     },
     {
-      "group": "Results",
+      "group": "Architecture",
       "pages": [
         {
-          "title": "Run output",
-          "href": "/results/output"
+          "title": "Execution model",
+          "href": "/architecture/execution-model"
         },
         {
-          "title": "Measure",
-          "href": "/results/measure"
+          "title": "Egress and brokering",
+          "href": "/architecture/egress-and-brokering"
         },
         {
-          "group": "Compare",
-          "pages": [
-            {
-              "title": "Lift",
-              "href": "/results/compare/lift"
-            },
-            {
-              "title": "Past runs",
-              "href": "/results/compare/past-runs"
-            }
-          ]
-        },
-        {
-          "title": "Explain",
-          "href": "/results/explain"
-        },
-        {
-          "group": "Inspection",
-          "pages": [
-            {
-              "title": "Studio",
-              "href": "/results/inspection/studio"
-            },
-            {
-              "title": "Debugging",
-              "href": "/results/inspection/debugging"
-            },
-            {
-              "title": "Queries",
-              "href": "/results/inspection/queries"
-            },
-            {
-              "title": "OpenTelemetry",
-              "href": "/results/inspection/opentelemetry"
-            }
-          ]
+          "title": "Statistics",
+          "href": "/architecture/statistics"
         }
       ]
     },
     {
+      "group": "Reference",
       "pages": [
         {
-          "group": "Reference",
-          "pages": [
-            {
-              "title": "Authoring API",
-              "href": "/reference/authoring-api"
-            },
-            {
-              "title": "Trial context",
-              "href": "/reference/trial-context"
-            },
-            {
-              "title": "Options",
-              "href": "/reference/options"
-            },
-            {
-              "title": "Environment helpers",
-              "href": "/reference/environment-helpers"
-            },
-            {
-              "title": "Configuration",
-              "href": "/reference/configuration"
-            },
-            {
-              "title": "Profiles",
-              "href": "/reference/profiles"
-            },
-            {
-              "title": "CLI",
-              "href": "/reference/cli"
-            },
-            {
-              "title": "Environment variables",
-              "href": "/reference/environment-variables"
-            },
-            {
-              "title": "Run record",
-              "href": "/reference/run-record"
-            },
-            {
-              "title": "Query views",
-              "href": "/reference/query-views"
-            },
-            {
-              "title": "History MCP server",
-              "href": "/reference/history-mcp-server"
-            },
-            {
-              "title": "Statistics",
-              "href": "/reference/statistics"
-            },
-            {
-              "title": "Glossary",
-              "href": "/reference/glossary"
-            }
-          ]
+          "title": "Glossary",
+          "href": "/glossary"
         }
       ]
     }

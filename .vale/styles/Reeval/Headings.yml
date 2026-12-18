@@ -12,6 +12,7 @@ exceptions:
   - AI SDK
   - ACP
   - API
+  - Agents
   - Antigravity
   - Anthropic
   - CI
@@ -22,27 +23,39 @@ exceptions:
   - Cursor
   - Docker
   - Dockerfile
+  - Environment
+  - Eval-driven
   - fx
   - Gemini
+  - Git
   - GitHub
   - GitHub Actions
+  - Glossary
   - Goose
   - Google
+  - Graders
   - Grok
   - Grok Build
   - JSON
   - LLM
+  - Markdown
   - MCP
   - Newcombe
   - Node
+  - Node.js
   - OpenAI
   - OpenCode
   - OpenRouter
   - pi
   - Podman
   - Python
+  - Quickstart
   - SDK
   - SQL
+  - Stripe
+  - Task
   - TCP
   - TypeScript
   - Vercel
+  - Vertex
+  - Wilson

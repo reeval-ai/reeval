@@ -1,0 +1,195 @@
+---
+title: Grading trials
+description: Score each trial with deterministic graders, from built-in checks or your own code, or with judge() graders, and decide what counts as a pass.
+---
+
+A [grader](/glossary#graders) turns what a trial recorded into a score between 0 and 1. Graders run after the agent finishes, on the stored trial, so you can change them later and score recorded trials again without paying for another agent run.
+
+## Prerequisites
+
+A task that runs and an environment for it. See [Writing evaluations](/guides/writing-evaluations).
+
+## Default behavior
+
+A trial's score is the weighted mean of its graders' scores. The trial passes when that score reaches `minScore`, which defaults to `1`, so every grader must pass. A trial with no scored graders scores `1`.
+
+## Use built-in graders
+
+`reeval/graders` ships checks over what a trial already recorded: its commands, files, diff, tool calls, skills, and resource use.
+
+`evals/checkout.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { hasFile, notInDiff, succeeded, usedSkill, withinLimits } from 'reeval/graders'
+
+export default defineEval({
+  graders: [
+    hasFile('src/routes/checkout.ts', /createCheckoutSession/),
+    notInDiff('package-lock.json'),
+    succeeded('typecheck'),
+    usedSkill('acme-billing', { weight: 0 }),
+    withinLimits({ tokens: 200_000, duration: '10m' }),
+  ],
+  async task(c) {
+    await c.send('Add a Stripe checkout route to src/routes/checkout.ts.')
+    await c.exec('npx tsc --noEmit', { label: 'typecheck' })
+  },
+})
+```
+
+The built-ins group by what they read:
+
+| Group | Graders |
+| --- | --- |
+| Files and diff | `hasFile`, `inDiff`, `notInDiff`, `wrote` |
+| Commands | `succeeded` grades the exit code of a `c.exec` command by its `label` or its text. `ran` grades whether the agent ran a command. |
+| Tools and skills | `usedSkill`, `calledTool`, `calledMcp` |
+| Web | `searched`, `fetched` |
+| Captured pages | `pageStatus`, `noPageErrors` |
+| Limits and measures | `withinLimits`, `turns`, `tokens`, `cost`, `duration` |
+| Observations | `observed` grades a value your task recorded with `c.observe`. |
+
+Every built-in takes the same options as its last argument:
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `weight` | `1` | The grader's share of the trial's score. A weight of `0` records the result without scoring it, as `usedSkill` does above. |
+| `required` | `false` | A score under `1` sets the whole trial's score to `0`. |
+| `name` | A default such as `has-file:src/routes/checkout.ts` | Tells two graders of one kind apart. |
+| `score` | Pass is `1`, fail is `0` | Maps the grade to a score from 0 to 1. |
+
+## Write a grader with code
+
+`defineGrader(name, spec)` grades with your own function. `grade(c)` returns JSON. A boolean scores 1 or 0, and any other value needs a `score` function.
+
+`evals/graders.ts`
+
+```ts
+import { defineGrader } from 'reeval'
+
+export const noLiveKeys = defineGrader('no-live-keys', {
+  required: true,
+  files: ['src/**'],
+  async grade(c) {
+    for (const file of c.changedFiles) {
+      if (file.status === 'deleted' || !file.path.startsWith('src/')) continue
+      const source = await c.readFile(file.path)
+      if (/sk_live_/.test(source)) return false
+    }
+    return true
+  },
+})
+
+export const smallDiff = defineGrader('small-diff', {
+  grade: (c) => c.changedFiles.length,
+  score: (files) => (files <= 3 ? 1 : 3 / files),
+})
+```
+
+The grader context `c` carries `c.turns`, `c.execs` (every foreground command, with its output), `c.changedFiles`, `c.skills`, `c.case`, `c.observation(name)`, and `c.readFile(path)`. `c.readFile` reads only workspace files that match the grader's `files` globs. A grader reads what the trial kept, so it can run again later.
+
+Use the grader in an evaluation:
+
+`evals/refund.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { succeeded } from 'reeval/graders'
+import { noLiveKeys, smallDiff } from './graders.ts'
+
+export default defineEval({
+  graders: [succeeded('tests'), noLiveKeys, smallDiff],
+  async task(c) {
+    await c.send('Add a refund endpoint to src/routes/refund.ts.')
+    await c.exec('pnpm test', { label: 'tests' })
+  },
+})
+```
+
+> **Good to know:** A grader's identity includes its code. When you edit a grader, `reeval regrade` detects the change and scores the recorded trials again. Under `history.artifacts: 'failures'` or `'none'`, passing trials usually keep no trajectory, so a grader that reads one skips them. See [Inspecting results](/guides/inspecting-results#score-recorded-trials-again).
+
+## Grade with a judge
+
+`judge(question, options)` returns a grader that asks a judge model a question about the stored trial. Use it for what code cannot check, such as readability. A `judge()` grader needs `inputs`, which says what it sees: the task, the final message, the changed files, the diff, workspace files, the trajectory, or command results.
+
+`evals/review.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { judge, succeeded } from 'reeval/graders'
+
+export default defineEval({
+  graders: [
+    succeeded('tests'),
+    judge('Does the route verify the Stripe signature before it uses the event?', {
+      inputs: { task: true, diff: true },
+    }),
+    judge('How easy is the retry logic to review?', {
+      answers: ['good', 'okay', 'poor'],
+      inputs: { diff: true },
+      score: { good: 1, okay: 0.5, poor: 0 },
+      weight: 0.5,
+    }),
+  ],
+  async task(c) {
+    await c.send('Handle the Stripe webhook in src/routes/webhook.ts with retries.')
+    await c.exec('pnpm test', { label: 'tests' })
+  },
+})
+```
+
+Without `answers` the judge answers yes or no, and yes scores 1. With `answers`, the `score` map gives each answer a score.
+
+Name the judge model once in the config, and set the matching provider key on the host:
+
+`reeval.config.ts`
+
+```ts
+import { defineConfig } from 'reeval'
+
+export default defineConfig({
+  judge: { model: 'typesafe-ai/jev-1.14.0' },
+})
+```
+
+`Terminal`
+
+```bash
+export TYPESAFE_AI_API_KEY=...
+```
+
+The model is a `'provider/model'` string, and its provider reads its own key (`TYPESAFE_AI_API_KEY` for `typesafe-ai`). With only an Anthropic key, an `anthropic/*` model such as `'anthropic/claude-sonnet-5-5'` can judge with `ANTHROPIC_API_KEY`. [`judge()`](/api-reference/graders#judge) lists the models that can judge. `reeval doctor` reports a missing judge model.
+
+> **Good to know:** The judge runs on your machine, outside the sandbox, so its key never enters a trial. Use `fakeJudge()` from `reeval/judge` to test grading without a model.
+
+## Set the pass threshold
+
+`minScore` sets the lowest trial score that counts as a pass. Lower it when graders are weighted and a partial result is acceptable.
+
+`evals/migration.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { hasFile, succeeded } from 'reeval/graders'
+
+export default defineEval({
+  minScore: 0.7,
+  graders: [
+    succeeded('migrate', { weight: 3 }),
+    hasFile('db/migrations/0002_invoices.sql', { weight: 1 }),
+  ],
+  async task(c) {
+    await c.send('Add a migration that creates the invoices table.')
+    await c.exec('pnpm migrate', { label: 'migrate' })
+  },
+})
+```
+
+Here a trial that migrates but writes no file scores `0.75` and passes. The threshold applies to every gate and metric of the evaluation.
+
+## Next steps
+
+- [Compare variants](/guides/comparing-variants) of your environment on the same graders.
+- [Inspect results](/guides/inspecting-results) and score recorded trials again.
+- See every built-in in the [graders reference](/api-reference/graders).

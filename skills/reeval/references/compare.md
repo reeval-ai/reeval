@@ -47,11 +47,12 @@ does not layer, inherit or extend. Share setup first (the example is in SKILL.md
   all-trial `steps (med)`, `time (med)`, and `tokens (med)`, `cost / pass`, `gate` when gated, and `vs baseline`.
   Under the default `'unbiased'` estimator, rows need `n >= k` valid trials (else `n/a` with a
   diagnostic note); under `'simple'`, headers append `(simple)` and rows need `n > 1`.
-- **Lift** is the variant's mean score minus the baseline's, with a 95% interval. The result block
-  prints it as an effect word after the variant's count: `helped`, `made it worse`, or `can't
-  tell yet` below four trials a side or when the interval crosses 0; `-v` adds the difference
-  and interval. `reeval query factor_effects` and `reeval explain` use the same four: below
-  it the lift is `insufficient` (not measured), never a results line. When the eval's sources changed across the compared runs, that
+- **Lift** is the variant's mean score minus the baseline's, with a 95% interval. The result
+  block's `vs baseline` column prints the pass-rate difference with an effect word from the
+  observed pass rates, at any sample size: `helped`, `made it worse`, or `same`; `-v` adds the
+  lift's interval. `summary.md` labels each variant from an interval on the pass rates instead.
+  `reeval query factor_effects` and `reeval explain` need four trials a side: below it the lift
+  is `insufficient` (not measured), never a results line. When the eval's sources changed across the compared runs, that
   difference is `not comparable: the eval changed`, not an effect, and mixed counts such as
   `6/10 vs 8/9` are not a results line.
 - `gate: minLift(0)` (or `minLift(0.2)`) fails a variant whose lift interval's lower bound is

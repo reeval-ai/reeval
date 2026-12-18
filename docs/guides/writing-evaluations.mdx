@@ -1,0 +1,178 @@
+---
+title: Writing evaluations
+description: Define a task for a coding agent, check what it did, and run it across cases.
+---
+
+An evaluation is one file that holds a task for a coding agent and the graders that score it. `reeval` runs the task in an isolated sandbox for every [trial](/glossary#trial), then grades the result.
+
+## Prerequisites
+
+You need a project with a `reeval.config.ts` and a coding agent configured, as in the [Quickstart](/getting-started/quickstart). The examples run commands such as `npx tsc --noEmit`, so they assume an [environment](/guides/environments) that holds your project.
+
+## Default behavior
+
+`reeval` discovers every `evals/**/*.eval.ts` file. Each file default-exports one `defineEval(...)` call, and the file's path names the evaluation: `evals/checkout.eval.ts` is `checkout`. The default agent is `cursor` with `composer-2.5`, each trial runs in a Docker container, and each cell runs 1 trial.
+
+## Write a task
+
+`task(c)` is the body of a trial. It receives a trial context `c` that sends prompts to the agent and runs commands in the sandbox. `succeeded('typecheck')` grades the exit code of the command you labeled `typecheck`.
+
+`evals/checkout.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { succeeded } from 'reeval/graders'
+
+export default defineEval({
+  graders: [succeeded('typecheck')],
+  async task(c) {
+    await c.send('Add a Stripe checkout route to src/routes/checkout.ts.')
+    await c.exec('npx tsc --noEmit', { label: 'typecheck' })
+  },
+})
+```
+
+`c.send` runs one agent turn and resolves with the turn's final message, token usage, trajectory, and diff. `c.exec` runs a shell command in the trial's sandbox and resolves with `exitCode`, `stdout`, and `stderr`. It never throws on a non-zero exit, so the grader decides whether the command passing matters.
+
+Run it:
+
+`Terminal`
+
+```bash
+npx reeval run checkout
+```
+
+The argument is a filter on file paths and evaluation names. Add `--dry-run` to print the plan without starting any trial.
+
+> **Good to know:** `defineEval` takes one options object. A trial passes when its score reaches `minScore` (default `1`), so with the default every grader must pass.
+
+## Send more than one turn
+
+Call `c.send` again to continue the same agent session. Each call is its own turn, so you can check the work between prompts and feed failures back.
+
+`evals/checkout-fix.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { succeeded, turns } from 'reeval/graders'
+
+export default defineEval({
+  graders: [succeeded('tests'), turns({ weight: 0 })],
+  async task(c) {
+    await c.send('Add a Stripe checkout route to src/routes/checkout.ts.')
+    const first = await c.exec('pnpm test', { label: 'tests' })
+    if (first.exitCode !== 0) {
+      await c.send(`The tests fail:\n${first.stdout}\nFix the route.`)
+      await c.exec('pnpm test', { label: 'tests' })
+    }
+  },
+})
+```
+
+When a label repeats, `succeeded('tests')` grades the last command that ran under it. `turns()` records how many turns the trial took. With `weight: 0` it records the number without affecting the score.
+
+## Read and seed files
+
+Use `c.writeFile(path, contents)` to put a file in the workspace before a turn and `c.readFile(path)` to read one afterward (`null` when it does not exist). Record a value that a grader should see with `c.observe(name, value)`.
+
+`evals/webhook.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { observed } from 'reeval/graders'
+
+export default defineEval({
+  graders: [
+    observed('route', (source) => typeof source === 'string' && source.includes('constructEvent')),
+  ],
+  async task(c) {
+    await c.writeFile('fixtures/event.json', '{ "type": "invoice.paid" }\n')
+    await c.send('Handle the event in fixtures/event.json in src/routes/webhook.ts and verify its signature.')
+    c.observe('route', await c.readFile('src/routes/webhook.ts'))
+  },
+})
+```
+
+## Retry a flaky command
+
+A command that depends on a slow service can retry before it counts as a failure.
+
+`evals/migrate.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { succeeded } from 'reeval/graders'
+
+export default defineEval({
+  graders: [succeeded('migrate')],
+  async task(c) {
+    await c.send('Add a migration that creates the invoices table.')
+    await c.exec('pnpm migrate', { label: 'migrate', retries: 2 })
+  },
+})
+```
+
+## Run one task over several cases
+
+`cases` runs the same task once per input. Each case has a `key` that names it, and `task` receives the case as its second argument.
+
+`evals/currencies.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { succeeded } from 'reeval/graders'
+
+export default defineEval({
+  cases: [
+    { key: 'usd', currency: 'usd' },
+    { key: 'eur', currency: 'eur' },
+    { key: 'gbp', currency: 'gbp' },
+  ],
+  graders: [succeeded('tests')],
+  async task(c, item) {
+    await c.send(`Support ${item.currency.toUpperCase()} in the checkout route.`)
+    await c.exec('pnpm test', { label: 'tests' })
+  },
+})
+```
+
+Each case runs as its own [cell](/glossary#cell) with its own pass rate, and a `passRate` gate checks the mean of the cases' rates. Without `trials` set at any level, an evaluation with cases runs each case once, unless it is a `compare` with a single case.
+
+> **Good to know:** Graders can read the current case with `c.case` in a custom grader, so one grader set can score every case. See [Grading trials](/guides/grading-trials).
+
+## Size and tag a run
+
+Set `trials` to repeat each cell, `timeout` to bound a trial (default `15m`) and `tags` to select evaluations from the command line.
+
+`evals/refactor.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { succeeded } from 'reeval/graders'
+
+export default defineEval({
+  trials: 5,
+  timeout: '10m',
+  tags: ['slow'],
+  graders: [succeeded('tests')],
+  async task(c) {
+    await c.send('Replace the callback-based payment client with async functions.')
+    await c.exec('pnpm test', { label: 'tests' })
+  },
+})
+```
+
+`Terminal`
+
+```bash
+npx reeval run --tag slow --trials 3
+```
+
+A `--trials` flag overrides the value in the file for that run. Prefix a tag with `!` to exclude it: `--tag '!slow'`.
+
+## Next steps
+
+- Set up the environment the agent works in with [Configuring environments](/guides/environments).
+- [Grade trials](/guides/grading-trials) with deterministic graders, from built-in checks or custom code, and `judge()` graders.
+- [Compare variants](/guides/comparing-variants) of your product with `compare`.
+- Read the [`defineEval` reference](/api-reference/define-eval) for every option.

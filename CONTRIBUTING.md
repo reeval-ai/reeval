@@ -70,7 +70,7 @@ pnpm build         # Build all workspace packages
 If your change affects user-visible CLI flags, options, or documentation:
 
 ```bash
-pnpm docs:gen && pnpm docs:check
+pnpm docs:check && pnpm docs:test
 ```
 
 If your change affects persisted record or contract schemas:

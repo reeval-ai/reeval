@@ -1,4 +1,4 @@
-// Holds every internal docs link's #anchor to a heading on the page it points at. docs.mjs --check
+// Holds every internal docs link's #anchor to a heading on the page it points at. docs.mjs
 // calls it. The heading ids are docs.page's own: packages/mdx-bundler/src/markdown/headings.ts in
 // https://github.com/invertase/docs.page (extractHeadingNodes, slugifyHeading), copied here so a
 // slug differs only when docs.page changes its rules.
@@ -104,19 +104,16 @@ function mdxFiles(dir) {
 
 /**
  * A problem for each internal link to a page that doesn't exist or to an #anchor that no heading
- * on that page has. `variables` fill `{{ name }}` the way docs.page does before it slugs a
- * heading.
+ * on that page has.
  */
-export function anchorProblems({ root, docsDir, variables = {} }) {
-  const fill = (text) =>
-    text.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (all, name) => variables[name] ?? all)
+export function anchorProblems({ root, docsDir }) {
   const pages = new Map()
   const pageFor = (href) => {
     const base = join(docsDir, href === '/' ? 'index' : href.replace(/^\//, '').replace(/\/$/, ''))
     return [`${base}.mdx`, join(base, 'index.mdx')].find(existsSync)
   }
   const idsOf = (file) => {
-    if (!pages.has(file)) pages.set(file, new Set(headingIds(fill(readFileSync(file, 'utf8')))))
+    if (!pages.has(file)) pages.set(file, new Set(headingIds(readFileSync(file, 'utf8'))))
     return pages.get(file)
   }
   const problems = []

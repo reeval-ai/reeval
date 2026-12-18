@@ -209,7 +209,7 @@ defineEnvironment('gemini', ({ secret }) => ({
 
 With `hosts`, the sandbox only sees a placeholder and reeval's gateway swaps in the real value on
 HTTPS requests to those hosts. `{ to: 'graders' }` keeps it out of the agent's own environment
-(only `c.exec`, graders and setup steps get it). Without `hosts`, a process a setup step leaves running (a
+(only setup steps, `c.exec` and `c.serve` get it; a `defineGrader({ env })` sandbox doesn't). Without `hosts`, a process a setup step leaves running (a
 server the checks call) holds the real value while the agent works, where the agent, as the same
 user, can read it: broker it with `hosts`, or start the process from `c.exec` after the turn. The
 `setup-process-secret` remark flags it.
