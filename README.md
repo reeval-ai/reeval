@@ -18,11 +18,11 @@
 
 reeval is an evaluation harness for developer products.
 
-You hold coding agents constant and change your product: an SDK, a CLI, an MCP server, a skill, or your docs. Each evaluation gives a **task** to the **Agents** you choose, starts them in the **environment** you define, and scores each attempt, called a trial, with **graders**. Read [Introducing reeval](https://reeval.ai/posts/introducing-reeval) for why it exists, and the [Overview](https://docs.reeval.ai/getting-started/overview) for how a run works.
+Run the same coding agents against your SDK, CLI, MCP server, skill, or docs, and measure whether a change helps them ship working code. Each evaluation gives a **task** to the **Agents** you choose, starts them in the **environment** you define, and scores each attempt, called a trial, with **graders**. Read [Introducing reeval](https://reeval.ai/posts/introducing-reeval) for why it exists, and the [Overview](https://docs.reeval.ai/getting-started/overview) for how a run works.
 
 ## Installation
 
-reeval needs Node.js 24 or later, Docker or Podman, and an API key for one coding agent. `npx reeval doctor` checks all three.
+reeval needs Node.js 24 or later, Docker or Podman, and an API key for at least one coding agent. `npx reeval doctor` checks all three.
 
 ```bash
 npm i -D reeval
