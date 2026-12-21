@@ -79,6 +79,8 @@ export async function harnessScript(harness: Agent): Promise<string | null> {
   }) => {
     if (o.command === 'printf "%s" "$HOME"')
       return { exitCode: 0, stdout: SANDBOX_HOME, stderr: '' }
+    // The bootstrap's marker probe: nothing is installed yet, and the build runs no probe.
+    if (o.command === 'test -e "$SANDBOX_PATH"') return { exitCode: 1, stdout: '', stderr: '' }
     const env = Object.entries(o.env ?? {}).map(([k, v]) => `${k}=${q(v)}`)
     const cwd = o.workingDirectory ?? SANDBOX_ROOT
     lines.push(

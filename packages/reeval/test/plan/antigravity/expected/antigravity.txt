@@ -13,14 +13,14 @@ image docker · cursor · 1 evals
 image docker · antigravity · 2 evals
   base  reeval-sandbox:antigravity-0.1.20  (reeval's image: pulled or built when missing or when its key changed)
 image docker:tools · cursor · 1 evals
-  dockerfile docker/tools/Dockerfile  reeval-dockerfile:tools-8257fb17dc017929  (docker build (layer cache), tagged by content hash)
-  harness                             reeval-dockerfile:tools-8257fb17dc017929  (inherited: FROM ${REEVAL_BASE}, which is reeval-sandbox:cursor-0.1.10)
+  dockerfile docker/tools/Dockerfile  reeval-dockerfile:tools-cb858fa5493bf17e  (docker build (layer cache), tagged by content hash)
+  harness                             reeval-dockerfile:tools-cb858fa5493bf17e  (inherited: FROM ${REEVAL_BASE}, which is reeval-sandbox:cursor-0.1.10)
 image docker:tools · antigravity · 1 evals
-  dockerfile docker/tools/Dockerfile  reeval-dockerfile:tools-535df9d11ac6e6d6  (docker build (layer cache), tagged by content hash)
-  harness                             reeval-dockerfile:tools-535df9d11ac6e6d6  (inherited: FROM ${REEVAL_BASE}, which is reeval-sandbox:antigravity-0.1.20)
+  dockerfile docker/tools/Dockerfile  reeval-dockerfile:tools-dd5f835df4b6bade  (docker build (layer cache), tagged by content hash)
+  harness                             reeval-dockerfile:tools-dd5f835df4b6bade  (inherited: FROM ${REEVAL_BASE}, which is reeval-sandbox:antigravity-0.1.20)
 image docker:tools · claude-code · 1 evals
-  dockerfile docker/tools/Dockerfile  reeval-dockerfile:tools-8937b9ff087c67b4  (docker build (layer cache), tagged by content hash)
-  harness                             reeval-dockerfile:tools-8937b9ff087c67b4  (inherited: FROM ${REEVAL_BASE}, which is reeval-sandbox:claude-code-1.0.204-patch.75496d29)
+  dockerfile docker/tools/Dockerfile  reeval-dockerfile:tools-fffabe53bd354cc1  (docker build (layer cache), tagged by content hash)
+  harness                             reeval-dockerfile:tools-fffabe53bd354cc1  (inherited: FROM ${REEVAL_BASE}, which is reeval-sandbox:claude-code-1.0.215-patch.6299af28)
 image docker:python:3.12-slim · cursor · 1 evals
   from python:3.12-slim  reeval-sandbox:cursor-0.1.10-python-3-12-slim-9607485e  (Node, git and the harness bootstrap on top; reeval image build refreshes a moved tag)
 image docker:python:3.12-slim · antigravity · 1 evals
