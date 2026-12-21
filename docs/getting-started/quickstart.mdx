@@ -70,18 +70,16 @@ const starter = defineEnvironment('starter', {
   files: {
     'package.json': '{ "type": "module" }\n',
     'src/client.js': 'export async function charge(amount) { return { ok: true, amount } }\n',
-    'test.js': [
-      "import { withRetry } from './src/retry.js'",
-      '',
-      'let calls = 0',
-      'const result = await withRetry(async () => {',
-      '  calls += 1',
-      "  if (calls < 3) throw new Error('temporary')",
-      "  return 'charged'",
-      '}, { maxAttempts: 3 })',
-      "process.exit(result === 'charged' && calls === 3 ? 0 : 1)",
-      '',
-    ].join('\n'),
+    'test.js': `import { withRetry } from './src/retry.js'
+
+let calls = 0
+const result = await withRetry(async () => {
+  calls += 1
+  if (calls < 3) throw new Error('temporary')
+  return 'charged'
+}, { maxAttempts: 3 })
+process.exit(result === 'charged' && calls === 3 ? 0 : 1)
+`,
   },
   rules: 'Write ES modules with named exports. Add no external dependencies.\n',
 })
