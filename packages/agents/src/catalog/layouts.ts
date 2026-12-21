@@ -52,8 +52,8 @@ export function agentMcp(
 
 /** Where each agent with an image reads rules and skills. */
 export const LAYOUTS: Record<AgentKind, Layout> = {
-  // The SDK loads AGENTS.md and .cursor/skills from the workspace (settingSources `project`) and
-  // ~/.agents/skills from home (`user`). Plugin skills join the home ones; the rest of a plugin is
+  // The SDK loads AGENTS.md and the workspace's skill directories (settingSources `project`) and
+  // the home ones (`user`). Plugin skills join the home ones; the rest of a plugin is
   // unpacked into the workspace's .cursor/, never loaded with settingSources `plugins`, which also
   // fetches the key owner's account plugins.
   cursor: {
@@ -78,8 +78,8 @@ export const LAYOUTS: Record<AgentKind, Layout> = {
     // The adapter's ANTIGRAVITY_HOOK_EVENTS, which a test holds this to.
     pluginHookEvents: ['SessionStart', 'PreToolUse', 'PostToolUse', 'Stop'],
   },
-  // OpenCode reads AGENTS.md but not CLAUDE.md. It also reads .claude/skills and .agents/skills, in
-  // the workspace and the home directory; nothing turns that off. Plugin skills join the home ones;
+  // OpenCode reads AGENTS.md, and CLAUDE.md in a directory with no AGENTS.md. It also reads
+  // .claude/skills and .agents/skills, in the workspace and the home directory. Plugin skills join the home ones;
   // plugin subagents and commands are unpacked into the workspace's .opencode/. Its own plugins
   // are code modules, never loaded from an environment's plugins.
   opencode: {

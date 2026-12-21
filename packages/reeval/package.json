@@ -94,6 +94,10 @@
       "types": "./dist/graders/match.d.ts",
       "default": "./dist/graders/match.js"
     },
+    "./sessions": {
+      "types": "./dist/sessions.d.ts",
+      "default": "./dist/sessions.js"
+    },
     "./gateway": {
       "types": "./dist/gateway.d.ts",
       "default": "./dist/gateway.js"
@@ -144,6 +148,7 @@
     "sdk-types": "node --experimental-strip-types --no-warnings scripts/sdk-types.ts",
     "sdk-types:check": "node --experimental-strip-types --no-warnings scripts/sdk-types.ts --check",
     "corpus:add": "node --experimental-strip-types --no-warnings scripts/corpus/add.ts",
+    "corpus:sessions-db": "node --experimental-strip-types --no-warnings scripts/corpus/sessions-db.ts",
     "output:preview": "node --experimental-strip-types --no-warnings scripts/output/preview.ts",
     "test": "node --test --test-timeout=600000 --experimental-strip-types --no-warnings test/*.test.ts",
     "test:plan": "node --test --experimental-strip-types --no-warnings test/plan.test.ts",

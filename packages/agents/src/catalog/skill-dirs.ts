@@ -16,7 +16,13 @@ export type SkillLayout = {
 
 /** Each agent with an image's skill directories, and the fake agent's (`fake`). */
 export const SKILL_LAYOUTS = {
-  cursor: { workspaceSkillDir: '.cursor/skills', harnessSkillDir: '.agents/skills' },
+  // Cursor also reads .agents/skills in the workspace, and .claude/skills and .codex/skills in the
+  // workspace and the home directory for compatibility.
+  cursor: {
+    workspaceSkillDir: '.cursor/skills',
+    harnessSkillDir: '.agents/skills',
+    alsoReadsSkillDirs: ['.agents/skills', '.claude/skills', '.codex/skills'],
+  },
   'claude-code': { workspaceSkillDir: '.claude/skills', harnessSkillDir: '.claude/skills' },
   // Home skills are ~/.gemini/config/skills, not the ~/.gemini/antigravity-cli path its docs give.
   antigravity: {
@@ -25,19 +31,25 @@ export const SKILL_LAYOUTS = {
     builtinSkillDirs: ['.gemini/antigravity-cli/builtin/skills'],
   },
   // OpenCode also reads .claude/skills and .agents/skills, in the workspace and the home
-  // directory; nothing turns that off.
+  // directory; OPENCODE_DISABLE_CLAUDE_CODE=1 turns off the .claude ones.
   opencode: {
     workspaceSkillDir: '.opencode/skills',
     harnessSkillDir: '.config/opencode/skills',
     alsoReadsSkillDirs: ['.claude/skills', '.agents/skills'],
   },
-  // Goose's bootstrap gives it a private home, so its home skills are under that.
+  // Goose's bootstrap gives it a private home, so its home skills are under that. Its docs name
+  // .agents/skills the standard and .goose/skills a compatibility directory; it reads both.
   goose: {
     workspaceSkillDir: '.goose/skills',
     harnessSkillDir: '.ai-sdk-harness/.harness-bootstrap/goose/home/.config/goose/skills',
     alsoReadsSkillDirs: ['.agents/skills', '.claude/skills'],
   },
-  pi: { workspaceSkillDir: '.pi/skills', harnessSkillDir: '.pi/agent/skills' },
+  // pi also reads .agents/skills in the workspace (up to the repo root) and the home directory.
+  pi: {
+    workspaceSkillDir: '.pi/skills',
+    harnessSkillDir: '.pi/agent/skills',
+    alsoReadsSkillDirs: ['.agents/skills'],
+  },
   codex: { workspaceSkillDir: '.agents/skills', harnessSkillDir: '.agents/skills' },
   fx: {
     workspaceSkillDir: '.fx/skills',

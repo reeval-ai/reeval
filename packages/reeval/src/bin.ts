@@ -70,7 +70,18 @@ function fastVersion(): void {
 // V8's code cache makes coverage of the functions it restores less precise.
 if (!process.env.NODE_V8_COVERAGE) module.enableCompileCache?.()
 pinStartEnv()
+const isSessionHook =
+  process.argv[2] === 'sessions' &&
+  process.argv[3] === '_hook' &&
+  !process.argv.includes('--help') &&
+  !process.argv.includes('-h') &&
+  !process.argv.includes('--version')
 if (process.argv[2] === '__worker') await import('./engine/worker-entry.ts')
+// The sessions TUI's builder (src/sessions/tui-builder.ts).
+else if (process.argv[2] === '__sessions-builder')
+  (await import('./sessions/tui-builder.ts')).runSnapshotBuilder()
+// Hooks an older reeval installed still run this on every agent event; it does nothing.
+else if (isSessionHook) process.exitCode = 0
 else if (process.argv.length === 3 && process.argv[2] === '--version') {
   takeSecretsFile()
   fastVersion()

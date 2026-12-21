@@ -135,6 +135,7 @@ export default defineConfig({
     judge: 'src/judge.ts',
     graders: 'src/graders.ts',
     'graders/match': 'src/graders-match.ts',
+    sessions: 'src/sessions-spec.ts',
     'internal/vm': 'src/internal-vm.ts',
     'internal/vm-api': 'src/internal-vm-api.ts',
     'internal/vm-api/boat': 'src/internal-vm-api-boat.ts',
@@ -250,9 +251,8 @@ export default defineConfig({
       const readme = readFileSync(join(here, '../..', 'README.md'), 'utf8')
       writeFileSync(join(here, 'README.md'), packageReadme(readme, pkg.version))
       cpSync(join(here, '../..', 'CHANGELOG.md'), join(here, 'CHANGELOG.md'))
-      // The consumer skills ship beside dist/: reeval's, for an agent writing evals against
-      // the installed version, and the setup and eval rubric skills it links to (remarks'
-      // fixes point to the rubric).
+      // Every consumer skill in the repository's skills/ ships beside dist/, so an agent
+      // reads the ones that match the installed version.
       rmSync(join(here, 'skills'), { recursive: true, force: true })
       cpSync(join(here, '../..', 'skills'), join(here, 'skills'), { recursive: true })
       writeFileSync(
