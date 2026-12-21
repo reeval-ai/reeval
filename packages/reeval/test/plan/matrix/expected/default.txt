@@ -12,4 +12,4 @@ trials-3        a/-/docker  baseline  ungated  ×3
                 b/-/docker  baseline  ungated  ×3
 excluded: —
 image docker · cursor · 5 evals
-  base  reeval-sandbox:cursor-0.1.10  (reeval's image: pulled or built when missing or when its key changed)
+  base  reeval-sandbox:cursor-0.1.11  (reeval's image: pulled or built when missing or when its key changed)
