@@ -12,6 +12,6 @@
 ✓ choose  gate: passRate(0.6) passed
   agent            pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  gate (>= 60%)
   advisor          67% (4/6)  83%        n/a     n/a     –            92ms        –             –            PASS
-  pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
+  pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/architecture/statistics.
 
 2 evals · 1 passed

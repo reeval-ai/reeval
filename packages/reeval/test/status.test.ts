@@ -120,7 +120,7 @@ evals/two-checks-fail.eval.ts
 └─ ✗ two-checks-fail  0% (0/2)  gate: allPass() failed
      agent  pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
      fake  0% (0/2)  0%  n/a  n/a  –  <t>  –  –  FAIL
-     pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
+     pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/architecture/statistics.
      trial  score  result  what happened  steps  tools  time  tokens  cost
      #1  0%  Fail  first check 1 !== 2  –  0  <t>  –  –
        after turn 1
@@ -422,7 +422,7 @@ const NEAR_LIST = `evals/capability.eval.ts
 └─ ✗ capability  mean 79% · 0/4 trials ≥ 80%  gate: anyPass() failed
      agent  pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  gate (anyPass)
      fake  0% (0/4)  79%  n/a  n/a  –  <t>  –  –  FAIL
-     pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
+     pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/architecture/statistics.
      trial  score  result  what happened  steps  tools  time  tokens  cost
      #a · #1  79%  Fail: near  near scored 79%  –  0  <t>  –  –
      #a · #2  79%  Fail: near  near scored 79%  –  0  <t>  –  –
@@ -440,7 +440,7 @@ evals/regression.eval.ts
 └─ ✗ regression  mean 79% · 0/4 trials ≥ 80%  gate: allPass() failed
      agent  pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  gate (allPass)
      fake  0% (0/4)  79%  n/a  n/a  –  <t>  –  –  FAIL
-     pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
+     pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/architecture/statistics.
      trial  score  result  what happened  steps  tools  time  tokens  cost
      #a · #1  79%  Fail: near  near scored 79%  –  0  <t>  –  –
      #a · #2  79%  Fail: near  near scored 79%  –  0  <t>  –  –

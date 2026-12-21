@@ -308,7 +308,7 @@ const LIST = [
     '✗ explains-why-greet-js-fails  mean 67% · 1/2 trials ≥ 80%  gate: passRate(0.8) failed',
     'agent            pass rate  avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  gate (>= 80%)',
     'fake             50% (1/2)  67%        n/a     n/a     –            123ms       –             –            FAIL',
-    'pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.',
+    'pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/architecture/statistics.',
     'trial  score  result                             what happened  steps  tools  time   tokens  cost',
     '#1     83%    Pass                                              –      1      140ms  –       –',
     '#2     50%    Fail: judge:How clearly does the…  partly         –      1      106ms  –       –',
