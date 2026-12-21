@@ -123,7 +123,12 @@ import { hasFile, succeeded } from 'reeval/graders'
 import { baseline, withSkill } from './environments.ts'
 
 const withDocs = baseline.extend('with-docs', {
-  files: { 'docs/BILLING.md': '# Billing\n\nCall createCheckoutSession() to start a checkout.\n' },
+  files: {
+    'docs/BILLING.md': `# Billing
+
+Call createCheckoutSession() to start a checkout.
+`,
+  },
 })
 
 export default defineEval({

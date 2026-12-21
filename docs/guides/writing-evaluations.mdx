@@ -62,7 +62,9 @@ export default defineEval({
     await c.send('Add a Stripe checkout route to src/routes/checkout.ts.')
     const first = await c.exec('pnpm test', { label: 'tests' })
     if (first.exitCode !== 0) {
-      await c.send(`The tests fail:\n${first.stdout}\nFix the route.`)
+      await c.send(`The tests fail:
+${first.stdout}
+Fix the route.`)
       await c.exec('pnpm test', { label: 'tests' })
     }
   },
