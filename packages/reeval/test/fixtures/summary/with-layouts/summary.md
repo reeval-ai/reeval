@@ -111,7 +111,7 @@ Gates: passRate(0.6) passed.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | advisor | 67% (4/6) | 83% | n/a | n/a | n/a | 92ms | n/a | PASS |
 
-pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
+pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/architecture/statistics.
 
 ### Summary
 
@@ -207,7 +207,7 @@ Gates: passRate(0.8) failed.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | fake | 50% (1/2) | 67% | n/a | n/a | n/a | 123ms | n/a | FAIL |
 
-pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.
+pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/architecture/statistics.
 
 ### Summary
 

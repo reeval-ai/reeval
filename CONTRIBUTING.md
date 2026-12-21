@@ -2,7 +2,7 @@
 
 Thank you for contributing to `reeval`. This guide covers setting up the repository, running checks, and opening a pull request.
 
-If you are looking for how to use `reeval`, see the [documentation](https://docs.reeval.ai/overview). To report a security issue, follow [SECURITY.md](SECURITY.md) instead of opening a public issue or PR.
+If you are looking for how to use `reeval`, see the [documentation](https://docs.reeval.ai/getting-started/overview). To report a security issue, follow [SECURITY.md](SECURITY.md) instead of opening a public issue or PR.
 
 ## Prerequisites
 

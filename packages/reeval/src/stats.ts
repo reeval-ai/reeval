@@ -369,7 +369,7 @@ export const STANDARD_PASS_K = [1, 3, 5, 10] as const
 
 /** Footnote / planner warning when the unbiased estimator has fewer valid trials than `k`. */
 export function unbiasedPassKWarning(k: number): string {
-  return `pass^${k} / pass@${k}: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.`
+  return `pass^${k} / pass@${k}: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/architecture/statistics.`
 }
 
 /** Footnote when every trial in a cell crashed (`valid === 0` and `crashed > 0`). */

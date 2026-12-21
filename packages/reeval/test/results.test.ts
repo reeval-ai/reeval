@@ -1370,7 +1370,7 @@ describe('pass@k / pass^k estimators, formatting, and gate headers', () => {
   test('unbiasedPassKWarning and cellDiagnosticNotes follow the spec control flow', () => {
     assert.equal(
       unbiasedPassKWarning(3),
-      'pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/reference/statistics.',
+      'pass^3 / pass@3: n/a. These metrics require either the simple estimator, or more trials. See https://docs.reeval.ai/architecture/statistics.',
     )
 
     // All trials crashed -> stops for that cell, no n<k note
