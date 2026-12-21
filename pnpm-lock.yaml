@@ -568,7 +568,7 @@ importers:
         specifier: workspace:0.1.15
         version: link:../harness-grok-build
       '@reeval/harness-opencode':
-        specifier: workspace:0.2.18
+        specifier: workspace:0.2.19
         version: link:../harness-opencode
       '@reeval/harness-pi':
         specifier: workspace:0.2.11
@@ -640,7 +640,7 @@ importers:
     dependencies:
       '@ai-sdk/harness':
         specifier: 1.0.200
-        version: 1.0.200(ws@8.22.1)(zod@4.6.7)
+        version: 1.0.200(ws@8.23.1)(zod@4.6.7)
       '@ai-sdk/harness-acp':
         specifier: 1.0.140
         version: 1.0.140(zod@4.6.7)
@@ -658,7 +658,7 @@ importers:
     dependencies:
       '@ai-sdk/harness':
         specifier: 1.0.200
-        version: 1.0.200(ws@8.23.1)(zod@4.6.7)
+        version: 1.0.200(ws@8.22.1)(zod@4.6.7)
       '@ai-sdk/harness-acp':
         specifier: 1.0.140
         version: 1.0.140(zod@4.6.7)
@@ -907,7 +907,7 @@ importers:
         specifier: workspace:0.1.15
         version: link:../harness-grok-build
       '@reeval/harness-opencode':
-        specifier: workspace:0.2.18
+        specifier: workspace:0.2.19
         version: link:../harness-opencode
       '@reeval/harness-pi':
         specifier: workspace:0.2.11
