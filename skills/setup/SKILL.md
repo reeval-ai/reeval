@@ -251,7 +251,7 @@ Each eval:
   the agent's code. Make each requirement its own grader in `graders` (`hasFile`, `succeeded`, …
   from `reeval/graders`); a failed one is recorded and the others still run. A search of the
   whole workspace finds the skill's own text in the variant, where skills sit in a dot-folder:
-  search the source folders, or pass `--exclude-dir='.*'`. For what the agent tells the user,
+  search the source folders, or run `grep -r --exclude-dir='.*'`. For what the agent tells the user,
   read its last message: `const turn = await c.send(…)`, then `c.exec('printf %s "$ANSWER" |
   grep -q "…"', { env: { ANSWER: turn.text } })`. Add a `judge()` grader
   only for what no check can see, with the inputs its question reads
