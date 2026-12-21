@@ -1524,7 +1524,7 @@ describe("replay: Codex's format holds every item, status and failure codex exec
       [],
     )
     assert.notDeepEqual(
-      unknownSignatures('codex', item({ type: 'agent_message', text: 'x', phase: 'final' })),
+      unknownSignatures('codex', item({ type: 'agent_message', text: 'x', channel: 'final' })),
       [],
     )
   })
