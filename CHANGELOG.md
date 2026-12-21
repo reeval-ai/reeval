@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.36.0](https://github.com/reeval-ai/reeval/compare/v0.35.1...v0.36.0) (2026-12-21)
+
+
+### Features
+
+* **evals:** dogfood evals that set up reeval in a stripped acme ([#1287](https://github.com/reeval-ai/reeval/issues/1287)) ([07458b4](https://github.com/reeval-ai/reeval/commit/07458b4a53fe07c75b334bf6165ba55beeb6bcae))
+* **skills:** have setup report findings first and audit a project's skills ([#1274](https://github.com/reeval-ai/reeval/issues/1274)) ([80b1efc](https://github.com/reeval-ai/reeval/commit/80b1efce463b93612d7fbe6f9b1d6aaba0795180))
+
+
+### Bug Fixes
+
+* **docs:** point stale docs URLs at the new pages ([#1323](https://github.com/reeval-ai/reeval/issues/1323)) ([923d4f2](https://github.com/reeval-ai/reeval/commit/923d4f20ebf03df0ad118989a73b83465e37a5fb))
+* **evals:** update root configs and self-eval suites to current APIs ([#1283](https://github.com/reeval-ai/reeval/issues/1283)) ([bc14b03](https://github.com/reeval-ai/reeval/commit/bc14b03cefa0703fda313d06adc0ceaa2f130caa))
+* **history:** keep trajectory.jsonl on passing trials under evidence ([#1314](https://github.com/reeval-ai/reeval/issues/1314)) ([a3cb2e8](https://github.com/reeval-ai/reeval/commit/a3cb2e8f1b2bd4d32f77c2b4d2df5375549155d6))
+
 ## [0.35.1](https://github.com/reeval-ai/reeval/compare/v0.35.0...v0.35.1) (2026-12-09)
 
 
