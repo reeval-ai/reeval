@@ -26,12 +26,12 @@ export { FX_RELAY_PORT, FX_RELAY_USAGE_FILE }
 
 export const FX_HARNESS_ID = 'fx'
 /** The fx release the bootstrap installs, checked against its published sha256s. */
-export const FX_CLI_VERSION = '0.0.19'
+export const FX_CLI_VERSION = '0.0.21'
 /** Linux's build for each arch, and macOS's for Apple Silicon (a Tart VM). */
 export const FX_CLI_SHA256 = {
-  x86_64: 'dd581d9b359150843351428a43fb69bd7837fc94598059c3b4878a638a264cc6',
-  aarch64: '0781ca3ff5e343daa8a19d0f4e608dccdb16f34bd107444ecb06ae22284981d7',
-  'darwin-aarch64': '851a53a0c1a9028bb63a4ecd15ba96c5e97bda91e239e3a7995a33a7f112fcb0',
+  x86_64: '60aed37d851e524c262187e4b7a3403ed6a85581f0dbf735a1f71b01467a22b1',
+  aarch64: '4577b9ee7bdd052a4ff77301b7205ddf39fad1ad7060a1535e9a9b18ef015bfa',
+  'darwin-aarch64': 'a1f799cb78d43198de20aa1eca492fdbcc9a291dbfa24b2a183a2f80fa81d3eb',
 } as const
 
 /**
