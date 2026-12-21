@@ -553,7 +553,7 @@ importers:
         specifier: workspace:0.1.20
         version: link:../harness-antigravity
       '@reeval/harness-codex':
-        specifier: workspace:0.1.15
+        specifier: workspace:0.1.16
         version: link:../harness-codex
       '@reeval/harness-cursor-sdk':
         specifier: workspace:0.1.10
@@ -892,7 +892,7 @@ importers:
         specifier: workspace:0.1.20
         version: link:../harness-antigravity
       '@reeval/harness-codex':
-        specifier: workspace:0.1.15
+        specifier: workspace:0.1.16
         version: link:../harness-codex
       '@reeval/harness-cursor-sdk':
         specifier: workspace:0.1.10

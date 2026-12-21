@@ -65,7 +65,7 @@ export const HARNESS_PACKAGES: Record<
   },
   codex: {
     name: '@reeval/harness-codex',
-    version: '0.1.15',
+    version: '0.1.16',
   },
   fx: {
     name: '@reeval/harness-fx',
