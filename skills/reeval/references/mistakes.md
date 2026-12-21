@@ -20,7 +20,7 @@ Each row is a mistake, what reeval says and the fix.
 | `repeat: 3` / `times` | `Unknown option "repeat" … Did you mean "trials"?` | `trials: 3` |
 | `trials: { passK: 1 }` | `trials.passK … must be a whole number of at least 2` | `trials: { passK: 3 }` (whole number ≥ 2) |
 | `trials: { passK: 3 }` on `defineEval` | `trials in … must be a whole number of at least 1` | Set `passK` / `estimator` on `defineConfig` or `defineSuite`; evals take a plain count |
-| Judge model `'gemini-3.8-flash'` | needs a provider prefix | `'google/gemini-3.8-flash'` |
+| Judge model `'gemini-3.8-flash'` | needs a provider prefix and a decision model | `'google/gemini-decision-1'` |
 | `opencode({ model: 'gemini-3.8-flash' })` | `an OpenCode model id names its provider` (exit 2) | `'google/gemini-3.8-flash'` |
 | No `judge.model` anywhere | `judge grader … has no model` | Set one, or `fakeJudge()` |
 | The judge's provider refuses a big input | The provider's message, then `The judge's input was ~…k tokens (estimated): diff …, of which …` | Add a `.gitignore` to the environment, or narrow the inputs: `{ diff: ['src/'] }` |

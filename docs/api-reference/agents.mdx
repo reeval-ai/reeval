@@ -1,0 +1,159 @@
+---
+title: Agents
+description: The reeval/agent factories that describe the coding agents an evaluation runs on, plus withOptions and fakeAgent.
+---
+
+`reeval/agent` exports one factory per supported coding [agent](/glossary#agents). Each returns a descriptor that you pass to `agents` in [`reeval.config.ts`](/api-reference/config), in `defineEval`, or in a `compare`. Every agent in the list is its own [cell](/glossary#cell).
+
+## Import and basic usage
+
+`reeval.config.ts`
+
+```ts
+import { defineConfig } from 'reeval'
+import { claudeCode, cursor } from 'reeval/agent'
+
+export default defineConfig({
+  agents: [
+    cursor({ model: 'composer-2.5' }),
+    claudeCode({ model: 'claude-sonnet-5-5', effort: 'high' }),
+  ],
+})
+```
+
+Without `agents`, an evaluation runs on `cursor({ model: 'composer-2.5' })`.
+
+## Factories
+
+| Factory | Harness | `model` | Key on `direct()` |
+| --- | --- | --- | --- |
+| `cursor(options)` | Cursor, through the Cursor TypeScript SDK | A model id that `Cursor.models.list()` returns, such as `composer-2.5`. | `CURSOR_API_KEY` |
+| `claudeCode(options)` | The Claude Code CLI | A model id or alias that the `claude` CLI accepts, such as `claude-sonnet-5-5` or `sonnet`. | `ANTHROPIC_API_KEY` |
+| `antigravity(options)` | The Antigravity CLI | A slug that `agy models` lists for a Gemini API key, such as `gemini-3.8-flash-medium`. | `GEMINI_API_KEY` |
+| `opencode(options)` | OpenCode | `<provider>/<model>`, such as `google/gemini-3.8-flash`. The provider picks the key. | The model provider's key |
+| `goose(options)` | Goose | `<provider>/<model>` on Goose's `google`, `anthropic`, `openai`, or `xai` provider. | The model provider's key |
+| `pi(options)` | pi | `<provider>/<model>` on one of pi's providers that sends its key in a header on a fixed host. | The model provider's key |
+| `codex(options)` | OpenAI's Codex CLI | An OpenAI model id that Codex runs on the Responses API, such as `gpt-5.6-luna`. | `OPENAI_API_KEY` |
+| `fx(options)` | fx | A bare OpenAI id such as `gpt-5.5`, or on `vercel()` or `openrouter()` a gateway id such as `anthropic/claude-sonnet-5`. `direct()` refuses a gateway id. | `OPENAI_API_KEY` |
+| `grokBuild(options)` | xAI's Grok Build | An xAI model id, such as `grok-4.6`. | `XAI_API_KEY` |
+
+> **Good to know:** `codex()`, `opencode()`, `goose()`, `pi()`, and `fx()` refuse an SSE MCP server, so give them an HTTP or stdio one. `cursor()`, `claudeCode()`, `antigravity()`, and `grokBuild()` take SSE servers.
+
+> **Good to know:** `opencode()` refuses a model id that is not `<provider>/<model>`, and on `direct()` a provider whose key `reeval` cannot broker. It reports each turn's token usage from its ACP response, which covers the whole turn. When a turn's stream reports none, such as an aborted turn, `reeval` sums the tokens of each model call that OpenCode stored in its `opencode.db` database.
+
+## Options
+
+Every factory takes one options object. `model` is required on all of them, because a CLI's default model changes under you.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `model` | `string` | Required | The model, in the form the harness takes. See the table above. |
+| `effort` | `string` | None | Reasoning effort, passed to the harness in its own terms. See [Effort](#effort). |
+| `id` | `string` | `<harness>:<model>`, plus `[effort=<value>]` when `effort` is set | The cell id. Set it to tell two agents on one model apart. |
+| `gateway` | `'direct' \| 'vercel' \| 'openrouter' \| 'vertex' \| GatewayDescriptor` | The config's `gateway` list | Pins the gateway this agent's model calls go through. The plan refuses a gateway that the config does not list or that cannot serve the harness. |
+| `maxConcurrent` | `number` | None | The most trials of this harness kind at once, across the run, such as for an account's rate limits. |
+| `startTimeout` | `Duration` | `'90s'` | How long the harness's session may take to become ready. A session that is not ready becomes an infrastructure error, after one retry. |
+| `params` | `Record<string, string>` | The catalog's defaults | `cursor()` only. Model parameters such as `{ fast: 'true' }`. `fast` is `false` wherever the model takes it. |
+
+### Effort
+
+| Factory | Values | What `effort` sets |
+| --- | --- | --- |
+| `claudeCode` | `'low'`, `'medium'`, `'high'`, `'xhigh'`, `'max'` | The Agent SDK `/effort` setting. A model that takes no effort is refused. Not taken on `openrouter()`. |
+| `cursor` | The catalog's values for the model | The catalog parameter that `Cursor.models.list()` names for the model. It is not Fast. |
+| `antigravity` | `low`, `medium`, `high`, `max` | `agy --effort`. A model slug that names its effort (`-low`, `-medium`, `-high`) is refused beside `effort`. |
+| `opencode` | The provider's values | The provider's effort field, such as `options.reasoningEffort` (OpenAI) or `options.thinking` (Anthropic). On `direct()`, a model on Google, Vertex AI, Anthropic, OpenAI, or OpenRouter. On `vercel()` and `openrouter()`, Gemini models only. |
+| `goose` | `off`, `low`, `medium`, `high`, `max` | `GOOSE_THINKING_EFFORT`. Not taken on `vercel()`, and on `openrouter()` for Gemini models only. |
+| `pi` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | pi's `--thinking` flag. On `vercel()` and `openrouter()`, Gemini models only. |
+| `codex` | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` | `model_reasoning_effort`. |
+| `fx` | What the model takes | `reasoning_effort`, taken on `vertex()` only. |
+| `grokBuild` | `low`, `medium`, `high` | Grok's `default_reasoning_effort`, for a model that takes one. |
+
+### Shared options
+
+Some harnesses can enforce options that describe the agent's behavior in the same words on every harness. A harness takes only the options it can enforce, and `reeval` refuses the rest at plan time.
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `instructions` | `string` | Added to the harness's own system prompt, or, where it cannot add to it, to its global rules or to each prompt. |
+| `systemPrompt` | `string` | Replaces the harness's own system prompt. The environment's rules and skills are still added. |
+| `tools` | `ToolName[]` | The only built-in tools the agent has: `'read'`, `'write'`, `'edit'`, `'bash'`, `'grep'`, `'glob'`, and `'webSearch'`. Its other built-in tools are off. Skills and MCP tools stay. |
+| `commands` | `string[]` | The shell commands the agent may run, as prefixes. A command runs when it equals a prefix or starts with one and a space. The harness refuses every other command. |
+
+| Factory | `instructions` | `systemPrompt` | `tools` | `commands` |
+| --- | --- | --- | --- | --- |
+| `cursor` | Yes | No | No | No |
+| `claudeCode` | Yes | Yes | All seven | Yes |
+| `antigravity` | Yes | No | No | No |
+| `opencode` | Yes | Yes | All seven, with `write` and `edit` only together | Yes |
+| `goose` | Yes | No | No | No |
+| `pi` | Yes | Yes | All but `webSearch` | Yes |
+| `codex` | Yes | Yes | No | No |
+| `fx` | Yes | No | No | No |
+| `grokBuild` | Yes | No | No | No |
+
+A `commands` prefix is a plain command with no shell operators (`;`, `&`, `|`, a backtick, `$`, parentheses, `<`, `>`, a backslash, or a newline) and no leading or trailing spaces. `commands` run in the `bash` tool, so a `tools` list that sets `commands` must include `'bash'`.
+
+> **Good to know:** On `direct()`, each harness reads its provider's own key from the host. With `vercel()`, `openrouter()`, or `vertex()`, the harnesses that the gateway serves use the gateway's credentials instead. See [Config](/api-reference/config#gateway).
+
+## `withOptions`
+
+`withOptions(agents, options)` returns `agents` with `options` set on each one, so a matrix of agents differs only by harness. `options` holds shared options that every agent in the list can enforce. Another option, or a tool that one of the agents has no tool for, is refused and names the harness.
+
+`evals/agents.ts`
+
+```ts
+import { claudeCode, opencode, withOptions } from 'reeval/agent'
+
+export const agents = withOptions(
+  [
+    claudeCode({ model: 'claude-sonnet-5-5' }),
+    opencode({ model: 'google/gemini-3.8-flash' }),
+  ],
+  {
+    instructions: 'Run the project tests before you finish.',
+    tools: ['read', 'write', 'edit', 'bash'],
+    commands: ['pnpm test', 'pnpm lint'],
+  },
+)
+```
+
+## `fakeAgent`
+
+`fakeAgent(options?)` returns a canned agent for tests and dry runs. It makes no model call. Pair it with [`fakeSandbox()`](/api-reference/sandboxes#fakesandbox) to exercise graders and gates without an API key or a container.
+
+`evals/fake.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { fakeAgent } from 'reeval/agent'
+import { hasFile } from 'reeval/graders'
+import { fakeSandbox } from 'reeval/sandbox'
+
+export default defineEval({
+  agents: fakeAgent({ files: { 'hello.txt': 'hello' }, text: 'Created hello.txt.' }),
+  sandbox: fakeSandbox(),
+  graders: [hasFile('hello.txt', 'hello')],
+  async task(c) {
+    await c.send('Create hello.txt containing the word hello.')
+  },
+})
+```
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `files` | `Record<string, string>` | None | Files that the agent writes into the sandbox on every turn. |
+| `text` | `string` | `'Done.'` | The agent's final message on every turn. |
+| `tools` | `{ tool; input; output; ok?; durationMs? }[]` | None | Tool calls that the agent reports on every turn, before it writes files. |
+| `withSkill` | `{ files?: Record<string, string>; text?: string }` | None | The files and message used instead when the environment gives the agent a skill. |
+| `usage` | `{ input; output; cacheRead; cacheWrite; reasoning }` | `null` usage | Tokens that the agent reports for every turn. |
+| `costUsd` | `number` | `0` | US dollars that the agent says every turn cost. `0` reports none. |
+| `failWith` | `string` | None | Throws before the first turn starts, to simulate an infrastructure failure. |
+
+The `FakeAgent` type lists its other options, such as `script`, `delayMs`, `flakeRate`, and `layout`.
+
+## Next steps
+
+- Choose where trials run in [Sandboxes](/api-reference/sandboxes).
+- Route model calls with the config's [`gateway`](/api-reference/config#gateway).
+- Run the same task on several agents in [Comparing variants](/guides/comparing-variants#hold-several-agents-constant).

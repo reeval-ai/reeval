@@ -1,0 +1,10 @@
+extends: existence
+message: "Replace arrow '%s' in prose with words or punctuation."
+level: error
+nonword: true
+tokens:
+  - "(?:^|\\s)->(?:\\s|$)"
+  - "(?:^|\\s)=>(?:\\s|$)"
+  - "→"
+  - "←"
+  - "⇒"

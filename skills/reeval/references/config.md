@@ -110,7 +110,7 @@ ids as `anthropic/…`, never `openrouter/…` or `vercel/…`.
 ## Judge models and imports
 
 - Judge models: `'typesafe-ai/jev-1.14.0'` (`TYPESAFE_AI_API_KEY`, recommended),
-  `'google/gemini-3.8-flash'` (`GOOGLE_GENERATIVE_AI_API_KEY`), `anthropic/*` (`ANTHROPIC_API_KEY`)
+  `'google/gemini-decision-1'` (`GOOGLE_GENERATIVE_AI_API_KEY`), `anthropic/*` (`ANTHROPIC_API_KEY`)
   and `'openai/gpt-6-luna'` (`OPENAI_API_KEY`; OpenAI's Decisions API takes only its decision
   model, so not `openai/gpt-5.5`), each on its provider's own key. reeval uses no gateway by
   default: `AI_GATEWAY_API_KEY` is read only with `gateway: [vercel()]` in the config (or a judge

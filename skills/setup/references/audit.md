@@ -63,8 +63,9 @@ user should have a first answer. Come back for the history afterwards, about ten
 - **For guidance the project ships:** the breaking changes in the changelog and migration
   guides, and `gh issue list --search` for the errors and old forms users report. An agent
   trained before a change writes the old form.
-- **What is already reported.** `gh issue list` and `gh pr list` (open, and `--search` on each
-  skill's name): a reading someone filed last week isn't news. Keep the numbers for the report.
+- **What is already reported.** `gh issue list` and `gh pr list` (open, and
+  `gh issue list --search '<skill>'` and `gh pr list --search '<skill>'` for each skill): a
+  reading someone filed last week isn't news. Keep the numbers for the report.
 
 History that gives nothing is a result: say so in the report, and don't stretch a rule out of it.
 

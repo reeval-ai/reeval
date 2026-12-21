@@ -1,0 +1,228 @@
+---
+title: defineEnvironment
+description: Declare what a trial runs in (sandbox, workspace, files, rules, skills, MCP servers, secrets, and setup) and layer variants with .extend().
+---
+
+`defineEnvironment` declares what a [trial](/glossary#trial) runs in: the [sandbox](/glossary#sandbox), the starting workspace, files, rules, skills, MCP servers, [secrets](/glossary#secret), and setup steps. `.extend()` layers a [variant](/glossary#variant) on top of it.
+
+## Import and basic usage
+
+`evals/environments.ts`
+
+```ts
+import { defineEnvironment } from 'reeval'
+import { docker } from 'reeval/sandbox'
+
+export const starter = defineEnvironment('starter', {
+  sandbox: docker({ from: 'node:24-slim' }),
+  setup: ['pnpm install --frozen-lockfile'],
+})
+```
+
+Pass the result to an evaluation's `environment` or to the `baseline` and `variants` of `compare`. See [`defineEval`](/api-reference/define-eval).
+
+## Parameters
+
+`defineEnvironment(name, input)` takes two arguments.
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `name` | `string` | Required. Letters, digits, `.`, `_`, `@`, `+`, and `-`, starting with a letter or digit. It names the environment's cells. |
+| `input` | `EnvironmentSpec \| ((helpers: EnvironmentHelpers) => EnvironmentSpec)` | Required. A spec, or a callback that destructures the helpers it needs. The callback runs once, synchronously. |
+
+### Spec fields
+
+Every field is optional.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `sandbox` | `docker()`, `podman()`, `tart()`, `host()`, or `fakeSandbox()` | Where the trial runs. Without one, the evaluation's or config's `sandbox` applies, and then Docker. See [Sandboxes](/api-reference/sandboxes). |
+| `workspace` | `GitWorkspace` | The code the workspace starts as, from the `git` helper. It lands before `files`, `rules`, and `setup`. |
+| `env` | `Record<string, string \| Secret>` | Variables and secrets for the sandbox. |
+| `egress` | `'proxy' \| 'allow-all' \| 'deny-all' \| { allow: string[] } \| { setup?, agent? }` | Where the sandbox may connect. A plain policy sets both phases, and `{ setup, agent }` sets the phases it names. It overrides the config's policy for those phases, and an evaluation's policy overrides it. Default `'proxy'`. |
+| `files` | `Record<string, string \| HostFile>` | Files to write, by workspace-relative path (or `~/` for the home directory). A value is the content or a host file from `file()`. |
+| `rules` | `string \| HostFile` | Project rules, written where the agent reads them: `AGENTS.md`, or `CLAUDE.md` for Claude Code. |
+| `setup` | `(string \| { run: string; timeout?: Duration; cwd?: string })[]` | Shell commands that run before the agent starts, with secrets, outside the evaluation's timeout. Each step has a `timeout` of `'5m'` by default and runs in the workspace by default. |
+| `skills` | `SkillSource[]` | Skills placed for the agent, from the `skill` helper. |
+| `mcp` | `Record<string, McpServer>` | MCP servers by name, from the `mcp` helper. |
+| `plugins` | `PluginSource[]` | Plugins in Claude Code's layout, from the `plugin` helper. |
+| `traits` | `Record<string, string \| string[]>` | Filter facts for `where` and `--trait`, such as `{ stack: 'next' }`. They are recorded on the cell and never reach the sandbox, the prompt, or the judge. |
+
+A `traits` key starts with a lowercase letter and has at most 32 letters, digits, `_`, or `-`. An environment has at most 16 traits.
+
+> **Good to know:** Under `'deny-all'` or an `allow` list, the automatic hosts stay reachable: the harness's own hosts, brokered secrets' `hosts`, and remote MCP servers' hosts. Every other request is refused, and the trial goes on. See [Egress](/glossary#egress).
+
+## Returns
+
+An `Environment`: plain data plus a non-enumerable `extend` method.
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `kind` | `'environment'` | Marks the value. |
+| `name` | `string` | The name it was defined or extended under. |
+| `layers` | `readonly { name: string; spec: EnvironmentSpec }[]` | The `extend` chain, root first, each spec as written. |
+| `traits` | `Readonly<Record<string, string \| readonly string[]>>` | The layers' `traits`, merged by key with the child's winning. `{}` when none. |
+| `extend` | `(name: string, input: EnvironmentInput) => Environment` | A child environment. See [`.extend()`](#extend). |
+
+## `.extend()`
+
+`environment.extend(name, input)` returns a child environment that layers `input` on top of the parent. `input` is a spec or a helper callback, as for `defineEnvironment`. The parent is not changed, and a child can be extended again.
+
+| Field | What a child does |
+| --- | --- |
+| `sandbox` | Replaces the parent's entirely when it sets one, and keeps the parent's when it does not. `install` steps are not merged onto the parent image. |
+| `workspace`, `rules` | Replace the parent's value. |
+| `egress` | Replaces each phase the child sets: a plain policy replaces both, and `{ agent }` keeps the parent's `setup` policy. |
+| `env` | Merges by variable name. |
+| `files` | Merges by path. |
+| `mcp` | Merges by server name. |
+| `skills` | Merges by skill name. |
+| `plugins` | Merges by plugin name. |
+| `setup` | Runs after the parent's steps. |
+| `traits` | Merges by key. A child's key replaces the parent's value whole. |
+
+> **Good to know:** `compare` does not layer environments. Build the baseline first, then `extend` it into each variant so the two share setup.
+
+## Helpers
+
+A callback receives these helpers. Relative paths resolve against the file that calls them.
+
+> **Good to know:** Host paths in `file()`, `directory()`, `skill.local()`, and `docker({ dockerfile })` must exist when the file loads. A missing path throws, naming the path it resolved.
+
+### `git`
+
+`git(repo, options?)` returns a `GitWorkspace` for `workspace`. `repo` is a URL, `github:owner/repo`, a GitHub `/tree/<ref>/<path>` URL, or a local path. A URL with a password or token in it is refused.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `ref` | `string` | The remote's `HEAD` | A branch, tag, or commit SHA. Pin a tag or SHA so trials stay comparable over time. |
+| `path` | `string` | The repository root | A directory in the repository whose contents become the workspace. Relative, with forward slashes. |
+| `init` | `boolean` | `false` | Gives the workspace a `.git` with one commit of the fetched tree and no remote. |
+| `token` | `string` | None | The name of a host variable that holds a token for the fetch. It works only with an `https://` URL and is read on the host only. |
+
+### `file` and `directory`
+
+`file(path)` returns a `HostFile` read when the trial starts. Use it as a `files` value or as `rules`.
+
+`directory(path, options?)` returns every file in a host directory as `files` entries, so you can spread it and override single paths. It throws when the directory does not exist or no file matches.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `into` | `string` | The workspace root | A workspace-relative directory (or `~/…`) to place the files under. |
+| `glob` | `string[]` | Every file | Ordered gitignore-style patterns. A plain pattern includes, `!pattern` excludes, and the last match decides. |
+| `defaultIgnores` | `boolean` | `true` | `false` also walks into the directories in `DEFAULT_DIRECTORY_IGNORES`, such as `node_modules/` and `dist/`. `.git` is always skipped. |
+
+### `skill`
+
+Every `skill` call returns a `SkillSource`. All of them take `placement`: `'harness'` (default) places the skill through the agent's own skills directory, and `'workspace'` places it in the repository's skill directory.
+
+| Call | Description |
+| --- | --- |
+| `skill.local(path, options?)` | A directory with a `SKILL.md`, or a directory of them. Options: `only`, `exclude`, `placement`. |
+| `skill.git(repo, options?)` | A skills repository. Options: `ref`, `path`, `only`, `exclude`, `placement`. |
+| `skill.npm(spec, options?)` | A pinned npm package spec. Options: `path` (default `'skills'`), `only`, `exclude`, `placement`. |
+| `skill.registry(id, options?)` | A skills.sh id, `owner/repo@skill`. Options: `version` (a git ref), `placement`. |
+| `skill.inline(skill, options?)` | A skill written in the file: `{ name, description, content, files? }`. Options: `placement`. |
+
+`only` keeps the named skills, and the default is every skill found. `exclude` lists gitignore-style paths to leave out of each skill directory. It replaces `DEFAULT_SKILL_EXCLUDE` (`/evals/`, `.history/`, `*.eval.ts`), so spread that array to add to it. `.git` is always left out.
+
+### `mcp`
+
+| Call | Description |
+| --- | --- |
+| `mcp.stdio(command, args?, { env? })` | A server that the sandbox starts with `command`. `env` takes strings and secrets. |
+| `mcp.http(url, { headers? })` | A Streamable HTTP server. |
+| `mcp.sse(url, { headers? })` | A server on the older SSE transport. |
+
+A header value is a string, a `secret()`, or a `secret.template()`. A secret header is brokered to the server's own host over HTTPS unless you set `hosts`. A plain string that looks like a credential produces a warning, or an error when the config sets `secrets: { unbrokered: 'error' }`.
+
+### `plugin`
+
+Plugins use Claude Code's layout, a directory with `.claude-plugin/plugin.json`. Every call returns a `PluginSource` and takes `only` (the parts to place, from `'skills'`, `'agents'`, `'commands'`, `'hooks'`, `'mcp'`, and `'rules'`) and `build` (a shell command, a list of them, or `{ run, cwd }` that builds the plugin in a Docker image layer).
+
+| Call | Extra options |
+| --- | --- |
+| `plugin.local(path, options?)` | None. |
+| `plugin.git(repo, options?)` | `ref`, `path`. |
+| `plugin.npm(spec, options?)` | `path`. |
+| `plugin.marketplace('name@source', options?)` | `ref`. The source is a git repository or `npm:<spec>`. |
+
+### `secret`
+
+A secret is a host variable that `reeval` redacts everywhere it writes and records by name only.
+
+| Call | Description |
+| --- | --- |
+| `secret(options?)` | Reads the host variable with the same name as the key it is set under. |
+| `secret.fromEnv(host, options?)` | Reads the host variable `host`. |
+| `secret.template(template)` | A string with `${NAME}` placeholders for host variables, for MCP headers. |
+| `secret.hosts` | The hosts that well-known APIs take their keys on: `gemini`, `openai`, `anthropic`, and `github`. |
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `hosts` | `string[]` | None | Brokers the secret. The sandbox gets a per-trial placeholder, and the egress gateway swaps in the real value only on HTTPS requests to these hosts. `*.example.com` matches subdomains. Without `hosts`, the sandbox gets the real value. |
+| `in` | `('header' \| 'query' \| 'body')[]` | `['header']` | Where in a request the gateway substitutes. Requires `hosts`. |
+| `to` | `'agent' \| 'graders'` | `'agent'` | `'graders'` limits the secret to setup steps, `c.exec`, and `c.serve`, so the agent never sees it. A grader's own sandbox from `defineGrader({ env })` does not get it. |
+| `optional` | `boolean` | `false` | Skips the secret when the host variable is unset, and the record says so, instead of failing. |
+
+> **Good to know:** `env` refuses a literal string under a name that matches `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, or `CREDENTIAL`. Use `secret.fromEnv()` so the value is redacted and never recorded. `OTEL_*` variables are refused in `env`, in secrets, and in MCP configuration.
+
+## Examples
+
+### A pinned repository with a brokered secret
+
+`evals/billing.ts`
+
+```ts
+import { DEFAULT_EGRESS_ALLOW, defineEnvironment } from 'reeval'
+import { docker } from 'reeval/sandbox'
+
+export const billing = defineEnvironment('billing', ({ file, git, mcp, secret, skill }) => ({
+  sandbox: docker({ from: 'node:24-slim' }),
+  workspace: git('github:acme/billing-starter', { ref: 'v1.4.0' }),
+  env: {
+    STRIPE_TEST_KEY: secret.fromEnv('STRIPE_TEST_KEY', { hosts: ['api.stripe.com'] }),
+  },
+  files: { '.env.example': 'STRIPE_TEST_KEY=\n' },
+  rules: file('../fixtures/AGENTS.md'),
+  skills: [skill.local('../skills/acme-billing', { only: ['acme-billing'] })],
+  mcp: { docs: mcp.http('https://docs.acme.dev/mcp') },
+  setup: ['pnpm install --frozen-lockfile', { run: 'pnpm build', timeout: '10m' }],
+  traits: { stack: 'node' },
+  egress: { allow: [...DEFAULT_EGRESS_ALLOW, 'docs.acme.dev'] },
+}))
+```
+
+Host paths resolve against the file that calls them, so `../fixtures/AGENTS.md` is `fixtures/AGENTS.md` at the project root. `DEFAULT_EGRESS_ALLOW` is exported from `reeval` and lists the npm and PyPI registries and GitHub, so `pnpm install --frozen-lockfile` still works under the allowlist.
+
+### Extend a baseline into a variant
+
+`evals/with-skill.ts`
+
+```ts
+import { billing } from './billing.ts'
+
+export const withSkill = billing.extend('with-skill', ({ skill }) => ({
+  skills: [skill.registry('acme/skills@billing')],
+  setup: ['pnpm db:seed'],
+}))
+```
+
+### Set a different egress policy per phase
+
+`evals/offline-agent.ts`
+
+```ts
+import { defineEnvironment } from 'reeval'
+
+export const offlineAgent = defineEnvironment('offline-agent', {
+  setup: ['pnpm install --frozen-lockfile'],
+  egress: { setup: 'proxy', agent: 'deny-all' },
+})
+```
+
+## Next steps
+
+- Choose a machine in [Sandboxes](/api-reference/sandboxes).
+- Build environments step by step in [Configuring environments](/guides/environments).
+- Learn how the gateway brokers secrets in [Egress and brokering](/architecture/egress-and-brokering).

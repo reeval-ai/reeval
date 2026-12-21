@@ -108,7 +108,7 @@ jobs:
             echo "Tier: $PR_TIER"
             while IFS= read -r f; do
               case $f in
-                docs/* | docs.json | skills/* | .agents/* | .github/ISSUE_TEMPLATE/*) continue ;;
+                docs/* | docs.json | .vale/* | .vale.ini | skills/* | .agents/* | .github/ISSUE_TEMPLATE/*) continue ;;
                 */*) ;;
                 *.md | LICENSE) continue ;;
               esac
@@ -253,6 +253,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
+          # A pull request's merge commit and its base (HEAD^1), for the docs-touched warning.
+          fetch-depth: 2
           persist-credentials: false
       - uses: ./.github/actions/setup
       # biome ci: lint and format check, without writing, with GitHub annotations.
@@ -264,8 +266,8 @@ jobs:
       # Unused files, exports, types and dependencies across the workspace (knip.json).
       - if: ${{ !cancelled() }}
         run: pnpm knip
-      # reeval and the examples resolve their workspace dependencies' types from dist/, and
-      # the docs' generated blocks come from dist/cli.js (help, query schema).
+      # reeval and the examples resolve their workspace dependencies' types from dist/, and so do
+      # the docs' TypeScript snippets.
       - if: ${{ !cancelled() }}
         run: pnpm build
       - if: ${{ !cancelled() }}
@@ -276,9 +278,28 @@ jobs:
       - name: SDK wire types (generated from schema/)
         if: ${{ !cancelled() }}
         run: pnpm --filter reeval sdk-types:check
-      # Stale generated blocks, reference coverage, sidebar links and the package name.
+      # Vale 3.25.1 for prose style and canonical Glossary enforcement in pnpm docs:check.
+      - name: install Vale 3.25.1
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL https://github.com/errata-ai/vale/releases/download/v3.25.1/vale_3.25.1_Linux_64-bit.tar.gz \
+            | tar -xz -C "$RUNNER_TEMP/bin" vale
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # Vale prose lint, TypeScript snippet typecheck, sidebar, internal anchors, model checks, and
+      # drift against the CLI spec, config contract, stats, output goldens and harness rows.
       - if: ${{ !cancelled() }}
         run: pnpm docs:check
+      # The drift checks catch each kind of drift in a copy of a real page.
+      - if: ${{ !cancelled() }}
+        run: pnpm docs:test
+      # Never fails: a warning per changed source in scripts/docs-drift-map.mjs SOURCE_MAP whose
+      # pages didn't change. "docs: none" in the PR body silences it.
+      - name: docs touched
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/docs-touched.mjs HEAD^1
       # docs.page's own check: internal links, assets and frontmatter targets.
       - if: ${{ !cancelled() }}
         run: npx -y @docs.page/cli@2.1.0 check --external-links warn

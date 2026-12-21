@@ -1,0 +1,158 @@
+---
+title: Egress and brokering
+description: How reeval's egress gateway controls what a sandbox can reach in each trial phase, and how brokered secrets keep real credentials out of the container.
+---
+
+Egress is the network traffic a sandbox sends out. `reeval` runs every Docker or Podman trial behind an egress gateway on the host. Under every policy except `'allow-all'`, the agent's code cannot reach the network except through it, so the gateway can record traffic, enforce an allowlist, and add real credentials to requests the container never holds.
+
+## How it works
+
+### The egress gateway
+
+For a Docker or Podman sandbox, `reeval` starts a gateway on the host. The container gets proxy variables (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, and the system CA bundle variables), and a small forwarder inside the sandbox relays proxy traffic to the host. The host proxy decrypts HTTPS with a certificate authority made for that one gateway. The container trusts the authority's certificate, and its private key exists only in the memory of the `reeval` process.
+
+```text
+sandbox container (detached from every network)
+  agent / setup step / grader
+        |  HTTPS_PROXY=http://127.0.0.1:<port>
+        v
+  forwarder  ======= tunnel =======>  host: egress gateway
+                                         1. policy check (allowlist, address ranges)
+                                         2. substitute secrets on allowed HTTPS hosts
+                                         3. record the request, scrub the response
+                                              |
+                                              v
+                                          the internet
+```
+
+Under every policy except `'allow-all'`, `reeval` detaches the container from all of its networks, so the gateway is its only way out. Traffic from a client that ignores the proxy, such as a database driver or SSH, has no route and fails.
+
+### Egress policies
+
+The `egress` option takes one of four policies:
+
+| Policy              | What the sandbox can reach                                                                        |
+| ------------------- | ------------------------------------------------------------------------------------------------- |
+| `'proxy'` (default) | Any host over HTTP(S), through the gateway. Recorded, with secrets brokered.                      |
+| `{ allow: [...] }`  | Only the listed hosts, plus the automatic hosts below. `'*.example.com'` matches subdomains.      |
+| `'deny-all'`        | Nothing, apart from the automatic hosts below.                                                    |
+| `'allow-all'`       | Anywhere, including raw TCP and UDP around the gateway. Unfiltered and unrecorded.                |
+
+The default `'proxy'` records traffic but does not restrict it, so an agent can fetch a reference solution or send the workspace to any HTTP host. Use an `allow` list or `'deny-all'` when a result must not depend on what the agent can look up.
+
+Under `{ allow }` and `'deny-all'`, `reeval` adds the automatic hosts, which the trial cannot work without: the harness's own API hosts, the `hosts` of every brokered secret, and the hosts of remote MCP servers. Any other request gets a 403 refusal and the trial goes on, and the refused hosts appear in the trial's record. To keep package installs working, spread `DEFAULT_EGRESS_ALLOW`, which `reeval` exports and which lists the npm and PyPI registries and GitHub, into your list: `{ allow: [...DEFAULT_EGRESS_ALLOW, 'api.stripe.com'] }`.
+
+> **Warning:** `'allow-all'` removes the network boundary. The container stays on its networks, so traffic that ignores the proxy goes out directly, unfiltered and unrecorded, and on a cloud VM or CI runner it can reach the cloud metadata service. Use it only for a trial that needs raw TCP or UDP.
+
+Some addresses are unreachable whatever the policy. Loopback and link-local addresses, which include the cloud metadata service at `169.254.169.254`, are always refused. Private, carrier-grade NAT, multicast, and unique-local ranges are refused too, unless an allowlist lists the address itself. A `*.` pattern cannot resolve into a private address, and a name that is not on the allowlist is never resolved at all, because a DNS lookup alone can carry data out.
+
+### Setup and agent phases
+
+A trial has two phases, and `egress` can set a policy for each:
+
+```text
+trial timeline
+
+  sandbox starts ---- setup phase ---------+---- agent phase ---------------> destroy
+                      files, setup steps   |     harness start, every turn,
+                                           |     every c.exec and c.serve
+                      egress.setup         |     egress.agent
+                                  switch at the snapshot
+```
+
+Graders run after the sandbox is destroyed, against the stored trial. A grader with `env` starts its own sandbox.
+
+A plain policy such as `egress: 'deny-all'` applies to both phases. A phased value sets either or both, and a phase you leave out keeps the policy it inherits:
+
+`evals/environments.ts`
+
+```ts
+import { defineEnvironment } from 'reeval'
+import { docker } from 'reeval/sandbox'
+
+export const billing = defineEnvironment('billing', ({ git, secret }) => ({
+  sandbox: docker({ from: 'node:24-slim' }),
+  workspace: git('github:acme/billing-starter'),
+  egress: { setup: 'proxy', agent: { allow: ['api.stripe.com'] } },
+  env: {
+    STRIPE_TEST_KEY: secret.fromEnv('STRIPE_TEST_KEY', { hosts: ['api.stripe.com'] }),
+  },
+  setup: ['pnpm install --frozen-lockfile'],
+}))
+```
+
+Here the setup steps can install from any registry, then `reeval` snapshots the workspace and switches the gateway to the agent's allowlist before the harness starts. The switch closes any open tunnel the new policy refuses. Each phase resolves on its own: the config's `egress` is the base, the environment's layers sit above it, and the evaluation's own `egress` wins last. When both phases resolve to the same policy, no switch happens.
+
+### Secret brokering
+
+A secret that reaches the container as an environment variable is a secret the agent can print, write to a file, or send to a model. Brokering avoids that. When you declare a secret with `hosts`, the container gets a placeholder instead of the value:
+
+```text
+host                                    container                       gateway
+STRIPE_TEST_KEY=sk_test_...             STRIPE_TEST_KEY=                holds the value
+                                          reeval_secret_<32 characters>
+
+agent calls https://api.stripe.com        header: Authorization: Bearer reeval_secret_...
+gateway checks the host is listed         swaps in the real key
+upstream receives                         Authorization: Bearer sk_test_...
+response echoes the key                   gateway swaps it back to the placeholder
+```
+
+The placeholder is random for every trial. The real value stays in the `reeval` process on the host, and it is swapped in only when all of these hold:
+
+- The request is HTTPS.
+- The destination matches one of the secret's `hosts`.
+- The request carries the placeholder in a place the secret's `in` option allows, by default `['header']`.
+
+Otherwise the placeholder goes out as it is. `reeval` warns when a request carries it over plain HTTP or to a host the secret does not list. Add `'query'` or `'body'` to `in` when the API takes its key there.
+
+Responses are scrubbed the same way in reverse, so an API that echoes the key does not put it in the agent's context. The harness's own model credential is brokered by the same mechanism, with its hosts allowed automatically.
+
+The `to` option decides who gets the secret. `to: 'agent'` (the default) sets the variable in the container's environment. `to: 'graders'` keeps it away from the agent: it is available only to `setup` steps, `c.exec`, and `c.serve`, and not to a grader's own sandbox from `defineGrader({ env })`. Brokered, a `to: 'graders'` secret has its real value swapped in only while a check or setup step is running, so a request the agent makes between them gets the placeholder.
+
+A secret without `hosts` is not brokered: its real value goes into the container, and `reeval` warns. A plain `env` string under a name containing `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, or `CREDENTIAL` is always refused. Set `secrets: { unbrokered: 'error' }` in `defineConfig` to refuse an unbrokered secret too, along with credential-like MCP headers and other plain `env` strings that look like credentials:
+
+`reeval.config.ts`
+
+```ts
+import { defineConfig } from 'reeval'
+
+export default defineConfig({
+  include: ['evals/**/*.eval.ts'],
+  secrets: { unbrokered: 'error' },
+})
+```
+
+## Trade-offs and boundaries
+
+### `'proxy'` records traffic but allows every host
+
+Any host is reachable over HTTP(S). To stop an agent from exfiltrating data to arbitrary hosts, use `{ allow: [...] }` or `'deny-all'` for the agent phase.
+
+### `'deny-all'` still allows the automatic hosts
+
+The harness has to reach its model provider, so its hosts, your brokered hosts, and your MCP servers stay reachable. The trial's plan lists them.
+
+### `'allow-all'` removes the boundary
+
+The container keeps its networks, so anything that ignores the proxy goes out directly, unfiltered and unrecorded. On a cloud VM or CI runner, the sandbox can reach the cloud metadata service and the host's network. Use it for a trial that needs raw TCP or UDP, such as a database driver, and nothing else.
+
+### Brokering needs an egress gateway
+
+`fakeSandbox()` and `host()` run no gateway, so they cannot broker a secret. A provider that cannot enforce a policy refuses a trial that needs it instead of running it unprotected.
+
+### Brokering protects the value, not the capability
+
+While the agent runs, it can still make authorized requests to a listed host, with the real key added by the gateway. List only the hosts the agent needs. In a `tart()` VM, the agent runs as the VM's user with passwordless `sudo`, so it can also stop or replace the in-VM forwarder; only the real credentials, which stay on the host, are out of its reach.
+
+### Clients must honor the proxy
+
+Node's built-in `fetch`, `curl`, `git`, and `requests` do once `reeval` sets the environment. A client with its own trust store or its own network stack needs the proxy and CA settings applied.
+
+## Related pages
+
+- [Execution model](/architecture/execution-model) shows where the two phases sit in a trial.
+- [Egress](/glossary#egress) and [secret](/glossary#secret) define the terms.
+- [Sandboxes and secrets](/guides/sandboxes-and-secrets) walks through isolation, `egress` rules, and brokered secrets.
+- [Sandboxes reference](/api-reference/sandboxes) lists the sandbox helpers and `egress` policies.
+- [defineEnvironment reference](/api-reference/define-environment) covers the `secret` helper.

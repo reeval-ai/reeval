@@ -1,0 +1,207 @@
+---
+title: Comparing variants
+description: Measure what one change to your product does to agent success, across trials and agents.
+---
+
+A `compare` evaluation holds the agent and the task constant and changes one thing in the environment. `reeval` runs a [baseline](/glossary#baseline) and each [variant](/glossary#variant) with the same prompt and graders, then reports the [lift](/glossary#lift): how much the change moved the mean score, with a confidence interval. When every trial scores 0 or 1, the mean score is the pass rate.
+
+## Prerequisites
+
+Two or more [environments](/guides/environments), one of which is the baseline, and graders that distinguish a good result from a bad one. See [Grading trials](/guides/grading-trials).
+
+## Default behavior
+
+A `compare` evaluation with variants runs 4 trials on each side, the fewest per side at which the report can label the lift `Helped` or `Made worse`. With two or more `cases`, it runs 1 trial per case instead, because the lift pairs cases. Set `trials` on the evaluation, the suite, or the config to change it. The evaluation's value wins over the suite's and the config's, a suite's `maxTrials` caps it, and `--trials` overrides all of them for one run. Each environment runs as its own cell: `reeval` does not layer variants onto the baseline for you, so build them with `.extend()`.
+
+## Compare a baseline with a variant
+
+Define the baseline, extend it into a variant, and pass both to `compare`.
+
+`evals/environments.ts`
+
+```ts
+import { defineEnvironment } from 'reeval'
+
+export const baseline = defineEnvironment('baseline', ({ git }) => ({
+  workspace: git('github:acme/billing-starter', { ref: 'v1.4.0' }),
+  setup: ['pnpm install --frozen-lockfile'],
+}))
+
+export const withSkill = baseline.extend('with-skill', ({ skill }) => ({
+  skills: [skill.local('../skills/acme-billing')],
+}))
+```
+
+`evals/checkout.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { hasFile, succeeded, usedSkill } from 'reeval/graders'
+import { baseline, withSkill } from './environments.ts'
+
+export default defineEval({
+  compare: { baseline, variants: [withSkill] },
+  graders: [
+    hasFile('src/routes/checkout.ts', /createCheckoutSession/),
+    succeeded('typecheck'),
+    usedSkill('acme-billing', { weight: 0 }),
+  ],
+  async task(c) {
+    await c.send('Add a checkout route that calls the Acme billing SDK.')
+    await c.exec('npx tsc --noEmit', { label: 'typecheck' })
+  },
+})
+```
+
+`Terminal`
+
+```bash
+npx reeval run checkout
+```
+
+An evaluation uses either `environment` (one environment) or `compare`, never both.
+
+## Read the result
+
+The summary has one row per variant, with the baseline first. This output comes from a run with the scripted `fakeAgent`, so the numbers are reproducible. A real agent's numbers vary from run to run.
+
+```text
+variant          pass rate   avg score  pass^3  pass@3  steps (med)  time (med)  tokens (med)  cost / pass  vs baseline
+baseline         0% (0/4)    0%         0%      0%      –            180ms       –             –
+  error  score 0.00 below 1: has-file:src/routes/checkout.ts scored 0.00 (4 trials)
+with-skill       100% (4/4)  100%       100%    100%    –            135ms       –             –            +100 pts · helped
+```
+
+The comparison columns mean:
+
+| Column | Meaning |
+| --- | --- |
+| `pass rate` | The fraction of trials whose score reached `minScore`. |
+| `pass^3` | The estimated probability that 3 trials drawn from the cell's trials all pass, a measure of reliability. |
+| `pass@3` | The estimated probability that at least one of 3 trials passes, a measure of capability. |
+| `vs baseline` | The pass-rate difference in percentage points and its direction: `helped` when the variant's rate is higher, `made it worse` when it is lower, and `same` when they are equal. |
+
+> **Good to know:** The terminal prints the direction at any sample size, so read it with the trial counts beside it.
+
+Add `-v` to print the pass-rate difference and the lift's 95% confidence interval under each variant row:
+
+`Terminal`
+
+```bash
+npx reeval run checkout -v
+```
+
+```text
+with-skill       100% (4/4)  100%       100%    100%    –            122ms       –             –            +100 pts · helped
+  difference +100 points, 95% interval +31…+100
+```
+
+The interval is on the mean score, the one `minLift()` gates on, so with several graders it can sit apart from the pass-rate difference beside it.
+
+The run's `summary.md` and `reeval diff --md` label each variant from a 95% interval on the pass-rate difference instead, built from pass counts:
+
+- `Helped`: the interval sits above zero.
+- `Made worse`: the interval sits below zero.
+- `Within noise`: the interval includes zero.
+- `Too few trials`: either side counted fewer than 4 trials, even when the interval excludes zero.
+
+When every trial scores 0 or 1, the two intervals are the same. With partial scores, the label and `minLift()` can disagree; [Statistics](/architecture/statistics#lift-between-a-baseline-and-a-variant) lists which interval each output uses.
+
+With 4 trials per side and trials that score 0 or 1, the interval excludes zero only for large effects: the variant passes 4 of 4 while the baseline passes at most 1, or it passes 3 of 4 while the baseline passes none. Raise `trials` to detect smaller effects.
+
+> **Good to know:** The `error` line under a row names the grader that cost the trials their score. Start there when a variant does not help.
+
+## Compare several variants
+
+List more than one variant. Each is measured against the same baseline.
+
+`evals/checkout.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { hasFile, succeeded } from 'reeval/graders'
+import { baseline, withSkill } from './environments.ts'
+
+const withDocs = baseline.extend('with-docs', {
+  files: {
+    'docs/BILLING.md': `# Billing
+
+Call createCheckoutSession() to start a checkout.
+`,
+  },
+})
+
+export default defineEval({
+  compare: { baseline, variants: [withSkill, withDocs] },
+  trials: 8,
+  graders: [hasFile('src/routes/checkout.ts', /createCheckoutSession/), succeeded('typecheck')],
+  async task(c) {
+    await c.send('Add a checkout route that calls the Acme billing SDK.')
+    await c.exec('npx tsc --noEmit', { label: 'typecheck' })
+  },
+})
+```
+
+Each variant gets its own row and lift against the baseline. With two or more variants, `summary.md` adds pairwise contrasts that also compare the variants with each other on pass rate. Gates compare each variant with the baseline only.
+
+## Hold several agents constant
+
+List agents on the evaluation and every environment runs once per agent, so a result that holds across agents is not one model's quirk.
+
+`evals/checkout.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { claudeCode, cursor } from 'reeval/agent'
+import { hasFile, succeeded } from 'reeval/graders'
+import { baseline, withSkill } from './environments.ts'
+
+export default defineEval({
+  agents: [cursor({ model: 'composer-2.5' }), claudeCode({ model: 'claude-sonnet-5-5' })],
+  compare: { baseline, variants: [withSkill] },
+  graders: [hasFile('src/routes/checkout.ts', /createCheckoutSession/), succeeded('typecheck')],
+  async task(c) {
+    await c.send('Add a checkout route that calls the Acme billing SDK.')
+    await c.exec('npx tsc --noEmit', { label: 'typecheck' })
+  },
+})
+```
+
+The plan multiplies agents by environments by trials. Preview it before you spend anything:
+
+`Terminal`
+
+```bash
+npx reeval run checkout --dry-run
+```
+
+## Gate on lift
+
+`minLift()` fails the run unless the lower bound of the lift's confidence interval, in mean score, beats a minimum, so a lucky run cannot pass a change that does nothing.
+
+`evals/checkout.eval.ts`
+
+```ts
+import { defineEval, minLift } from 'reeval'
+import { hasFile } from 'reeval/graders'
+import { baseline, withSkill } from './environments.ts'
+
+export default defineEval({
+  compare: { baseline, variants: [withSkill] },
+  trials: 8,
+  gate: minLift(0.2),
+  graders: [hasFile('src/routes/checkout.ts', /createCheckoutSession/)],
+  async task(c) {
+    await c.send('Add a checkout route that calls the Acme billing SDK.')
+  },
+})
+```
+
+`minLift()` is valid only on `compare` evaluations. See [Gating CI](/guides/ci-and-gates) to run it on every pull request.
+
+## Next steps
+
+- [Inspect results](/guides/inspecting-results) to see why a variant helped or hurt.
+- Gate on lift and pass rate in [Gating CI](/guides/ci-and-gates).
+- Read how [lift is calculated](/architecture/statistics).
+- See the [`defineEval` reference](/api-reference/define-eval) for `compare` options.

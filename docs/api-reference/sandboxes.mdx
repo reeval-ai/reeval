@@ -1,0 +1,217 @@
+---
+title: Sandboxes
+description: The reeval/sandbox factories (docker, podman, tart, host, fakeSandbox), the remote providers (boat, daytona, vercel), and the egress policies that limit what a trial can reach.
+---
+
+A [sandbox](/glossary#sandbox) is the machine one [trial](/glossary#trial) runs in. `reeval/sandbox` exports a factory for each kind of local sandbox, and a [remote provider](#remote-providers) runs `docker()` sandboxes on remote machines. A factory returns a descriptor that you pass to `sandbox` in [`defineConfig`](/api-reference/config), in [`defineEval`](/api-reference/define-eval), or in [`defineEnvironment`](/api-reference/define-environment). The [egress](/glossary#egress) policy sets where the sandbox may connect.
+
+## Import and basic usage
+
+`reeval.config.ts`
+
+```ts
+import { defineConfig } from 'reeval'
+import { docker } from 'reeval/sandbox'
+
+export default defineConfig({
+  sandbox: docker({ from: 'python:3.12-slim', install: ['pip install pytest'], memory: '8g' }),
+})
+```
+
+When nothing sets a `sandbox`, a trial runs in `docker()`. The environment's own `sandbox` wins over the evaluation's and the config's.
+
+## Factories
+
+| Factory | Runs trials in | Isolation | Egress |
+| --- | --- | --- | --- |
+| `docker(options?)` | A local Docker container, one per trial | Unprivileged user, no capabilities, resource limits | Any policy |
+| `podman(options?)` | A local Podman container, one per trial | The same as Docker, and rootless works | Any policy |
+| `tart(options)` | A macOS VM that Tart clones, one per trial | A VM on this Mac, or on Macs reached over SSH | `'allow-all'` only |
+| `host(options?)` | A temporary directory on this machine | None | `'allow-all'` only |
+| `fakeSandbox(options?)` | A temporary directory on this machine | None | For tests |
+
+## `docker()` and `podman()`
+
+`podman()` takes the same options as `docker()` and runs the containers with the `podman` CLI. Under every egress policy except `'allow-all'`, `reeval` detaches each container from every network, so the egress gateway is its only way out. Podman containers start on the bridge network with Docker's seccomp profile, because Podman's own lets a process unshare a user and network namespace. Under Podman, a `from` image or a Dockerfile `FROM` name that Podman cannot resolve needs its registry, such as `docker.io/library/python:3.12-slim`.
+
+Choose at most one base:
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `image` | `string` | An image that already has the harness baked in, used as is. |
+| `from` | `string` | A Debian or Ubuntu based toolchain image, such as `node:24-slim`. `reeval` bakes Node and the harness on top of it, once, and caches the result. |
+| `dockerfile` | `string \| URL` | Your Dockerfile, built from its own directory. Relative paths resolve against the file that calls `docker()`. Start it with `ARG REEVAL_BASE` and `FROM ${REEVAL_BASE}` to build on `reeval`'s sandbox image. From any other Debian or Ubuntu base, `reeval` bakes Node and the harness on top, as for `from`. |
+
+With none of them, the sandbox uses the image that `reeval image build` makes.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `install` | `(string \| { run: string; timeout?: Duration })[]` | None | Shell commands baked onto the base in one cached layer. They run as root from `/`, in order, and never see secrets or the workspace. Not allowed with `dockerfile`. |
+| `id` | `string` | `docker` or `podman` for the default image, else `docker:<image>` plus an install hash | The cell id. |
+| `maxConcurrent` | `number` | None | The most Docker sandboxes at once across the run, whatever their image. |
+| `memory` | `string \| number` | `'4g'` | The container's memory: `'4g'`, `'512m'`, or bytes. |
+| `swap` | `string \| number` | As much as `memory` | Swap on top of `memory`, in the same units. `0` makes `memory` the hard ceiling. A host without swap has none to give. |
+| `cpus` | `number` | `2` | CPUs the container may use, fractions allowed, capped at the host's. |
+| `pids` | `number` | `1024` | Processes and threads at once. |
+| `root` | `boolean` | `false` | Runs the agent, setup steps, and checks as root, with the capabilities that `apt-get` needs, for evaluations that install system packages at run time. |
+| `capabilities` | `string[]` | None | Linux capabilities to add back, such as `['NET_RAW']`. Every other capability is dropped. |
+| `devices` | `'kvm'[]` | None | Host devices to pass in. `'kvm'` is `/dev/kvm`, read-write, with its group added so the sandbox user can open it. |
+
+At run time the agent, setup steps, and checks run as the unprivileged `reeval` user with every capability dropped, `no-new-privileges`, and the `memory`, `cpus`, and `pids` limits. A plan lists an evaluation whose sandbox runs as root, adds capabilities back, or passes in devices as a sandbox warning.
+
+## `tart()`
+
+`tart(options)` runs each trial in a macOS VM on Apple Silicon. The VM keeps Tart's network, so a trial must run under `egress: 'allow-all'`. Brokered secrets stay on the host, but the agent runs as the VM's user with passwordless `sudo`, so it can stop or replace the in-VM forwarder: only the real credentials are out of its reach. At most two macOS VMs run at once on one Mac.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `image` | `string` | Required | The VM each trial clones: an OCI image such as `ghcr.io/cirruslabs/macos-sequoia-base:latest`, or a local VM's name. Tart must have it before the run. `reeval image build` or `tart pull` fetches it, and `reeval run` refuses an image that `tart list` does not show. |
+| `id` | `string` | `tart:<image>`, from the image's last path segment | The cell id. |
+| `maxConcurrent` | `number` | `2` | The most VMs at once across the run: `1` or `2`, or up to the total of the `vms` of `hosts`. |
+| `cpus` | `number` | The image's | CPUs each clone gets. |
+| `memory` | `string \| number` | The image's | Memory each clone gets: `'8g'`, `'4096m'`, or bytes. |
+| `ssh` | `{ user?: string; key: string \| URL }` | None | Reaches the VM over SSH when its Tart Guest Agent does not answer `tart exec`. `user` defaults to `admin`. `key` is a private key the image trusts. |
+| `hosts` | `(string \| { host; user?; port?; identityFile?; vms? })[]` | This machine | Macs that run the VMs over SSH instead of this machine. Each is `'mac-studio'`, `'runner@mac-mini.local'`, `'ssh://ci@10.0.0.5:2222'`, or an object. `vms` is `1` or `2` and defaults to `2`. |
+
+`tart()` has no `from`, `dockerfile`, `install`, `root`, `capabilities`, `devices`, `swap`, or `pids`. Put install commands in the environment's `setup`.
+
+> **Good to know:** `tart()` refuses `docker()` and `podman()` options that a VM has no use for, such as `from` and `install`.
+
+## `host()`
+
+`host(options?)` runs the harness directly on this machine with your user's permissions. It has no container isolation and no credential brokering. Each trial gets its own temporary `HOME` and workspace directory.
+
+> **Warning:** An agent in a `host()` sandbox can read, change, and delete anything your user can, and reach any network your machine can. Use it only with a task and agent you trust.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `id` | `string` | `host` | The cell id. |
+| `dir` | `string \| URL` | The OS temp directory | The parent directory for each trial's temporary directory. A relative path resolves against the file that calls `host()`. |
+| `maxConcurrent` | `number` | None | The most trials on this sandbox kind at once. |
+
+A run refuses `host()` unless the trial runs under `egress: 'allow-all'` and you opt in, with `--allow-host` on `reeval run` or with `REEVAL_ALLOW_HOST_SANDBOX=1` in the process environment. A `.env` file cannot set the variable. `REEVAL_NO_HOST_WARNING=1` silences the warning that a plan prints for each `host()` sandbox.
+
+## `fakeSandbox()`
+
+`fakeSandbox(options?)` makes a temporary directory on this machine with no isolation. Use it with [`fakeAgent`](/api-reference/agents#fakeagent) in tests.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `id` | `string` | `fake` | The cell id. |
+| `dir` | `string \| URL` | The OS temp directory | The parent directory for each evaluation's workspace. A relative path resolves against the file that calls `fakeSandbox()`. |
+| `maxConcurrent` | `number` | None | The most trials on this sandbox kind at once. |
+
+## Remote providers
+
+A provider runs every `docker()` sandbox on remote machines instead of this one, with a container of the sandbox's image for each trial. Set it with `provider` in [`defineConfig`](/api-reference/config). A provider refuses `podman()`, `tart()`, and `host()` sandboxes. Each provider's SDK is an optional peer dependency that you install yourself.
+
+`reeval.config.ts`
+
+```ts
+import { defineConfig } from 'reeval'
+import { boat } from 'reeval/provider/boat'
+
+export default defineConfig({ provider: boat({ type: 'large' }) })
+```
+
+| Factory | Import | Needs | Egress |
+| --- | --- | --- | --- |
+| `boat(options?)` | `reeval/provider/boat` | `npm i @boatdev/sdk`, `BOAT_API_KEY`, and an OpenSSH client | Any policy |
+| `daytona(options?)` | `reeval/provider/daytona` | `npm i @daytona/sdk`, `DAYTONA_API_KEY`, and an OpenSSH client | `'allow-all'` only |
+| `vercel(options?)` | `reeval/provider/vercel` | `npm i @vercel/sandbox` and `VERCEL_TOKEN` with `VERCEL_TEAM_ID` or the Vercel CLI's login | Any policy |
+
+Brokered secrets and harness keys stay on this machine behind the egress gateway on every provider.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `type` | `'small' \| 'default' \| 'large' \| 'xlarge'` | `'small'` | `boat()` only. The machine size. |
+| `size` | `'small' \| 'medium' \| 'large'` | `'medium'` | `daytona()` only. 1 vCPU and 1 GiB, 2 vCPUs and 4 GiB, or 4 vCPUs and 8 GiB. |
+| `vcpus` | `number` | `2`, or `4` when `trialsPerMachine` is above `1` | `vercel()` only. `1`, or an even number up to `32`, with 2 GB of memory per vCPU. |
+| `region` | `string` | None | `vercel()` only. The preferred region, such as `'iad1'`. |
+| `failoverRegions` | `string[]` | None | `vercel()` only. Regions to try in order when `region` has no capacity. |
+| `maxConcurrent` | `number` | The sandbox's `maxConcurrent` | The most trials on the provider at once, across the run. |
+| `reuse` | `boolean` | `false` | A machine takes the run's next trial when one ends, instead of being deleted. |
+| `trialsPerMachine` | `number` | `1` | The trials one machine runs at once, each in its own container, up to `8`. On `vercel()`, more than `1` runs pooled containers and is required for `from`, `dockerfile`, or `install`. |
+
+`createBoat()`, `createDaytona()`, and `createVercel()` make a provider for another account. `apiKey`, or `token` for Vercel, names the variable that holds the key, as `secret.fromEnv('MY_KEY')`. `prefix`, `reeval` by default, starts every machine name, so a run's cleanup deletes only its own machines.
+
+Before the first trial, `boat()` and `daytona()` save each sandbox's image as a snapshot in the account. [`reeval image list`](/api-reference/cli#reeval-image-list) lists those snapshots, and [`reeval image clean`](/api-reference/cli#reeval-image-clean) deletes the unused ones. Set `REEVAL_SANDBOX_LABELS` to `key=value` pairs separated by commas to label every Boat and Daytona machine, so tooling outside the run can find them if the run dies.
+
+## Egress policies
+
+`egress` sets where a trial's sandbox may connect. Set it in `defineConfig`, in `defineEnvironment`, or in `defineEval`. Each phase resolves on its own: it takes the evaluation's policy, else the environment's, else the config's.
+
+| Policy | Allows |
+| --- | --- |
+| `'proxy'` | HTTP and HTTPS to any host, through the egress gateway. The default. |
+| `'allow-all'` | Any destination, including raw TCP and UDP around the gateway. Unfiltered and unrecorded. |
+| `'deny-all'` | Only the automatic hosts. |
+| `{ allow: string[] }` | The listed hosts plus the automatic hosts. `'*.example.com'` matches its subdomains. |
+
+The automatic hosts are the harness's own API hosts, the `hosts` of brokered secrets, and the hosts of remote MCP servers. Any other request gets a refusal, and the trial goes on. `DEFAULT_EGRESS_ALLOW`, exported from `reeval`, lists the npm and PyPI registries and GitHub, to spread into an allowlist that still installs packages.
+
+A plain policy applies to both phases of a trial. `{ setup?, agent? }` sets one per phase: `setup` covers the environment's files and setup steps, and `agent` covers the harness's start, every turn, and every check. A phase you leave out keeps the policy it inherits.
+
+## Examples
+
+### Install dependencies once, then close the network
+
+`evals/offline.ts`
+
+```ts
+import { defineEnvironment } from 'reeval'
+import { docker } from 'reeval/sandbox'
+
+export const offline = defineEnvironment('offline', {
+  sandbox: docker({ from: 'node:24-slim', memory: '8g', cpus: 4 }),
+  setup: ['pnpm install --frozen-lockfile'],
+  egress: { setup: 'proxy', agent: 'deny-all' },
+})
+```
+
+### Run in a virtual machine
+
+`reeval.config.ts`
+
+```ts
+import { defineConfig } from 'reeval'
+import { tart } from 'reeval/sandbox'
+
+export default defineConfig({
+  sandbox: tart({ image: 'ghcr.io/cirruslabs/macos-sequoia-base:latest', cpus: 4, memory: '8g' }),
+  egress: 'allow-all',
+})
+```
+
+### Run on this machine
+
+`evals/local.eval.ts`
+
+```ts
+import { defineEval } from 'reeval'
+import { claudeCode } from 'reeval/agent'
+import { hasFile } from 'reeval/graders'
+import { host } from 'reeval/sandbox'
+
+export default defineEval({
+  agents: claudeCode({ model: 'claude-sonnet-5-5' }),
+  sandbox: host(),
+  egress: 'allow-all',
+  graders: [hasFile('notes.txt')],
+  async task(c) {
+    await c.send('Write a short summary of this repository to notes.txt.')
+  },
+})
+```
+
+Run it with `npx reeval run --allow-host`.
+
+## Good to know
+
+Run [`reeval doctor`](/api-reference/cli#reeval-doctor) to check your setup and print fixes, and [`reeval image build`](/api-reference/cli#reeval-image-build) to build the sandbox images an evaluation needs and pull the VM image for `tart()`.
+
+## Next steps
+
+- Choose and secure a sandbox in [Sandboxes and secrets](/guides/sandboxes-and-secrets).
+- Declare the whole machine in [`defineEnvironment`](/api-reference/define-environment).
+- Read how the egress gateway works in [Egress and brokering](/architecture/egress-and-brokering).
