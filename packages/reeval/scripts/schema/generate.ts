@@ -1,9 +1,9 @@
 // Generates a JSON Schema of each shape reeval persists and later reads back, from the TypeScript types
-// that write and read them, with TypeScript 7's (unstable) checker API. Each named type's and
+// that write and read them, with TypeScript 7's sync checker API. Each named type's and
 // property's TSDoc comment becomes its `description`, in the contract's Zod-owned defs too.
 import { readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { API, SymbolFlags, TypeFlags } from 'typescript/unstable/sync'
+import { API, SymbolFlags, TypeFlags } from 'typescript/sync'
 import type { z } from 'zod'
 import { CONTRACT_REFS, CONTRACT_SCHEMAS } from '../../src/contract/index.ts'
 import { PACKAGE_DIR, type PersistedShape, PLAN_SHAPES, type PlanShape, SHAPES } from './shapes.ts'
@@ -234,7 +234,7 @@ function withProject<T>(use: (project: Project) => T): T {
   assertAgentsBuilt()
   const api = new API({ cwd: PACKAGE_DIR })
   try {
-    const snapshot = api.updateSnapshot({ openProject: join(PACKAGE_DIR, 'tsconfig.json') })
+    const snapshot = api.createSnapshot({ openProjects: [join(PACKAGE_DIR, 'tsconfig.json')] })
     const project = snapshot.getProjects()[0]
     const checker = project.checker
     return use({

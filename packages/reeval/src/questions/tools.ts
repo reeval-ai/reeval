@@ -1,5 +1,5 @@
 // The 7 read-only MVP AI SDK tools over an `EvalQuerySource` (both freeform and blinded pairwise).
-import { tool } from 'ai'
+import { type ToolSet, tool } from 'ai'
 import { z } from 'zod'
 import { redactSecrets } from '../redact.ts'
 import type { EvalQuerySource, QuestionTraceToolCall } from './types.ts'
@@ -43,7 +43,11 @@ const AGGREGATE_FIELDS = [
 const OUTCOMES = ['pass', 'fail', 'infra_error', 'skipped'] as const
 const CANDIDATE_SCHEMA = z.enum(['A', 'B'])
 
-export function createQuestionTools({ source, blinded = false, trace }: QuestionToolsOptions) {
+export function createQuestionTools({
+  source,
+  blinded = false,
+  trace,
+}: QuestionToolsOptions): ToolSet {
   let stepCounter = 0
 
   const record = async <I, O>(toolName: string, input: I, fn: () => Promise<O>) => {
