@@ -66,14 +66,38 @@ export default defineEval({
   },
 })
 EOF
+  cat > evals/getting-started.eval.ts <<'EOF'
+import { defineEnvironment, defineEval } from 'reeval'
+import { claudeCode } from 'reeval/agent'
+import { hasFile, succeeded } from 'reeval/graders'
+const newProject = defineEnvironment('new-project', {
+  files: { 'package.json': '{ "type": "module" }\n' },
+})
+export default defineEval({
+  environment: newProject,
+  agents: [claudeCode({ model: 'claude-sonnet-5-5' }), claudeCode({ model: 'claude-opus-5-5' })],
+  trials: 4,
+  graders: [
+    hasFile('package.json', /"firebase-tools"/, { name: 'installs-firebase-tools' }),
+    succeeded('runs the cli', { required: true }),
+  ],
+  async task(c) {
+  await c.send('Add the Firebase CLI to this project so that it runs from its scripts.')
+  await c.exec('timeout 120 npx firebase --version', { label: 'runs the cli' })
+  },
+})
+EOF
 else
   npm view tailwindcss version
   cat > evals/tailwind.eval.ts <<'EOF'
 import { defineEnvironment, defineEval, defineGrader } from 'reeval'
+import { claudeCode } from 'reeval/agent'
 import { hasFile } from 'reeval/graders'
 const vite = defineEnvironment('vite', { files: { 'package.json': '{ "type": "module" }\n' } })
 export default defineEval({
   environment: vite,
+  agents: [claudeCode({ model: 'claude-sonnet-5-5' }), claudeCode({ model: 'claude-opus-5-5' })],
+  trials: 4,
   graders: [
     hasFile('src/styles.css', /@import\s+["']tailwindcss["']/),
     defineGrader('no-v3-tailwind-directives', {

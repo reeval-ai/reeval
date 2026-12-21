@@ -15,13 +15,18 @@ export default defineEval({
         ).length,
       score: (n) => (n > 0 ? 1 : 0),
     }),
-    defineGraders(['evals-about-tailwind', 'checks-v4-css-import'], {
-      grade: sourcesOf,
-      score: {
-        'evals-about-tailwind': (s) => (/tailwind/i.test(s) ? 1 : 0),
-        'checks-v4-css-import': (s) => (/@import/.test(s) ? 1 : 0),
+    defineGraders(
+      ['evals-about-tailwind', 'checks-v4-css-import', 'runs-on-sonnet', 'runs-on-opus'],
+      {
+        grade: sourcesOf,
+        score: {
+          'evals-about-tailwind': (s) => (/tailwind/i.test(s) ? 1 : 0),
+          'checks-v4-css-import': (s) => (/@import/.test(s) ? 1 : 0),
+          'runs-on-sonnet': (s) => (/claude-sonnet-/.test(s) ? 1 : 0),
+          'runs-on-opus': (s) => (/claude-opus-/.test(s) ? 1 : 0),
+        },
       },
-    }),
+    ),
   ],
   task: async (c) => {
     await setUp(

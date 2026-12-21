@@ -428,11 +428,12 @@ test('the packed package installs into a clean project and runs reeval', {
   assert.match(listing, /^package\/docker\/Dockerfile$/m)
   assert.match(listing, /^package\/assets\/pnpm-lock\.yaml$/m)
   // The consumer skills, copied from the repository's skills/ at build: reeval's, with its
-  // references, and the setup and eval rubric skills it links to.
+  // references, and the setup (with its audit reference) and eval rubric skills it links to.
   for (const file of [
     'reeval/SKILL.md',
     'reeval/references/evals.md',
     'setup/SKILL.md',
+    'setup/references/audit.md',
     'eval-rubric/SKILL.md',
   ]) {
     assert.equal(
