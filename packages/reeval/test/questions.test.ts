@@ -937,6 +937,92 @@ describe('question runner with scripted AI SDK v4 LanguageModel', () => {
     assert.ok(!allPromptText.includes('fast-skill'), 'fast-skill leaked to pairwise model')
   })
 
+  // Asks for another tool for as long as it may, like a model that never stops investigating.
+  function toolHungryModel(answer: unknown, obeys = true) {
+    const toolChoices: (string | undefined)[] = []
+    const calls = scriptedLanguageModel(
+      Array.from({ length: 40 }, () => ({
+        kind: 'tool-call' as const,
+        toolName: 'aggregate_trials',
+        input: { groupBy: 'variant', metrics: ['passRate'] },
+      })),
+    )
+    const model = {
+      ...calls,
+      doGenerate: async (options: { prompt: unknown; toolChoice?: { type: string } }) => {
+        toolChoices.push(options.toolChoice?.type)
+        return obeys && options.toolChoice?.type === 'none'
+          ? scriptedLanguageModel([{ kind: 'json', value: answer }]).doGenerate(options)
+          : calls.doGenerate(options)
+      },
+    }
+    return { model, toolChoices }
+  }
+
+  test('runFreeformQuestion turns tools off on the last step so the question is answered', async () => {
+    const dir = tempDir('q-last-step')
+    const { evalEntry, runDir } = buildSyntheticRun(dir)
+    const source = LocalEvalQuerySource.fromRunDir(evalEntry, runDir)
+    const { model, toolChoices } = toolHungryModel({ answer: 'legacy-env failed tests-pass.' })
+
+    const { answer } = await runFreeformQuestion({
+      question: 'Why did legacy-env fail?',
+      evalEntry,
+      source,
+      model: { kind: 'language-model', name: 'test/scripted-v4', model },
+    })
+
+    assert.equal(answer.error, undefined)
+    assert.equal(answer.answer, 'legacy-env failed tests-pass.')
+    assert.equal(answer.toolCalls, 11)
+    assert.equal(toolChoices.length, 12)
+    assert.deepEqual(
+      toolChoices.map((choice) => choice === 'none'),
+      [...Array(11).fill(false), true],
+    )
+  })
+
+  test('runPairwiseQuestion turns tools off on the last step of each pass', async () => {
+    const dir = tempDir('q-last-step-pair')
+    const { evalEntry, runDir } = buildSyntheticRun(dir)
+    const source = LocalEvalQuerySource.fromRunDir(evalEntry, runDir)
+    const { model, toolChoices } = toolHungryModel({ pick: 'tie', reasoning: 'Both work.' })
+
+    const { answer } = await runPairwiseQuestion({
+      question: 'Which fix is cleaner?',
+      evalEntry,
+      source,
+      model: { kind: 'language-model', name: 'test/scripted-v4', model },
+    })
+
+    assert.equal(answer.error, undefined)
+    assert.equal(answer.pairs[0]?.verdict, 'tie')
+    assert.equal(toolChoices.length, 24)
+  })
+
+  test('a question that calls a tool on the last step anyway says so and keeps its usage', async () => {
+    const dir = tempDir('q-no-answer')
+    const { evalEntry, runDir } = buildSyntheticRun(dir)
+    const source = LocalEvalQuerySource.fromRunDir(evalEntry, runDir)
+
+    for (const run of [runFreeformQuestion, runPairwiseQuestion]) {
+      const { model } = toolHungryModel(undefined, false)
+      const { answer } = await run({
+        question: 'What happened?',
+        evalEntry,
+        source,
+        model: { kind: 'language-model', name: 'test/scripted-v4', model },
+        pricer: () => ({ price: [1, 1, 1, 1], source: 'test' }),
+      })
+
+      assert.equal(answer.error, 'stopped after 12 steps without an answer')
+      assert.equal(answer.toolCalls, 11)
+      assert.equal(answer.tokens.input, 12 * 40)
+      assert.equal(answer.tokens.output, 12 * 15)
+      assert.ok((answer.costUsd ?? 0) > 0, 'the run is still charged')
+    }
+  })
+
   test('model error is captured on answer.error without throwing', async () => {
     const dir = tempDir('q-err')
     const { evalEntry, runDir } = buildSyntheticRun(dir)

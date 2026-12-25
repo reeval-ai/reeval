@@ -1,7 +1,7 @@
 // Unified eval-level question runner (shared by CLI `reeval run`, `reeval regrade --questions`,
 // and Studio's `/ask` endpoint). Runs freeform questions with 7 read-only tools and `pairwise: true`
 // questions via order-swapped `BlindedPairQuerySource` passes. Runtime errors are always non-gating.
-import { generateText, type LanguageModel, Output, stepCountIs } from 'ai'
+import { generateText, type LanguageModel, Output, stepCountIs, ToolChoiceViolationError } from 'ai'
 import { z } from 'zod'
 import { type Pricer, pricerOf, tieredUsd } from '../cost.ts'
 import { UsageError } from '../errors.ts'
@@ -31,21 +31,25 @@ import type {
   QuestionTraceToolCall,
 } from './types.ts'
 
-const MAX_TOOL_STEPS = 12
+const MAX_STEPS = 12
 const REASONING_CAP = 500
 const ANSWER_CAP = 4000
+
+const STEP_LIMIT_PROMPT = `You have at most ${MAX_STEPS} steps. Tools are off on the last one, so give your answer by then from what you have read.`
 
 const FREEFORM_SYSTEM_PROMPT = `You answer a qualitative or investigative question about an evaluation run of coding agents.
 You are given a preloaded summary of the eval, per-cell rollups, and every trial's metrics and failing graders.
 You also have read-only tools to inspect diffs, transcripts (outline with per-step tokens/latency or full), tool calls, grader results, workspace files, search across trials, and run deterministic aggregations.
 Never guess counts or arithmetic: use aggregate_trials when computing totals, medians, means, or distributions.
 Cite specific trialIds (and optional step numbers or file paths) when making factual claims.
+${STEP_LIMIT_PROMPT}
 Be concise, grounded, and accurate.`
 
 const PAIRWISE_SYSTEM_PROMPT = `You compare two blinded coding-agent trials (Candidate A and Candidate B) at the same task and answer one question about them.
 Candidate labels A and B are randomly assigned; slot order conveys no meaning.
 You are given a blinded summary of both candidates and read-only tools scoped strictly to Candidate A and Candidate B (get_trial_diff, get_trial_transcript, list_tool_calls, list_grader_results, get_trial_file, search_trials, aggregate_trials).
 Inspect whatever evidence you need to answer the question fairly.
+${STEP_LIMIT_PROMPT}
 Return pick: "A" or "B" for the candidate favored by the question, or "tie" when evidence does not clearly separate them, along with concise reasoning.`
 
 const freeformOutputSchema = z.object({
@@ -228,6 +232,19 @@ function errorText(error: unknown): string {
   return redactSecrets(
     (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? '',
   )
+}
+
+/** Turns tools off on the last allowed step, so the model answers instead of calling another one. */
+function answerOnLastStep({ stepNumber }: { stepNumber: number }) {
+  return stepNumber === MAX_STEPS - 1 ? { toolChoice: 'none' as const } : undefined
+}
+
+function questionErrorText(error: unknown): string {
+  // `answerOnLastStep` is the only place a tool choice is set.
+  if (ToolChoiceViolationError.isInstance(error)) {
+    return `stopped after ${MAX_STEPS} steps without an answer`
+  }
+  return errorText(error)
 }
 
 function modelLabel(spec: QuestionModelSpec): string {
@@ -422,13 +439,14 @@ export async function runFreeformQuestion(
       system: FREEFORM_SYSTEM_PROMPT,
       prompt,
       tools,
-      stopWhen: stepCountIs(MAX_TOOL_STEPS),
+      stopWhen: stepCountIs(MAX_STEPS),
+      prepareStep: answerOnLastStep,
       output: Output.object({ schema: freeformOutputSchema, name: 'answer' }),
       ...(options.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens } : {}),
       maxRetries: 3,
+      onLanguageModelCallEnd: ({ usage }) => addTokens(tokens, usage),
       ...(options.signal ? { abortSignal: options.signal } : {}),
     })
-    addTokens(tokens, result.totalUsage ?? result.usage)
     const resolvedModel = result.response?.modelId ?? undefined
     const out = result.output as z.infer<typeof freeformOutputSchema>
     const answerText = clip(redactSecrets(out.answer.trim()), ANSWER_CAP)
@@ -470,7 +488,7 @@ export async function runFreeformQuestion(
       trace,
     }
   } catch (error) {
-    const why = errorText(error)
+    const why = questionErrorText(error)
     return {
       answer: {
         mode: 'freeform',
@@ -536,6 +554,7 @@ export async function runPairwiseQuestion(
     }
 
     const toolTrace: QuestionTraceToolCall[] = []
+    const passTokens = zeroTokens()
     const context = await blind.getContext()
     const prompt = formatContextPrompt(options.question, context)
     try {
@@ -553,15 +572,18 @@ export async function runPairwiseQuestion(
         system: PAIRWISE_SYSTEM_PROMPT,
         prompt,
         tools,
-        stopWhen: stepCountIs(MAX_TOOL_STEPS),
+        stopWhen: stepCountIs(MAX_STEPS),
+        prepareStep: answerOnLastStep,
         output: Output.object({ schema: pairwiseOutputSchema, name: 'judgment' }),
         ...(options.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens } : {}),
         maxRetries: 3,
+        onLanguageModelCallEnd: ({ usage }) => {
+          addTokens(passTokens, usage)
+          addTokens(tokens, usage)
+        },
         ...(options.signal ? { abortSignal: options.signal } : {}),
       })
-      const passTokens = zeroTokens()
-      addTokens(passTokens, result.totalUsage ?? result.usage)
-      addTokens(tokens, result.totalUsage ?? result.usage)
+      const out = result.output as z.infer<typeof pairwiseOutputSchema>
       totalToolCalls += toolTrace.length
       const passResolvedModel = result.response?.modelId ?? undefined
       if (passResolvedModel) served.add(passResolvedModel)
@@ -571,7 +593,6 @@ export async function runPairwiseQuestion(
         modelName,
         options.pricer ?? null,
       )
-      const out = result.output as z.infer<typeof pairwiseOutputSchema>
       const judgment: PairOrderJudgment = {
         pick: out.pick,
         reasoning: clip(redactSecrets(out.reasoning.trim()), REASONING_CAP),
@@ -586,7 +607,8 @@ export async function runPairwiseQuestion(
       return judgment
     } catch (error) {
       totalToolCalls += toolTrace.length
-      const why = errorText(error)
+      totalCostUsd += estimateCostUsd(passTokens, undefined, modelName, options.pricer ?? null)
+      const why = questionErrorText(error)
       passes.push({
         label,
         system: PAIRWISE_SYSTEM_PROMPT,
@@ -617,7 +639,7 @@ export async function runPairwiseQuestion(
         orders: { ab, ba },
       })
     } catch (error) {
-      firstError ??= errorText(error)
+      firstError ??= questionErrorText(error)
     }
   }
 
