@@ -52,7 +52,7 @@
   },
   "devDependencies": {
     "@boatdev/sdk": "1.17.0",
-    "@daytona/sdk": "2.8.0",
+    "@daytona/sdk": "2.20.0",
     "oxc-parser": "0.163.0"
   }
 }
