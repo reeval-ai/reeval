@@ -160,8 +160,8 @@ importers:
   examples/with-dart:
     dependencies:
       '@boatdev/sdk':
-        specifier: 1.13.2
-        version: 1.13.2
+        specifier: 1.17.0
+        version: 1.17.0
       '@daytona/sdk':
         specifier: 2.8.0
         version: 2.8.0(@opentelemetry/api@1.10.0)
@@ -1222,9 +1222,6 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@boatdev/sdk@1.13.2':
-    resolution: {integrity: sha512-yJWrjuQ/y45mQOugn2e2wWNL8mtMJ0ZoH6fE7N1pUcXZQEH3Fr8torW6gm1/jN0eqjEQcOt5T8a+wGed5c5DnA==}
-
   '@boatdev/sdk@1.17.0':
     resolution: {integrity: sha512-vrgflbAuz0OmtzGpMlt9gurch2jw9GfwngIO+9jRBSBgwyWOCaOYoIYhUvw5t0Qzx0z+YRFY3Hftd8H+iEUKFA==}
 
@@ -1327,8 +1324,8 @@ packages:
     resolution: {integrity: sha512-vs1Az2OOTBiP4q0pwjW5aF0xp9n4MxVrmkFBxc6EKZc6ddYx5gaZiAsZoq0uRRXWbi3AT/sBqn05eRPtn1JCPw==}
     engines: {node: '>= 20.19.0'}
 
-  '@noble/curves@2.5.1':
-    resolution: {integrity: sha512-1FShlPp+nntgIrpGmAShGLiF/hOJGFV7oP99Wckc1VQEXnt9NURZQqXwdAe9f/1lC3tbYs30ca3tiGI/Kg0wdQ==}
+  '@noble/curves@2.5.2':
+    resolution: {integrity: sha512-3bU/EFdhd0MOqZOtnbY3LleUMT4ZFoGJxSWo8vZkmDnsxcQ3iUPHJ0F9PV6nQHo3RAaAG9VGy/OJYQUCk93meQ==}
     engines: {node: '>= 20.19.0'}
 
   '@noble/hashes@2.0.1':
@@ -4015,8 +4012,6 @@ snapshots:
   '@biomejs/cli-win32-x64@2.6.6':
     optional: true
 
-  '@boatdev/sdk@1.13.2': {}
-
   '@boatdev/sdk@1.17.0':
     dependencies:
       age-encryption: 0.3.1
@@ -4164,7 +4159,7 @@ snapshots:
     dependencies:
       '@noble/hashes': 2.0.1
 
-  '@noble/curves@2.5.1':
+  '@noble/curves@2.5.2':
     dependencies:
       '@noble/hashes': 2.5.1
 
@@ -5030,7 +5025,7 @@ snapshots:
   age-encryption@0.3.1:
     dependencies:
       '@noble/ciphers': 2.5.0
-      '@noble/curves': 2.5.1
+      '@noble/curves': 2.5.2
       '@noble/hashes': 2.5.1
       '@noble/post-quantum': 0.5.4
       '@scure/base': 2.5.1
